@@ -79,6 +79,10 @@ path = "tests/test_ci_apt_skips_baked_packages.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_attest_store_reserve.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_auth_coordinator_model.py"
 lane = "linux-guard"
 
@@ -471,6 +475,10 @@ path = "tests/test_ci_gallery_health_merge_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_gallery_mark_stale_quota.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_gateway_jobs_on_linux.py"
 lane = "linux-guard"
 
@@ -587,6 +595,18 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hourly_full_tier.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_receipt_observation.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_receipt_replay.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_web_control.py"
 lane = "linux-guard"
 
 [[test]]
@@ -708,6 +728,10 @@ path = "tests/test_ci_job_own_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_jobs_lay_before_ci_copy.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_killpg_tolerates_eperm.py"
 lane = "linux-guard"
 
@@ -775,6 +799,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_live_code_seed_bounds_its_disk.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1079,6 +1107,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_paths_tree_key.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_perf_cron_regression_freshness.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1642,6 +1674,14 @@ path = "tests/test_ci_step_table.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_steps_own_copy_loads.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_swift_isolation_typecheck.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_swift_packages_linux_cache.py"
 lane = "linux-guard"
 
@@ -1738,6 +1778,10 @@ path = "tests/test_ci_tui_clippy_cold_resave.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_r2_save.py"
 lane = "linux-guard"
 
@@ -1814,6 +1858,10 @@ path = "tests/test_ci_unix_only_on_windows.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_updater_model.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_upload_artifact_retention.py"
 lane = "linux-guard"
 
@@ -1871,6 +1919,10 @@ reason = "Pins scripts/ci/web_tests_affected.py's selection for the web-tests-af
 path = "tests/test_ci_webviews_affected.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_webviews_affected.py"
+
+[[test]]
+path = "tests/test_ci_windows_computer_use_native.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_apt_mirror_sync.py"

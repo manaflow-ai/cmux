@@ -4,10 +4,14 @@
 # alone with --gc-sections into a shared object that exports only the C ABIs,
 # and prints `app-ffi-size-linux OPT text=N file=N build_seconds=N`. The
 # per-package opt-level pins in cmux-app-ffi/Cargo.toml still apply.
+# --crates (first argument) also ranks the linked, unstripped .so by crate
+# and lists duplicate versions in the normal Cargo dependency graph.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/app-ffi-size-linux.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
+crates=0
+if [[ "${1:-}" == --crates ]]; then crates=1; shift; fi
 opts=("$@")
 ((${#opts[@]})) || opts=(3 z)
 # Use the same header-derived export list as the actual macOS release link.
@@ -40,9 +44,16 @@ for opt in "${opts[@]}"; do
     -Wl,--whole-archive "$lib" -Wl,--no-whole-archive -lpthread -ldl -lm -o "$out/$opt.so"
   nm -D --defined-only --format=posix "$out/$opt.so" | awk '{print $1}' | sort -u > "$out/$opt.linked"
   diff -u "$out/$opt.exports" "$out/$opt.linked" >&2 || { echo "error: linked FFI export set differs from contract" >&2; exit 1; }
+  if ((crates)); then
+    nm -S --defined-only "$out/$opt.so" | python3 "$root/scripts/measure/ffi_crates.py" | sed "s/^/$opt /"
+  fi
   strip "$out/$opt.so"
   text="$(size -A "$out/$opt.so" | awk '$1 == ".text" {print $2}')"
   file="$(stat -c %s "$out/$opt.so")"
   printf 'app-ffi-size-linux %s text=%s file=%s exports=%s build_seconds=%s\n' \
     "$opt" "$text" "$file" "$(wc -l < "$out/$opt.exports")" "$((SECONDS - start))"
 done
+if ((crates)); then
+  echo "ffi-duplicate-crates (cargo tree -d, normal edges):"
+  cargo tree --locked -p cmux-app-ffi -e normal -d --depth 0 | awk '/^[a-z]/' | sort -u
+fi

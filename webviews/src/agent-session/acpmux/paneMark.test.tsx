@@ -12,10 +12,13 @@ const repo = path.resolve(import.meta.dir, "../../../..");
 const swift = (file: string) => fs.readFileSync(path.join(repo, "Packages/macOS/CmuxNext/Sources", file), "utf8");
 const number = (source: string, pattern: RegExp) => Number(source.match(pattern)?.[1]);
 
-test("the page's mark has the host's slot, stroke and arc", () => {
-  expect(
-    number(swift("CmuxNextAgentPane/AgentPaneView+Loading.swift"), /static let markSide: CGFloat = ([\d.]+)/),
-  ).toBe(PANE_MARK.side);
+test("the page's mark has the host's slot, opacity, stroke and arc", () => {
+  // Every pane's loading mark (terminal, agent chat, remote, Mac screen) is PaneLoadingMark (Leo, 2026-12-13:
+  // "there are different loading spinners between terminal and agent gui, esp on restart to install").
+  const mark = swift("CmuxNextDesign/StatusIndicator/PaneLoadingMark.swift");
+  expect(number(mark, /static let defaultSide: CGFloat = ([\d.]+)/)).toBe(PANE_MARK.side);
+  expect(number(mark, /static let defaultOpacity: CGFloat = ([\d.]+)/)).toBe(PANE_MARK.opacity);
+  expect(swift("CmuxNextAgentPane/AgentPaneView+Loading.swift")).toContain("PaneLoadingMark.side");
   const state = swift("CmuxNextDesignTokens/StatusIndicator/StatusIndicatorState.swift");
   expect(number(state, /public var thickness: CGFloat = ([\d.]+)/)).toBe(PANE_MARK.thickness);
   expect(
@@ -23,7 +26,7 @@ test("the page's mark has the host's slot, stroke and arc", () => {
   ).toBe(PANE_MARK.arc);
 });
 
-test("its ring is the host's ring: 16.5 across, not the 13 px of the transcript's old spinner", () => {
+test("its ring is the host's ring, at the host's opacity", () => {
   const { radius } = paneRing();
   // The host: StatusGlyphGeometry.ringPath, min(side) / 2 - thickness / 2.
   expect(radius).toBe(PANE_MARK.side / 2 - PANE_MARK.thickness / 2);
@@ -32,8 +35,7 @@ test("its ring is the host's ring: 16.5 across, not the 13 px of the transcript'
   expect(markup).toContain(`height="${PANE_MARK.side}"`);
   expect(markup).toContain(`r="${radius}"`);
   expect(markup).toContain(`stroke-width="${PANE_MARK.thickness}"`);
-  // The old one: Spinner size 20, its arc r 5.25 in a 16 box, 13.1 px across.
-  expect(radius * 2).toBeGreaterThan(((5.25 * 20) / 16) * 2 + 3);
+  expect(markup).toContain(`opacity="${PANE_MARK.opacity}"`);
 });
 
 test("it sits in the host cover's box: the pane below the tab row, centered", () => {
@@ -51,5 +53,19 @@ test("every launch-time loading mark is the pane mark, never a smaller spinner",
     const source = fs.readFileSync(path.join(import.meta.dir, file), "utf8");
     expect(source).toContain("PaneMark");
     expect(source).not.toMatch(/acpmux-(pane|transcript)-loading"[^>]*>\s*<(Wait)?Spinner/);
+  }
+});
+
+test("every native pane loading mark is PaneLoadingMark, never a spinner sized or faded on its own", () => {
+  for (const file of [
+    "CmuxNextTerminal/TerminalStatusBanner.swift",
+    "CmuxNextAgentPane/AgentPaneView+Loading.swift",
+    "CmuxNextRemoteView/Pane/RemoteStateCard.swift",
+    "CmuxNextMacScreen/MacScreenViewerLook+BBody.swift",
+  ]) {
+    const source = swift(file);
+    expect(source).toContain("PaneLoadingMark");
+    expect(source).not.toMatch(/(markSide|spinnerSide): CGFloat = [\d.]+/);
+    expect(source).not.toMatch(/(spinner|indicator|made|mark)\.alphaValue = [\d.]+/);
   }
 });

@@ -741,12 +741,37 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("cmux-tui/crates/cmux-startup-timings/Cargo.toml",
                      "cmux-tui/crates/cmux-startup-timings/src/lib.rs",
                      "cmux-tui/crates/cmux-startup-timings/src/startup_timings_tests.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress_tests.rs",
                      "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress_tests.rs",
                      "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
                      "ci/steps.d/cmux-startup-timings-unit.toml"):
             with self.subTest(path=path):
                 self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
         for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+    def test_acpmux_client_gate_routes_client_and_list_records(self) -> None:
+        table = ci_steps.load()
+        name = "acpmux-client-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p acpmux-client --lib --test ffi", step.run)
+        self.assertIn("--features tokio", step.run)
+        for path in ("cmux-tui/crates/acpmux-client/src/lib.rs",
+                     "cmux-tui/crates/acpmux-client/tests/ffi.rs",
+                     "cmux-tui/crates/acpmux-list-types/src/lib.rs",
+                     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/acpmux-client-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs",
+                     "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
     def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
@@ -781,7 +806,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -914,7 +939,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -2616,8 +2641,7 @@ class PipelineTest(unittest.TestCase):
                 if name not in ("mac", "ios"):
                     self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
-                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere
-                         and not s.workflow]
+                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
                 steps = [s for s in steps if not (s.klass == "named" and s.run.strip().splitlines()[0].startswith(
                     f'[ "${{CI_STEP_NAMED:-}}" = {s.name} ] || '))]
@@ -2708,47 +2732,6 @@ class PipelineTest(unittest.TestCase):
                             self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                                   f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
-
-    def test_every_sparse_checkout_of_the_runner_holds_the_key(self) -> None:
-        # ci_steps.step_key encodes with scripts/ci/result_key.py (RFD 0217 part 2, one result key): a sparse checkout
-        # with the runner and not the key would fail the first reusable step's lookup.
-        found = 0
-        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            wf = yaml.safe_load(wf_path.read_text()) or {}
-            for job_name, job in (wf.get("jobs") or {}).items():
-                for step in job.get("steps") or []:
-                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
-                    if "scripts/ci/ci_steps.py" not in sparse:
-                        continue
-                    found += 1
-                    with self.subTest(workflow=wf_path.name, job=job_name):
-                        self.assertIn("scripts/ci/result_key.py", sparse)
-        self.assertGreaterEqual(found, 5)
-
-    def test_a_step_its_own_workflow_runs_is_never_routed_sharded_or_run(self) -> None:
-        # Step.workflow: the table declares the step's inputs (its one result key) while its workflow still runs it.
-        table = ci_steps.load()
-        own = [s for s in table.steps.values() if s.workflow]
-        self.assertTrue(own, "no step names its workflow: this check checks nothing")
-        for step in own:
-            with self.subTest(step=step.name):
-                self.assertTrue((ROOT / step.workflow).is_file(), step.workflow)
-                for tier in ("pr", "full"):
-                    self.assertNotIn(step.name, sum(ci_steps.route(table, None, tier=tier).values(), []))
-                self.assertNotIn(step.name, ci_steps.nightly_gate_steps(table, None))
-                self.assertNotIn(step.name, ci_steps.shard_of(table, step.job, 3))
-                out = io.StringIO()
-                self.assertEqual(ci_steps.run_named_step(table, step.name, out=out, system="Linux"), 2)
-                self.assertIn("not through ci/run", out.getvalue())
-
-    def test_the_workflow_field_keeps_every_other_steps_key(self) -> None:
-        # Adding Step.workflow must not move a stored key: it is left out of the key like the step's prose.
-        table = ci_steps.load()
-        step = next(s for s in table.steps.values() if not s.workflow and ci_steps.reusable(s))
-        files = [["a", "100644", "1" * 40]]
-        key = ci_steps.step_key(step, table, files, "t" * 40, None, {})
-        self.assertEqual(ci_steps.step_key(ci_steps.replace(step, workflow=".github/workflows/x.yml"), table, files,
-                                           "t" * 40, None, {}), key)
 
     # The committed `inputs_from` lists left: the cargo steps' crate-graph reads (cargo_step_reads.py). Shrink only.
     COMMITTED_READ_LISTS = {
@@ -3160,7 +3143,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_job_timeout_covers_setup_and_every_wave(self) -> None:
         # Setup, the tools a routed step needs, then the linux steps two at once (a 2 vCPU runner), each wave as long as the longest step.
-        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux" and not s.workflow]
+        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux"]
         # An `alone` step is a wave of its own; a `remote` one runs beside every wave, on a thread of its own.
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -4428,7 +4411,7 @@ class BaseLinuxShards(unittest.TestCase):
         load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
         self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
         # every step of the job is on exactly one leg
-        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux" and not s.workflow})
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
 
     def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
         legs = self.legs()
@@ -4459,6 +4442,41 @@ class BaseLinuxShards(unittest.TestCase):
         record = wf["jobs"]["record"]
         self.assertEqual(record["needs"], ["coalesce", "linux"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
+
+class TerminalFindRelocationGateTest(unittest.TestCase):
+    def test_only_complete_wait_pattern_layouts_reach_cargo(self) -> None:
+        run = ci_steps.load().steps["cmux-next-terminal-find"].run
+        names = ("wait_pattern.rs", "wait_pattern_tests.rs")
+        paths = [Path("cmux-tui/crates") / crate / "src" / name
+                 for crate in ("cmux-tui-core", "cmux-terminal-find") for name in names]
+        for mask in range(16):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "cmux-tui").mkdir()
+                for index, path in enumerate(paths):
+                    if mask & (1 << index):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+                marker = root / "invoked"
+                cargo = root / "cargo"
+                cargo.write_text(
+                    '#!/bin/sh\n'
+                    'touch "$MARKER"\n'
+                    'printf "%s\\n" '
+                    '"test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok" '
+                    '"test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok"\n'
+                )
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", run], cwd=root,
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "MARKER": str(marker)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                valid = mask in (3, 12)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
 
 if __name__ == "__main__":
     unittest.main()

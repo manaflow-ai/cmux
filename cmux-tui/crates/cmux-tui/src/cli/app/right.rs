@@ -109,6 +109,9 @@ pub(super) fn run(
         AppCommand::Call { method: "browser.page.navigate" | "browser.page.new_tab", .. }
             if navigated =>
         {
+            // The new tab loads the URL: the answer waits for that load, as a navigation's does.
+            let mut resolved = resolved;
+            super::navigate_load::settle(global, stream, Some(&tab), &mut resolved);
             return Ran::Done(super::super::wire::print_local_success(&resolved, global.output));
         }
         AppCommand::Call { params, .. }

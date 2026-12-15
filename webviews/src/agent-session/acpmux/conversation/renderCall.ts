@@ -228,6 +228,7 @@ export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage>
       same = pages;
   }
   const pages = same ?? buildRenderPages(found);
+  ownedRenderPages.add(pages);
   lastPages.set(found, pages);
   recentPages = [new WeakRef(found), ...live].slice(0, 4);
   return pages;
@@ -256,6 +257,8 @@ const renderCallReads = new PrefixFlatCache<AcpmuxRow, [string, RenderCall]>(row
 /// The pages of each kept item list; a closed chat leaves no strongly held list or result here.
 const lastPages = new WeakMap<readonly [string, RenderCall][], Map<string, RenderPage>>();
 let recentPages: WeakRef<readonly [string, RenderCall][]>[] = [];
+// Only maps built here have the immutable snapshot contract. Other callers can supply a map.
+const ownedRenderPages = new WeakSet<Map<string, RenderPage>>();
 
 /// One row's render calls with an id, by tool-call id.
 function rowRenderCalls(row: AcpmuxRow): [string, RenderCall][] {
@@ -271,12 +274,23 @@ function rowRenderCalls(row: AcpmuxRow): [string, RenderCall][] {
 /// The open chat's render pages (`renderPages`); unset where there is no transcript (a gallery).
 export const RenderPages = createContext<Map<string, RenderPage> | undefined>(undefined);
 
+// A render page is rebuilt when its calls change. Keep one projection per live page; aliases
+// carry their own render key, but alternating aliases cannot accumulate a list per historical call.
+const renderVersionLists = new WeakMap<RenderPage, { render: string; versions: readonly Artifact[] }>();
+
 /// The pages a render card's Open lists as its versions, oldest first (`render` is the card's key);
 /// nil for a document that is not a render card's (the fence versions apply, artifactVersions.ts).
-export function renderVersions(pages: Map<string, RenderPage>, artifact: Artifact): Artifact[] | undefined {
-  const page = artifact.render ? pages.get(artifact.render) : undefined;
+export function renderVersions(pages: Map<string, RenderPage>, artifact: Artifact): readonly Artifact[] | undefined {
+  const render = artifact.render;
+  if (!render) return undefined;
+  const page = pages.get(render);
   if (!page) return undefined;
-  return page.calls.map((call) => ({ kind: "html", lang: "html", code: call.html, render: artifact.render }));
+  const owned = ownedRenderPages.has(pages);
+  const cached = owned ? renderVersionLists.get(page) : undefined;
+  if (cached?.render === render) return cached.versions;
+  const versions: Artifact[] = page.calls.map((call) => ({ kind: "html", lang: "html", code: call.html, render }));
+  if (owned) renderVersionLists.set(page, { render, versions });
+  return versions;
 }
 
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {

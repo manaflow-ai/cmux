@@ -205,8 +205,12 @@ pub(super) fn default_capacity_wait(index: usize, session_id: &str) -> u64 {
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
 /// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
 /// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
-/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
-/// other transport error keeps its configured attempts. Off (`[]`) stays off.
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. So is a
+/// gateway's own 5xx ([`super::turn_errors::is_gateway_error`]: "unexpected status 502 Bad
+/// Gateway: upstream request failed"): the gateway or its upstream is down, and the outage ends
+/// when it answers again. On 2026-12-14 two Codex lanes used up every configured attempt on that
+/// 502 and sat failed, their work lost to an API fault. Every other transport error (a dropped stream, a reset
+/// connection) keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
@@ -214,6 +218,7 @@ pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
                 || super::turn_errors::is_route_account_signed_out(error)
+                || super::turn_errors::is_gateway_error(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
@@ -475,7 +480,9 @@ pub(crate) struct Pending {
     /// while that is still the current one (`start_turn`): a Stop, or a later fire, fences it
     /// even once its mark is gone.
     generation: std::sync::atomic::AtomicU64,
-    /// Loaded once from the journal; checked under `mark` before a prompt gets a turn.
+    /// Loaded once from the journal; checked under `mark` before a prompt gets a turn. Its
+    /// first load scans the chat's records, so callers load it before they take `mark`
+    /// ([`Hub::warm_prompt_stops`]), never under it.
     stopped_prompts: Mutex<Option<HashSet<String>>>,
     /// The compaction an attempt runs before its continuation ([`compact_first`]). Taken
     /// after `mark` when both are, never before it.
@@ -484,6 +491,9 @@ pub(crate) struct Pending {
     stop_locked: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     #[cfg(test)]
     take_entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// Tests: told, as the stop set's first load scans, whether `mark` was free then.
+    #[cfg(test)]
+    stop_scan_saw_mark_free: Mutex<Option<std::sync::mpsc::Sender<bool>>>,
     /// Counts the times a continuation stopped being pending (`continuation_pending`): the
     /// inbox's timer, put off while one was, looks again then (`inbox.rs`).
     released: tokio::sync::watch::Sender<u64>,
@@ -501,6 +511,8 @@ impl Default for Pending {
             stop_locked: Mutex::default(),
             #[cfg(test)]
             take_entered: Mutex::default(),
+            #[cfg(test)]
+            stop_scan_saw_mark_free: Mutex::default(),
         }
     }
 }
@@ -1350,8 +1362,18 @@ impl Hub {
         Some(roots)
     }
 
-    /// Read durable exact-prompt tombstones once per restored session. Callers hold
-    /// the retry mark lock, serializing cancellation with turn admission.
+    /// Loads the chat's stop set, when unread, before the caller takes the retry mark. The load
+    /// scans the chat's records and can wait on its store, and every row of the chat reads the
+    /// mark (`retry_row`), so a scan under the mark stops the daemon's runtime workers one by
+    /// one. A loaded set only grows, so the read under the mark after this is a lookup. A load
+    /// that fails here is tried again under the mark, where its error is the caller's.
+    fn warm_prompt_stops(&self, session: &Session) {
+        let _ = self.prompt_stop_set(session).map(drop);
+    }
+
+    /// Read durable exact-prompt tombstones once per restored session. Callers hold the retry
+    /// mark lock, serializing cancellation with turn admission, and load the set before taking
+    /// it (`warm_prompt_stops`): the scan here runs under the mark only when that load failed.
     fn prompt_stop_set<'a>(
         &self,
         session: &'a Session,
@@ -1362,6 +1384,16 @@ impl Hub {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if stopped.is_none() {
+            #[cfg(test)]
+            if let Some(saw) = session
+                .auto_resume
+                .stop_scan_saw_mark_free
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                let _ = saw.send(session.auto_resume.mark.try_lock().is_ok());
+            }
             let mut roots = HashSet::new();
             self.scan_for_rebuild(session, &["prompt_stop_requested"], &mut |event| {
                 if event.dir == "mux"
@@ -1404,6 +1436,7 @@ impl Hub {
         prompt_id: &str,
     ) -> Result<Option<String>, RpcError> {
         let root = split_attempt(prompt_id).0;
+        self.warm_prompt_stops(session);
         let mut pending = session.auto_resume.lock();
         {
             let mut stopped = self.prompt_stop_set(session)?;
@@ -1657,6 +1690,20 @@ impl Hub {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+    }
+
+    /// Tests: `saw` is told, at the stop set's next first load, whether the retry mark was free.
+    #[cfg(test)]
+    pub(super) fn on_stop_scan_for_test(
+        &self,
+        session: &Session,
+        saw: std::sync::mpsc::Sender<bool>,
+    ) {
+        *session
+            .auto_resume
+            .stop_scan_saw_mark_free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(saw);
     }
 
     #[cfg(test)]

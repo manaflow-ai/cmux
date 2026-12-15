@@ -253,11 +253,11 @@ pub(super) fn stall_metrics(probes: &[Probe], hangs: Option<&Value>) -> Vec<Prof
     };
     let records: Vec<f64> = hangs
         .map(|h| {
-            h["records"]
-                .as_array()
+            h.get("records")
+                .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|r| r["duration_ms"].as_f64())
+                .filter_map(|r| r.get("duration_ms").and_then(Value::as_f64))
                 .collect()
         })
         .unwrap_or_default();
@@ -556,8 +556,9 @@ fn collect_in<'scope, 'env>(
         };
     let methods = method_set(&identify);
     let has = |name: &str| methods.contains(name);
-    let pid = identify["pid"].as_i64().unwrap_or(0) as i32;
-    let bundle_id = identify["bundle_id"].as_str().unwrap_or_default().to_owned();
+    let pid = identify.get("pid").and_then(Value::as_i64).unwrap_or(0) as i32;
+    let bundle_id =
+        identify.get("bundle_id").and_then(Value::as_str).unwrap_or_default().to_owned();
     let debug = has("debug.frames");
     let seconds = args.seconds;
     let started_wall = SystemTime::now();
@@ -569,10 +570,10 @@ fn collect_in<'scope, 'env>(
         .then(|| call(&mut stream, "debug.hangs", json!({ "limit": 1 })))
         .flatten()
         .map(|h| {
-            h["records"]
-                .as_array()
+            h.get("records")
+                .and_then(Value::as_array)
                 .and_then(|r| r.last())
-                .and_then(|r| r["sequence"].as_u64())
+                .and_then(|r| r.get("sequence").and_then(Value::as_u64))
                 .unwrap_or(0)
         });
     let layout_before = has("debug.layout_counters")
@@ -605,7 +606,9 @@ fn collect_in<'scope, 'env>(
                     Ok(Ok(report)) => report,
                     _ => return None,
                 };
-                report["tab"] = json!(tab);
+                if let Some(fields) = report.as_object_mut() {
+                    fields.insert("tab".to_owned(), json!(tab));
+                }
                 Some(report)
             })
         })
