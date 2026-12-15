@@ -994,7 +994,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // nothing changed: compare them with the last ones first, without the tables below.
         let input = UpdateInput(edge: newEdge, newerEdge: newNewerEdge, listHeader: listHeader != nil,
                                 listFooter: listFooter != nil, edgeHasEndView: edgeHasEndView)
-        if loaded, input == lastInput, Self.same(given, lastGiven) { return }
+        let tSame = PagedListTiming.now()
+        let isSame = loaded && input == lastInput && Self.same(given, lastGiven)
+        PagedListTiming.add("same", since: tSame)
+        if isSame { return }
+        let tTables = PagedListTiming.now()
         lastInput = input
         lastGiven = given
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
@@ -1051,6 +1055,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         newerEdge = newNewerEdge
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
+        PagedListTiming.add("tables", since: tTables)
+        let tPre = PagedListTiming.now()
         let rowsChanged = newOrder != order || newShape != shape
         let distanceBefore = distanceToNewest
 
@@ -1126,6 +1132,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
         keptStarts = nil
+        PagedListTiming.add("pre", since: tPre)
+        PagedListTiming.named["reconf", default: (0, 0, 0, 0)].count += reconfigure.count
         let tA = PagedListTiming.now()
         dataSource.apply(snapshot, animatingDifferences: false)
         let tB = PagedListTiming.now()
@@ -1134,6 +1142,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
         PagedListTiming.updateLayoutNs += PagedListTiming.now() - tB
+        let tPost = PagedListTiming.now()
+        defer { PagedListTiming.add("post", since: tPost) }
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
