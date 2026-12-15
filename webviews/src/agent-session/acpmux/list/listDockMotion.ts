@@ -410,14 +410,15 @@ export function watchDockMotion(
     growth = { field: target, to: detail.to };
     // After the edit's own task (the editor's update, the composer's render), before the frame.
     // Scheduled in the event, so a resize heard before the microtask waits for this growth.
-    const job = { target, detail };
     const joined = growthFrames.busy();
-    growthFrames.schedule(job);
+    growthFrames.schedule({ target, detail });
     if (joined) return;
     queueMicrotask(() => {
       const rows = thread();
-      if (!rows || growth?.field !== target) return;
-      if (riseNow(rows, detail)) growthFrames.drop(job);
+      // Growths heard in the same task as this one joined it: the latest target rises, once.
+      const latest = growthFrames.waiting();
+      if (!rows || !latest || growth?.field !== latest.target) return;
+      if (riseNow(rows, latest.detail)) growthFrames.drop(latest);
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);

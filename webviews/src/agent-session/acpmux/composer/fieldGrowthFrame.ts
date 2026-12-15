@@ -71,6 +71,10 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     busy() {
       return !stopped && ((scheduled && pending !== undefined) || running);
     },
+    /// The growth that waits for the frame: the latest of a key's growths heard in one task.
+    waiting() {
+      return stopped ? undefined : pending;
+    },
     /// The growth that waits is done without the frame: its rise started in the key's own task.
     /// The frame still comes, so a resize held meanwhile replays there.
     drop(growth: Growth) {

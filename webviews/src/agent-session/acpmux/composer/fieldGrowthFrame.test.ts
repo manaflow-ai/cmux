@@ -107,3 +107,24 @@ test("stop cancels pending growth and held-release callbacks", () => {
   expect(seen).toBe(0);
   expect(resized).toBe(0);
 });
+
+test("a dropped growth leaves the frame to a held resize, and later growths do not join it", () => {
+  const events: string[] = [];
+  const controller = deferFieldGrowth(
+    ({ detail }) => events.push(`growth ${detail.from}`),
+    () => events.push("resize"),
+  );
+  controller.schedule(growth(1));
+  controller.schedule(growth(2));
+  expect(controller.holdResize()).toBe(true);
+  const latest = controller.waiting()!;
+  expect(latest.detail.from).toBe(2);
+  controller.drop(latest);
+  expect(controller.busy()).toBe(false);
+  // Still held: the frame that would have run the growth replays the resize.
+  expect(controller.holdResize()).toBe(true);
+  nextFrame();
+  expect(events).toEqual(["resize"]);
+  nextFrame();
+  expect(events).toEqual(["resize"]);
+});
