@@ -7,7 +7,6 @@ import type { ImmersivePayload } from "./ImmersiveOnboarding";
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
-  { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
   { stageIndex: 5, label: "Make Yours" },
@@ -20,7 +19,6 @@ export function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ st
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
     { stageIndex: 1, label: "Live Tour" },
-    { stageIndex: 2, label: "Agents" },
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
