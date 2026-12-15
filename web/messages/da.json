@@ -229,6 +229,7 @@
     "readTheDocs": "Læs dokumentationen",
     "viewChangelog": "Se ændringslog",
     "otherPlatforms": "Andre platforme",
+    "otherBuilds": "Andre builds:",
     "copyCode": "Kopiér kode",
     "copied": "Kopieret"
   },
@@ -239,7 +240,8 @@
     "community": "Fællesskab",
     "jobs": "Ledige stillinger",
     "github": "GitHub",
-    "classicDocs": "klassisk dokumentation"
+    "classicDocs": "klassisk dokumentation",
+    "tryV2": "Prøv cmux NEXT<description>, næste generation af cmux</description>"
   },
   "footer": {
     "product": "Produkt",
@@ -382,7 +384,8 @@
     "typingCodingAgents": "kodningsagenter",
     "typingMultitasking": "multitasking",
     "subtitle": "Gratis og open source nativ macOS-terminal bygget på Ghostty. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en <cliLink>CLI</cliLink> til programmerbarhed.",
-    "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, en forhåndsvisning af den næste cmux.",
+    "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, næste generation af cmux.",
+    "tryV2Callout": "Prøv <link>cmux v2</link>",
     "features": "Funktioner",
     "faq": "FAQ",
     "communitySection": "Fællesskab",
@@ -3557,10 +3560,9 @@
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
     "landing": {
-      "classicCallout": "Prøv <link>cmux classic</link>",
+      "classicCallout": "Gammelt: <link>cmux classic</link>",
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
-      "requirements": "Apple silicon · macOS 14 eller nyere",
       "heroAlt": "cmux: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "showcases": {
@@ -5679,6 +5681,17 @@
     "successBody": "Vi sender dig en e-mail, når {platform}-versionen er klar.",
     "successBodyAny": "Vi sender dig en e-mail, når cmux er klar til din platform.",
     "done": "Færdig"
+  },
+  "ios": {
+    "ctaAppStore": "Hent i App Store",
+    "chiefAlt": "Chat med Chief om projekter på Mac’en",
+    "workspacesAlt": "Liste over arbejdsområder fra Mac’en i cmux på iPhone",
+    "galleryTitle": "Se cmux til iPhone",
+    "terminalLabel": "{name} i terminalen",
+    "chatLabel": "Chat med {name}",
+    "browserLabel": "Browser",
+    "tabsLabel": "Faneoversigt",
+    "galleryItemAlt": "{name} i cmux på iPhone"
   },
   "browserDownloads": {
     "eyebrow": "cmux-browser",

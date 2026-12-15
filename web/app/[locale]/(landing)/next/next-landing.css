@@ -4,15 +4,18 @@
   --next-wall-pos: center 54%;
 }
 
-:root.dark {
-  --next-wall: url("/next/live/dahl-cloud-study.avif");
-}
-
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
   --next-frame-line: rgba(0, 0, 0, 0.065);
   --next-surface-subtle: rgba(0, 0, 0, 0.02);
+  --next-tour-cta-bg: #ffffff;
+  --next-tour-cta-bg-hover: #f4f4f5;
+  --next-tour-cta-fg: #171717;
+  --next-tour-cta-ic-bg: rgba(0, 0, 0, 0.06);
+  --next-tour-cta-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.05);
   --next-chip-bg: #ffffff;
   --next-chip-ring: rgba(0, 0, 0, 0.09);
   --next-chip-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 10px -2px rgba(0, 0, 0, 0.09);
@@ -25,6 +28,11 @@
 .dark .next-page {
   --next-frame-line: rgba(255, 255, 255, 0.08);
   --next-surface-subtle: rgba(255, 255, 255, 0.025);
+  --next-tour-cta-bg: rgba(255, 255, 255, 0.06);
+  --next-tour-cta-bg-hover: rgba(255, 255, 255, 0.11);
+  --next-tour-cta-fg: #ededed;
+  --next-tour-cta-ic-bg: rgba(255, 255, 255, 0.1);
+  --next-tour-cta-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --next-chip-bg: #18181c;
   --next-chip-ring: rgba(255, 255, 255, 0.14);
   --next-chip-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
@@ -309,6 +317,7 @@
 }
 
 .next-chip-ghostty {
+  margin-inline: -1px;
   background: transparent;
   box-shadow: none;
   overflow: visible;
@@ -319,8 +328,8 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   max-width: none;
   object-fit: contain;
   display: block;
@@ -332,7 +341,9 @@
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
-  margin: -4px 3px;
+  margin: -4px 1px;
+  /* The comma after the stack has no word space. Match the standalone chips' gap. */
+  margin-inline-end: calc(1px + 0.25em);
 }
 
 .next-chip-stack .next-chip {
@@ -446,19 +457,21 @@
   }
 }
 
-/* Keep the window aligned with the hero copy and FAQ on smaller screens. */
+/* Keep the window and iOS showcase aligned with the hero copy and FAQ on smaller screens. */
 .next-hero-stage {
-  padding-block: 28px 16px;
+  position: relative;
+  padding-block: 14px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    padding-block: 36px 20px;
+    padding-block: 20px 20px;
   }
 }
 
 @media (min-width: 48rem) {
-  .next-hero-stage {
+  .next-hero-stage,
+  .next-ios-stage {
     /* Grow from the text column to the original 72rem limit. */
     margin-inline: max(calc(48rem - 100vw), calc((100% - min(72rem, 100vw - 3rem)) / 2));
   }
@@ -466,17 +479,206 @@
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding-block: 44px 24px;
+    padding-block: 24px 24px;
   }
 }
 
+/* Open canvas: the interactive window rests directly on the page background
+   with no outer container or competing photo backdrop. */
 .next-hero-window-wrap {
   position: relative;
 }
 
+/* Light mode: crisp 3-layer neutral elevation stack so the window feels
+   grounded in the #fafafa canvas without a harsh halo. */
+:root:not(.dark) .next-hero-stage .cmux-demo .cm-camera-viewport {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.08),
+    0 18px 42px -12px rgba(0, 0, 0, 0.24),
+    0 32px 72px -18px rgba(0, 0, 0, 0.18);
+}
+
+/* Dark mode: subtle white hairline ring separates the dark window from #0a0a0a
+   even when the in-window background is turned off. */
+.dark .next-hero-stage .cmux-demo .cm-camera-viewport {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 28px 80px -20px rgba(0, 0, 0, 0.88);
+}
+
+/* Play tour bar sits quietly below the demo window so it never competes with
+   the primary Download CTA above, swapping to the chapter deck with zero layout shift. */
+.next-hero-stage .cm-tour-bar {
+  margin: 16px 0 0;
+  min-height: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+}
+
+.next-hero-stage .cm-tour-play-cta,
+.dark .next-hero-stage .cm-tour-play-cta {
+  height: 32px;
+  padding: 0 14px 0 7px;
+  border-radius: 999px;
+  background: var(--next-tour-cta-bg);
+  color: var(--next-tour-cta-fg);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  gap: 7px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--next-tour-cta-shadow);
+  transition: background-color 150ms ease-out, transform 120ms ease-out;
+}
+
+.next-hero-stage .cm-tour-play-cta:hover,
+.dark .next-hero-stage .cm-tour-play-cta:hover {
+  background: var(--next-tour-cta-bg-hover);
+}
+
+.next-hero-stage .cm-tour-play-cta:active,
+.dark .next-hero-stage .cm-tour-play-cta:active {
+  transform: scale(0.96);
+}
+
+.next-hero-stage .cm-tour-play-ic,
+.dark .next-hero-stage .cm-tour-play-ic {
+  width: 20px;
+  height: 20px;
+  background: var(--next-tour-cta-ic-bg);
+  padding-left: 1.5px;
+}
+
+.next-hero-stage .cm-tour-play-ic svg {
+  width: 8px;
+  height: 9px;
+}
+
 .next-hero-stage .cm-tour-hint {
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
   color: var(--muted);
   text-shadow: none;
+}
+
+.next-hero-stage .cm-tour-deck,
+.dark .next-hero-stage .cm-tour-deck {
+  margin: 16px auto 0;
+  min-height: 36px;
+  padding: 5px 7px;
+  align-items: center;
+}
+
+/* iOS companion showcase directly on the open page canvas (no box/container). */
+.next-ios-stage {
+  margin-top: 40px;
+  margin-bottom: 24px;
+  scroll-margin-top: 68px;
+}
+
+@media (min-width: 640px) {
+  .next-ios-stage {
+    margin-top: 56px;
+    margin-bottom: 32px;
+  }
+}
+
+.next-ios-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 36px;
+  align-items: center;
+}
+
+@media (min-width: 900px) {
+  .next-ios-card {
+    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+    gap: 56px;
+    padding-inline: 16px;
+  }
+}
+
+.next-ios-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.next-ios-visual {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0 12px;
+  text-decoration: none;
+}
+
+.next-ios-phones {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 500px;
+}
+
+@media (min-width: 640px) {
+  .next-ios-phones {
+    gap: 18px;
+  }
+}
+
+.next-ios-phone {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 240px;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.next-ios-phone.is-back {
+  transform: translateY(-10px);
+  filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.16));
+}
+
+.next-ios-phone.is-front {
+  transform: translateY(10px);
+  filter: drop-shadow(0 22px 44px rgba(0, 0, 0, 0.2));
+}
+
+.dark .next-ios-phone.is-back {
+  filter: drop-shadow(0 22px 46px rgba(0, 0, 0, 0.65));
+}
+
+.dark .next-ios-phone.is-front {
+  filter: drop-shadow(0 26px 56px rgba(0, 0, 0, 0.78));
+}
+
+@media (hover: hover) {
+  .next-ios-visual:hover .next-ios-phone.is-back {
+    transform: translateY(-14px);
+  }
+
+  .next-ios-visual:hover .next-ios-phone.is-front {
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .next-ios-phone {
+    transition: none;
+  }
 }
 
 /* On the painterly backdrop, keep the scene pills crisp frosted glass in both themes */

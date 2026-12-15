@@ -9,6 +9,17 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # component directory ... File exists (os error 17)". Every rustup change below
 # holds this lock; the wait is bounded so a hung holder cannot stall a job.
 RUSTUP_LOCK="${RUSTUP_HOME:-$HOME/.rustup}.ci.lock"
+# A container image can set RUSTUP_HOME under a root-owned directory (/opt/rustup):
+# the lock beside it is then unwritable and every rustup call failed with
+# "Permission denied: '/opt/rustup.ci.lock'" (cmux#81676 linux-preflight). Keep the
+# lock in the rustup home when its parent is read-only, else in the temp dir.
+if ! { [ -e "$RUSTUP_LOCK" ] && [ -w "$RUSTUP_LOCK" ]; } && [ ! -w "$(dirname "$RUSTUP_LOCK")" ]; then
+  if [ -d "${RUSTUP_HOME:-$HOME/.rustup}" ] && [ -w "${RUSTUP_HOME:-$HOME/.rustup}" ]; then
+    RUSTUP_LOCK="${RUSTUP_HOME:-$HOME/.rustup}/.ci.lock"
+  else
+    RUSTUP_LOCK="${TMPDIR:-/tmp}/rustup.ci.lock"
+  fi
+fi
 RUSTUP_LOCK_WAIT_S="${RUSTUP_LOCK_WAIT_S:-900}"
 
 locked() {

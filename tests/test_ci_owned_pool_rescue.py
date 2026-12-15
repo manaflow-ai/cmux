@@ -3364,9 +3364,9 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("Blacksmith:", rescue.next_attempt(off))
         self.assertEqual(rescue.sweep_target({**run, "run_attempt": 4}, "manaflow-ai/cmux", late=False),
                          "attempt 4")
-        # ci.yml's placement moves only github-actions[bot]'s attempt 3 to Blacksmith (pr_runner_pool), so a
-        # cmux-bot re-run of a pull request's CI still goes back to the minis and is still watched.
-        for actor, watched in ((CMUX_BOT, True), (ACTIONS_BOT, False)):
+        # ci.yml's placement moves either bot's attempt 3 to Blacksmith (pr_runner_pool.RESCUE_ACTORS, cmux#82171),
+        # so neither bot's re-run of a pull request's CI goes back to the minis to be watched; a person's does.
+        for actor, watched in ((CMUX_BOT, False), (ACTIONS_BOT, False), ("teamleaderleo", True)):
             self.assertEqual(rescue.owned_rerun({"path": rescue.CI_WORKFLOW_PATH, "event": "pull_request",
                                                  "run_attempt": 3, "triggering_actor": {"login": actor}}),
                              watched, actor)
@@ -7711,6 +7711,18 @@ class BotRerunRouteTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, rescue.SIDE_WORKFLOW_PATHS)
                 self.assertFalse(rescue.bot_rerun_leaves_owned(path, 5))
+
+    def test_ios_retry_on_the_same_runtime_does_not_reset_a_queue_wait(self):
+        at = START + dt.timedelta(seconds=rescue.OWNED_WAIT_BOUND_SECONDS + 60)
+        for path in (rescue.IOS_TEST_WORKFLOW_PATH, rescue.IOS_SCREENSHOTS_WORKFLOW_PATH):
+            for label in ("glaeda-std-xcode-27.2", "glaeda-sim-xcode-27.2"):
+                with self.subTest(path=path, label=label):
+                    target = rescue.Target(RUN_ID, 1, HEAD, 42, path=path)
+                    queued = [job("ios-simulator-build", labels=[label], created=0)]
+                    self.assertEqual(rescue.past_wait_bound(target, queued, at), "")
+                    verdict, reason = rescue.move_verdict(None, target, now=at, sleep=None, log=None, sources={label})
+                    self.assertEqual(verdict, "deeper", reason)
+                    self.assertIn("own queue", reason)
 
     def test_the_bound_s_escape_leaves_the_minis_with_blacksmith_macos_off(self):
         """past_wait_bound() moves a job only where bot_rerun_leaves_owned() says the bot's re-run leaves the owned

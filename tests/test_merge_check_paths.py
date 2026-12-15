@@ -9,11 +9,28 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_check_paths", ROOT / "scripts/ci/merge_check_paths.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+# No test reaches GitHub: the no-API read (public_read) answers "unanswered" unless a test drives it through a
+# faked subprocess.run.
+PUBLIC_READ = getattr(gate, "public_read", None)  # None before the no-API read existed (2026-12-15)
+
+
+def _offline(*args):
+    raise gate.PublicUnanswered("offline in tests")
+
+
+if PUBLIC_READ:
+    gate.public_read = _offline
+
+
+def public_read():
+    """The real no-API read for one test, its git and curl still faked through subprocess.run."""
+    return mock.patch.object(gate, "public_read", PUBLIC_READ) if PUBLIC_READ else contextlib.nullcontext()
 HEAD, OLD, TIP, NEWER = "a" * 40, "b" * 40, "c" * 40, "e" * 40
 CHECK_PATHS = ("# a sample of the base's scripts/ci/check-paths.txt\n\nscripts/check-*\nwebviews/scripts/check-*\n"
                "webviews/scripts/*baseline*\nwebviews/package.json\n.github/workflows/ci-web.yml\n")
@@ -37,6 +54,10 @@ class FakeApi:
         self.statuses, self.tips, self.compares, self.text = list(statuses), list(tips), compares or {}, check_paths
         self.run_ids, self.mergeables, self.mergeable_reads = run_ids, list(mergeables), 0
         self.dispatched, self.reads = [], 0
+        self.going = None  # a run already queued or in progress for the pull request (inflight's answer)
+
+    def inflight(self, number):
+        return self.going
 
     def mergeable(self, number):
         """GitHub's mergeable state at the 1st, 2nd... read (the last one repeats)."""
@@ -433,6 +454,56 @@ class CheckPathGate(unittest.TestCase):
         self.assertEqual(api.dispatch("42", gate.BRANCH), 42687)
         self.assertIn("-F", api.calls[0])
 
+    # 2026-12-12: #81684, #81686, #81610, #81507 and #81652 refused with "gh api ... took over 60s" on four different
+    # endpoints, one after 20 minutes of waiting, while the gh wrapper may wait up to 80 s before it sends a call.
+    # One slow call is asked again; it never refuses the gate.
+    def test_a_gh_call_that_times_out_once_is_asked_again(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(kwargs.get("timeout"))
+            if len(asked) == 1:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, f"{TIP}\n", "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", fake_run), mock.patch.object(gate.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(api.tip(gate.BRANCH), TIP)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("asking again", err.getvalue())
+
+    def test_each_gh_call_outlasts_the_shims_80s_hub_wait(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(kwargs.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, f"{TIP}\n", "")
+
+        with mock.patch.object(gate.subprocess, "run", fake_run):
+            gate.Api("manaflow-ai/cmux").tip(gate.BRANCH)
+        self.assertGreater(asked[0], 80)
+
+    def test_a_gh_call_that_always_times_out_refuses_naming_its_endpoint(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", fake_run), mock.patch.object(gate.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(gate.Refused, r"gh api repos/manaflow-ai/cmux/actions/workflows/\S+ took over"):
+                api.dispatch("42", gate.BRANCH)
+        self.assertEqual(len(asked), gate.GH_ATTEMPTS)
+
     def test_check_only_dispatches_nothing(self):
         landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
         api = FakeApi([status(OLD)], compares=landed)
@@ -452,6 +523,35 @@ class CheckPathGate(unittest.TestCase):
         with self.assertRaises(gate.Refused):
             run(api)
 
+    def test_a_run_already_going_for_the_pr_is_followed_not_cancelled_by_a_new_dispatch(self):
+        # 2026-12-12 #81507: two gate loops each dispatched, each dispatch cancelled the other's run (the workflow's
+        # per-PR concurrency group), and each dispatched again: 13 cancelled runs, none finished.
+        landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
+        api = FakeApi([status(OLD), status(OLD), status(TIP, at="2026-10-21T14:12:00Z")], compares=landed)
+        api.going = 77
+        (checked, _), err = run(api)
+        self.assertEqual(api.dispatched, [])
+        self.assertIn("run 77 is already going for #42", err)
+        self.assertEqual(checked, "check paths (fast gates rerun on the current tip)")
+
+    def test_a_run_still_in_progress_at_its_timeout_is_followed_up_to_the_run_cap(self):
+        # 2026-12-12 #81679: the dispatched run posted success after 24 minutes; the gate had refused at 1200s.
+        landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
+        api = FakeApi([status(OLD), status(OLD)] + [status(OLD)] * 80 + [status(TIP, at="2026-10-21T14:12:00Z")],
+                      compares=landed)
+        clock = Clock()
+        with contextlib.redirect_stderr(io.StringIO()):
+            checked, waited = gate.gate(api, "42", HEAD, gate.BRANCH, 1200, 20, clock, clock.sleep, run_cap=3600)
+        self.assertEqual(checked, "check paths (fast gates rerun on the current tip)")
+        self.assertGreater(waited, 1200)
+        self.assertEqual(len(api.dispatched), 1)
+        # Still refused at the cap when the run never reports.
+        api = FakeApi([status(OLD)], compares=landed)
+        clock = Clock()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(gate.Refused, "posted no result"):
+            gate.gate(api, "42", HEAD, gate.BRANCH, 1200, 20, clock, clock.sleep, run_cap=3600)
+        self.assertGreater(clock.now, 3600)
+
     def test_patterns_and_hits(self):
         pats = gate.patterns(CHECK_PATHS)
         self.assertEqual(pats[0], "scripts/check-*")
@@ -467,6 +567,204 @@ class CheckPathGate(unittest.TestCase):
         self.assertIn("not feat-cmux-next", out.getvalue())
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(gate.main(["manaflow-ai/cmux", "42", "abc"]), 1)
+
+
+class LocalCheckPathsReadTests(unittest.TestCase):
+    """The base's check-paths.txt comes from local git, so a spent GitHub API quota is not a red.
+
+    2026-12-13: gh-merge-green refused #82136 with "not green: check-path gate ... gh api .../contents/
+    scripts/ci/check-paths.txt?ref=feat-cmux-next failed: gh-quota ..." twice; gh-quota refuses source reads
+    through the API, and the gate reported a read it could not make as a failed check.
+    """
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.run = lambda *args, cwd: subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                                                    text=True)
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        origin, work, self.clone = root / "origin.git", root / "work", root / "clone"
+        self.run("init", "-q", "--bare", str(origin), cwd=root)
+        self.run("init", "-q", "-b", gate.BRANCH, str(work), cwd=root)
+        (work / "scripts/ci").mkdir(parents=True)
+        (work / gate.CHECK_PATHS).write_text(CHECK_PATHS)
+        self.run("add", "-A", cwd=work)
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base", cwd=work)
+        self.run("push", "-q", str(origin), gate.BRANCH, cwd=work)
+        self.run("clone", "-q", "--no-checkout", str(origin), str(self.clone), cwd=root)
+        self.work = work
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def api(self, gh_error=None):
+        api = gate.Api("manaflow-ai/cmux", repo_dir=str(self.clone))
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            raise gh_error or AssertionError(f"read through the GitHub API: {args}")
+        api.gh = gh
+        return api, calls
+
+    def test_the_list_is_read_from_local_git_with_no_api_call(self):
+        api, calls = self.api()
+        self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        self.assertEqual(calls, [])
+
+    def test_the_read_leaves_no_ref_behind(self):
+        # The merged-head tests (tests/test_gh_merge_green.py) want refs/gh-merge-green empty after a run; the read
+        # fetched into refs/gh-merge-green/check-paths/BRANCH and kept it, so CI fast guards failed on #82293.
+        api, _ = self.api()
+        self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        refs = self.run("for-each-ref", "refs/gh-merge-green", cwd=self.clone).stdout
+        self.assertEqual(refs, "")
+
+    def test_the_read_fetches_the_branch_first(self):
+        (self.work / gate.CHECK_PATHS).write_text(CHECK_PATHS + "scripts/new-check-*\n")
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "newer", cwd=self.work)
+        self.run("push", "-q", str(Path(self.tmp.name) / "origin.git"), gate.BRANCH,
+                 cwd=self.work)
+        api, _ = self.api()
+        self.assertIn("scripts/new-check-*", api.check_paths(gate.BRANCH))
+
+    def test_a_list_not_on_the_base_is_none_as_the_404_was(self):
+        self.run("rm", "-q", gate.CHECK_PATHS, cwd=self.work)
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "gone", cwd=self.work)
+        self.run("push", "-q", str(Path(self.tmp.name) / "origin.git"), gate.BRANCH, cwd=self.work)
+        api, _ = self.api()
+        self.assertIsNone(api.check_paths(gate.BRANCH))
+
+    def test_no_local_git_and_a_refused_api_read_is_unreadable_not_red(self):
+        api = gate.Api("manaflow-ai/cmux", repo_dir=str(Path(self.tmp.name) / "missing"))
+        api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: gh-quota ..."))
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("couldn't read", str(caught.exception))
+
+    def test_the_api_fallback_carries_the_wrappers_source_pass(self):
+        """2026-12-14: cmux-gh refuses a contents-API read of source a checkout on the host holds; the list is
+        asked of the API only after local git could not answer, so that read carries GLAEDA_GH_ALLOW_API_SOURCE."""
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+            api.gh("repos/manaflow-ai/cmux/commits/abc/status")
+        self.assertEqual((calls[0][1] or {}).get("GLAEDA_GH_ALLOW_API_SOURCE"), "1", calls[0])
+        self.assertIsNone(calls[1][1], "a non-source read carries no pass")
+
+    HUB_WAIT = ("gh-quota: waiting up to 80s for the gh hub (pid 46956) to judge this call; the judgment runs there, "
+                "not here\nDeprecated command. Use cmux-gh instead.\n")
+    AUTHORITY = ("gh-quota: shared content authority unavailable (carrier: lane-gh gave no answer in 6s); "
+                 "nothing sent")
+
+    def fake_github(self, calls, tip=TIP, gh_stderr=None, raw_ok=True):
+        """subprocess.run for git ls-remote, curl of raw.githubusercontent.com and gh; each call into CALLS."""
+        def run(argv, **kwargs):
+            calls.append(list(argv))
+            if argv[:2] == ["git", "ls-remote"]:
+                return gate.subprocess.CompletedProcess(argv, 0, f"{tip}\trefs/heads/{gate.BRANCH}\n", "")
+            if argv[0] == "curl":
+                if raw_ok:
+                    return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+                return gate.subprocess.CompletedProcess(argv, 6, "", "curl: (6) Could not resolve host")
+            if argv[0] == "gh":
+                return gate.subprocess.CompletedProcess(argv, 1, "", gh_stderr or self.HUB_WAIT + self.AUTHORITY)
+            raise AssertionError(f"unexpected command {argv}")
+        return run
+
+    def test_a_host_with_no_local_git_reads_the_list_with_no_api_call(self):
+        """2026-12-15: on a host with no local cmux git the list was read only through gh api, so a gh-quota hub
+        that could not judge the contents call refused #80968 as "couldn't read". The no-API read answers it."""
+        calls = []
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", self.fake_github(calls)), \
+                public_read(), \
+                mock.patch.dict(gate.os.environ, {"GH_MERGE_GREEN_PUBLIC_READ": "1"}):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        self.assertEqual([c for c in calls if c[0] == "gh"], [], "the list was read through the GitHub API")
+        curl = [c for c in calls if c[0] == "curl"]
+        self.assertEqual(len(curl), 1, calls)
+        self.assertIn(f"/manaflow-ai/cmux/{TIP}/scripts/ci/check-paths.txt", curl[0][-1],
+                      "the raw read names the branch's commit, never the branch (whose raw URL is cached)")
+
+    def test_a_read_the_wrapper_failed_before_github_answered_is_asked_again(self):
+        """2026-12-15: #80968's gate refused on "gh api repos/manaflow-ai/cmux/actions/runs/N failed: gh-quota:
+        waiting up to 80s for the gh hub (pid 23683) to judge this call": the hub restarted, nothing was sent, and
+        the gate refused the merge on the first such answer."""
+        answers = [(1, "", self.HUB_WAIT), (1, "", self.HUB_WAIT + self.AUTHORITY), (0, '{"status": "completed"}', "")]
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            code, out, err = answers[len(calls) - 1]
+            return gate.subprocess.CompletedProcess(argv, code, out, err)
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep", lambda _: None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(api.json("repos/manaflow-ai/cmux/actions/runs/1"), {"status": "completed"})
+        self.assertEqual(len(calls), 3)
+
+    def test_a_githubs_own_failure_is_not_asked_again(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return gate.subprocess.CompletedProcess(argv, 1, "", self.HUB_WAIT + "gh: Not Found (HTTP 404)")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep", lambda _: None):
+            with self.assertRaises(gate.Refused) as caught:
+                api.json("repos/manaflow-ai/cmux/actions/runs/1")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("HTTP 404", str(caught.exception))
+
+    def test_an_unreadable_list_names_each_routes_real_failure_not_the_hubs_wait(self):
+        """2026-12-15: #80968's refusal showed only "gh-quota: waiting up to 80s for the gh hub ... to judge this
+        call": the reason kept the first 200 characters of stderr, which the wrapper's progress lines filled."""
+        calls = []
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", self.fake_github(calls, raw_ok=False)), \
+                public_read(), mock.patch.object(gate.time, "sleep", lambda _: None), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.dict(gate.os.environ, {"GH_MERGE_GREEN_PUBLIC_READ": "1"}):
+            with self.assertRaises(gate.Unreadable) as caught:
+                api.check_paths(gate.BRANCH)
+        why = str(caught.exception)
+        self.assertIn("shared content authority unavailable", why)
+        self.assertIn("nothing sent", why)
+        self.assertIn("Could not resolve host", why)
+        self.assertNotIn("waiting up to 80s", why)
+        self.assertNotIn("Deprecated command", why)
+
+    def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
+        original = gate.Api
+
+        class Broken(FakeApi):
+            def __init__(self, *args, **kwargs):
+                super().__init__([status(OLD)], check_paths=gate.Unreadable("couldn't read scripts/ci/check-paths.txt"))
+        gate.Api = Broken
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = gate.main(["manaflow-ai/cmux", "5", HEAD])
+        finally:
+            gate.Api = original
+        self.assertEqual(code, 4)
+        self.assertIn("couldn't read", err.getvalue())
+
+    def test_gh_merge_green_reports_exit_4_as_couldnt_read_not_not_green(self):
+        source = (ROOT / "scripts/gh-merge-green").read_text()
+        self.assertIn('[ "$status" -eq 4 ]', source)
+        self.assertIn("couldn't read the check paths", source)
+        self.assertIn('--repo-dir "$check_paths_repo_dir"', source)
 
 
 if __name__ == "__main__":

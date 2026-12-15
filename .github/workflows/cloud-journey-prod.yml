@@ -15,7 +15,7 @@ name: Cloud journey (production, hourly)
 #   send-to-reply ms). It replays a captured real run's time to first token (--stub-replay captured).
 # - Codex, every 15 minutes: `cloud-chat-replies-production-codex-stub`.
 #
-# Both models play the app's part on a warm spare first (--preclaim-login, with the cmux-tui the job builds): the
+# Both models play the app's part on a warm spare first (--preclaim-login, with the selected cmux-tui): the
 # login is copied on the spare's cloud.spare.ready, as the app's SpareReady path, so after the claim the login step is
 # only the post-bind check when the receipt says installed (probe.json login_path: receipt or copy).
 #
@@ -93,7 +93,10 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   journey:
@@ -226,28 +229,42 @@ jobs:
             "") echo "::error::could not tell whether journey_ref $sha is on feat-cmux-next: git fetch failed twice and REST compare did not answer"; exit 1 ;;
             *) echo "::error::journey_ref $sha is not on feat-cmux-next (REST compare: $status)"; exit 1 ;;
           esac
-      # The shipped Linux cmux-tui, for the app's part on a warm spare (--preclaim-login: warm-spare, ready, installed
-      # and the login receipt), built as the staging preclaim job below builds it.
+      # Scheduled probes can lose the runner to a full disk before the build fallback runs (job 150928201087).
+      # Try the journey commit's published binary, then the Cloud machine channel's last green. The helper checks
+      # each against its manifest's SHA-256. Manual runs still build the requested checkout first.
+      - name: Try a published cmux-tui before restoring build caches
+        id: published-tui
+        if: env.SELECTED == 'true' && github.event_name == 'schedule'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          COMMIT: ${{ steps.journey-checkout.outputs.commit }}
+        run: |
+          if python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/published-tui.out"; then
+            cat "$RUNNER_TEMP/published-tui.out" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified published cmux-tui available; trying the checkout build"
+          fi
       # A failed build never fails the journey: every step to the binary goes on past a failure, and the step after the
       # build takes a published build instead (Leo, 2026-12-01: "normal cloud working is the gate to launch"; 15 of a
       # day's 33 red runs were this build, not Cloud).
       - name: Install Linux cmux-tui build dependencies
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
@@ -258,7 +275,7 @@ jobs:
       # Restore only: "Save the built Zig global cache" saves it after a good build, as for the rust target below.
       - name: Restore the Zig global cache
         id: zig-cache
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         uses: ./.github/actions/zig-global-cache
         with:
@@ -268,7 +285,7 @@ jobs:
       # rebuilt all crates from (run 48221338832 saved it). The step after the build saves a good build's target.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         id: rust-cache
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         with:
           save-if: false
@@ -282,15 +299,19 @@ jobs:
           shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       - name: Free cmux-tui target disk before build
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
         run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
+        # A cold build past this takes the published build below instead of the job's 75 minutes: on 2026-12-09 the
+        # build ran 34 min (job 148060660015, -j9), 58 min until the job timed out with no journey (job 148047372514),
+        # and 47+ min in jobs 148071376903 and 148073672022, so the hourly Claude probe read nothing.
+        timeout-minutes: 20
         working-directory: cmux-tui
         env:
           # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
@@ -333,17 +354,21 @@ jobs:
         with:
           path: ${{ steps.zig-cache.outputs.dir }}
           key: ${{ steps.zig-cache.outputs.save-key }}
-      # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
-      # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
-      # sha256). The summary names which. With none the journey is not run: never a red or a green.
-      - name: A published cmux-tui when the build failed
+      # Keep a single path, source and commit for the journey and its summary. A failed build gets another
+      # chance to download after freeing its disk. Without a binary the journey has no verdict.
+      - name: Select the journey cmux-tui
         id: tui
         if: env.SELECTED == 'true'
         env:
+          PUBLISHED: ${{ steps.published-tui.outputs.path }}
           BUILT: ${{ steps.build-cmux-tui.outcome == 'success' && steps.build-cmux-tui.outputs.path || '' }}
           COMMIT: ${{ steps.journey-checkout.outputs.commit }}
         run: |
           set -uo pipefail
+          if [ -n "$PUBLISHED" ]; then
+            cat "$RUNNER_TEMP/published-tui.out" >> "$GITHUB_OUTPUT"
+            exit $?
+          fi
           if [ -n "$BUILT" ]; then
             { echo "path=$BUILT"; echo "source=built"; echo "commit=$COMMIT"; } >> "$GITHUB_OUTPUT"
             exit 0
@@ -551,7 +576,7 @@ jobs:
               url="$(sed -n 's/.*](\(https:[^)]*\)).*/\1/p' <<< "$line")"
               [ -n "$url" ] && ! grep -qF "$url" <<< "$seen" && fresh+="$line"$'\n'
             done <<< "$rollouts"
-            gh issue edit "$open" --body "$body"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$open" -f body="$body" --silent  # REST: gh issue edit fails on Projects (classic)
             if [ -n "$fresh" ]; then
               gh issue comment "$open" --body "$(printf '**Warning:** still red ([run](%s)) after a new production rollout:\n\n%s' "$RUN_URL" "$fresh")"
             fi

@@ -156,11 +156,24 @@ def wanted_labels(cfg):
 TRANSIENT = re.compile(r"50[234]|timeout|timed out|secondary rate|unexpected end of JSON|unexpected EOF|connection reset", re.I)
 
 
+# The token's hour is spent: GitHub's own "API rate limit exceeded", or the gh shim holding the job token's last calls
+# (scripts/ci/api_call_log/gh). The repository GITHUB_TOKEN hour is shared by every workflow, and the open-PR read
+# takes ~10 min, so the hour can run out under this pass after its floor step said yes (run 49594676326: 1577 left
+# at the floor step, 136 ten minutes later). That is the floor step's own case: this pass stops, the next tick goes on.
+HELD = re.compile(r"API rate limit exceeded", re.I)
+
+
+class Held(RuntimeError):
+    """The token's hour has no calls for this pass."""
+
+
 def gh(args, stdin=None, tries=4):
     for attempt in range(tries):
         r = subprocess.run(["gh", *args], capture_output=True, text=True, input=stdin)
         if r.returncode == 0:
             return r.stdout
+        if HELD.search(r.stderr):
+            raise Held(f"gh {args[:2]} held: {r.stderr.strip()[:500]}")
         if attempt == tries - 1 or not TRANSIENT.search(r.stderr):
             raise RuntimeError(f"gh {args[:2]} failed: {r.stderr.strip()[:500]}")
         time.sleep(10 * (attempt + 1))
@@ -210,9 +223,24 @@ def fetch_one(repo, number):
             "labels": [l["name"] for l in j.get("labels") or []], "files": files}
 
 
+LABELS = """query($owner:String!,$name:String!,$c:String){ repository(owner:$owner,name:$name){
+  labels(first:100, after:$c){ pageInfo{hasNextPage endCursor} nodes{ name } } } }"""
+
+
 def label_names(repo):
-    out = gh(["api", "--paginate", f"repos/{repo}/labels?per_page=100", "--jq", ".[].name"])
-    return set(out.split("\n")) - {""}
+    """The repository's label names, on GraphQL: its points are their own hour, so a dry run sends no call on the
+    shared core hour after the floor step (REST GET /labels did, and was refused there in run 49594676326)."""
+    owner, name = repo.split("/")
+    out, cur = set(), None
+    while True:
+        args = ["api", "graphql", "-f", "query=" + LABELS, "-f", f"owner={owner}", "-f", f"name={name}"]
+        if cur:
+            args += ["-f", f"c={cur}"]
+        d = json.loads(gh(args))["data"]["repository"]["labels"]
+        out |= {l["name"] for l in d["nodes"]}
+        if not d["pageInfo"]["hasNextPage"]:
+            return out
+        cur = d["pageInfo"]["endCursor"]
 
 
 def create_label(repo, name, color, desc, dry):
@@ -223,6 +251,14 @@ def create_label(repo, name, color, desc, dry):
 
 
 def run(args):
+    try:
+        return run_pass(args)
+    except Held as e:
+        print(f"  {e}; the next tick goes on")
+        return 0
+
+
+def run_pass(args):
     cfg = load_config(args.config)
     repo, dry = args.repo, args.dry_run
     owner, name = repo.split("/")

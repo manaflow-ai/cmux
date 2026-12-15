@@ -40,7 +40,10 @@ env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
   SOURCE_WORKFLOW_PATHS: .github/workflows/ci.yml
 
 permissions: {}
@@ -59,17 +62,23 @@ jobs:
     # sampled runs wrote nothing ("skipped: nothing reported on this pull request": a green
     # run into feat-cmux-next whose pull request has no attribution comment). This asks the same question on the
     # warm pool with the job's own read token, no App key (classify_failures.py gate, one comments read): attribute
-    # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
-    # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
+    # runs only when it could write, or when this could not tell (any output but `false`). A red run never asks:
+    # attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
     # completion. (tests/test_ci_classify_failures.py AttributionGate)
     # vars.CI_CONTROLLER_ATTRIBUTION_GATE=1 (set 2026-12-10 10:24Z) skips this workflow_run path: the controller's
     # webhook gate (cmuxterm-hq build-fleet/cmd/controller/webhook_gates.go) already dispatches attribute with
     # run_id for every completion that needs it (140 dispatched, 0 errors), so with both on every such CI run took
     # two cmux-need-secret runners: at 10:15Z 78 of the 248 queued Attribute jobs were this path's duplicates.
-    if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    # The controller's dispatches ask too (2026-12-14): it dispatches every cancelled completion, and at 08:47Z 81
+    # of the 120 queued Attribute jobs were cancelled runs whose pull request had moved on, each waiting for a
+    # cmux-need-secret VM to write nothing (secret pool: 336 jobs queued, 3 running). A cancelled run asks whether
+    # its pull request moved past it with no comment of this bot's to mark pending; a red run still never asks.
+    if: ${{ vars.CI_QUOTA_HOLD != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.repository == 'manaflow-ai/cmux' && ((github.event_name == 'workflow_dispatch' && inputs.run_id != '') || (vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","cancelled"]'), github.event.workflow_run.conclusion))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 4
     permissions:
+      actions: read
       contents: read
       issues: read
       pull-requests: read
@@ -90,14 +99,15 @@ jobs:
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/classify_failures.py gate
+          DISPATCH_RUN_ID: ${{ inputs.run_id }}
+        run: python3 scripts/ci/classify_failures.py gate ${DISPATCH_RUN_ID:+--run-id "$DISPATCH_RUN_ID"}
 
   attribute:
     name: Attribute
     needs: gate
     # Skipped only when the gate said need=false; a skipped (red run, switch off), failed or cancelled gate leaves
     # need empty and attribute runs as before.
-    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && ((github.event_name == 'workflow_dispatch' && inputs.run_id != '') || (vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false')) }}
+    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && ((github.event_name == 'workflow_dispatch' && inputs.run_id != '' && needs.gate.outputs.need != 'false') || (vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: write token; the re-run must follow CI within a minute
     timeout-minutes: 10
     permissions:
@@ -186,6 +196,7 @@ jobs:
           '"app-budget \(env.PROBE) used=\(.resources.core.used) reset=\(.resources.core.reset) at=\(now | floor)"'
 
       - name: Attribute failures and re-run machine failures
+        if: steps.app-spend.outputs.low != 'true'
         env:
           GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}

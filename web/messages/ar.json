@@ -229,6 +229,7 @@
     "readTheDocs": "اقرأ الوثائق",
     "viewChangelog": "عرض سجل التغييرات",
     "otherPlatforms": "منصات أخرى",
+    "otherBuilds": "إصدارات أخرى:",
     "copyCode": "نسخ الشيفرة",
     "copied": "تم النسخ"
   },
@@ -239,7 +240,8 @@
     "community": "المجتمع",
     "jobs": "الوظائف",
     "github": "GitHub",
-    "classicDocs": "الوثائق الكلاسيكية"
+    "classicDocs": "الوثائق الكلاسيكية",
+    "tryV2": "جرّب cmux NEXT<description>، الجيل القادم من cmux</description>"
   },
   "footer": {
     "product": "المنتج",
@@ -382,7 +384,8 @@
     "typingCodingAgents": "وكلاء البرمجة",
     "typingMultitasking": "تعدد المهام",
     "subtitle": "محطة طرفية أصلية لنظام macOS مجانية ومفتوحة المصدر مبنية على Ghostty. علامات تبويب عمودية، وحلقات إشعارات عندما يحتاج الوكلاء إلى الانتباه، وأجزاء مقسمة، و<cliLink>واجهة CLI</cliLink> للبرمجة.",
-    "nextCallout": "جديد: جرّب <link>cmux NEXT</link>، النسخة التجريبية من الإصدار القادم من cmux.",
+    "nextCallout": "جديد: جرّب <link>cmux NEXT</link>، الجيل القادم من cmux.",
+    "tryV2Callout": "جرّب <link>cmux v2</link>",
     "features": "الميزات",
     "faq": "الأسئلة الشائعة",
     "communitySection": "المجتمع",
@@ -3557,10 +3560,9 @@
     "download": "نزّل NEXT NIGHTLY لنظام Mac",
     "warning": "قد تحتوي إصدارات NEXT NIGHTLY على أخطاء أو ميزات غير مكتملة. إذا حدث خلل، أبلغ عنه على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink>، وعُد إلى الإصدار المستقر.",
     "landing": {
-      "classicCallout": "جرّب <link>cmux classic</link>",
+      "classicCallout": "قديم: <link>cmux classic</link>",
       "tagline": "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
       "subtitle": "طرفيات Ghostty ومحادثات الوكلاء ومتصفحات Chromium في تطبيق واحد، ويتولى Chief تنسيق كل شيء. علامات تبويب عمودية، وحلقات إشعارات عندما يحتاج الوكلاء إلى الانتباه، وأجزاء مقسمة، وواجهة CLI للبرمجة.",
-      "requirements": "Apple silicon · macOS 14 أو أحدث",
       "heroAlt": "cmux: أعمدة طرفية Ghostty في شريط يمرّر أفقيًا، مع مجموعات مساحات عمل ملوّنة في الشريط الجانبي",
       "docsLink": "اقرأ التوثيق",
       "showcases": {
@@ -5679,6 +5681,17 @@
     "successBody": "سنرسل لك بريدًا إلكترونيًا عندما تصبح نسخة {platform} جاهزة.",
     "successBodyAny": "سنرسل لك بريدًا إلكترونيًا عندما يصبح cmux جاهزًا لمنصتك.",
     "done": "تم"
+  },
+  "ios": {
+    "ctaAppStore": "تنزيل من App Store",
+    "chiefAlt": "محادثة مع Chief حول المشاريع على جهاز Mac",
+    "workspacesAlt": "قائمة مساحات العمل على جهاز Mac في تطبيق cmux على iPhone",
+    "galleryTitle": "نظرة على cmux على iPhone",
+    "terminalLabel": "{name} في الطرفية",
+    "chatLabel": "محادثة مع {name}",
+    "browserLabel": "المتصفح",
+    "tabsLabel": "نظرة عامة على علامات التبويب",
+    "galleryItemAlt": "{name} في تطبيق cmux على iPhone"
   },
   "browserDownloads": {
     "eyebrow": "متصفح cmux",

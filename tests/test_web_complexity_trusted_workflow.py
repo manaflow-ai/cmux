@@ -173,7 +173,7 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
           'SELECTED_COUNT': '${{ steps.selected_scope.outputs.selected_count }}',
           'MERGE_REPO': '${{ steps.merge.outputs.repo }}',
           'MERGE_TREE': '${{ steps.merge.outputs.tree }}'},
-  'if': "github.event_name != 'push' && steps.scope.outputs.run == 'true'",
+  'if': "github.event_name != 'push' && github.event_name != 'workflow_dispatch' && steps.scope.outputs.run == 'true'",
   'name': 'Check pull-request or merge-group source with trusted policy',
   'run': 'set -euo pipefail\n'
          'checker=(\n'
@@ -210,8 +210,8 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
          'esac\n',
   'working-directory': 'trusted/web'},
  {'env': {'BEFORE_SHA': '${{ github.event.before }}', 'HEAD_SHA': '${{ github.sha }}'},
-  'if': "github.event_name == 'push'",
-  'name': 'Check main push with trusted policy',
+  'if': "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
+  'name': 'Check main push or dispatch with trusted policy',
   'run': 'set -euo pipefail\n'
          'if [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != '
          '"0000000000000000000000000000000000000000" ]; then\n'
@@ -997,14 +997,15 @@ def test_stale_branch_web_change_scans_only_its_own_files() -> None:
 def test_ephemeral_guard_admits_the_routed_runner() -> None:
     """The ephemeral-runner guard must pass the runner the job routes to.
 
-    cmux#48329 moved the job to cmux-gcp-pr-control-jit-x64 while the guard still
-    admitted only GitHub-hosted and Blacksmith names, so every run failed. A
+    cmux#48329 moved the job to the pr-control one-job label (now cmux-need-gate-control)
+    while the guard still admitted only GitHub-hosted and Blacksmith names, so every
+    run failed. A
     persistent pool runner (cmux-runner-pool-*) must still fail it.
     """
     import re
 
     job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["complexity"]
-    assert "cmux-gcp-pr-control-jit-x64" in job["runs-on"], job["runs-on"]
+    assert "cmux-need-gate-control" in job["runs-on"], job["runs-on"]
     guard = next(step for step in job["steps"] if step.get("name") == "Require an ephemeral runner")
     allowed = re.findall(r"!startsWith\(runner\.name, '([^']+)'\)", guard["if"])
     infixes = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])
@@ -1056,14 +1057,14 @@ def main() -> int:
         for step in job["steps"]
         if step.get("name") == "Checkout trusted policy revision"
     )
-    expected_fetch_depth = "${{ github.event_name != 'push' && 1 || 0 }}"
+    expected_fetch_depth = "${{ github.event_name != 'push' && github.event_name != 'workflow_dispatch' && 1 || 0 }}"
     if trusted_checkout.get("with", {}).get("fetch-depth") != expected_fetch_depth:
         print(
             "FAIL: trusted policy checkout must stay shallow on PR/merge-group runs "
             "and retain full history only for main pushes"
         )
         return 1
-    if trusted_checkout.get("with", {}).get("filter") != "${{ github.event_name == 'push' && 'blob:none' || '' }}":
+    if trusted_checkout.get("with", {}).get("filter") != "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'blob:none' || '' }}":
         print("FAIL: a main push's full-history trusted checkout must be blobless (filter: blob:none), or it "
               "outlives the job's timeout and main gets no Web complexity verdict")
         return 1
@@ -1089,7 +1090,7 @@ def main() -> int:
         "Install trusted web tooling",
         "Create empty trusted Bun config",
     }
-    expected_if = "github.event_name == 'push' || steps.scope.outputs.run == 'true'"
+    expected_if = "github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.run == 'true'"
     for step in steps:
         if step.get("name") in expensive and step.get("if") != expected_if:
             print(f"FAIL: {step['name']} must be skipped for complexity-irrelevant PRs")

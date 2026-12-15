@@ -229,6 +229,7 @@
     "readTheDocs": "阅读文档",
     "viewChangelog": "查看更新日志",
     "otherPlatforms": "其他平台",
+    "otherBuilds": "其他版本：",
     "copyCode": "复制代码",
     "copied": "已复制"
   },
@@ -239,7 +240,8 @@
     "community": "社区",
     "jobs": "招聘",
     "github": "GitHub",
-    "classicDocs": "经典版文档"
+    "classicDocs": "经典版文档",
+    "tryV2": "试用 cmux NEXT<description>，下一代 cmux</description>"
   },
   "footer": {
     "product": "产品",
@@ -382,7 +384,8 @@
     "typingCodingAgents": "编程 agent",
     "typingMultitasking": "多任务",
     "subtitle": "基于 Ghostty 构建的免费开源原生 macOS 终端。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 <cliLink>CLI</cliLink>。",
-    "nextCallout": "新功能：试用 <link>cmux NEXT</link>，下一代 cmux 的预览版。",
+    "nextCallout": "新推出：试用 <link>cmux NEXT</link>，下一代 cmux。",
+    "tryV2Callout": "试用 <link>cmux v2</link>",
     "features": "功能特性",
     "faq": "常见问题",
     "communitySection": "社区",
@@ -3560,10 +3563,9 @@
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
-      "classicCallout": "试用 <link>cmux classic</link>",
+      "classicCallout": "旧版：<link>cmux classic</link>",
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
-      "requirements": "Apple silicon · macOS 14 或更高版本",
       "heroAlt": "cmux: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "showcases": {
@@ -5682,6 +5684,17 @@
     "successBody": "{platform} 版本就绪后，我们会给你发邮件。",
     "successBodyAny": "cmux 在你的平台上就绪后，我们会给你发邮件。",
     "done": "完成"
+  },
+  "ios": {
+    "ctaAppStore": "在 App Store 下载",
+    "chiefAlt": "与 Chief 聊聊 Mac 上的项目",
+    "workspacesAlt": "iPhone 版 cmux 中的 Mac 工作区列表",
+    "galleryTitle": "浏览 iPhone 版 cmux",
+    "terminalLabel": "终端中的 {name}",
+    "chatLabel": "与 {name} 聊天",
+    "browserLabel": "浏览器",
+    "tabsLabel": "标签页概览",
+    "galleryItemAlt": "iPhone 版 cmux 中的{name}"
   },
   "browserDownloads": {
     "eyebrow": "cmux 浏览器",

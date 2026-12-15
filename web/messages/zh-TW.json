@@ -229,6 +229,7 @@
     "readTheDocs": "閱讀文件",
     "viewChangelog": "查看更新日誌",
     "otherPlatforms": "其他平台",
+    "otherBuilds": "其他版本：",
     "copyCode": "複製程式碼",
     "copied": "已複製"
   },
@@ -239,7 +240,8 @@
     "community": "社群",
     "jobs": "職缺",
     "github": "GitHub",
-    "classicDocs": "經典版文件"
+    "classicDocs": "經典版文件",
+    "tryV2": "試用 cmux NEXT<description>，下一代 cmux</description>"
   },
   "footer": {
     "product": "產品",
@@ -382,7 +384,8 @@
     "typingCodingAgents": "程式 agent",
     "typingMultitasking": "多工處理",
     "subtitle": "基於 Ghostty 構建的免費開源原生 macOS 終端。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 <cliLink>CLI</cliLink>。",
-    "nextCallout": "新功能：試用 <link>cmux NEXT</link>，下一代 cmux 的預覽版。",
+    "nextCallout": "新推出：試用 <link>cmux NEXT</link>，下一代 cmux。",
+    "tryV2Callout": "試用 <link>cmux v2</link>",
     "features": "功能",
     "faq": "常見問題",
     "communitySection": "社群",
@@ -3559,10 +3562,9 @@
     "download": "下載 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
     "landing": {
-      "classicCallout": "試用 <link>cmux classic</link>",
+      "classicCallout": "舊版：<link>cmux classic</link>",
       "tagline": "為代理工作打造的開源多工器。",
       "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
-      "requirements": "Apple silicon · macOS 14 或更新版本",
       "heroAlt": "cmux: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "showcases": {
@@ -5681,6 +5683,17 @@
     "successBody": "{platform} 版本就緒後，我們會寄電子郵件給你。",
     "successBodyAny": "cmux 在你的平台上就緒後，我們會寄電子郵件給你。",
     "done": "完成"
+  },
+  "ios": {
+    "ctaAppStore": "在 App Store 下載",
+    "chiefAlt": "與 Chief 聊聊 Mac 上的專案",
+    "workspacesAlt": "iPhone 版 cmux 中的 Mac 工作區列表",
+    "galleryTitle": "看看 iPhone 版 cmux",
+    "terminalLabel": "終端機中的 {name}",
+    "chatLabel": "與 {name} 聊天",
+    "browserLabel": "瀏覽器",
+    "tabsLabel": "分頁總覽",
+    "galleryItemAlt": "iPhone 版 cmux 中的{name}"
   },
   "browserDownloads": {
     "eyebrow": "cmux 瀏覽器",

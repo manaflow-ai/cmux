@@ -184,10 +184,7 @@
 /* The address is a button until clicked: look like the plain address text. */
 .cmux-demo button.cm-omni-url {
   border: 0;
-  padding: 0;
   background: transparent;
-  color: inherit;
-  font: inherit;
   text-align: left;
 }
 
@@ -202,8 +199,6 @@
   border: 0;
   outline: none;
   background: transparent;
-  font: inherit;
-  font-size: 14px;
   -webkit-mask-image: none;
   mask-image: none;
 }

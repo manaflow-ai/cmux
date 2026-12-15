@@ -203,6 +203,16 @@ const github = {
       if (calls.pullsReads <= (scenario.pullsErrors || 0)) throw Object.assign(new Error('Server Error'), { status: scenario.pullsErrorStatus || 500 });
       return { data: scenario.commitPulls[params.commit_sha] || [] };
     }
+    if (route === 'GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs') {
+      calls.pushRead = params;
+      if (scenario.pushRun === 'throw') throw Object.assign(new Error('Unavailable'), {status: 503});
+      return { data: { workflow_runs: scenario.pushRun ? [scenario.pushRun] : [] } };
+    }
+    if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs') {
+      calls.resolverRead = params;
+      if (scenario.resolver === 'throw') throw new Error('timeout');
+      return { data: { jobs: [scenario.resolver] } };
+    }
     if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals') return { data: scenario.approvals };
     if (route === 'GET /repos/{owner}/{repo}/activity' && params.ref === 'refs/heads/nightly-next') {
       calls.targetActivityReads = (calls.targetActivityReads || 0) + 1;
@@ -996,6 +1006,66 @@ def test_a_tick_past_the_gap_promotes() -> None:
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
 
 
+def queued_push(**changes):
+    # Promotion 49336241748 reached the writer with 49337388434 still waiting
+    # for its first resolver. It got a runner at 16:59:11, after the ref moved.
+    return scenario(**dict({
+        "request": f"tick:{SHA}", "requestActor": LANDING, "minGapMinutes": 5,
+        "nowIso": "2026-12-14T16:58:51Z",
+        "targetActivity": [{"timestamp": "2026-12-14T16:38:23Z", "after": CURRENT}],
+        "pushRun": {"id": 49337388434, "head_sha": CURRENT, "head_branch": "nightly-next",
+                    "event": "push", "run_attempt": 1, "status": "in_progress", "created_at": "2026-12-14T16:38:30Z"},
+        "resolver": {"name": "resolve-nightly-cmux-tui-client", "status": "queued",
+                     "created_at": "2026-12-14T16:39:26Z"},
+    }, **changes))
+
+
+def test_tick_leaves_the_current_queued_resolver_a_bounded_turn() -> None:
+    out = run(queued_push())
+    assert out["decision"]["action"] == "skip" and "49337388434" in out["decision"]["reason"], out["decision"]
+    assert out["calls"]["moves"] == 0
+    read = out["calls"]["pushRead"]
+    assert (read["workflow_id"], read["branch"], read["event"], read["per_page"]) == ("nightly.yml", "nightly-next", "push", 1)
+    assert out["calls"]["resolverRead"]["run_id"] == 49337388434
+
+
+def test_recovered_tick_also_respects_the_queue_after_candidate_selection() -> None:
+    # The real request recovered a newer evicted tick before moving nightly-next.
+    case = with_evicted(NEWER, title=f"Promote nightly-next to tick:{NEWER}")
+    case["dispatchRuns"][0].update(created_at="2026-12-14T16:44:00Z", triggering_actor={"login": LANDING})
+    waiting = queued_push(requestActor="manaflow-glaeda-route[bot]")
+    for key in ("nowIso", "targetActivity", "request", "requestActor", "minGapMinutes", "pushRun", "resolver"):
+        case[key] = waiting[key]
+    out = run(case)
+    assert out["decision"]["action"] == "skip" and out["decision"]["sha"] == NEWER, out
+    case["resolver"]["status"] = "completed"
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+
+
+def test_queue_hold_needs_current_live_first_attempt_and_positive_evidence() -> None:
+    case = queued_push()
+    for change in ({"head_sha": NEWER}, {"head_branch": "main"}, {"run_attempt": 2},
+                   {"status": "completed"}, {"event": "workflow_dispatch"}, {"created_at": "invalid"}):
+        out = run(queued_push(pushRun={**case["pushRun"], **change}))
+        assert out["decision"]["action"] == "promote" and "resolverRead" not in out["calls"], out
+    for change in ({"name": "nightly webview checks before the signer"}, {"status": "completed"},
+                   {"status": "in_progress"}, {"created_at": "2026-12-14T16:57:00Z"}, {"created_at": "invalid"}):
+        out = run(queued_push(resolver={**case["resolver"], **change}))
+        assert out["decision"]["action"] == "promote", out
+    for changes in ({"pushRun": "throw"}, {"resolver": "throw"}, {"pushRun": None}):
+        assert run(queued_push(**changes))["decision"]["action"] == "promote"
+
+
+def test_queue_hold_expires_and_cannot_replace_other_decisions() -> None:
+    for changes in ({"nowIso": "2026-12-14T17:08:30Z"}, {"request": SHA, "requestActor": "person"},
+                    {"minGapMinutes": 0}, {"requestActor": "person"}):
+        out = run(queued_push(**changes))
+        assert out["decision"]["action"] == "promote" and "resolverRead" not in out["calls"], out
+    refused = run(queued_push(treeMarkers={SHA: {"status": 404}}))
+    assert refused["decision"]["action"] == "refuse" and "pushRead" not in refused["calls"], refused
+
+
 def test_a_persons_dispatch_is_not_held_by_the_tick_gap() -> None:
     out = run(scenario(request=SHA, requestActor="teamleaderleo", minGapMinutes=5,
                        nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
@@ -1051,6 +1121,63 @@ def test_an_older_evicted_request_does_not_replace_the_request() -> None:
 def test_an_evicted_request_without_a_green_compile_falls_back_to_the_request() -> None:
     out = run(with_evicted(NEWER, green=False))
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
+
+
+def test_red_evicted_request_cannot_hide_a_newer_admissible_request() -> None:
+    # The newer request's golden fallback may be the current target (skip)
+    # or an older unpromoted commit (promote). Neither is the newest viable
+    # source when the original request has its own green compile.
+    for golden in (CURRENT, MID):
+        case = with_evicted(NEWER)
+        case.update(requireApproval=False, goldenRef=golden,
+                    goldenStatuses={NEWER: "failure", SHA: "success"})
+        out = run(case)
+        assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+        assert out["calls"]["markerReads"] == [golden, SHA], out["calls"]
+
+
+def test_red_evicted_request_checks_the_next_newest_candidate() -> None:
+    case, sha2 = two_evicted()
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", sha2: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == sha2, out
+    assert out["calls"]["markerReads"] == [MID, sha2], out["calls"]
+
+
+def test_red_evicted_request_keeps_a_valid_fallback_when_candidates_are_red() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_red_evicted_request_cannot_bypass_the_original_candidates_marker_gate() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "success"},
+                treeMarkers={SHA: {"status": 200, "body": {"commit": CURRENT}}})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+    assert out["calls"]["markerReads"] == [MID, SHA], out["calls"]
+
+
+def test_a_green_evicted_request_needs_no_extra_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+    assert out["calls"]["markerReads"] == [NEWER], out["calls"]
+
+
+def test_evicted_fallback_at_the_requested_sha_reuses_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=SHA, goldenStatuses={NEWER: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+    assert out["calls"]["markerReads"] == [SHA], out["calls"]
 
 
 def test_a_request_a_person_cancelled_is_not_recovered() -> None:

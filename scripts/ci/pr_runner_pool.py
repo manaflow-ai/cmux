@@ -406,6 +406,10 @@ OWNED_GCP_LINUX = ("cmux-fleet-linux-x64",)
 OWNED_FREESTYLE_LINUX = ("cmux-freestyle-linux-x64",)
 # Every owned Linux label a RUNNER_POOLS pool may lead with, and the janitor counts per label.
 OWNED_POOL_LEAD_LINUX = OWNED_EPHEMERAL_LINUX + OWNED_GCP_LINUX + OWNED_FREESTYLE_LINUX
+# The sized owned Linux labels a RUNNER_POOLS pool lists after its Blacksmith size (cmux-linux-16vcpu). Standing
+# runners would carry them; on 2026-12-14 no runner of the organization or the repository did, yet a pool moved onto
+# one. The janitor's roster counts them (queue_janitor.owned_linux_idle()) and runner_pools.py skips one with none online.
+OWNED_SIZED_LINUX = re.compile(r"^cmux-linux-\d+vcpu$")
 # A warm key (owned_warm_state.py): a main commit's first 12 hex digits, or
 # `pr-<number>` for a kept build of that pull request.
 WARM_KEY = re.compile(r"[0-9a-f]{12}|pr-[1-9][0-9]{0,8}")
@@ -429,15 +433,16 @@ LIGHT_CLASS = "light"
 # to another mini; a pinned runner (admission's) is never reused across attempts (ci-macos.yml). Its later
 # attempts are the rescue moving a job that was stuck or refused on attempt 2, and every runs-on sends
 # them to retry_runner (Blacksmith), which ends the loop. Anyone else's re-run follows a code or test
-# failure and goes back to the owned pool on any attempt.
-RESCUE_ACTOR = "github-actions[bot]"
+# failure and goes back to the owned pool on any attempt. The bot is the workflow token's and cmux-bot's, the App
+# owned_pool_rescue.py re-runs with: owned_pool_rescue.RESCUE_ACTORS, the same set (tests/test_ci_rerun_bot_actors.py).
+RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 # The last attempt of the bot's re-runs that may take an owned pool (owned_pool_rescue.LAST_OWNED_ATTEMPT).
 LAST_OWNED_ATTEMPT = 2
 
 
 def host_fault_retry(run_attempt: int, triggering_actor: str | None) -> bool:
-    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTOR): it goes to Blacksmith."""
-    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() == RESCUE_ACTOR
+    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTORS): it goes to Blacksmith."""
+    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() in RESCUE_ACTORS
 MAIN_RESERVE_VARIABLE = "CI_OWNED_MAIN_RESERVE"
 # Machines and root runners main's full suite leaves free for pull requests.
 # 0: main takes the minis like a pull request. Its run holds 9 root runners
@@ -586,6 +591,11 @@ def version_free_class(label: str) -> str:
 def sim_first(label: str) -> bool:
     """glaeda's sim-first simulator label (SIM_FIRST_LABEL): not a pool, but a job queued there can wait too."""
     return bool(SIM_FIRST_LABEL.fullmatch(label or ""))
+
+
+def ios_retry_keeps_pool(label: str) -> bool:
+    """Xcode 27.2 iOS jobs need a host Swift runtime missing from the macOS 26 retry image."""
+    return (persistent(label) or sim_first(label)) and label.endswith("-xcode-27.2")
 
 
 def sim_first_label(pr_xcode_app: str | None) -> str:

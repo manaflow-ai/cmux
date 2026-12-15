@@ -197,7 +197,7 @@ export function budgetRequest({ core, spares = [], memo = true, now, sleep, maxW
           }
           continue;
         }
-        if (why !== 'rate limit') throw error;
+        if (why !== 'rate limit' || options.request?.skipQuotaWait) throw error;
         return wait(go, options, error);
       }
     }
@@ -1172,7 +1172,46 @@ export async function decideRequest({ requested, actor, minGapMinutes = 0, ...re
     const wait = await tickGapWait({ ...rest, minGapMinutes });
     if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
   }
-  return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+  const result = await decideNewest({ ...rest, sha });
+  const { decision } = result;
+  if (tick && actor?.endsWith('[bot]') && Number.isFinite(minGapMinutes) && minGapMinutes > 0 &&
+      decision.action === 'promote' && decision.current) {
+    const reason = await queuedResolverWait({ ...rest, current: decision.current });
+    if (reason) return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick };
+  }
+  return { ...result, dryRun, tick };
+}
+
+// The tick can spend longer in the writer queue than the cadence. Moving
+// the ref before the current resolver starts makes it yield without a build
+// (49331473183, 49334635853, 49337388434). Give an already queued resolver
+// one normal cadence (10 min) to show pressure, then protect it only through
+// the first 30 min of its push. A started job, a retry or an unreadable
+// queue leaves the normal decision alone. Never wait for a quota reset here.
+async function queuedResolverWait({ github, core, owner, repo, current, now = () => Date.now() }) {
+  try {
+    const request = { signal: AbortSignal.timeout(5000), skipQuotaWait: true };
+    const { data } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+      owner, repo, workflow_id: 'nightly.yml', branch: TARGET, event: 'push', per_page: 1, request,
+    });
+    const run = data.workflow_runs?.[0];
+    if (!run?.id || run.head_branch !== TARGET || run.head_sha !== current || run.event !== 'push' ||
+        run.run_attempt !== 1 || run.status !== 'in_progress') return '';
+    const created = Date.parse(run.created_at);
+    const age = now() - created;
+    if (!(age >= 10 * 60_000 && age < 30 * 60_000)) return '';
+    const jobs = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+      owner, repo, run_id: run.id, filter: 'latest', per_page: 100, request,
+    });
+    const resolver = jobs.data.jobs.find(job => job.name === 'resolve-nightly-cmux-tui-client');
+    const queued = Date.parse(resolver?.created_at);
+    if (resolver?.status === 'queued' && queued >= created && now() - queued >= 10 * 60_000 && now() - created < 30 * 60_000) {
+      return `${TARGET} run ${run.id} still has its resolver queued; recheck on the next tick (30 min limit from push)`;
+    }
+  } catch (error) {
+    core?.warning?.(`Could not read the ${TARGET} resolver queue (${error.status || error.message}); keeping the promotion decision.`);
+  }
+  return '';
 }
 
 // The tick's even cadence, held in the one writer. The rolling rule in
@@ -1213,13 +1252,46 @@ export async function decideNewest({ github, core, owner, repo, sha, runId, ...r
     core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
     return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
   }
+  // A successful decision can still be a fallback to an older SHA (e.g.
+  // a red golden compile). Keep that already-admitted decision as a floor,
+  // but give newer requests a chance before returning it. A no-op covers
+  // the current target, not merely the older SHA that led to the no-op.
+  let fallback = null;
+  const result = (decision) => ({ decision, requested: sha, scanFailed: false });
+  const covered = (decision) => decision.action === 'skip' && decision.current ? decision.current : decision.sha;
+  const advances = async (candidate) => {
+    const previous = covered(fallback);
+    if (!candidate || candidate === previous) return false;
+    try {
+      return (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${previous}...${candidate}` })).data.status === 'ahead';
+    } catch (error) {
+      core?.warning?.(`Could not compare admitted fallback ${previous} with ${candidate} (${error.status || error.message}); keeping the admitted fallback.`);
+      return false;
+    }
+  };
   for (const target of candidates.containing) {
+    if (fallback && !(await advances(target))) return result(fallback);
     core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
     const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
+    if (attempt.action !== 'refuse') {
+      // An exact decision, or a global debounce, retains its existing priority.
+      if (!attempt.sha || attempt.sha === target || (attempt.action === 'skip' && !attempt.current)) return result(attempt);
+      if (!fallback || await advances(covered(attempt))) fallback = attempt;
+      core?.notice?.(`${target} fell back to ${attempt.sha}; checking whether a later candidate can advance beyond ${covered(fallback)}.`);
+      continue;
+    }
     core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
   }
+  if (fallback && !(await advances(sha))) return result(fallback);
   const decision = await decide({ github, core, owner, repo, sha, ...rest });
+  if (fallback) {
+    if (decision.action === 'refuse') {
+      core?.notice?.(`${sha} is refused (${decision.reason}); keeping the admitted fallback ${fallback.sha}.`);
+      return result(fallback);
+    }
+    if (decision.sha === sha || (decision.action === 'skip' && !decision.current) || await advances(covered(decision))) return result(decision);
+    return result(fallback);
+  }
   if (decision.action === 'refuse') {
     for (const target of candidates.diverged) {
       core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);

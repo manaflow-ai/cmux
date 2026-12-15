@@ -56,7 +56,12 @@ KEPT = SIGNING | {"verify-signed-nightly", "promote-nightly-next-acked", "await-
                   "decide-main",
                   # 2026-11-26: keyless and Mac-free, these run on the Linux lane VM in mini mode (Leo: "How about
                   # freeing up the Mac's from doing things that don't need Mac's asap?").
-                  "resolve-nightly-cmux-tui-client", "pick-classic-sign-runner", "report-nightly-failure"}
+                  "resolve-nightly-cmux-tui-client", "pick-classic-sign-runner", "report-nightly-failure",
+                  # keyless, Mac-free fail-closed witness that a run published or named why it did not:
+                  # it reads only needs outputs, so it runs on Linux and never waits on the mini.
+                  "publication-outcome",
+                  # keyless, Mac-free advisory provenance attestation off build-nightly-app and off the publish path.
+                  "attest-nightly-remote-daemon"}
 
 
 def want(name: str) -> str:
