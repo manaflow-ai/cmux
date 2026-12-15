@@ -19,8 +19,10 @@ struct WrappedScreen: View {
                 WrappedLoadingView(state: loader.state, year: presentation.year, close: close)
                     .transition(.opacity)
             case .unreachable(let count):
-                WrappedUnreachableView(macs: count, retry: { presentation.load() }, close: close)
+                WrappedUnreachableView(macs: count, close: close)
                     .transition(.opacity)
+                    // Reads again on its own while shown; the story replaces this screen once a Mac answers.
+                    .task { if count > 0 { await presentation.keepRetrying() } }
             case .loaded(let counted):
                 WrappedStory(year: counted, index: Bindable(presentation).cardIndex, close: close)
                     .transition(.opacity.combined(with: .scale(scale: 1.04)))
@@ -80,7 +82,6 @@ private struct WrappedLoadingView: View {
 
 private struct WrappedUnreachableView: View {
     let macs: Int
-    let retry: () -> Void
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -97,25 +98,15 @@ private struct WrappedUnreachableView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(macs == 0
                      ? wl("Wrapped counts the agent sessions on your Macs. Pair one with this iPhone and come back.")
-                     : wl("Wrapped reads your agent sessions straight from your Macs, and none of them is reachable right now. Open cmux on a Mac and try again."))
+                     : wl("Wrapped reads your agent sessions straight from your Macs, and none of them is reachable right now. Open cmux on a Mac and Wrapped picks it up."))
                     .font(.title3.weight(.medium))
                     .foregroundStyle(palette.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                if macs > 0 {
-                    Button(action: retry) {
-                        Label(wl("Try Again"), systemImage: "arrow.clockwise")
-                            .font(.headline)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 14)
-                            .foregroundStyle(palette.base)
-                            .background(palette.ink, in: Capsule())
-                    }
-                    .accessibilityIdentifier("wrapped.retry")
-                    .padding(.top, 8)
-                }
                 Spacer()
             }
             .padding(.horizontal, 28)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("wrapped.unreachable")
             WrappedCloseButton(palette: palette, close: close)
                 .padding(.trailing, 16)
                 .padding(.top, 8)

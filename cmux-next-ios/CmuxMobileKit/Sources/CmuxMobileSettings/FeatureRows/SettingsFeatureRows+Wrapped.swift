@@ -118,6 +118,19 @@ final class WrappedPresentation: Identifiable {
         }
     }
 
+    /// While the unreachable screen is shown: reads again on a jittered backoff, quietly, until a Mac answers or
+    /// the screen goes (cancelling this). Nobody is asked to press Try Again.
+    func keepRetrying() async {
+        var attempt = 0
+        while case .unreachable = loader.state, !Task.isCancelled {
+            let delay = WrappedLoader.retryDelay(attempt: attempt, jitter: .random(in: 0...1))
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, reading == nil else { return }
+            await loader.load(source: source, macs: macs, snapshot: snapshot, year: year, quiet: true)
+            attempt += 1
+        }
+    }
+
     /// Stops a read still going (Wrapped closed).
     func cancel() {
         reading?.cancel()

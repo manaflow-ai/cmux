@@ -195,4 +195,51 @@ import Testing
         await none.load(source: nil, macs: [], snapshot: WrappedSnapshot(), year: 2026)
         #expect(none.state == .unreachable(macs: 0))
     }
+
+    /// The unreachable screen retries on its own (no Try Again button): 2 s doubling to a 30 s cap, jittered 0.8 to 1.2.
+    @Test func retryDelayBacksOffWithJitterAndACap() {
+        #expect(WrappedLoader.retryDelay(attempt: 0, jitter: 0.5) == 2)
+        #expect(WrappedLoader.retryDelay(attempt: 1, jitter: 0.5) == 4)
+        #expect(WrappedLoader.retryDelay(attempt: 3, jitter: 0.5) == 16)
+        #expect(WrappedLoader.retryDelay(attempt: 4, jitter: 0.5) == 30)
+        #expect(WrappedLoader.retryDelay(attempt: 40, jitter: 0.5) == 30)
+        #expect(WrappedLoader.retryDelay(attempt: 0, jitter: 0) == 1.6)
+        #expect(abs(WrappedLoader.retryDelay(attempt: 4, jitter: 1) - 36) < 1e-9)
+        #expect(WrappedLoader.retryDelay(attempt: -1, jitter: 7) == WrappedLoader.retryDelay(attempt: 0, jitter: 1))
+    }
+
+    /// A quiet retry behind the unreachable screen never shows "reading…": the screen stays until a Mac answers,
+    /// then the year replaces it.
+    @MainActor @Test func aQuietRetryKeepsTheUnreachableScreenUntilAMacAnswers() async {
+        final class Flaky: WrappedSessionSource {
+            var up = false
+            var seen: [WrappedLoader.State] = []
+            weak var loader: WrappedLoader?
+            func canReadWrappedSessions(on macID: String) -> Bool { true }
+            func wrappedSessions(on macID: String, cursor: String?) async throws -> (sessions: [WrappedSession], next: String?) {
+                if let loader { seen.append(loader.state) }
+                guard up else { throw CancellationError() }
+                return ([WrappedYearTests.session("a", WrappedYearTests.date(2, 2))], nil)
+            }
+        }
+        let mac = Flaky()
+        let loader = WrappedLoader()
+        mac.loader = loader
+        await loader.load(source: mac, macs: [("m1", "Studio")], snapshot: WrappedSnapshot(), year: 2026, calendar: Self.calendar)
+        #expect(loader.state == .unreachable(macs: 1))
+        mac.seen = []
+        await loader.load(source: mac, macs: [("m1", "Studio")], snapshot: WrappedSnapshot(), year: 2026,
+                          calendar: Self.calendar, quiet: true)
+        #expect(loader.state == .unreachable(macs: 1))
+        #expect(mac.seen == [.unreachable(macs: 1)])
+        mac.up = true
+        await loader.load(source: mac, macs: [("m1", "Studio")], snapshot: WrappedSnapshot(), year: 2026,
+                          calendar: Self.calendar, quiet: true)
+        guard case .loaded(let year) = loader.state else {
+            Issue.record("not loaded: \(loader.state)")
+            return
+        }
+        #expect(year.allSessions == 1)
+        #expect(mac.seen.allSatisfy { $0 == .unreachable(macs: 1) })
+    }
 }

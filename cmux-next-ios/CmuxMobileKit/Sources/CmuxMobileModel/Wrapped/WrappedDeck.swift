@@ -89,9 +89,18 @@ public final class WrappedLoader {
 
     public init() {}
 
+    /// Seconds before automatic retry `attempt` (0 first) while the unreachable screen is shown: 2 s doubling to
+    /// 30 s, each scaled by 0.8 to 1.2 from `jitter` (0 to 1) so phones that lost the same Mac don't retry together.
+    public nonisolated static func retryDelay(attempt: Int, jitter: Double) -> Double {
+        let base = min(30, 2 * pow(2, Double(min(max(attempt, 0), 5))))
+        return base * (0.8 + 0.4 * min(max(jitter, 0), 1))
+    }
+
     /// Reads `macs` (id and name) through `source` and counts `year`. `snapshot`: the setup now.
+    /// `quiet`: an automatic retry behind the unreachable screen, which stays up (no reading screen) until a Mac
+    /// answers; a quiet read cut short leaves the state as it was.
     public func load(source: (any WrappedSessionSource)?, macs: [(id: String, name: String)], snapshot: WrappedSnapshot,
-                     year: Int, calendar: Calendar = .current) async {
+                     year: Int, calendar: Calendar = .current, quiet: Bool = false) async {
         guard let source else {
             state = .unreachable(macs: macs.count)
             return
@@ -103,7 +112,7 @@ public final class WrappedLoader {
                 coverage.missing.append(mac.name)
                 continue
             }
-            state = .loading(mac: mac.name, read: sessions.count)
+            if !quiet { state = .loading(mac: mac.name, read: sessions.count) }
             var cursor: String?
             var pages = 0
             do {
@@ -112,7 +121,7 @@ public final class WrappedLoader {
                     sessions += page.sessions
                     cursor = page.next
                     pages += 1
-                    state = .loading(mac: mac.name, read: sessions.count)
+                    if !quiet { state = .loading(mac: mac.name, read: sessions.count) }
                 } while cursor != nil && pages < Self.maxPages && !Task.isCancelled
                 if cursor != nil { coverage.truncated = true }
                 coverage.read.append(mac.name)
@@ -122,7 +131,7 @@ public final class WrappedLoader {
         }
         if Task.isCancelled {
             // A read cut short counts nothing: the next load starts it again.
-            state = .idle
+            if !quiet { state = .idle }
             return
         }
         guard !coverage.read.isEmpty else {

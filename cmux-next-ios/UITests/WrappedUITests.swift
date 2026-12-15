@@ -57,11 +57,12 @@ final class WrappedUITests: XCTestCase {
         }
     }
 
-    /// No Mac could be read: the reason and Try Again, never a card with made-up numbers.
+    /// No Mac could be read: the reason, retried on its own (no Try Again), never a card with made-up numbers.
     @MainActor func testUnreachable() {
         for (look, name) in [(XCUIDevice.Appearance.dark, "unreachable-dark"), (.light, "unreachable-light")] {
             let app = launch(fixture: "unreachable", look: look)
-            XCTAssertTrue(app.buttons["wrapped.retry"].waitForExistence(timeout: 30), "\(name): no Try Again")
+            XCTAssertTrue(app.otherElements["wrapped.unreachable"].waitForExistence(timeout: 30), "\(name): no unreachable screen")
+            XCTAssertFalse(app.buttons["wrapped.retry"].exists, "\(name): a Try Again button")
             XCTAssertFalse(app.buttons["wrapped.pause"].exists, "\(name): a story with no Mac read")
             Self.settle(1)
             capture(name: "wrapped~\(name)~00-unreachable")
