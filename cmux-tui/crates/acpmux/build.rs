@@ -113,6 +113,8 @@ fn test_shards() {
         println!("cargo::rustc-check-cfg=cfg(acpmux_tests_{shard})");
     }
     println!("cargo::rustc-check-cfg=cfg(acpmux_test_shard)");
+    // cargo-fuzz builds with `--cfg fuzzing` (fuzz/: the fast paths' reference oracles).
+    println!("cargo::rustc-check-cfg=cfg(fuzzing)");
     let Some(chosen) = chosen else {
         for shard in SHARDS {
             println!("cargo:rustc-cfg=acpmux_tests_{shard}");

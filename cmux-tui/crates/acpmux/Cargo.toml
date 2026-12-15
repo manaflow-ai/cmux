@@ -46,6 +46,13 @@ name = "icount"
 harness = false
 
 # A harness's stderr cleaned line by line, wall time per line (benches/stderr_clean.rs).
+# The reverse log scan's and the history ring's worst-case inputs against the code they
+# replaced (scripts/measure/worst-case-inputs.md).
+[[bench]]
+name = "fastpath_worst_case"
+harness = false
+required-features = ["reference"]
+
 [[bench]]
 name = "stderr_clean"
 harness = false
@@ -71,6 +78,10 @@ sim = []
 pause-replay = []
 # Dev only: builds the acpmux-protocol-ir bin above. Never in a shipped build.
 protocol-ir = []
+# Dev only: the fast paths' pre-rewrite code as oracles and their properties
+# (src/store/log_line_reference.rs, src/hub/history_fold_reference.rs), for fuzz/ and
+# benches/fastpath_worst_case.rs. Never in a shipped build.
+reference = []
 # Another crate's tests' in-process daemon that serves the v2 list (src/test_support.rs; row 7c,
 # cmux-tui-core's list callers). Never in a shipped build: only a crate's dev-dependencies turn it
 # on. Its gates print and compare their rounds through `acpmux_book::gate_rounds`.
