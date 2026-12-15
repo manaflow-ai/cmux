@@ -332,6 +332,36 @@ impl SshBootstrapper {
         lock
     }
 
+    async fn local_payload(
+        &self,
+        source: &Path,
+        remote: &Platform,
+    ) -> Result<Option<crate::ssh_artifacts::Payload>, BootstrapError> {
+        let source = source.to_path_buf();
+        let remote = remote.clone();
+        let build_identity = self.config.build_identity.clone();
+        let base_url = self.config.payload_base_url.clone();
+        let cache = self.config.payload_cache.clone();
+        let proxy_pac = self.config.payload_proxy_pac.clone();
+        // A bundled executable can be tens of megabytes. Its synchronous
+        // checksum read must not occupy an async executor worker.
+        tokio::task::spawn_blocking(move || {
+            crate::ssh_artifacts::payload(
+                &source,
+                &build_identity,
+                &remote.os,
+                &remote.arch,
+                &crate::ssh_artifacts::PayloadSource {
+                    base_url: &base_url,
+                    cache: cache.as_deref(),
+                    proxy_pac: proxy_pac.as_deref(),
+                },
+            )
+        })
+        .await
+        .map_err(|error| BootstrapError::Io(std::io::Error::other(error.to_string())))?
+    }
+
     async fn install_local_binary(&self) -> Result<BootstrapOutcome, BootstrapError> {
         let deadline = Instant::now() + self.config.timeout;
         let source = self.config.local_binary.as_deref().ok_or_else(|| {
@@ -339,17 +369,7 @@ impl SshBootstrapper {
         })?;
         let remote = self.remote_platform().await?;
         let local = Platform::local();
-        let artifact = match crate::ssh_artifacts::payload(
-            source,
-            &self.config.build_identity,
-            &remote.os,
-            &remote.arch,
-            &crate::ssh_artifacts::PayloadSource {
-                base_url: &self.config.payload_base_url,
-                cache: self.config.payload_cache.as_deref(),
-                proxy_pac: self.config.payload_proxy_pac.as_deref(),
-            },
-        )? {
+        let artifact = match self.local_payload(source, &remote).await? {
             Some(
                 crate::ssh_artifacts::Payload::Bundled(path)
                 | crate::ssh_artifacts::Payload::Client(path),
@@ -839,36 +859,58 @@ fn pinned_package_digest(stdout: &[u8]) -> Option<String> {
     Some(digest.to_owned())
 }
 
-/// Compressed upload bytes, in order, or the read error that ended them.
-type UploadChunks = mpsc::Receiver<std::io::Result<Vec<u8>>>;
+/// The compressor must explicitly finish; channel closure alone can also
+/// mean that its blocking task stopped unexpectedly.
+enum UploadChunk {
+    Bytes(Vec<u8>),
+    Finished,
+}
 
-/// Compresses `source` on a blocking thread into bounded chunks. Dropping the
-/// receiver stops the compressor at its next chunk.
+type UploadChunks = mpsc::Receiver<std::io::Result<UploadChunk>>;
+
+/// Compresses source in bounded chunks on the blocking pool. Wait for output
+/// capacity asynchronously so slow uploads cannot occupy blocking workers.
 fn compress_upload(source: &Path) -> UploadChunks {
     let (sender, receiver) = mpsc::channel(4);
     let source = source.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    tokio::spawn(async move {
         use std::io::Read;
 
-        let file = match std::fs::File::open(&source) {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = sender.blocking_send(Err(error));
+        let mut encoder = match tokio::task::spawn_blocking(move || {
+            std::fs::File::open(source).map(|file| {
+                GzEncoder::new(std::io::BufReader::new(file), Compression::default())
+            })
+        })
+        .await
+        {
+            Ok(Ok(encoder)) => encoder,
+            Ok(Err(error)) => {
+                let _ = sender.send(Err(error)).await;
                 return;
             }
+            Err(_) => return,
         };
-        let mut encoder = GzEncoder::new(std::io::BufReader::new(file), Compression::default());
-        loop {
-            let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
-            match (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk) {
-                Ok(0) => return,
-                Ok(_) => {
-                    if sender.blocking_send(Ok(chunk)).is_err() {
-                        return;
-                    }
+        while let Ok(permit) = sender.reserve().await {
+            // Reserve before computing: each upload keeps at most four
+            // queued or in-progress output chunks.
+            let Ok((next_encoder, result, chunk)) = tokio::task::spawn_blocking(move || {
+                let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
+                let result = (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk);
+                (encoder, result, chunk)
+            })
+            .await
+            else {
+                return;
+            };
+            encoder = next_encoder;
+            match result {
+                Ok(0) => {
+                    permit.send(Ok(UploadChunk::Finished));
+                    return;
                 }
+                Ok(_) => permit.send(Ok(UploadChunk::Bytes(chunk))),
                 Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
+                    permit.send(Err(error));
                     return;
                 }
             }
@@ -890,12 +932,16 @@ async fn write_upload(
         return Err(BootstrapError::Io(std::io::Error::other("SSH stdin pipe is unavailable")));
     };
     while let Some(chunk) = chunks.recv().await {
-        let chunk = chunk.map_err(BootstrapError::Io)?;
-        if stdin.write_all(&chunk).await.is_err() {
-            return Ok(false);
+        match chunk.map_err(BootstrapError::Io)? {
+            UploadChunk::Bytes(bytes) => {
+                if stdin.write_all(&bytes).await.is_err() {
+                    return Ok(false);
+                }
+            }
+            UploadChunk::Finished => return Ok(stdin.shutdown().await.is_ok()),
         }
     }
-    Ok(stdin.shutdown().await.is_ok())
+    Ok(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1105,6 +1151,74 @@ mod tests {
         let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
         fifo.to_string_lossy().into_owned()
+    }
+
+    /// A slow local artifact read must yield to other work on the async executor.
+    /// The writer's watchdog also lets this test finish with the original inline
+    /// checksum implementation, which cannot poll the release future until EOF.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn bundled_payload_verification_yields_to_the_executor() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("cmux-tui-ssh");
+        std::fs::create_dir(&directory).unwrap();
+        let source = root.path().join("cmux-tui");
+        let bundled = directory.join("cmux-tui-x86_64-unknown-linux-musl");
+        let bytes = b"fixture bundle";
+        std::fs::write(
+            directory.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "commit": "fixture-build",
+                "binaries": {
+                    "cmux-tui-x86_64-unknown-linux-musl": format!("{:x}", Sha256::digest(bytes)),
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::rename(make_blocking_fifo(root.path()), &bundled).unwrap();
+        let mut config = SshBootstrapConfig::defaults("host");
+        config.build_identity = "fixture-build".into();
+        let bootstrapper = SshBootstrapper::new(config).unwrap();
+        let remote = Platform { os: "linux".into(), arch: "x86_64".into() };
+
+        let (release, ready) = std::sync::mpsc::channel();
+        let pipe = bundled.clone();
+        let writer = std::thread::spawn(move || {
+            let responsive = ready.recv_timeout(Duration::from_secs(3)).is_ok();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut file = loop {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&pipe)
+                {
+                    Ok(file) => break file,
+                    Err(error) if error.raw_os_error() == Some(libc::ENXIO)
+                        && Instant::now() < deadline =>
+                    {
+                        std::thread::park_timeout(Duration::from_millis(2));
+                    }
+                    Err(error) => panic!("could not open fixture pipe: {error}"),
+                }
+            };
+            file.write_all(bytes).unwrap();
+            responsive
+        });
+        let (artifact, ()) = tokio::join!(
+            biased;
+            bootstrapper.local_payload(&source, &remote),
+            async { let _ = release.send(()); },
+        );
+        assert!(writer.join().unwrap(), "verification blocked the async executor");
+        assert!(matches!(
+            artifact,
+            Ok(Some(crate::ssh_artifacts::Payload::Bundled(path))) if path == bundled
+        ));
     }
 
     /// Runs the real staging command in `sh` against a stand-in `npm` that
@@ -1474,6 +1588,92 @@ mod tests {
             BootstrapOutcome::Installed
         );
         assert_eq!(fs::read(installed).unwrap(), b"exact unpublished build");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn compressed_upload_requires_producer_completion() {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (sender, chunks) = mpsc::channel(1);
+        // The local compressor stopped without completing its stream.
+        drop(sender);
+
+        let sent = write_upload(Some((child.stdin.take(), chunks))).await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        assert!(!sent, "an abandoned producer cannot complete an upload");
+    }
+
+    #[test]
+    fn compression_backpressure_leaves_blocking_pool_available() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("binary");
+        // A deterministic, poorly compressible fixture that exceeds the
+        // four-chunk queue. Repeated text would fit in one compressed chunk.
+        let mut bytes = vec![0_u8; 8 * UPLOAD_CHUNK_BYTES];
+        let mut state = 0x0123_4567_89ab_cdef_u64;
+        for chunk in bytes.chunks_exact_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        std::fs::write(&source, &bytes).unwrap();
+
+        runtime.block_on(async {
+            let mut chunks = compress_upload(&source);
+            let filled = tokio::time::timeout(Duration::from_secs(10), async {
+                while chunks.len() < 4 && !chunks.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(filled.is_ok() && chunks.len() == 4, "fixture must fill the queue");
+            // Leave the upload unconsumed. An unrelated blocking operation
+            // must finish even though the compressor has more bytes to produce.
+            let other = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| 42),
+            )
+            .await;
+            assert!(matches!(other, Ok(Ok(42))), "compression occupied the only blocking worker");
+
+            // After backpressure clears, the same compressor must resume
+            // and deliver a complete gzip stream, byte for byte.
+            let compressed = tokio::time::timeout(Duration::from_secs(10), async {
+                let mut output = Vec::new();
+                while let Some(chunk) = chunks.recv().await {
+                    match chunk.unwrap() {
+                        UploadChunk::Bytes(bytes) => output.extend(bytes),
+                        UploadChunk::Finished => return output,
+                    }
+                }
+                panic!("compressor stopped without completing");
+            })
+            .await
+            .unwrap();
+            let mut decoded = Vec::new();
+            std::io::Read::read_to_end(
+                &mut flate2::read::GzDecoder::new(compressed.as_slice()),
+                &mut decoded,
+            )
+            .unwrap();
+            assert_eq!(decoded, bytes);
+        });
     }
 
     /// A first connect uploads tens of megabytes over the user's own link, so
