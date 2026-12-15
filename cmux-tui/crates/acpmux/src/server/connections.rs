@@ -1118,6 +1118,12 @@ fn subscription_failure(code: crate::subscriptions::Failure) -> RpcError {
         .with_data(json!({"reason": format!("subscription.{code}"), "code": code}))
 }
 
+/// A subscription this daemon does not start: invalid params, reason `subscription.unsupported`.
+fn unsupported_subscription(message: &str) -> RpcError {
+    RpcError::invalid_params(message)
+        .with_data(json!({"reason": "subscription.unsupported", "code": "unsupported"}))
+}
+
 fn failure(f: chatgpt::Failure) -> RpcError {
     failure_in("chatgpt", f)
 }
@@ -1602,11 +1608,14 @@ pub(crate) async fn handle(
                     announce_later(&hub);
                 }
             };
+            // Grok Build signs in with its own CLI login; a Copilot plan has no launch path
+            // yet (`agent/command.rs` refuses its token). The refusal carries a reason so
+            // Settings says so instead of "Couldn't reach ...".
             if matches!(name.as_str(), "grok" | "copilot") {
-                return Err(RpcError::invalid_params("This subscription cannot be connected here"));
+                return Err(unsupported_subscription("This subscription cannot be connected here"));
             }
             let provider = crate::subscriptions::Provider::parse(&name)
-                .ok_or_else(|| RpcError::invalid_params("invalid subscription provider"))?;
+                .ok_or_else(|| unsupported_subscription("invalid subscription provider"))?;
             let region = text("region")
                 .map(|value| {
                     crate::subscriptions::KimiRegion::parse(value)
