@@ -690,10 +690,15 @@ impl LocalStore {
         let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
         let mut line = |line: &[u8]| {
+            let head = super::log_line::parse_line_head(line);
             if let Some(noting) = noting.borrow_mut().as_mut() {
-                noting.line(record_dir(line), record_kind(line));
+                let (d, k) = head.map_or_else(
+                    || (record_dir(line), record_kind(line)),
+                    |(_, d, k)| (Some(d), Some(k)),
+                );
+                noting.line(d, k);
             }
-            match record_seq(line) {
+            match head.map(|(s, _, _)| s).or_else(|| record_seq(line)) {
                 Some(seq) if seq >= before => return true,
                 Some(seq) if seq <= after => {
                     done.set(true);
@@ -701,7 +706,8 @@ impl LocalStore {
                 }
                 _ => {}
             }
-            if let (Some(dir), Some(kind)) = (record_dir(line), record_kind(line))
+            if let Some((dir, kind)) =
+                head.map(|(_, d, k)| (d, k)).or_else(|| record_dir(line).zip(record_kind(line)))
                 && (skip(dir, kind) || may_match.is_some_and(|may| !may(line, dir, kind)))
             {
                 return true;
