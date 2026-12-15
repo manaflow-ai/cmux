@@ -301,7 +301,8 @@ struct TerminalComposer: View {
 #if DEBUG
 /// How many times the composer's attach menu was built (`TerminalAttachMenuStableTests`).
 @MainActor enum TerminalAttachMenuProbe {
-    static var builds = 0
+    /// Per page (its model), so another terminal on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
 }
 #endif
 
@@ -320,7 +321,7 @@ struct TerminalAttachMenu: View, Equatable {
 
     var body: some View {
         #if DEBUG
-        TerminalAttachMenuProbe.builds += 1
+        TerminalAttachMenuProbe.builds[ObjectIdentifier(model), default: 0] += 1
         #endif
         return Menu {
             Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }

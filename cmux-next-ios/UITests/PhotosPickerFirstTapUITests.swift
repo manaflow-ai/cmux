@@ -72,8 +72,8 @@ final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
 
     @MainActor
     func testTerminalAttachMenu() {
-        // The terminal attach menu was rebuilt with every redraw of the composer, and a menu rebuilt while it is open
-        // drops the tap on its row: the Photo Library tap was ignored here (expected to fail until T91's fix).
+        // The attach menu was rebuilt with every redraw of the composer, and a menu rebuilt while it is open dropped
+        // the tap on its row: the Photo Library tap was ignored here. The menu is built once now (`TerminalAttachMenu`).
         run("terminal", args: ["-cmux-mobile-demo", "ws-terminal-armed"], settle: 7) { app in
             C.steps([
                 { C.tap(C.any(app, "terminal.composer.attach"), "attach") },

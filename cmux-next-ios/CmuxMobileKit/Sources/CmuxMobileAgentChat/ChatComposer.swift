@@ -1142,15 +1142,16 @@ struct AttachmentThumb: View {
 #if DEBUG
 /// How many times the chat composer's + menu was built (`ChatPlusMenuStableTests`).
 @MainActor enum ChatPlusMenuProbe {
-    static var builds = 0
+    /// Per chat (its store), so another chat on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
 }
 #endif
 
 /// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
 /// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
 /// typed, each context usage update while the agent runs) leave it as it is: a menu rebuilt while
-/// it is open drops the finger's highlight and the tap with it. Its body reads only the store's
-/// modes, so a mode change still rebuilds it.
+/// it is open drops the finger's highlight and the tap with it. Its body reads the store's modes
+/// and the current one, so a mode list or a mode switch still rebuilds it.
 struct ChatPlusMenu: View, Equatable {
     let store: AgentChatStore
     let commands: [ACPAvailableCommand]
@@ -1166,8 +1167,11 @@ struct ChatPlusMenu: View, Equatable {
 
     var body: some View {
         #if DEBUG
-        ChatPlusMenuProbe.builds += 1
+        ChatPlusMenuProbe.builds[ObjectIdentifier(store), default: 0] += 1
         #endif
+        // Read here, not only in the toggle's and picker's getters, so a mode switch (from the
+        // Mac, the agent or the pill) rebuilds the menu with its check in the right place.
+        let current = store.currentModeID
         return Menu {
             Section {
                 if CameraPicker.isAvailable {
@@ -1186,14 +1190,14 @@ struct ChatPlusMenu: View, Equatable {
             Section {
                 if let plan = store.planModeSwitch {
                     Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
-                        get: { plan.isOn(currentModeID: store.currentModeID) },
+                        get: { plan.isOn(currentModeID: current) },
                         set: { store.setMode(plan.mode(on: $0)) }
                     ))
                 }
                 if !store.modes.isEmpty {
                     Menu {
                         Picker("Permission mode", selection: Binding(
-                            get: { store.currentModeID ?? "" },
+                            get: { current ?? "" },
                             set: { store.setMode($0) }
                         )) {
                             ForEach(store.modes) { Text($0.name).tag($0.id) }

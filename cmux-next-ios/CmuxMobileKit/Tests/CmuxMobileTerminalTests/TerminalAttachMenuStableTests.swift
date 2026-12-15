@@ -49,6 +49,9 @@ import UIKit
         let host: UIHostingController<TerminalComposer>
         let window: UIWindow
 
+        /// How many times this page's attach menu was built.
+        var builds: Int { TerminalAttachMenuProbe.builds[ObjectIdentifier(model), default: 0] }
+
         func frames(_ count: Int) {
             for _ in 0 ..< count {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
@@ -83,15 +86,15 @@ import UIKit
         try withVoice {
             let page = try page()
             defer { page.window.isHidden = true }
-            let built = TerminalAttachMenuProbe.builds
+            let built = page.builds
             try #require(built > 0, "the composer shows its attach menu")
             let spinner = ["·", "✢", "✳", "✶", "✻", "✽"]
             for tick in 0 ..< 30 {
                 page.tab.title = "\(spinner[tick % spinner.count]) Working"
                 page.frames(1)
             }
-            #expect(TerminalAttachMenuProbe.builds - built == 0,
-                    "the attach menu was built \(TerminalAttachMenuProbe.builds - built) more times while the agent's title ticked 30 times")
+            #expect(page.builds - built == 0,
+                    "the attach menu was built \(page.builds - built) more times while the agent's title ticked 30 times")
         }
     }
 
@@ -99,14 +102,14 @@ import UIKit
     @Test func typingDoesNotRebuildTheMenu() throws {
         let page = try page()
         defer { page.window.isHidden = true }
-        let built = TerminalAttachMenuProbe.builds
+        let built = page.builds
         try #require(built > 0, "the composer shows its attach menu")
         for letter in "hello world" {
             page.model.composerText.append(letter)
             page.frames(1)
         }
-        #expect(TerminalAttachMenuProbe.builds - built == 0,
-                "the attach menu was built \(TerminalAttachMenuProbe.builds - built) more times while 11 letters were typed")
+        #expect(page.builds - built == 0,
+                "the attach menu was built \(page.builds - built) more times while 11 letters were typed")
     }
 }
 #endif

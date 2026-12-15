@@ -22,6 +22,9 @@ import UIKit
         let host: UIHostingController<AnyView>
         let window: UIWindow
 
+        /// How many times this chat's + menu was built.
+        var builds: Int { ChatPlusMenuProbe.builds[ObjectIdentifier(store), default: 0] }
+
         func frames(_ count: Int) {
             for _ in 0 ..< count {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
@@ -53,26 +56,39 @@ import UIKit
     @Test func contextUsageWhileTheAgentRunsDoesNotRebuildTheMenu() throws {
         let page = page()
         defer { page.window.isHidden = true }
-        let built = ChatPlusMenuProbe.builds
+        let built = page.builds
         try #require(built > 0, "the composer shows its + menu")
         for tick in 1 ... 30 {
             page.store.apply(.update(.usage(used: 1_000 * tick, size: 200_000)))
             page.frames(1)
         }
         try #require(page.store.contextUsage?.used == 30_000, "the usage updates reached the store")
-        #expect(ChatPlusMenuProbe.builds - built == 0,
-                "the + menu was built \(ChatPlusMenuProbe.builds - built) more times over 30 context usage updates")
+        #expect(page.builds - built == 0,
+                "the + menu was built \(page.builds - built) more times over 30 context usage updates")
     }
 
     /// What the menu lists still updates it: the agent's commands arriving add its Commands row.
     @Test func newCommandsRebuildTheMenu() throws {
         let page = page()
         defer { page.window.isHidden = true }
-        let built = ChatPlusMenuProbe.builds
+        let built = page.builds
         try #require(built > 0, "the composer shows its + menu")
         page.store.apply(.update(.availableCommands([ACPAvailableCommand(name: "review", description: "Review the diff", hint: nil)])))
         page.frames(3)
-        #expect(ChatPlusMenuProbe.builds > built, "the agent's commands came and the menu was not built again")
+        #expect(page.builds > built, "the agent's commands came and the menu was not built again")
+    }
+
+    /// A mode switch (from the Mac, the agent or the pill) moves the Plan Mode toggle and the
+    /// Permission Mode check: the menu is built again.
+    @Test func aModeSwitchRebuildsTheMenu() throws {
+        let page = page()
+        defer { page.window.isHidden = true }
+        let built = page.builds
+        try #require(built > 0, "the composer shows its + menu")
+        page.store.apply(.update(.currentMode("plan")))
+        page.frames(3)
+        try #require(page.store.currentModeID == "plan", "the mode switch reached the store")
+        #expect(page.builds > built, "the mode switched and the menu was not built again")
     }
 }
 #endif
