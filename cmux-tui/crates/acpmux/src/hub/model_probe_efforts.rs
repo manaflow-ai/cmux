@@ -43,6 +43,30 @@ pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -
     walks_models(&crate::config::base_agent(name, profile))
 }
 
+/// The probe's refusal for an agent of `family` whose `session/new` answer lists no model: oh-my-pi
+/// (omp 19.6.0) with no provider signed in answers with only its mode and thinking options, and
+/// its "use existing local credentials" method makes it look signed in (a Nightly read "No models
+/// yet" with nothing to press, 2026-12-14). Worded as a sign-in refusal (`probe_needs_person`), so
+/// the picker offers its Sign In (`omp login`). Only for omp: another agent may list its models
+/// later or not at all.
+pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+    if family != "omp" {
+        return None;
+    }
+    let options = session_new.get("configOptions").and_then(Value::as_array);
+    let has_model_option = options
+        .is_some_and(|o| o.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+    let has_models = session_new
+        .get("models")
+        .and_then(|m| m.get("availableModels"))
+        .and_then(Value::as_array)
+        .is_some_and(|m| !m.is_empty());
+    (!has_model_option && !has_models).then(|| {
+        "Authentication required: oh-my-pi has no model provider signed in. Run `omp login`."
+            .to_owned()
+    })
+}
+
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its
 /// levels are already in the answer).
 fn listed_models(config_options: &[Value]) -> Vec<String> {

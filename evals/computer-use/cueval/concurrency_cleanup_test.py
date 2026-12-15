@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -17,7 +18,7 @@ from cueval import concurrent_bench, concurrency_compare
 
 
 class CleanupReceiptTests(unittest.TestCase):
-    def run_benchmark(self, *, fail_setup=None, fail_cleanup=None, sessions=None):
+    def run_benchmark(self, *, fail_setup=None, fail_cleanup=None, sessions=None, close_hook=None):
         windows = [{"title": f"Fixture {i}", "marker": f"Marker {i}"} for i in range(32)]
         manifest = {"app_id": "owned-fixture", "windows": windows}
         created, closed = [], []
@@ -46,6 +47,8 @@ class CleanupReceiptTests(unittest.TestCase):
 
             def close(self):
                 closed.append(self.cell)
+                if close_hook is not None:
+                    close_hook(self.cell)
                 if self.cell == fail_cleanup:
                     raise RuntimeError("synthetic cleanup failure")
 
@@ -110,6 +113,68 @@ class CleanupReceiptTests(unittest.TestCase):
         self.assertEqual(rows[0]["summary"]["steady"]["completed"], 2)
         self.assertNotIn("cleanup_error", rows[0])
         self.assertCountEqual(created, closed)
+
+    def test_cleanup_overlaps_waits_with_a_bounded_worker_count(self):
+        gate = threading.Barrier(8, timeout=5)
+        lock = threading.Lock()
+        active = peak = 0
+
+        def close_hook(_):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            try:
+                gate.wait()
+            finally:
+                with lock:
+                    active -= 1
+
+        code, rows, created, closed = self.run_benchmark(sessions=32, close_hook=close_hook)
+        self.assertEqual(code, 0, rows)
+        self.assertCountEqual(closed, created)
+        self.assertEqual(peak, 8)
+        self.assertEqual(active, 0)
+
+    def test_cleanup_worker_start_failure_still_closes_every_client_once(self):
+        executor = concurrent_bench.ThreadPoolExecutor
+        for after_enqueue in (False, True):
+            attempts = []
+
+            class PartialPool(executor):
+                def submit(self, fn, *args, **kwargs):
+                    super().submit(fn, *args, **kwargs)
+                    raise RuntimeError("synthetic thread start failure after enqueue")
+
+            def make_pool(*args, **kwargs):
+                if kwargs.get("max_workers") == 8:
+                    attempts.append(8)
+                    if not after_enqueue:
+                        raise RuntimeError("synthetic unavailable cleanup threads")
+                    return PartialPool(*args, **kwargs)
+                return executor(*args, **kwargs)
+
+            with self.subTest(after_enqueue=after_enqueue):
+                with patch.object(concurrent_bench, "ThreadPoolExecutor", side_effect=make_pool):
+                    code, rows, created, closed = self.run_benchmark(sessions=32)
+                self.assertEqual(attempts, [8])
+                self.assertEqual(code, 0, rows)
+                self.assertCountEqual(closed, created)
+                self.assertEqual(len(closed), len(set(closed)))
+
+    def test_multiple_cleanup_errors_preserve_existing_classification(self):
+        def close_hook(cell):
+            if cell == (4, 0):
+                raise LookupError("first created client")
+            if cell == (4, 3):
+                raise RuntimeError("last created client")
+
+        code, rows, created, closed = self.run_benchmark(close_hook=close_hook)
+        self.assertEqual(code, 1)
+        self.assertCountEqual(closed, created)
+        self.assertEqual(rows[2]["cleanup_error"], "LookupError")
+        self.assertEqual(rows[2]["summary"]["steady"]["completed"], 4)
+        self.assertEqual(rows[3]["setup_error"], "PreviousCleanupError")
 
     def test_invalid_cleanup_error_is_rejected(self):
         code, rows, _, _ = self.run_benchmark()
