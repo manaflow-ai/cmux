@@ -311,12 +311,15 @@ def conditional_get(path: str, store: Path) -> object:
 
 
 def head_check_runs(api: Callable[[str], object], repo: str, sha: str) -> list[dict]:
+    """The head's latest check runs, read only until a page shows one running or red check: such a head cannot
+    qualify, and judge_pr needs no more of it. Reading every page cost run 49607048049 73 of its 157 calls, on
+    heads of 206 to 2,021 check runs whose first page already showed a running or red one."""
     runs: list[dict] = []
     for page in range(1, 11):
         got = api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}&filter=latest")["check_runs"]
         runs += [{"name": r["name"], "conclusion": r.get("conclusion"), "suite": (r.get("check_suite") or {}).get("id")}
                  for r in got]
-        if len(got) < 100:
+        if len(got) < 100 or any(r.get("conclusion") is None or r.get("conclusion") in RED for r in got):
             break
     return runs
 
