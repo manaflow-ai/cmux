@@ -532,12 +532,20 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
         configured = {str(label) for label in raw_slots} if isinstance(raw_slots, dict) else set()
         labels = {label for label in _slots(env.get("CI_OWNED_POOL_SLOTS"))
                   if owned_matches_xcode(label, xcode_app)}
+        needs_admission = env.get("RUN_MACOS") == "true" or env.get("RUN_CLI") == "true"
+        online_labels = {item.get("name") for runner in runners if runner.get("status") == "online"
+                         for item in runner.get("labels", ())}
         # Only the configured class pools: a runner can carry an owned-looking
         # label (the aws Macs' glaeda-std-xcode-26.3, five runners per Mac)
         # that is not a pool PR compiles should land on.
         # A runner may carry an owned-looking label for another fleet.  Only
         # labels explicitly listed in CI_OWNED_POOL_SLOTS are candidates.
         for label in sorted(labels, key=owned_order):
+            # A side runner can keep the class online while admission's configured
+            # root label has no listener. A busy online root can still take the queue.
+            root = role_label_of(label, "root")
+            if needs_admission and root in configured and root not in online_labels:
+                continue
             online = [runner for runner in runners if runner.get("status") == "online"
                       and any(item.get("name") == label for item in runner.get("labels", ()))]
             idle = sum(not bool(runner.get("busy")) for runner in online)
