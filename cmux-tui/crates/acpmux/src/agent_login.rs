@@ -104,6 +104,9 @@ pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "agent_login/grok_unified_tests.rs"]
+mod grok_unified_tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
 /// `_acpmux/agent_login/*`.
