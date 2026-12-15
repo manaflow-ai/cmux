@@ -48,7 +48,21 @@ import UIKit
 @MainActor @Suite(.serialized) struct ChatMathScrollFrameTests {
     static var probeRows: [[String: Double]] = []
     /// PROBE ONLY: the main thread at background QoS through the drive (a loaded host's efficiency cores).
-    static let probeSlowCores = false
+    static let probeSlowCores = true
+    /// PROBE ONLY: threads that keep every core busy through the drive (a loaded CI host).
+    nonisolated static let probeSpin = Atomic<Bool>(false)
+    static func probeStartLoad() {
+        probeSpin.store(true, ordering: .relaxed)
+        for _ in 0 ..< ProcessInfo.processInfo.activeProcessorCount {
+            let thread = Thread {
+                var x = 0.0
+                while probeSpin.load(ordering: .relaxed) { for i in 0 ..< 10_000 { x += sqrt(Double(i)) } }
+                if x < 0 { print(x) }
+            }
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+    }
     /// A turn whose answer has inline math and a display block, different for every `salt` (bodies the renderer
     /// has not measured).
     static func mathTurn(_ n: Int, salt: String) -> [AgentSessionEvent] {
@@ -503,6 +517,7 @@ import UIKit
         let total = (burst + 240) * pauses + burst
         var stopped = false
         let qosSet = Self.probeSlowCores ? pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) : -1
+        if Self.probeSlowCores { Self.probeStartLoad() }
         let frames = await Self.drive(rig, frames: total) {
             if stopped { return 0 }
             inPhase += 1
@@ -537,7 +552,10 @@ import UIKit
             inPhase = 1
             return -step
         }
-        if Self.probeSlowCores { _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) }
+        if Self.probeSlowCores {
+            _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+            Self.probeSpin.store(false, ordering: .relaxed)
+        }
         let probeRows = Self.probeRows
         await Self.settle(rig, seconds: 10)
         Attachment.record(Self.tsv(frames), named: "chatmath-dense-frames.tsv")
