@@ -39,13 +39,17 @@ pub fn page_meta(html: &str, page: &Url) -> PageMeta {
 /// Display text: whitespace runs collapsed, control characters gone, at
 /// most `max` characters (cut with an ellipsis); None when empty.
 fn label(text: &str, max: usize) -> Option<String> {
-    let clean: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    // Build the normalized label in one pass. Keeping the whitespace runs as
+    // slices avoids the temporary Vec and joined String on every preview.
+    let mut clean = String::with_capacity(text.len());
+    let mut first = true;
+    for part in text.split_whitespace() {
+        if !first {
+            clean.push(' ');
+        }
+        first = false;
+        clean.extend(part.chars().filter(|c| !c.is_control()));
+    }
     if clean.is_empty() {
         return None;
     }
@@ -55,6 +59,16 @@ fn label(text: &str, max: usize) -> Option<String> {
     let mut cut: String = clean.chars().take(max - 1).collect();
     cut.push('…');
     Some(cut)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::label;
+
+    #[test]
+    fn label_normalizes_whitespace_and_controls() {
+        assert_eq!(label("  Git\0 hub \n preview  ", 64), Some("Git hub preview".into()));
+    }
 }
 
 /// "GitHub - manaflow-ai/cmux: ..." shows as "manaflow-ai/cmux: ...": a
