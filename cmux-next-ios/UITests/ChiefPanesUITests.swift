@@ -14,10 +14,10 @@ final class ChiefPanesUITests: XCTestCase {
     func testZoomOutShowsChiefTabsAndOpensOne() {
         let app = launch(tabs: 6)
         zoomOut(app)
-        XCTAssertTrue(app.buttons["Chief"].waitForExistence(timeout: 10), "Chief's card\n\(app.debugDescription)")
-        let tab = app.buttons["cargo test -p acpmux"]
+        XCTAssertTrue(app.buttons["Chief, tab"].waitForExistence(timeout: 10), "Chief's card\n\(app.debugDescription)")
+        let tab = app.buttons["cargo test -p acpmux, tab"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "a tab Chief opened on the Mac\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone"].exists, "Chief's browser tab")
+        XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone, tab"].exists, "Chief's browser tab")
         shot(app, "grid-6")
         tab.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(2))
@@ -30,7 +30,7 @@ final class ChiefPanesUITests: XCTestCase {
     func testChiefCardGoesBackToChief() {
         let app = launch(tabs: 6)
         zoomOut(app)
-        let chief = app.buttons["Chief"]
+        let chief = app.buttons["Chief, tab"]
         XCTAssertTrue(chief.waitForExistence(timeout: 10))
         chief.tap()
         XCTAssertTrue(app.buttons["chief.tabs"].waitForExistence(timeout: 10), "back on the Chief screen\n\(app.debugDescription)")
@@ -43,10 +43,10 @@ final class ChiefPanesUITests: XCTestCase {
     func testEmptyGridHasChiefOnly() {
         let app = launch(tabs: 0)
         zoomOut(app)
-        XCTAssertTrue(app.buttons["Chief"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["cargo test -p acpmux"].exists)
+        XCTAssertTrue(app.buttons["Chief, tab"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["cargo test -p acpmux, tab"].exists)
         // Chief can't be closed from the grid: its card has no close button.
-        XCTAssertFalse(app.buttons["Close"].exists, "Chief's card draws no close button")
+        XCTAssertFalse(app.buttons.matching(identifier: "xmark").firstMatch.exists, "Chief's card draws no close button")
         shot(app, "grid-0")
     }
 
