@@ -121,22 +121,42 @@ runs:
         }
         fill || fallback "$why"
         case "$LAY_PATH" in /*) dest=$LAY_PATH ;; *) dest="$GITHUB_WORKSPACE/$LAY_PATH" ;; esac
+        r=""
         if [ "$LAY_WHAT" = tests ]; then
           src="$cache/tests"; [ -d "$src" ] || soft "$sha carries no tests"
           # A test this run's commit holds with the exact bytes of an infra-reviewed staged copy stays as the
           # commit has it (scripts/ci/staged_tests.py; tests/test_ci_changed_tests_lay_copied_tests.py).
           if [ -d "$cache/staged" ] && [ -f "$cache/scripts/ci/staged_tests.py" ]; then
-            g=$(mktemp -d); git init -q "$g"
-            t=$(cap 50); [ "$t" -ge 5 ] \
-              && tmo "$t" git "${auth[@]}" -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
-              && git -C "$g" config remote.origin.url "$url" \
-              && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
-              && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1 \
-              && src="$r/tests" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+            # Reuse the workspace (or a local git mirror) when it already holds GITHUB_SHA with local blobs,
+            # avoiding a redundant network fetch and per-blob promisor round-trips to GitHub.
+            g=""; g_tmp=""
+            for cand in "${GITHUB_WORKSPACE:-}" "${mirrors[@]}"; do
+              if [ -n "$cand" ] && git -C "$cand" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+                && [ "$(git -C "$cand" config --get remote.origin.promisor 2>/dev/null || true)" != "true" ]; then
+                g="$cand"; break
+              fi
+            done
+            if [ -z "$g" ]; then
+              g_tmp=$(mktemp -d); git init -q "$g_tmp"
+              t=$(cap 50)
+              if [ "$t" -ge 5 ] \
+                && tmo "$t" git "${auth[@]}" -C "$g_tmp" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
+                && git -C "$g_tmp" config remote.origin.url "$url"; then
+                g="$g_tmp"
+              fi
+            fi
+            if [ -n "$g" ] && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
+              && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1; then
+              src="$r/tests"
+            else
+              echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+            fi
+            [ -n "$g_tmp" ] && rm -rf "$g_tmp" || true
           fi
         else
           src="$cache/scripts/ci"
         fi
         mkdir -p "$dest" && cp -R "$src/." "$dest/" || soft "copy into $dest failed"
+        [ -n "$r" ] && rm -rf "$r" || true
         echo "ref=$sha" >> "$GITHUB_OUTPUT"
         echo "ci-infra/stable ${sha:0:12} (cmux-infra $(head -c 12 "$cache/.cmux-infra-sha" 2>/dev/null)) $LAY_WHAT laid over $LAY_PATH"

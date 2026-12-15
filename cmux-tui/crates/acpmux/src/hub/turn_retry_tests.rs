@@ -330,3 +330,53 @@ async fn a_capacity_retry_restarts_the_stalled_count_and_holds_past_its_next_try
     let events = hub.events(&session.id, 0, 1_000).unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "turn_retrying").count(), 3);
 }
+
+/// OpenCode's `_meta["opencode/retry"]` from the person's Nightly, 2026-12-14 (a Morph Ultra route
+/// down): its attempt, the error's message, the wait to `nextRetryAt` and the outage it names.
+fn opencode(attempt: u64) -> Value {
+    opencode_retry(
+        &json!({"attempt": attempt, "error": {"message":
+            "ConnectionRefused: Unable to connect. Is the computer able to access the url?",
+            "type": "provider.transport"}, "nextRetryAt": "2026-12-15T01:57:45.884Z"}),
+        1_797_299_865_884 - 80_000,
+    )
+    .unwrap()
+}
+
+#[test]
+fn opencode_retry_reads_its_attempt_error_and_next_try() {
+    let retry = opencode(2);
+    assert_eq!(retry["source"], "opencode");
+    assert_eq!(retry["attempt"], 2);
+    assert_eq!(
+        retry["error"],
+        "ConnectionRefused: Unable to connect. Is the computer able to access the url?"
+    );
+    assert_eq!(retry["retryDelayMs"], 80_000);
+    assert_eq!(retry["cause"], "unreachable");
+    assert_eq!(retry_line(&retry), "unavailable");
+    assert!(opencode_retry(&Value::Null, 0).is_none(), "its null ends a try, no retry");
+}
+
+#[test]
+fn an_unanswered_opencode_retry_reads_as_a_dead_route() {
+    assert!(route_unanswered(&opencode(3)));
+    assert!(!sign_in_refused(&opencode(3)), "OpenCode has no Claude sign-in end");
+}
+
+/// OpenCode waits about 80 s between tries: its third try of a model that never answered ends the
+/// turn with the route-unanswered error, which the daemon does not resend.
+#[tokio::test]
+async fn an_unanswered_opencode_route_ends_its_turn_at_the_third_try() {
+    let (hub, session) = running_turn().await;
+    hub.end_route_unanswered(&session, &opencode(2));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none(), "the second try ends nothing");
+    hub.end_route_unanswered(&session, &opencode(3));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (turn, answer) = session.steer_end.borrow().clone().expect("the third ends the turn");
+    assert_eq!(turn, "turn-1");
+    let e = Hub::route_unanswered_error(&answer).unwrap();
+    assert_eq!(e.data.as_ref().unwrap()["detail"], "route_unanswered");
+    assert_eq!(crate::turn_errors::transient_cause(&e.message), None, "{}", e.message);
+}

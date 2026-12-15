@@ -107,10 +107,11 @@ pub(crate) fn sources(
     out
 }
 
-/// The folder of the one copy of the helper with bundle id `bundle_id`, the same folder the
-/// cmux-tui daemon's Computer Use and the app stage it in.
-pub(crate) fn staging_root(user_home: &Path, bundle_id: &str) -> PathBuf {
-    cmux_signed_bundle::helper_folder(user_home, bundle_id)
+/// The folder of the copy of `helper` (bundle id `bundle_id`): its build's own, keyed by the app
+/// that carries it (`cmux_signed_bundle::folder_for`), the same folder the cmux-tui daemon's
+/// Computer Use and the app stage that build's helper in.
+pub(crate) fn staging_root(user_home: &Path, helper: &Path, bundle_id: &str) -> PathBuf {
+    cmux_signed_bundle::folder_for(user_home, helper, bundle_id)
 }
 
 /// This daemon's folder of the per-digest layout before the fixed path
@@ -181,7 +182,7 @@ fn resolve_one(source: &Source, user_home: &Path) -> Result<Resolved, String> {
             // The copy must be the source's own code, signed as the source is.
             let requirement = cmux_signed_bundle::designated_requirement(bundle)?;
             let parts = cmux_signed_bundle::digest_parts(EXECUTABLE);
-            let root = staging_root(user_home, &id);
+            let root = staging_root(user_home, bundle, &id);
             let staged = cmux_signed_bundle::stage(bundle, &root, &parts, |copy| {
                 cmux_signed_bundle::verify(copy, &requirement)
             })?;

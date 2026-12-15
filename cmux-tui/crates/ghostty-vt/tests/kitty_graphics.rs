@@ -1021,3 +1021,61 @@ fn replay_keeps_anonymous_placements_separate_from_later_explicit_ids() {
     assert_eq!(source.kitty_graphics_snapshot().unwrap().placements.len(), 3);
     assert_eq!(mirror.kitty_graphics_snapshot().unwrap().placements.len(), 3);
 }
+
+/// Sends one direct RGB transmission in 64-byte base64 chunks (`m=1` ... `m=0`), as a game or a video player does.
+fn send_chunked_rgb(terminal: &mut Terminal, control: &str, pixels: &[u8]) {
+    let encoded = encode_base64(pixels);
+    let chunks = encoded.as_bytes().chunks(64).collect::<Vec<_>>();
+    for (n, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(n + 1 < chunks.len());
+        let params = if n == 0 { format!("{control},m={more}") } else { format!("m={more}") };
+        terminal.vt_write(&kitty(&params, std::str::from_utf8(chunk).unwrap()));
+    }
+}
+
+/// A game or a video draws one Kitty image per frame (doom-kitty sends `a=T,i=1,p=1` every frame, cmux#83876). The
+/// terminal keeps one image and one placement however many frames arrive, frees a deleted id at once, and evicts the
+/// oldest images at its storage limit, so its image memory holds flat while frames stream.
+#[test]
+fn streamed_frames_replace_free_and_evict_so_storage_stays_flat() {
+    let (width, height) = (16_usize, 10_usize);
+    let frame_bytes = width * height * 3;
+    let frame = |k: usize| (0..frame_bytes).map(|i| ((i + k * 31) & 255) as u8).collect::<Vec<_>>();
+    let mut terminal = terminal();
+
+    let mut last_generation = 0;
+    for k in 0..300 {
+        terminal.vt_write(b"\x1b[H");
+        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i=1,p=1,q=2,C=1"), &frame(k));
+        let snapshot = terminal.kitty_graphics_snapshot().unwrap();
+        assert_eq!(snapshot.images.len(), 1, "frame {k}: the same id replaces the image");
+        assert_eq!(snapshot.placements.len(), 1, "frame {k}: the same placement id replaces the placement");
+        let image = snapshot.image(1).unwrap();
+        assert_eq!(&*image.data, &frame(k)[..], "frame {k}: the newest pixels");
+        assert!(image.generation > last_generation, "frame {k}: a replaced image is a new generation");
+        last_generation = image.generation;
+    }
+
+    for k in 0..300_u32 {
+        let id = 100 + k;
+        terminal.vt_write(b"\x1b[H");
+        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"), &frame(k as usize));
+        terminal.vt_write(&kitty(&format!("a=d,d=I,i={},q=2", if k == 0 { 1 } else { id - 1 }), ""));
+        let snapshot = terminal.kitty_graphics_snapshot().unwrap();
+        assert_eq!(snapshot.images.iter().map(|image| image.id).collect::<Vec<_>>(), vec![id], "new id {id}");
+        assert_eq!(snapshot.placements.len(), 1, "new id {id}: the deleted image's placement went with it");
+    }
+
+    terminal.vt_write(&kitty("a=d,d=A,q=2", ""));
+    let limit = 4 * frame_bytes;
+    terminal.set_kitty_image_storage_limit(limit as u64).unwrap();
+    for k in 0..300_u32 {
+        let id = 1_000 + k;
+        terminal.vt_write(b"\x1b[H");
+        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"), &frame(k as usize));
+        let snapshot = terminal.kitty_graphics_snapshot().unwrap();
+        let stored = snapshot.images.iter().map(|image| image.data.len()).sum::<usize>();
+        assert!(stored <= limit, "undeleted id {id}: {stored} bytes stored over the {limit}-byte limit");
+        assert!(snapshot.image(id).is_some(), "undeleted id {id}: the newest frame stays, older ones are evicted");
+    }
+}

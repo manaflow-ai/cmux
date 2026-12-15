@@ -102,6 +102,9 @@ export type OlderReserveInput = {
   rose?: number;
   /// Keep the thumb's range while the pointer owns it, consuming only the space pages fill.
   dragging?: boolean;
+  /// Reader is actively scrolling: hold pin position identically across prepends and defer
+  /// downward reserve refinement until the scroll rests so mid-fling scrollTop writes stay zero.
+  scrolling?: boolean;
   /// The bounded history window (composerSettings.ts `boundedChatWindow`): room for at most this many
   /// unloaded prompts, the next older window, so the scrollbar covers the loaded rows and that window
   /// rather than the whole chat (Leo: "size it per the loaded chat, and simply load "enough" and have
@@ -205,21 +208,28 @@ export function olderReserve(
     // Room over the estimate goes at once (thumb moves up with the reader); room under it is owed and
     // paid via `payOlderRoom`. If landed turns run longer than the tail's, owed room uses the larger of
     // the whole sample's average and the landed rows' own.
-    const refined =
-      (landed || previous.deferred) && held > 0 ? refine(estimate(), input, pin, top, prompts, known) : undefined;
-    if (refined !== undefined && held - refined > OLDER_RESERVE_REFINE_PX) {
-      reserve = refined;
-      owed = 0;
-    } else {
+    if (input.scrolling && held > 0) {
+      // Preserve reserve + top === previous.end identically while actively scrolling; refine at rest.
       reserve = held;
-      owed =
-        refined !== undefined
-          ? refined - held > OLDER_RESERVE_REFINE_PX
-            ? refined - held
-            : 0
-          : held > 0
-            ? (previous.owed ?? 0)
-            : 0;
+      owed = previous.owed ?? 0;
+      if (landed || previous.deferred) deferred = true;
+    } else {
+      const refined =
+        (landed || previous.deferred) && held > 0 ? refine(estimate(), input, pin, top, prompts, known) : undefined;
+      if (refined !== undefined && held - refined > OLDER_RESERVE_REFINE_PX) {
+        reserve = refined;
+        owed = 0;
+      } else {
+        reserve = held;
+        owed =
+          refined !== undefined
+            ? refined - held > OLDER_RESERVE_REFINE_PX
+              ? refined - held
+              : 0
+            : held > 0
+              ? (previous.owed ?? 0)
+              : 0;
+      }
     }
   }
   return {

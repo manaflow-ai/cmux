@@ -710,6 +710,7 @@ class Run:
                 raise SystemExit(f"--signed-in {item}: no such folder")
             self.signed_in[name] = os.path.abspath(folder)
         self.pressure = False
+        self.completed_soaks: set[tuple[str, int]] = set()
 
     def record(self, app: str, round_no: int, row: str, value, **extra):
         sample = {"browser": app, "round": round_no, "row": row,
@@ -803,10 +804,23 @@ class Run:
         began = time.monotonic()
         last_memory = last_window = detail_memory = None
         series: dict = {}  # pid -> {kind, command, points}: which process grew (growth_by_process)
+
+        def sample_memory() -> dict | None:
+            # Bundle helpers may outlive the app. A partial tree would turn an exit into a memory drop.
+            reading = app.instance.memory(per_pid=True)
+            if any(row["pid"] == app.instance.pid for row in reading["pids"]):
+                return reading
+            self.record(app.name, round_no, f"{prefix}-memory-growth", None,
+                        note=f"incomplete soak: main PID {app.instance.pid} missing from memory sample",
+                        points=[[round(t), round(mb, 1)] for t, mb in points])
+            return None
+
         while time.monotonic() - began < a.soak:
             last_round = time.monotonic() - began + a.sample >= a.soak
             window = app.instance.window(a.sample, per_pid=last_round)
-            memory = app.instance.memory(per_pid=True)
+            memory = sample_memory()
+            if memory is None:
+                return
             now = time.monotonic() - began
             points.append((now, memory["mb"]))
             rows = memory.get("pids", [])
@@ -825,9 +839,14 @@ class Run:
             if pressure and time.monotonic() - began >= next_trough:
                 next_trough += every
                 if memory_pressure("warn"):
-                    app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
-                    after = app.instance.memory()["mb"]
-                    memory_pressure("normal")
+                    try:
+                        app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
+                        response = sample_memory()
+                    finally:
+                        memory_pressure("normal")
+                    if response is None:
+                        return
+                    after = response["mb"]
                     forced.append((time.monotonic() - began, after))
                     drops.append(memory["mb"] - after)
                 else:
@@ -883,6 +902,8 @@ class Run:
                     split={g: growth_split(by_process, g, minutes) for g in GROUPS},
                     series={str(pid): {"kind": e["kind"], "points": [[round(t), mb] for t, mb in e["points"]]}
                             for pid, e in series.items()})
+        if prefix == "soak":
+            self.completed_soaks.add((app.name, round_no))
 
     def extra_pass(self, app: App, round_no: int, kind: str):
         """One more launch and idle soak after the signed-out session: signed-in (a copied profile) or tabs."""
@@ -1056,8 +1077,15 @@ class Run:
                     except Exception as error:  # one app's failure costs its row, never the other apps' numbers
                         log(f"{app.name} round {round_no} failed: {error!r}")
                         self.record(app.name, round_no, "fresh-window", None, note=f"session failed: {error}"[:200])
+                    if a.soak > 0 and (app.name, round_no) not in self.completed_soaks:
+                        self.record(app.name, round_no, "soak-memory-start", None,
+                                    note="no complete idle soak was recorded")
         finally:
             caffeinate.terminate()
+        if a.soak > 0 and not self.completed_soaks:
+            log("No requested app produced a complete idle soak.")
+            return 1
+        return 0
 
 
 # ---------------------------------------------------------------- report
@@ -1292,8 +1320,7 @@ def main():
     if args.command == "run":
         if platform.system() != "Darwin":
             raise SystemExit("rivals.py run: macOS only")
-        Run(args).main()
-        return 0
+        return Run(args).main()
     return report(args.out, args.md, args.json)
 
 

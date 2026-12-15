@@ -47,7 +47,7 @@ struct CmuxFeatureFlagsTests {
         )
 
         #expect(store.bool(.onboardingPricingWall) == false)
-        #expect(store.bool(.onboardingMobileQR) == false)
+        #expect(store.bool(.onboardingMobileQR) == true)
         #expect(store.bool(.onboardingCloud) == false)
 
         let ok = await store.refresh()
@@ -127,10 +127,10 @@ struct CmuxFeatureFlagsTests {
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { nil },
             defaults: defaults,
-            environment: [CmuxFeatureFlagsStore.envOverrideKey: "\(pricingKey)=true,\(qrKey)=1"]
+            environment: [CmuxFeatureFlagsStore.envOverrideKey: "\(pricingKey)=true,\(qrKey)=0"]
         )
         #expect(store.bool(.onboardingPricingWall) == true)
-        #expect(store.bool(.onboardingMobileQR) == true)
+        #expect(store.bool(.onboardingMobileQR) == false)
         #expect(store.bool(.onboardingCloud) == false)
     }
 
@@ -317,7 +317,7 @@ struct CmuxFeatureFlagsTests {
             transport: transport
         )
 
-        #expect(store.peekString(.onboardingMobileQRURL) == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(store.peekString(.onboardingMobileQRURL) == "https://apps.apple.com/us/app/cmux/id6783338052")
         #expect(await store.refresh())
         #expect(store.peekString(.onboardingMobileQRURL) == remoteURL)
         #expect(store.string(.onboardingMobileQRURL) == remoteURL)

@@ -62,7 +62,7 @@ type Call = { method: string; params: Record<string, unknown> };
 // This Mac: Claude Code signed in, Codex signed out, Grok (no catalog entry) ready; OpenCode, Pi
 // and Vercel AI Gateway are not installed.
 const acpmux: AcpmuxSnapshot["catalog"] = [
-  { id: "claude", name: "Claude Code", family: "claude", models: [] },
+  { id: "claude", name: "Claude Code", family: "claude", kind: "claude-stdio", models: [] },
   { id: "codex", name: "Codex", family: "codex", models: [], auth: { login: "codex login" } },
   { id: "grok", name: "Grok", family: "grok", models: [] },
 ];
@@ -190,8 +190,11 @@ test("the page shows each harness's state on this Mac", async () => {
     OpenClaw: "notInstalled",
     Kiro: "notInstalled",
     "Muse Code": "notInstalled",
-    // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
+    "Kimi Code": "notInstalled",
+    "Qwen Code": "notInstalled",
+    "Factory Droid": "notInstalled",
     "GitHub Copilot CLI": "notInstalled",
+    // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
     "GitHub Copilot (OpenCode)": "notInstalled",
     OpenRouter: "notInstalled",
   });
