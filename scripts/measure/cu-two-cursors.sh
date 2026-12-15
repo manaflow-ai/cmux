@@ -4,7 +4,7 @@
 # Inside a throwaway macOS guest (the cu-driver-bench image, SIP off, cu-driver-eval/tcc-grant.sh; the
 # same harness as cu-pointer-stays.sh), the Rust Computer Use engine built from the engine ref
 # (cmux-rd __computer-use-worker) serves two agent sessions on two socket connections: agent-a (its
-# session_color is cmux blue) and agent-o (orange), each clicking and typing in its own window of a
+# session_color is cmux blue) and agent-o (orange), each clicking in its own window of a
 # small AppKit target (cu-two-cursors/ctcprobe.m), side by side, for about 20 s. Midway agent-o
 # clicks in agent-a's window and the window lease refuses it (window_leased). screencapture -v
 # records the screen; stills are taken while both act.
@@ -14,7 +14,8 @@
 #     --artifact artifacts/cu-two-cursors.tgz [--arg=engine_ref=SHA] --timeout 3600
 #
 # engine_ref= builds the engine from another commit with this ref's harness.
-# Output: lines "CTC <session> acted=N downs=N text_changes=N", "CTC lease code=..", and
+# Output: lines "CTC <session> acted=N downs=N", "CTC lease code=..", "CTC-SETUP still N panels [..]"
+# (the engine's cursor panels on screen at each still), and
 # artifacts/cu-two-cursors.tgz with guest/ctc.mov, guest/both-*.png, guest/results.jsonl (one line
 # per call), guest/target.log and build logs. Exit 1 when an agent did not act or the lease did not
 # refuse, 4 when the run could not measure, else 0.

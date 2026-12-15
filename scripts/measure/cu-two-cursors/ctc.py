@@ -3,7 +3,7 @@
 Two agent sessions drive the Rust Computer Use engine (cmux-rd __computer-use-worker, built from the
 run's engine ref) at once, each in its own window, side by side: the overlay draws one cursor per
 session, colored by cursor::session_color (FNV-1a of the session key). agent-a hashes to cmux blue,
-agent-o to orange. Each agent clicks at several spots in its window and types into its field; midway,
+agent-o to orange. Each agent clicks at several spots in its window and on its Done button; midway,
 agent-o tries a click in agent-a's window and the lease refuses it (window_leased). The screen is
 recorded with screencapture -v, and stills are taken while both agents act.
 
@@ -35,9 +35,9 @@ LOG = os.path.join(OUT, "target.log")
 RESULTS = os.path.join(OUT, "results.jsonl")
 VIDEO_S = 45
 AGENT_S = 20
-# (session key, label on the cursor, window title, left edge in points). Keys picked by their
-# session_color: FNV-1a("agent-a") % 8 = 0 (cmux blue), FNV-1a("agent-o") % 8 = 2 (orange).
-AGENTS = [("agent-a", "Agent A", "Agent A window", 60.0), ("agent-o", "Agent O", "Agent O window", 1000.0)]
+# (session key, label on the cursor, window title, column). Keys picked by their session_color:
+# FNV-1a("agent-a") % 8 = 0 (cmux blue), FNV-1a("agent-o") % 8 = 2 (orange).
+AGENTS = [("agent-a", "Agent A", "Agent A window", 0), ("agent-o", "Agent O", "Agent O window", 1)]
 T0 = time.time()
 _lock = threading.Lock()
 
@@ -182,20 +182,38 @@ def leased_code(resp):
     return "window_leased" if "window_leased" in text else None
 
 
+def windows():
+    """The on-screen windows, front to back (ctcprobe windows)."""
+    p = subprocess.run([TARGET, "windows"], capture_output=True, text=True, timeout=30)
+    rows = []
+    for line in p.stdout.splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
+
+
 def main():
     lines = []
     targets = []
-    for session, _, title, x in AGENTS:
-        targets.append(subprocess.Popen([TARGET, "target", title, str(x), LOG], stdout=subprocess.DEVNULL,
+    screen = helper("screen")
+    note(phase="setup", what="screen", screen=screen)
+    print("CTC-SETUP screen %s" % json.dumps(screen), flush=True)
+    # Two windows side by side, clear of the menu bar and the Dock, whatever the guest's display.
+    sw, sh = float(screen.get("w") or 1024), float(screen.get("h") or 768)
+    gap, top, bottom = 16.0, 64.0, 100.0
+    cw, ch = (sw - 3 * gap) / 2, sh - top - bottom
+    for session, _, title, col in AGENTS:
+        x = gap + col * (cw + gap)
+        targets.append(subprocess.Popen([TARGET, "target", title, str(x), str(top), str(cw), str(ch), LOG],
+                                        stdout=subprocess.DEVNULL,
                                         stderr=open(os.path.join(OUT, "target-%s.err" % session), "w")))
         for _ in range(100):
             if os.path.exists(LOG) and ("%s ready" % title) in open(LOG).read():
                 break
             time.sleep(0.1)
-    note(phase="setup", what="targets", log=open(LOG).read() if os.path.exists(LOG) else "")
-    screen = helper("screen")
-    note(phase="setup", what="screen", screen=screen)
-    print("CTC-SETUP screen %s" % json.dumps(screen), flush=True)
+    note(phase="setup", what="targets", log=open(LOG).read() if os.path.exists(LOG) else "", content=[cw, ch])
     # The person's pointer, out of the way at the bottom middle, so the two drawn cursors are the agents'.
     if screen.get("w"):
         helper("park", float(screen["w"]) / 2, float(screen["h"]) - 20)
@@ -229,7 +247,7 @@ def main():
         png = (shot.get("result") or {}).get("png")
         frame = wins[session].get("frame") or {}
         fw = float(frame.get("width") or frame.get("w") or 820)
-        fh = float(frame.get("height") or frame.get("h") or 648)
+        fh = float(frame.get("height") or frame.get("h") or ch + 28)
         sx = 1.0
         if png:
             import base64
@@ -261,7 +279,6 @@ def main():
         agent = agents[idx]
         fw, fh, sx = scale[session]
         rng = random.Random(idx + 7)
-        words = ["hello from %s " % label, "two cursors ", "one window each "]
         t_end = time.time() + AGENT_S
         n = 0
         # Offset the two agents' rhythms so their glides overlap rather than alternate.
@@ -269,15 +286,15 @@ def main():
         while time.time() < t_end and not stop.is_set():
             n += 1
             if n % 5 == 0:
-                agent.call("click", {"window_id": wid(session), "x": round(fw * 0.35 * sx, 1),
-                                     "y": round(34 * sx + (fh - 620) * sx, 1)})
-                agent.call("type_text", {"window_id": wid(session), "text": words[(n // 5) % len(words)]})
+                # The window's Done button (content top-right; the title bar is fh - ch).
+                resp = agent.call("click", {"window_id": wid(session), "x": round((fw - 100) * sx, 1),
+                                            "y": round((fh - ch + 34) * sx, 1)})
             else:
                 fx, fy = rng.uniform(0.12, 0.88), rng.uniform(0.25, 0.9)
                 resp = agent.call("click", {"window_id": wid(session), "x": round(fw * fx * sx, 1),
                                             "y": round(fh * fy * sx, 1)})
-                if resp.get("ok") is not False and not body_of(resp)[1]:
-                    acted[session] += 1
+            if resp.get("ok") is not False and not body_of(resp)[1]:
+                acted[session] += 1
             if idx == 1 and n == 6 and not lease:
                 # Agent O reaches into Agent A's window: the lease refuses it.
                 other = AGENTS[0][0]
@@ -297,7 +314,10 @@ def main():
                 time.sleep(delay)
             path = os.path.join(OUT, "both-%d.png" % (i + 1))
             subprocess.run(["screencapture", "-C", "-x", path], timeout=30)
-            note(phase="still", path=path, t_video=round(time.time() - video_t0, 2))
+            # The worker's own windows are the cursor panels: where they are and whether they show.
+            panels = [w for w in windows() if w.get("pid") == worker.proc.pid]
+            note(phase="still", path=path, t_video=round(time.time() - video_t0, 2), panels=panels)
+            print("CTC-SETUP still %d panels %s" % (i + 1, json.dumps(panels)), flush=True)
 
     threads = [threading.Thread(target=drive, args=(i,)) for i in range(len(AGENTS))] + [threading.Thread(target=stills)]
     for th in threads:
@@ -321,8 +341,7 @@ def main():
     events = open(LOG).read().splitlines() if os.path.exists(LOG) else []
     for session, _, title, _ in AGENTS:
         downs = sum(1 for e in events if (" %s down " % title) in e)
-        typed = sum(1 for e in events if (" %s text " % title) in e)
-        line = "CTC %s acted=%d downs=%d text_changes=%d" % (session, acted[session], downs, typed)
+        line = "CTC %s acted=%d downs=%d" % (session, acted[session], downs)
         lines.append(line)
         print(line, flush=True)
     lines.append("CTC lease code=%s at_video_s=%s" % (lease.get("code"), lease.get("t_video")))
