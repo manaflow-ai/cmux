@@ -62,6 +62,7 @@ NS_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks", "settings-schema"),
     "cmux-next-guards.yml": ("fast-check-route",),
     "cmux-next-hot-verify.yml": ("rust", "request"),
+    "cmux-next.yml": ("push-head-preflight",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),

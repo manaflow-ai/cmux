@@ -34,7 +34,8 @@ fn npm_installs_end_on_the_program_discovery_runs() {
     assert_eq!(last("deepseek"), "dsh");
     assert_eq!(last("openclaw"), "openclaw");
     assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
-    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh")]);
+    // Every dsh release is a prerelease: only its dist-tag names one (2026-12-14, ETARGET for `*`).
+    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh@latest")]);
     assert_eq!(npm_packages("openclaw"), &[("openclaw", "openclaw")]);
     assert!(npm_packages("claude").is_empty());
     assert!(npm_packages("gemini").is_empty());
