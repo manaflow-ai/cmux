@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxConversationCore
+import CmuxMobileTransport
 import Foundation
 import Testing
 @testable import CmuxMobileChief
