@@ -28,6 +28,9 @@ const historyAfterEcho: AgentEvent[] = [
 const restoredAfterEcho = restoreHistoryWithOptimisticUsers(historyAfterEcho, queue);
 assert.deepEqual(restoredAfterEcho.filter((block) => block.kind === "user").map((block) => block.text), ["same prompt", "same prompt"]);
 assert.equal(queue.length, 0, "the delayed transcript echo should reconcile the optimistic prompt");
+assert.deepEqual(restoredAfterEcho.map((block) => block.eventId), ["session:1", "session:2", "session:3"]);
+assert.deepEqual(restoreHistoryWithOptimisticUsers(historyAfterEcho, queue), restoredAfterEcho,
+  "replaying a confirmed prompt again must produce the same transcript");
 
 const liveOptimistic = [{ kind: "user" as const, text: "same prompt", eventId: optimistic.eventId }];
 const reconciledLive = reconcileOptimisticUserEcho(liveOptimistic, optimistic, "session:3");

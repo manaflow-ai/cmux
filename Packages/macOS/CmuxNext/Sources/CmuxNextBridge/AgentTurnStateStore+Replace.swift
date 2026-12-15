@@ -137,9 +137,12 @@ extension AgentTurnStateStore {
                 if archived != nil || archivedChats.byID[id] != nil {
                     pendingArchived.append((id, archived))
                 }
-            } else if let pagePeers, !pagePeers.isEmpty {
+            } else if var rows = pagePeers, !rows.isEmpty {
+                // A kept peer row the store has none of stays absent: a push removed it while the page was read.
+                for name in keptPeerNames ?? [] { rows[name] = nil }
+                guard !rows.isEmpty else { continue }
                 writes &+= 1
-                let created = Session(state: nil, peers: pagePeers, lastMessage: nil, muted: false, title: nil,
+                let created = Session(state: nil, peers: rows, lastMessage: nil, muted: false, title: nil,
                                       generatedTitle: nil, sessionName: nil, identity: nil, detail: nil,
                                       timeline: AgentTimeline(), source: source, lastWrite: writes)
                 sessions[id] = created
