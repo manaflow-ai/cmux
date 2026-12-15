@@ -116,7 +116,8 @@ class RunnerSetTests(unittest.TestCase):
         # The route below is attempt 1's.
         runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
-        self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
+        # 2026-12-15: attempt 1 of a same-repo pull request is hosted on purpose (see the spill assertion above);
+        # only a re-run leaves it, so a hosted stall (the 11-18 failure) is rescued by the re-run.
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
         # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
         self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
