@@ -172,7 +172,44 @@ pub fn lines(markdown: &str, words: &Words) -> Vec<String> {
 /// `s` with every run of white space as one space, trimmed.
 pub(crate) fn folded(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut space = false;
+    append_folded_into(&mut out, s);
+    out
+}
+
+/// Appends `s` into `out` with runs of whitespace folded to a single ASCII space.
+pub(crate) fn append_folded_into(out: &mut String, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    let bytes = s.as_bytes();
+    if bytes.is_ascii() {
+        let mut space = !out.is_empty();
+        let mut i = 0usize;
+        while let Some(&b) = bytes.get(i) {
+            if matches!(b, b' ' | b'\t'..=b'\r') {
+                space = !out.is_empty();
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while let Some(&nb) = bytes.get(i) {
+                if matches!(nb, b' ' | b'\t'..=b'\r') {
+                    break;
+                }
+                i += 1;
+            }
+            if space {
+                out.push(' ');
+            }
+            space = false;
+            if let Some(chunk) = s.get(start..i) {
+                out.push_str(chunk);
+            }
+        }
+        return;
+    }
+    let mut space = !out.is_empty();
     for ch in s.chars() {
         if ch.is_whitespace() {
             space = !out.is_empty();
@@ -184,7 +221,6 @@ pub(crate) fn folded(s: &str) -> String {
             out.push(ch);
         }
     }
-    out
 }
 
 #[cfg(test)]
