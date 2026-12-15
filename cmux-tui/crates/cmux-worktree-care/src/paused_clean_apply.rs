@@ -84,9 +84,10 @@ fn check(
     }
     let inside = match item.why {
         Why::BuildOutput => item.path.starts_with(root) && item.path != root,
-        Why::StaleCache => {
-            options.cache_roots.iter().any(|c| item.path.starts_with(c) && item.path != *c)
-        }
+        Why::StaleCache => options.cache_roots.iter().any(|cache| {
+            item.path.parent() == Some(cache.as_path())
+                && crate::paused_clean::separate_cache(root, cache)
+        }),
         Why::EndedWorktree => {
             crate::paused_clean_worktrees::recheck(root, options, &item.path)?;
             true
