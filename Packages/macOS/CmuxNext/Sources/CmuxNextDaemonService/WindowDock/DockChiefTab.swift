@@ -5,7 +5,8 @@ import Foundation
 /// can close as well"): the Chief's conversation as the dock workspace's first tab. It is an ordinary conversation tab
 /// (`conversation-tabs-v1`), the tab Home's Chief pane shows, so it closes like any tab; the dock then shows its empty
 /// page again (a docked workspace outlives its last tab, cmux#83826).
-public enum DockChiefTab {
+public struct DockChiefTab {
+    public init() {}
     /// The creation key's origin of a dock's Chief tab.
     public static let origin = "cmux-next-dock-chief"
     /// How long the first tab's create may wait for a late daemon reply.
