@@ -3,7 +3,8 @@
 /// A ChatGPT subscriber whose Chief runs on Codex was told Chief needs Claude Code, and Hide brought it back on
 /// the next launch (cmux#84215): the card now asks only for a Chief that answers through the person's own Claude
 /// Code, and Hide keeps it away, across launches, for as long as Claude Code lacks the same thing.
-public nonisolated enum ChiefAgentCard {
+public nonisolated struct ChiefAgentCard {
+    public nonisolated init() {}
     /// What the person's own Claude Code lacks before Chief can answer through it: the state the card asks
     /// about, and the state Hide puts away (saved by its raw value).
     public nonisolated enum Need: String, Sendable, Equatable, CaseIterable {
