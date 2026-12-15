@@ -67,6 +67,23 @@ class WindowServerTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "coverage"):
                 _harness.validate_report(scenario, duplicate, 40)
 
+    def test_report_locates_each_blur_launch_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "report.json"
+            child = self.scenario_fixture("glass-blur")
+            paths = ["typing.csv", "launch-b/typing.csv", "launch-c/typing.csv", "launch-d/typing.csv"]
+            for row, csv in zip(child["runs"], paths):
+                row["probe_csv"] = csv
+            argv = ["bench", "--app", "/fake.app", "--out", str(root / "runs"), "--json", str(report),
+                    "--scenarios", "glass-blur"]
+            with patch.object(sys, "argv", argv), patch.object(
+                    _harness, "run_scenario", return_value=_harness.validate_report("glass-blur", child, 40)):
+                self.assertEqual(_harness.main(), 0)
+            rows = json.loads(report.read_text())["runs"]
+            self.assertEqual([row.get("probe_csv") for row in rows],
+                             ["runs/round-1/glass-blur/" + csv for csv in paths])
+
     def test_rejects_invalid_rows_and_child_failures(self):
         for field in ("launch_failures", "surface_failures", "failures", "error", "skipped"):
             report = self.scenario_fixture("glass-blur")
