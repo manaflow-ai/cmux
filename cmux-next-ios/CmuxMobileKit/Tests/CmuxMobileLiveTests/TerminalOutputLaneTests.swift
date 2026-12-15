@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// A terminal's output channel opens on the stream of the tab on screen when lane routing is
-/// on, and on the main stream when it is off.
+/// A terminal's output channel opens on the stream of the tab on screen.
 @Suite struct TerminalOutputLaneTests {
     /// A link that records which kind of channel each open asked for.
     final class Link: MacLink, @unchecked Sendable {
