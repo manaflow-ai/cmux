@@ -721,7 +721,7 @@ pub(crate) async fn ensure(
         println!(
             "{} {name} ({})",
             if created { "created" } else { "found" },
-            &id[..8.min(id.len())]
+            super::utf8_slice::short_id(&id)
         );
     }
     Ok(())

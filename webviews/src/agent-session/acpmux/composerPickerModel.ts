@@ -88,7 +88,7 @@ export function isPlan(modeId: string): boolean {
 }
 
 // The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux and the app enforce.
-const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"];
+const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions", "allowall"];
 
 /// Modes that skip approvals (such as "Full access") draw in the theme's warning color: lowercased,
 /// without `-`, `_` or spaces, the id contains a full-access marker.

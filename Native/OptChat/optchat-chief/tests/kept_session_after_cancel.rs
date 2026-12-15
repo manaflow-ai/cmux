@@ -617,6 +617,75 @@ fn a_background_task_claude_code_answers_on_its_own_after_the_turn_posts_its_rep
     );
 }
 
+/// `stop` while Claude Code runs a turn of its own in the kept session (a
+/// background task ended): it was a noop ("no turn is running") and the
+/// model wrote on (a summary, `NO_REPLY`), about 5 s each time (Leo's Chief,
+/// Dec 7-13: 6 times). Now it ends that turn: the session is cancelled once
+/// no tool call runs, and nothing the turn said is posted.
+#[test]
+fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say(
+        "user_local",
+        "start the build in the background and tell me when it ends",
+    );
+    h.settle_posts();
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "started", "id": "b1", "trigger": "task_notification"}}),
+            update(
+                "agent_message_chunk",
+                serde_json::json!({"content": {"type": "text", "text": "Summary of the build so far."}}),
+            ),
+        ],
+    );
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "started".into(),
+        },
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply: tx });
+    let answer = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(answer.starts_with("outcome: done"), "{answer}");
+    h.agents.wait_cancels(1);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.cancels, vec!["s1"], "the session's own turn is cut");
+        // The fake's cancel answers its next prompt; acpmux's cuts only
+        // the turn that runs.
+        inner.answer = None;
+    }
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "ended", "id": "b1", "trigger": "task_notification", "quiet": false, "reason": "cancelled"}}),
+        ],
+    );
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "ended".into(),
+        },
+    ));
+    h.settle_posts();
+    assert_eq!(
+        posted(&h, "Summary of the build so far."),
+        0,
+        "a stopped turn posts nothing"
+    );
+    // The session is still kept for the next turn.
+    h.say("user_local", "thanks");
+    h.settle_posts();
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompt_sessions,
+        vec!["s1", "s1"]
+    );
+}
+
 #[test]
 fn a_session_with_moved_work_outlives_its_turn_until_the_work_reports() {
     moved_work_outlives_its_turn(false);
