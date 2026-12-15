@@ -398,15 +398,21 @@ pub struct DaemonRuntimeHandle {
     shutdown: watch::Sender<bool>,
     thread: Option<thread::JoinHandle<anyhow::Result<()>>>,
     finished: Arc<AtomicBool>,
+    #[cfg(unix)]
+    finished_wake: Option<std::os::unix::net::UnixStream>,
 }
 
-/// Marks the daemon runtime finished and wakes the headless owner loop when
-/// the runtime thread's work ends.
-struct FinishedSignal(Arc<AtomicBool>);
+/// Marks the daemon runtime finished and wakes the headless owner loop and any
+/// event-driven sidecar waiter when the runtime thread's work ends.
+struct FinishedSignal {
+    finished: Arc<AtomicBool>,
+    #[cfg(unix)]
+    _wake_writer: Option<std::os::unix::net::UnixStream>,
+}
 
 impl Drop for FinishedSignal {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.finished.store(true, Ordering::Release);
         crate::wake_headless();
     }
 }
@@ -418,6 +424,12 @@ impl DaemonRuntimeHandle {
 
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
+    }
+
+    #[cfg(unix)]
+    pub fn finished_wake_fd(&self) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        self.finished_wake.as_ref().map(AsRawFd::as_raw_fd)
     }
 
     pub fn shutdown(mut self) -> anyhow::Result<()> {
@@ -2223,12 +2235,24 @@ fn start_daemon_runtime_with_timeout(
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let finished = Arc::new(AtomicBool::new(false));
     let thread_finished = finished.clone();
+    #[cfg(unix)]
+    let (finished_wake, thread_wake_writer) = match std::os::unix::net::UnixStream::pair() {
+        Ok((reader, writer)) => {
+            let _ = reader.set_nonblocking(true);
+            (Some(reader), Some(writer))
+        }
+        Err(_) => (None, None),
+    };
     let thread = thread::Builder::new()
         .name(format!("cmux-remote-{}", options.session))
         .spawn(move || {
             // The headless owner loop blocks until this runtime ends, on
             // every return path including a failed runtime build.
-            let _finished = FinishedSignal(thread_finished);
+            let _finished = FinishedSignal {
+                finished: thread_finished,
+                #[cfg(unix)]
+                _wake_writer: thread_wake_writer,
+            };
             let runtime = build_remote_runtime("cmux-remote-daemon-worker")?;
             let result = runtime.block_on(run_daemon(
                 mux_socket,
@@ -2258,7 +2282,14 @@ fn start_daemon_runtime_with_timeout(
             return Err(anyhow!("remote daemon did not become ready: {error}"));
         }
     };
-    Ok(DaemonRuntimeHandle { info, shutdown: shutdown_tx, thread: Some(thread), finished })
+    Ok(DaemonRuntimeHandle {
+        info,
+        shutdown: shutdown_tx,
+        thread: Some(thread),
+        finished,
+        #[cfg(unix)]
+        finished_wake,
+    })
 }
 
 #[cfg(test)]
