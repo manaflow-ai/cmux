@@ -1267,6 +1267,11 @@ export function playTurnEnd(
   const firstFrame = View?.requestAnimationFrame(() => {
     startedAt = now();
     movesAt = startedAt + lead;
+    // WebKit can still have pending play tasks here. A row mounted on the next pass uses this
+    // frame to decide when its text can appear, so its moving neighbours must start here too.
+    for (const animation of fold.animations) {
+      if (animation.startTime === null) animation.startTime = startedAt;
+    }
     // The fold's clock starts here, so its backstop does too: armed only at the swap, a late first frame
     // (busy main thread, 130 ms+: entranceClock.ts) let the timer finish the fold part way in one jump
     // (Leo, 2026-11-21: "sometimes animations sprint for no reason"). A hidden page paints no frame
@@ -1295,9 +1300,8 @@ export function playTurnEnd(
     const fill: FillMode | undefined =
       lead > 0 ? (timing.fill === "forwards" || timing.fill === "both" ? "both" : "backwards") : timing.fill;
     const animation = node.animate(keyframes, { duration: ms, easing, ...timing, delay, ...(fill && { fill }) });
-    // A pass after RAF can create a pending animation whose start resolves next frame. Pin its clock
-    // now so retained moves already running share this clip's time. Before the first painted frame,
-    // leave initial animations pending together.
+    // The first frame pins pending animations together. Pin later additions immediately so their
+    // negative delays stay in step with the moves already running.
     if (startedAt !== undefined) animation.startTime = now();
     fold.animations.add(animation);
     // A row the fold carries up from above everything the swap changed is played, never declared.
