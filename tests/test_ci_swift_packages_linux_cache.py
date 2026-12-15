@@ -269,7 +269,10 @@ class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
                 (root / "ci-client.py").write_text(
                     "import json, sys\n"
                     "print(json.dumps(sys.argv[1:]))\n")
-                env = {**os.environ, "RUNNER_TEMP": tmp, "CLIENT": tmp,
+                # The real step trusts the checkout for later commands. Keep that
+                # write in the temporary repo. The fixture uses no network or Git data.
+                env = {**os.environ, "RUNNER_TEMP": tmp, "CLIENT": tmp, "GITHUB_WORKSPACE": tmp,
+                       "GIT_CONFIG_GLOBAL": str(root / "gitconfig"),
                        "EVENT_NAME": event, "HEAD_SHA": "a" * 40, "LISTED_ROWS": selected,
                        "JOB_MINUTES": str(fleet["env"]["JOB_MINUTES"]),
                        "GITHUB_STEP_SUMMARY": str(root / "summary")}
