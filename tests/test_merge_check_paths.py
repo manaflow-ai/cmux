@@ -9,6 +9,7 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_check_paths", ROOT / "scripts/ci/merge_check_paths.py")
@@ -625,6 +626,22 @@ class LocalCheckPathsReadTests(unittest.TestCase):
         with self.assertRaises(gate.Unreadable) as caught:
             api.check_paths(gate.BRANCH)
         self.assertIn("couldn't read", str(caught.exception))
+
+    def test_the_api_fallback_carries_the_wrappers_source_pass(self):
+        """2026-12-14: cmux-gh refuses a contents-API read of source a checkout on the host holds; the list is
+        asked of the API only after local git could not answer, so that read carries GLAEDA_GH_ALLOW_API_SOURCE."""
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+            api.gh("repos/manaflow-ai/cmux/commits/abc/status")
+        self.assertEqual((calls[0][1] or {}).get("GLAEDA_GH_ALLOW_API_SOURCE"), "1", calls[0])
+        self.assertIsNone(calls[1][1], "a non-source read carries no pass")
 
     def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
         original = gate.Api

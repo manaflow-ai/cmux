@@ -127,7 +127,11 @@ class Api:
         what = next((a for a in args if a.startswith("repos/")), args[0] if args else "")
         for attempt in range(1, GH_ATTEMPTS + 1):
             try:
-                out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+                # A contents read is asked only after local git could not answer it. The gh-quota wrapper (cmux-gh)
+                # refuses an API read of source a checkout here holds unless GLAEDA_GH_ALLOW_API_SOURCE=1 says so.
+                env = ({**os.environ, "GLAEDA_GH_ALLOW_API_SOURCE": "1"}
+                       if any("/contents/" in arg for arg in args) else None)
+                out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=GH_TIMEOUT, env=env)
                 break
             except subprocess.TimeoutExpired:
                 if attempt == GH_ATTEMPTS:
