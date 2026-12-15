@@ -504,10 +504,15 @@ for arch in "${ARCHS[@]}"; do
   target_dir="$BUILD_SOURCE/.cmux-cargo-target"
   cargo_status=0
   for cargo_attempt in 1 2 3; do
-    if CARGO_TARGET_DIR="$target_dir" \
+    # Cargo runs from inside the snapshot: a CI fleet disk reclaim keeps any
+    # folder a live process has as its cwd, for as long as the build lasts.
+    # The .cmux-last-used stamp above is one write, so it only covered the
+    # reclaim's 5-minute quiet window; PR run 49416418171 lost the
+    # snapshot 10 minutes into a crate fetch ("Cargo.toml does not exist").
+    if (cd "$CARGO_ROOT" && CARGO_TARGET_DIR="$target_dir" \
       CARGO_NET_RETRY="${CARGO_NET_RETRY:-5}" \
       CARGO_HTTP_MULTIPLEXING="${CARGO_HTTP_MULTIPLEXING:-false}" \
-      cargo build --manifest-path "$CARGO_ROOT/Cargo.toml" --locked -p cmux-cua --release --target "$target"; then
+      cargo build --manifest-path "$CARGO_ROOT/Cargo.toml" --locked -p cmux-cua --release --target "$target"); then
       cargo_status=0
       break
     else
