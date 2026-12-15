@@ -120,7 +120,11 @@ public final class WrappedLoader {
                 coverage.missing.append(mac.name)
             }
         }
-        if Task.isCancelled { return }
+        if Task.isCancelled {
+            // A read cut short counts nothing: the next load starts it again.
+            state = .idle
+            return
+        }
         guard !coverage.read.isEmpty else {
             state = .unreachable(macs: macs.count)
             return

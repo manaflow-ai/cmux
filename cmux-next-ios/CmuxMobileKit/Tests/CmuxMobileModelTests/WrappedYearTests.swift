@@ -181,6 +181,14 @@ import Testing
         #expect(year.coverage.read == ["Studio"])
         #expect(year.coverage.missing == ["Laptop"])
 
+        // A read cancelled partway counts nothing and goes back to idle, so the next showing reads again
+        // (it once stayed "reading…" forever when the view that started it was rebuilt).
+        let cut = WrappedLoader()
+        let reading = Task { await cut.load(source: pages, macs: [("m1", "Studio")], snapshot: WrappedSnapshot(), year: 2026) }
+        reading.cancel()
+        await reading.value
+        #expect(cut.state == .idle)
+
         let none = WrappedLoader()
         await none.load(source: pages, macs: [("m2", "Laptop")], snapshot: WrappedSnapshot(), year: 2026)
         #expect(none.state == .unreachable(macs: 1))

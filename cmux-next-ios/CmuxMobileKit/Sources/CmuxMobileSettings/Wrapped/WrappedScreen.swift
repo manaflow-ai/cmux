@@ -19,7 +19,7 @@ struct WrappedScreen: View {
                 WrappedLoadingView(state: loader.state, year: presentation.year, close: close)
                     .transition(.opacity)
             case .unreachable(let count):
-                WrappedUnreachableView(macs: count, retry: { Task { await load() } }, close: close)
+                WrappedUnreachableView(macs: count, retry: { presentation.load() }, close: close)
                     .transition(.opacity)
             case .loaded(let counted):
                 WrappedStory(year: counted, index: Bindable(presentation).cardIndex, close: close)
@@ -28,15 +28,8 @@ struct WrappedScreen: View {
         }
         .animation(.smooth(duration: 0.5), value: loader.state)
         .statusBarHidden()
-        .task {
-            // Once per showing: a view rebuilt mid-story keeps the year it read.
-            if loader.state == .idle { await load() }
-        }
-    }
-
-    private func load() async {
-        await presentation.loader.load(source: presentation.source, macs: presentation.macs,
-                                       snapshot: presentation.snapshot, year: presentation.year)
+        // Once per showing: a view rebuilt mid-story keeps the year it read, and a read under way goes on.
+        .onAppear { if loader.state == .idle { presentation.load() } }
     }
 }
 
@@ -58,6 +51,8 @@ private struct WrappedLoadingView: View {
                     Text(verbatim: "❯").foregroundStyle(palette.accent)
                     Text(verbatim: "cmux wrapped --year \(year)").foregroundStyle(palette.ink)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 if case .loading(let mac, let read) = state {
                     Text(wl("reading \(mac)… \(read.formatted()) sessions"))
                         .foregroundStyle(palette.secondaryInk)
@@ -72,6 +67,7 @@ private struct WrappedLoadingView: View {
                 Spacer()
             }
             .font(.system(.body, design: .monospaced).weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)

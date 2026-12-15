@@ -105,6 +105,24 @@ final class WrappedPresentation: Identifiable {
     let year: Int
     let loader = WrappedLoader()
     var cardIndex = 0
+    /// The read, owned here and not by a view: a view SwiftUI rebuilds mid-read never cancels it.
+    @ObservationIgnored private var reading: Task<Void, Never>?
+
+    /// Reads the year once (again after a failed or cut-short read).
+    func load() {
+        guard reading == nil else { return }
+        reading = Task { [weak self] in
+            guard let self else { return }
+            await loader.load(source: source, macs: macs, snapshot: snapshot, year: year)
+            reading = nil
+        }
+    }
+
+    /// Stops a read still going (Wrapped closed).
+    func cancel() {
+        reading?.cancel()
+        reading = nil
+    }
 
     init(source: (any WrappedSessionSource)?, macs: [(id: String, name: String)], snapshot: WrappedSnapshot, year: Int) {
         self.source = source
@@ -128,7 +146,10 @@ struct WrappedCoverHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content.fullScreenCover(item: $presenter.presentation) { presentation in
-            WrappedScreen(presentation: presentation) { presenter.presentation = nil }
+            WrappedScreen(presentation: presentation) {
+                presentation.cancel()
+                presenter.presentation = nil
+            }
         }
     }
 }
