@@ -19,7 +19,7 @@ name: cmux NEXT Stable
 #                 Markdown file and the diff viewer rendering content, palette, Settings, sidebar,
 #                 close, Home, quit), scripts/ci/stable_next_ui_journey.py
 #   smoke-26      the same UI tests on Blacksmith macOS 26 (the basic sanity on 26)
-#   soak          the build is still on the cmux NEXT feed, was never pulled, has no fail verdict,
+#   publish       the selected build was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
 #   smoke-27      attempt 1: glaeda-gui-std (the owned M4 Pro GUI pool with a console session that
@@ -682,68 +682,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
-  # Still on the feed, never pulled, no fail verdict, and no new crash in Sentry for its release.
-  soak:
-    needs: [plan, sign]
-    if: needs.plan.outputs.go == 'true'
-    environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/stable_next.py
-            scripts/ci/deadline_http.py
-            .gitmodules
-            .github/actions/ci-infra-lay
-          sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      # Not "still on the feed": the feed keeps 2 builds, so newer nightlies drop the picked one long
-      # before the gates finish (run 41419773317: build 4141347814401 refused for that alone).
-      - name: The build was never pulled and has no fail verdict
-        env:
-          BUILD: ${{ needs.plan.outputs.build }}
-        run: |
-          set -euo pipefail
-          # Fail closed: with the feed check gone, an unreadable pulled.json must never read as "nothing pulled".
-          curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_VERDICTS_BASE/pulled.json"
-          python3 -I scripts/ci/stable_next.py soak --build "$BUILD" --pulled "$RUNNER_TEMP/pulled.json" \
-            --verdicts "$NEXT_VERDICTS_BASE/verdicts"
-      - name: No new unhandled Sentry issue first seen in this release
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          RELEASE: cmux-next@${{ needs.plan.outputs.short_version }}+${{ needs.plan.outputs.build }}
-          # warn (default): an unreadable Sentry warns; a new crash found always fails. enforce: an
-          # unreadable Sentry fails too (set it once the token's issue read is proven).
-          SENTRY_GATE: ${{ vars.STABLE_NEXT_SENTRY_GATE || 'warn' }}
-        run: |
-          set -uo pipefail
-          status=0
-          python3 -I scripts/ci/stable_next.py sentry-new-crashes --release "$RELEASE" | tee "$RUNNER_TEMP/sentry.md" || status=${PIPESTATUS[0]}
-          { echo "### Sentry: $RELEASE"; echo; cat "$RUNNER_TEMP/sentry.md"; } >> "$GITHUB_STEP_SUMMARY"
-          case "$status" in
-            0) exit 0 ;;
-            1) echo "::error title=cmux NEXT Stable: new crashes in crash reports::$RELEASE%0A$(grep '^- ' "$RUNNER_TEMP/sentry.md" | head -10 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"; exit 1 ;;
-            *) if [ "$MODE" = dry-run ] || [ "$SENTRY_GATE" = warn ]; then
-                 echo "::warning title=cmux NEXT Stable::Sentry could not be read for $RELEASE (gate: ${SENTRY_GATE}, mode: $MODE)"
-                 exit 0
-               fi
-               echo "::error title=cmux NEXT Stable::Sentry could not be read for $RELEASE"; exit 1 ;;
-          esac
-
   publish:
-    needs: [plan, crash-class, sign, smoke-27, smoke-26, soak]
+    needs: [plan, crash-class, sign, smoke-27, smoke-26]
     concurrency:
       group: stable-next-publish-${{ github.ref_name }}
       cancel-in-progress: false
-    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success' && needs.soak.result == 'success'
+    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success'
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20
@@ -782,7 +726,28 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-      # Again right before the feed write: a rollback may have pulled the build while the gates ran.
+      - name: No new unhandled Sentry issue first seen in this release
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          RELEASE: cmux-next@${{ needs.plan.outputs.short_version }}+${{ needs.plan.outputs.build }}
+          # warn (default): an unreadable Sentry warns; a new crash found always fails. enforce: an
+          # unreadable Sentry fails too (set it once the token's issue read is proven).
+          SENTRY_GATE: ${{ vars.STABLE_NEXT_SENTRY_GATE || 'warn' }}
+        run: |
+          set -uo pipefail
+          status=0
+          python3 -I scripts/ci/stable_next.py sentry-new-crashes --release "$RELEASE" | tee "$RUNNER_TEMP/sentry.md" || status=${PIPESTATUS[0]}
+          { echo "### Sentry: $RELEASE"; echo; cat "$RUNNER_TEMP/sentry.md"; } >> "$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            0) exit 0 ;;
+            1) echo "::error title=cmux NEXT Stable: new crashes in crash reports::$RELEASE%0A$(grep '^- ' "$RUNNER_TEMP/sentry.md" | head -10 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"; exit 1 ;;
+            *) if [ "$MODE" = dry-run ] || [ "$SENTRY_GATE" = warn ]; then
+                 echo "::warning title=cmux NEXT Stable::Sentry could not be read for $RELEASE (gate: ${SENTRY_GATE}, mode: $MODE)"
+                 exit 0
+               fi
+               echo "::error title=cmux NEXT Stable::Sentry could not be read for $RELEASE"; exit 1 ;;
+          esac
+      # Recheck immediately before publication. A rollback can pull the build while other checks run.
       - name: The build is still not pulled and has no fail verdict
         run: |
           set -euo pipefail
@@ -978,23 +943,8 @@ jobs:
       RESULT: ${{ needs.smoke-26.result }}
     steps: *slack-lane-steps
 
-  slack-soak:
-    needs: [slack-start, soak]
-    if: always() && needs.slack-start.outputs.ts != '' && needs.soak.result != 'skipped'
-    environment: release-next
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    env:
-      LANE: soak
-      RESULT: ${{ needs.soak.result }}
-    steps: *slack-lane-steps
-
   report:
-    needs: [plan, slack-start, crash-class, sign, smoke-27, smoke-26, soak, publish]
+    needs: [plan, slack-start, crash-class, sign, smoke-27, smoke-26, publish]
     if: always() && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && needs.plan.outputs.go != 'false'
     environment: release-next
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -1033,7 +983,7 @@ jobs:
           COMMIT: ${{ needs.plan.outputs.commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RESULTS: >-
-            plan=${{ needs.plan.result }},crash-class=${{ needs.crash-class.result }},perf-budgets=skipped,sign=${{ needs.sign.result }},smoke-27=${{ needs.smoke-27.result }},smoke-26=${{ needs.smoke-26.result }},soak=${{ needs.soak.result }},publish=${{ needs.publish.result }}
+            plan=${{ needs.plan.result }},crash-class=${{ needs.crash-class.result }},perf-budgets=skipped,sign=${{ needs.sign.result }},smoke-27=${{ needs.smoke-27.result }},smoke-26=${{ needs.smoke-26.result }},publish=${{ needs.publish.result }}
         run: |
           set -euo pipefail
           python3 -I scripts/ci/stable_next_slack.py final --results "$RESULTS"
