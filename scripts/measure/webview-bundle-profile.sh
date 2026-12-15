@@ -43,7 +43,7 @@ emit() { # emit PHASE SECONDS
 }
 # phase NAME COMMAND...: runs COMMAND with its output in logs/NAME.log and prints its wall time.
 phase() {
-  name="$1"; shift
+  local name="$1" t0 st; shift
   t0="$(now)"
   "$@" > "$OUT/logs/$name.log" 2>&1
   st=$?
@@ -85,7 +85,7 @@ exit \$st
 EOF
 chmod +x "$SCR/shim/bun"
 with_shim() { # with_shim LOG COMMAND...
-  log="$1"; shift
+  local log="$1"; shift
   PATH="$SCR/shim:$PATH" WBP_CMDLOG="$log" "$@"
 }
 # cmd_lines PREFIX LOG: one line per top-level bun command of a shim log, named by its script.
@@ -94,8 +94,10 @@ cmd_lines() {
     next unless $F[1] == 0;
     my @a = split / /, $F[3];
     my $n = ($a[0] eq "run" || $a[0] eq "x") ? "$a[0]-$a[1]" : $a[0];
+    my $dir = ($n =~ m{([^/]+)/[^/]+$}) ? $1 : "";
     $n =~ s{.*/}{}; $n =~ s{\.m?[jt]sx?$}{}; $n =~ s/[^A-Za-z0-9_.:-]/_/g;
-    $n .= "." . (split m{/}, $a[1])[-1] if ($n eq "bundle" || $n eq "build") && @a > 1;
+    $n = "$dir-bundle" if $n eq "bundle" && $dir;
+    $n .= "." . (split m{/}, $a[1])[-1] if ($n eq "agent-pane-bundle" || $n eq "build") && @a > 1;
     $n =~ s{\.m?[jt]sx?$}{};
     printf "%s %s\n", $n, $F[0];' "$2" | while read -r n s; do emit "$1.cmd.$n" "$s"; done
 }
@@ -123,7 +125,7 @@ phase prewarm.cloud_bridge "$ROOT/scripts/cmux-next/build-cloud-v2-bridge.sh"
 # xtrace_builder NAME SCRIPT ARGS...: runs one builder under bash -x with a timestamp per traced command, and sums the
 # wall time after each command by its first word (the shell's own work between bun commands: perl, cp, loops).
 xtrace_builder() {
-  name="$1"; shift
+  local name="$1"; shift
   # PS4 set inside the shell: bash ignores an inherited PS4 when it runs as root (CI containers).
   phase "xtrace.$name" bash -c 'PS4="+ \${EPOCHREALTIME:-0} "; set -x; . "$0" "$@"' "$@"
   perl -ne 'next unless /^\++ ([\d.]+) (\S+)/ && $1 > 0; push @t, [$1, $2]; END {
