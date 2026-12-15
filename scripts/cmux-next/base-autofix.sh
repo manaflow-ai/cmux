@@ -614,12 +614,11 @@ if (( doctor )) && [[ -f "$repo/scripts/cmux-doctor/cmux-doctor.py" ]]; then
       echo "fixed: $path (cmux-doctor --fix)"
     fi
   done < <(git -C "$repo" diff --name-only -- 'webviews/src/*')
-  if ! (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet >/dev/null 2>&1); then
-    before="$(cksum < "$repo/scripts/cmux-doctor/baseline.tsv")"
-    if (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet | grep -q '^cmux-doctor: fixed, still in baseline'); then
-      (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --write-baseline >/dev/null 2>&1) || true
-      [[ "$before" == "$(cksum < "$repo/scripts/cmux-doctor/baseline.tsv")" ]] || echo "fixed: dropped fixed findings from scripts/cmux-doctor/baseline.tsv"
-    fi
+  # Only a shrink is written: a new finding (the ratchet's red) is never baselined by the bot.
+  if (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet 2>/dev/null | grep -q '^cmux-doctor: fixed, still in baseline') \
+     && (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet >/dev/null 2>&1); then
+    (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --write-baseline >/dev/null 2>&1) || true
+    echo "fixed: dropped fixed findings from scripts/cmux-doctor/baseline.tsv"
   fi
 fi
 
