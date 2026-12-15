@@ -433,9 +433,14 @@ impl FocusState {
             | Target::AddressBar {}
             | Target::FindBar {}
             | Target::DevTools {} => {
-                let Some(pane) = self.pane.clone() else { return Resolved::None {} };
-                let Some(model) = self.topology.pane(&pane) else { return Resolved::None {} };
-                let Some(tab) = model.selected_tab() else { return Resolved::EmptyPane { pane } };
+                let Some(pane_id) = self.pane.as_deref() else { return Resolved::None {} };
+                let Some(selected) = self.topology.pane_and_selected_tab(pane_id) else {
+                    return Resolved::None {};
+                };
+                let pane = pane_id.to_owned();
+                let Some(tab) = selected else {
+                    return Resolved::EmptyPane { pane };
+                };
                 let tab_id = tab.id.clone();
                 match (tab.kind, self.target) {
                     (Kind::Browser, Target::AddressBar {}) => {
