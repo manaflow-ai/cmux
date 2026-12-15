@@ -11,11 +11,25 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_shutdown_cannot_stop_the_daemon_that_took_over() {
     let mut daemon = Daemon::new("lateq", "approve-all");
-    let old = daemon.rpc().await.call("_acpmux/status", json!({})).await;
+    let mut handed_over = daemon.rpc().await;
+    handed_over.call("initialize", json!({"protocolVersion": 1})).await;
+    let old = handed_over.call("_acpmux/status", json!({})).await;
+    assert_eq!(old["pid"], daemon.child.as_ref().unwrap().id());
     tokio::task::block_in_place(|| daemon.take_over());
-    let mut client = daemon.rpc().await;
-    let current = client.call("_acpmux/status", json!({})).await;
+    let reply = handed_over
+        .reply(
+            "_acpmux/shutdown",
+            json!({
+                "expectedPid": old["pid"],
+                "reason": "handover: another daemon of this home starts",
+            }),
+        )
+        .await;
+    assert_eq!(reply["error"]["data"]["reason"], "shutdown.stale_daemon", "{reply}");
+    let current = handed_over.call("_acpmux/status", json!({})).await;
+    assert_eq!(current["pid"], daemon.child.as_ref().unwrap().id());
     assert_ne!(old["pid"], current["pid"]);
+    let mut client = daemon.rpc().await;
     for target in [old["pid"].clone(), Value::Null, json!("invalid")] {
         let reply = client
             .reply("_acpmux/shutdown", json!({"expectedPid": target, "swapIfReplaced": true}))
