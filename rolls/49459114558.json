@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49459114558",
+  "recorded_at": "2026-12-15T04:17:58Z",
+  "reason": "cmux-tui 261cf6a8c6ff changes the image's cmux-tui (pinned 43a6271432df)",
+  "dry_run": false,
+  "cmux_tui": "261cf6a8c6ff4fde23768c0abd65803848a5aa3a",
+  "fixes": [
+    {
+      "sha": "261cf6a8c6ff4fde23768c0abd65803848a5aa3a",
+      "mergedAt": "2026-12-14T19:07:31-08:00",
+      "subject": "Cursor login watching & model names, live sign-in reread, and signed-out Sign In for Muse/Pi/Hermes/OpenClaw/Prime (#84052)"
+    },
+    {
+      "sha": "c83f122fe13858c02b9e7f8784d6bf6a070e236a",
+      "mergedAt": "2026-12-15T02:55:52Z",
+      "subject": "refactor(computer-use): move the acting methods out of engine.rs into engine_acts.rs (#83887)"
+    },
+    {
+      "sha": "b760c5f488d3d6977101ad164347709c80ad39ea",
+      "mergedAt": "2026-12-15T02:48:58Z",
+      "subject": "perf(acpmux): reuse buffers, SIMD memrchr, and single-pass header parsing in reverse log scan (#83976)"
+    },
+    {
+      "sha": "8144e50ea9bcd19108edf63e2138ffea37102458",
+      "mergedAt": "2026-12-15T02:41:51Z",
+      "subject": "fix(acpmux): eliminate TOCTOU unwrap panic in Hub::set_model (#83929)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T04:17:58Z",
+    "snapshot_id": "sh-0c46fdee686849738b6734dd10515165",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49459114558): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "598fd10ed27ab96f06d041b934aee1da88cc9d9b",
+    "image": "cloud-native-auto-261cf6a8-49459114558-1",
+    "revision": "ci-49459114558-1",
+    "at": "2026-12-15T04:17:58Z"
+  },
+  "rolled_back": false
+}
