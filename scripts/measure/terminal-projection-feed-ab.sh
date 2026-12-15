@@ -6,7 +6,7 @@
 # round's line for both sides.
 #
 # usage: terminal-projection-feed-ab.sh [base=REF] [rounds=3]      (REF defaults to HEAD: the uncommitted change)
-# Fleet: cmux-ci test --route fleet -- scripts/measure/terminal-projection-feed-ab.sh base=HEAD~1
+# Fleet: cmux-ci test --route fleet -- scripts/measure/terminal-projection-feed-ab.sh base=SHA  (a commit on origin)
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"; cd "$root"
 base=HEAD; rounds=3
@@ -14,6 +14,8 @@ for arg in "$@"; do case "$arg" in
   base=*) base="${arg#base=}" ;; rounds=*) rounds="${arg#rounds=}" ;; *) echo "AB: unknown $arg" >&2; exit 2 ;;
 esac; done
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
+# The benches compare against Ghostty VT (a dev-dependency), built from the ghostty-next submodule.
+[ -f ghostty-next/build.zig ] || git submodule update --init ghostty-next
 export PATH="$HOME/.cargo/bin:$PATH"
 crate=cmux-tui/crates/cmux-terminal-projection
 out="$(mktemp -d /tmp/projection-ab.XXXXXX)"
@@ -21,6 +23,8 @@ cp -R "$crate/src" "$out/src-B"
 restore() { rm -rf "$crate/src" && cp -R "$out/src-B" "$crate/src"; }
 build() { # $1: A or B
   for t in feed_throughput instant_perf; do
+    (cd cmux-tui && cargo test --locked --release -p cmux-terminal-projection --test "$t" --no-run \
+      --message-format=short >/dev/null 2>"$out/build-$1-$t.log") || { tail -n 30 "$out/build-$1-$t.log" >&2; exit 1; }
     (cd cmux-tui && cargo test --locked --release -p cmux-terminal-projection --test "$t" --no-run \
       --message-format=json 2>/dev/null) | python3 -c '
 import json, sys
@@ -33,6 +37,10 @@ for line in sys.stdin:
         print(m["executable"])' "$t" | tail -n 1 | xargs -I{} cp {} "$out/$1-$t"
   done
 }
+# A fleet job's tree has no history: fetch the base commit.
+remote=origin; git remote get-url origin >/dev/null 2>&1 || remote=https://github.com/manaflow-ai/cmux.git
+git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth 1 "$remote" "$base"
+base="$(git rev-parse "$base^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"
 build B
 trap restore EXIT
 rm -rf "$crate/src" && git archive "$base" "$crate/src" | tar -x -C "$root"
