@@ -57,8 +57,10 @@ fn codex_sr2_needs_both_sr2_and_codex() {
 /// the family to sr2.
 #[test]
 fn codex_sr2_is_used_only_when_preferred() {
-    let mut cfg = crate::config::Config::default();
-    cfg.harnesses = discover_harnesses_from(None, &which_with_sr2);
+    let mut cfg = crate::config::Config {
+        harnesses: discover_harnesses_from(None, &which_with_sr2),
+        ..Default::default()
+    };
     assert_eq!(cfg.resolve_harness("codex").unwrap(), "codex");
     cfg.defaults.insert(
         "codex".into(),
