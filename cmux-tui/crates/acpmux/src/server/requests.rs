@@ -3956,6 +3956,12 @@ async fn dispatch_method(
                 return Err(RpcError::new(-32000, why)
                     .with_data(json!({"reason": "shutdown.refused_client"})));
             }
+            if let Some(expected) = params.get("expectedPid")
+                && expected.as_u64() != Some(u64::from(std::process::id()))
+            {
+                return Err(RpcError::new(-32000, "the daemon targeted for shutdown changed")
+                    .with_data(json!({"reason": "shutdown.stale_daemon"})));
+            }
             // `swapIfReplaced` (the app, for a daemon whose bundle an update replaced): swap to the
             // installed build make-before-break instead of stopping, so this daemon serves until
             // the new one asks for the home, and serves on if it never does. A stop here left
