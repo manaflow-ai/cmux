@@ -3079,10 +3079,27 @@ final class ChatRowLookup {
             // A running edit draws as its tool row.
             hasher.combine(disclosures.isOpen("diff-\(call.id)"))
             hasher.combine(disclosures.isOpen("tool-\(call.id)"))
+        case .incoming(let incoming, _, _):
+            Self.combineLongFolds(incoming, rowID: row.id, disclosures, into: &hasher)
+        case .steer(let message) where message.incoming != nil:
+            Self.combineLongFolds(message.incoming!, rowID: row.id, disclosures, into: &hasher)
         default:
             hasher.combine(disclosures.isOpen("code-\(row.id)"))
         }
         return hasher.finalize()
+    }
+
+    /// How far each long body of another agent's card is open (`ChatLongBody`): its one message's, or
+    /// each stacked message's.
+    private static func combineLongFolds(_ incoming: AgentIncoming, rowID: String, _ disclosures: ChatDisclosures,
+                                         into hasher: inout Hasher) {
+        if incoming.messages.count == 1 {
+            hasher.combine(ChatLongFold.level(rowID: rowID, in: disclosures))
+        } else {
+            for index in incoming.messages.indices {
+                hasher.combine(ChatLongFold.level(rowID: AgentIncomingCard.stackedFoldID(rowID, index), in: disclosures))
+            }
+        }
     }
 
     /// Drawn natively: a native kind in its resting state (an open tool row, group or thought

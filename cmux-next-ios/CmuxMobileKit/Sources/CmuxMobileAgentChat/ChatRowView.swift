@@ -125,10 +125,10 @@ struct ChatRowView: View {
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
         case .incoming(let incoming, let attachments, let at):
-            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at)
+            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at, foldRowID: row.id)
         case .steer(let message):
             if let incoming = message.incoming {
-                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
+                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at, foldRowID: row.id)
             } else {
                 UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id),
                            menu: UserBubbleMenu(text: message.text, at: message.at, context: context))

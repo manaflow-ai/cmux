@@ -14,7 +14,12 @@ struct AgentIncomingCard: View {
     /// The images and files the prompt carried, as the person's bubble draws them.
     var attachments: [AgentAttachment] = []
     let at: Date
+    /// The transcript row it draws: keys how far its long bodies are open (`ChatLongBody`).
+    var foldRowID: String? = nil
     @State private var open: Set<Int> = []
+
+    /// The key of a stacked message's long body.
+    static func stackedFoldID(_ rowID: String, _ index: Int) -> String { "\(rowID).\(index)" }
 
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
@@ -81,7 +86,7 @@ struct AgentIncomingCard: View {
                 SentAttachments(attachments: attachments)
             }
             if incoming.messages.count == 1 {
-                MarkdownView(markdown: incoming.messages[0].text, margin: 0)
+                ChatLongBody(text: incoming.messages[0].text, rowID: foldRowID)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(incoming.messages.enumerated()), id: \.offset) { index, message in
@@ -190,7 +195,7 @@ struct AgentIncomingCard: View {
             .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
-                MarkdownView(markdown: message.text, margin: 0)
+                ChatLongBody(text: message.text, rowID: foldRowID.map { Self.stackedFoldID($0, index) })
             }
         }
         .padding(.vertical, 8)

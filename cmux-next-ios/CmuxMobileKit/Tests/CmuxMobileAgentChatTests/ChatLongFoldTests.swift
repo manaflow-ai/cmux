@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import CmuxMobileAgentChat
+
+/// A long body (acpmux's background-command notice with its output) opens folded to a short preview and
+/// opens a chunk at a time, so no tap lays out more than a chunk (Aziz, 2026-12-14).
+@Suite struct ChatLongFoldTests {
+    func notice(lines: Int) -> String {
+        var text = "[notice from acpmux] Background command finished: cargo test (exit 0). Last \(lines) lines of its output:\n"
+        for index in 0..<lines { text += "test bench::row_\(index) ... ok (\(index * 7 % 900) ms) $PWD/target/debug\n" }
+        return text
+    }
+
+    @Test func shortBodiesDoNotFold() {
+        #expect(!ChatLongFold.folds("Done. The bench passed."))
+        #expect(!ChatLongFold.folds(Array(repeating: "line", count: 16).joined(separator: "\n")))
+    }
+
+    @Test func longOrManyLinedBodiesFold() {
+        #expect(ChatLongFold.folds(String(repeating: "word ", count: 400)))
+        #expect(ChatLongFold.folds(Array(repeating: "l", count: 17).joined(separator: "\n")))
+        #expect(ChatLongFold.folds(notice(lines: 20)))
+    }
+
+    @Test func previewIsTheHeadCutAtALine() {
+        let text = notice(lines: 2_000)
+        let shown = ChatLongFold.shown(text, level: 0)
+        #expect(text.hasPrefix(shown.text))
+        #expect(shown.text.utf8.count <= ChatLongFold.previewBytes)
+        #expect(shown.text.split(separator: "\n").count <= ChatLongFold.previewLines)
+        #expect(!shown.isWhole)
+        #expect(shown.restLines > 1_900)
+        #expect(ChatLongFold.moreDetail(shown) == "\(shown.restLines.formatted()) more lines")
+    }
+
+    @Test func eachLevelShowsAChunkMoreUntilWhole() {
+        let text = notice(lines: 600)
+        var previous = ChatLongFold.shown(text, level: 0).text.utf8.count
+        var level = 1
+        while true {
+            let shown = ChatLongFold.shown(text, level: level)
+            #expect(text.hasPrefix(shown.text))
+            #expect(shown.text.utf8.count > previous)
+            #expect(shown.text.utf8.count <= level * ChatLongFold.chunkBytes)
+            previous = shown.text.utf8.count
+            if shown.isWhole { break }
+            level += 1
+            #expect(level < 50)
+            if level >= 50 { break }
+        }
+        #expect(ChatLongFold.shown(text, level: level).text == text)
+    }
+
+    @Test func neverCutsInsideACharacter() {
+        let text = String(repeating: "é🙂中", count: 1_000)
+        let shown = ChatLongFold.shown(text, level: 0)
+        #expect(text.hasPrefix(shown.text))
+        #expect(!shown.text.isEmpty)
+    }
+
+    @Test func anOpenCodeFenceIsClosed() {
+        let text = "Output:\n```\n" + Array(repeating: "x = 1", count: 400).joined(separator: "\n") + "\n```\n"
+        let shown = ChatLongFold.shown(text, level: 0)
+        #expect(shown.text.hasSuffix("\n```"))
+    }
+
+    @MainActor @Test func levelCountsOpenChunks() {
+        let disclosures = ChatDisclosures()
+        #expect(ChatLongFold.level(rowID: "r", in: disclosures) == 0)
+        disclosures.set(ChatLongFold.key(rowID: "r"), true)
+        #expect(ChatLongFold.level(rowID: "r", in: disclosures) == 1)
+        disclosures.set(ChatLongFold.chunkKey(rowID: "r", 1), true)
+        disclosures.set(ChatLongFold.chunkKey(rowID: "r", 2), true)
+        #expect(ChatLongFold.level(rowID: "r", in: disclosures) == 3)
+        #expect(ChatLongFold.level(rowID: "r", in: nil) == 0)
+    }
+}
