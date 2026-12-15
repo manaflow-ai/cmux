@@ -3658,7 +3658,7 @@ LOOK_START = [
 ]
 
 
-def route_plan(planned: dict, flow_info: dict, read=None) -> tuple[list[dict], dict]:
+def route_plan(planned: dict, flow_info: dict, read=None, registry: dict | None = None) -> tuple[list[dict], dict]:
     """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
     scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
     {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
@@ -3676,7 +3676,7 @@ def route_plan(planned: dict, flow_info: dict, read=None) -> tuple[list[dict], d
                         "same screen (Chief plus workspace-1, on a New Tab page)")
             return list(LOOK_START), info
         if entry["id"] == "settings":
-            surfaced = settings_route(planned, paths, info, read, target)
+            surfaced = settings_route(planned, paths, info, read, target, registry)
             if surfaced is not None:
                 return surfaced
         shown, steps, skipped = ui_routes.expand(table, target)
@@ -3692,14 +3692,15 @@ def route_plan(planned: dict, flow_info: dict, read=None) -> tuple[list[dict], d
     return steps, info
 
 
-def settings_route(planned: dict, paths: list[str], info: dict, read, target: str):
+def settings_route(planned: dict, paths: list[str], info: dict, read, target: str, registry: dict | None = None):
     """The steps to the Settings page the change draws (ui_routes.settings_surface, from the Settings page registry)
     and the route record with its `surface` {category, title, setting, row, name}; None to take the file-name hint
     variant TARGET names. A Settings change no page can be named for records `unreached`, the loud reason the record
     fails with (ui_proof_verdict.py surface_problem), and takes no steps. Leo, 2026-12-15, on cutting the gate's noise:
     cmux#83006's look clicked Settings, landed on General, shot the same pixels twice and posted nothing."""
     try:
-        surface = ui_routes.settings_surface(list(planned.get("changed") or []), read or (lambda _path: None))
+        surface = ui_routes.settings_surface(list(planned.get("changed") or []), read or (lambda _path: None),
+                                             registry=registry)
     except ui_routes.RouteError as error:
         surface = {"category": None, "why": str(error)}
     info["matched_paths"] = paths[:20]
@@ -3715,6 +3716,88 @@ def settings_route(planned: dict, paths: list[str], info: dict, read, target: st
     info.update(id=f"settings/{surface['category']}", surface={**surface, "name": name},
                 note=f"{name} ({surface['how']}: {surface['setting']})")
     return ui_routes.surface_steps(surface), info
+
+
+SETTINGS_SCHEMA = "schemas/settings/settings-schema.json"
+
+
+def head_registry(repo: Path, planned: dict) -> dict | None:
+    """The Settings page registry as the change has it (SETTINGS_SCHEMA at its head, else its fork or base), None
+    when no commit's copy reads. A fleet look's engine is an export of hot-verify's own scripts, with no schemas/:
+    the engine's copy named no page, cmux#84001's look (step eff21763, 2026-12-15) recorded "no Settings page
+    registry" and shot the main window, and cmux#83006's (step e02188b8) fell back to a file-name hint."""
+    for ref in dict.fromkeys(r for r in (planned.get("head"), planned.get("fork"), planned.get("base")) if r):
+        try:
+            text = git(repo, "show", f"{ref}:{SETTINGS_SCHEMA}", check=False)
+        except (OSError, subprocess.SubprocessError, LookError, Usage):
+            continue
+        if not text:
+            continue
+        try:
+            return ui_routes.settings_registry(Path(f"{ref[:12]}:{SETTINGS_SCHEMA}"), text=text)
+        except ui_routes.RouteError:
+            continue
+    return None
+
+
+def unreached_refusal(route: dict) -> str | None:
+    """The loud reason a look stops before it launches a copy: the route names the change's surface and no step
+    reaches it (ui_routes.surface_unreached). Shots of another screen would read "not visible", which blames the
+    change for the look's miss (cmux#84001, 2026-12-15: "captures-identical" on the main window)."""
+    said = (route or {}).get("unreached")
+    return str(said) if said else None
+
+
+def web_pages(changed: list[str]) -> list[str]:
+    """The pages (webviews/src/pages/NAME/) the change's paths draw."""
+    return sorted({p.split("/")[3] for p in changed or [] if p.startswith("webviews/src/pages/") and p.count("/") >= 4})
+
+
+# The bundled pages of a cmux NEXT .app, and the same folder in a published bundles root (web-overlay.sh APP_PAGES, PAGES).
+APP_PAGES = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages"
+BUNDLE_PAGES = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages"
+# Close the tab the route opened: the copy's page loaded NIGHTLY's bundle before the swap, and a reopened tab is a new
+# page, which loads what the overlay holds.
+REOPEN = [{"cmux": ["action", "run", "closeTab"], "wait": 1.0}]
+
+
+def page_chunks(index: Path) -> set[str]:
+    """The script and style files a page's index.html names (its hashed chunk names), empty when unread."""
+    try:
+        text = index.read_text(errors="replace")
+    except OSError:
+        return set()
+    return set(re.findall(r'(?:src|href)="[^"]*?([A-Za-z0-9_.-]+-[A-Za-z0-9]{6,}\.(?:js|css))"', text))
+
+
+def swap_proof(asked: list[str], page: str, bundles: Path, app: Path) -> dict:
+    """Whether the copy shows PAGE from the head's web: {"ok", "why"?, ...}. ASKED is what the copy asked the page
+    log's server for since the install (look_page_log.Sink.asked_since): the server answers 404, so the copy takes
+    each file from the overlay, and the names it asks for are the bundle it draws. BUNDLES is the installed bundles
+    root, APP the copy's app. Fails, naming it, when the head's page is NIGHTLY's own bundle, when the copy never
+    loaded the page again after the install, or when it asked only for NIGHTLY's chunks. cmux#83006's look (step
+    e02188b8, 2026-12-15) opened Settings > Appearance before the swap and shot it after with NIGHTLY's dropdown:
+    the reloaded overlay held the new tiles (its look with click-through steps showed them), the open page did not."""
+    mine = page_chunks(bundles / BUNDLE_PAGES / page / "index.html")
+    nightly = page_chunks(app / APP_PAGES / page / "index.html")
+    if mine and mine == nightly:
+        return {"ok": False, "page": page,
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (the head's pages/{page} names "
+                       f"NIGHTLY's own chunks, {', '.join(sorted(mine)[:2])}): the look cannot show the change"}
+    paths = [p.split("?")[0] for p in asked]
+    document = any(p.rstrip("/") in (f"/{page}", f"/{page}/index.html") for p in paths)
+    names = {p.rsplit("/", 1)[-1] for p in paths}
+    theirs, ours = sorted(names & (nightly - mine)), sorted(names & (mine - nightly))
+    if not document:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: the copy never loaded pages/{page} again after the install (it asked "
+                       f"its page server {len(paths)} times since, never for /{page}/): its shots would show "
+                       "NIGHTLY's bundled page"}
+    if theirs and not ours:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (pages/{page} loaded NIGHTLY's "
+                       f"{', '.join(theirs[:2])}, none of the head's {len(mine)} chunks)"}
+    return {"ok": True, "page": page, "asked": len(paths), "head_chunks": ours[:4]}
 
 
 def change_lines(repo: Path, planned: dict):
@@ -3903,7 +3986,14 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         shutil.rmtree(scratch, ignore_errors=True)
         raise Usage(refused)
     receipt["flow"] = flow_info
-    route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned))
+    route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned),
+                                               registry=head_registry(repo, planned))
+    refused = unreached_refusal(receipt["route"])
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        receipt["errors"].append(refused)
+        log(refused)
+        return finish(out, receipt, phases, began, EXIT_FAILED)
     surface = receipt["route"].get("surface") or {}
     if surface.get("category") and flow is None and kit is None and not args.state:
         # The route opened the change's Settings page: its shot is the walk (the generic walk's New Tab and bare
@@ -4079,11 +4169,25 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 if not getattr(args, "no_page_log", False):
                     config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
                     page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
+                installed = time.time()
                 applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
                 # and settle (a change the main window does not show waits out the bound).
                 dev = applied["web"].get("how") == "dev server"
                 repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                page = str(receipt["route"].get("id") or "").split("/")[0]
+                if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
+                        and applied["web"].get("key")):
+                    # The route's page opened before the swap, on NIGHTLY's bundle: open it again, then prove the
+                    # copy drew it from the head's bundles before any after shot.
+                    arrive("after", REOPEN + route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    proof = swap_proof(page_log.asked_since(installed), page,
+                                       cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                    applied["web"]["proof"] = proof
+                    if not proof["ok"]:
+                        receipt["applied"] = applied
+                        raise LookError(proof["why"])
         receipt["applied"] = applied
         with phases("after"):
             def first_shot() -> None:
