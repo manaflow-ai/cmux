@@ -41,6 +41,17 @@ fn refused_today() -> BTreeSet<String> {
     json["refused_today"].as_object().expect("refused_today").keys().cloned().collect()
 }
 
+#[test]
+fn refused_methods_are_absent_from_the_relay() {
+    let p = policy();
+    for method in refused_today() {
+        assert!(
+            !p.requests.contains(&method) && !p.notifications.contains(&method),
+            "the relay now accepts {method}, remove it from refused_today"
+        );
+    }
+}
+
 /// direct.ts's own files: direct.ts, then each `direct/*.ts` (not tests), by
 /// name. cmux#50833 split helpers such as `isTrustRefusal` and
 /// `newSessionParams` out of direct.ts into `direct/`, which direct.ts

@@ -97,6 +97,22 @@ fn a_press_that_may_have_run_is_not_clicked_again() {
 /// 2026-12-12: an app the kernel paused for swap exhaustion is named
 /// as paused, not as a window with "no accessibility element".
 #[test]
+fn an_app_that_did_not_answer_is_named_as_slow_not_windowless() {
+    let napping = roles::unanswered_windows_message(14019, 42729, 6.0, Some(4));
+    assert!(napping.contains("pid 14019") && napping.contains("window 42729"), "{napping}");
+    assert!(
+        napping.contains("within 6 s") && napping.contains("background priority 4"),
+        "{napping}"
+    );
+    assert!(!napping.contains("no accessibility element"), "{napping}");
+    let busy = roles::unanswered_windows_message(1, 2, 6.0, Some(46));
+    assert!(busy.contains("busy or hung") && !busy.contains("background priority"), "{busy}");
+    assert!(roles::unanswered_windows_message(1, 2, 6.0, None).contains("busy or hung"));
+    // This test process runs in the foreground band.
+    assert!(sys::task_priority(std::process::id() as i32).is_some_and(|p| p > 0));
+}
+
+#[test]
 fn a_kernel_paused_app_is_named_as_paused() {
     assert!(roles::paused_by_kernel(0x1000));
     assert!(roles::paused_by_kernel(0x1000 | 0x400 | 0x1));
