@@ -44,6 +44,8 @@ import SwiftUI
 ///   is behind while it follows) and the summary gets `scroll`. `touch` measures the same with
 ///   no script, for gestures from outside (a finger, a UI test).
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
+/// - `-CmuxMobileFloodBenchHost tab`: host the terminal as a workspace tab does (`TerminalTabPage`),
+///   not on the DEBUG screen under a navigation bar.
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -59,14 +61,23 @@ public struct TerminalFloodBenchRoot: View {
 
     public static var isRequested: Bool { CommandLine.arguments.contains("-CmuxMobileFloodBench") }
 
+    /// `-CmuxMobileFloodBenchHost tab`: the terminal as a workspace tab hosts it.
+    static var hostsAsTab: Bool { UserDefaults.standard.string(forKey: "CmuxMobileFloodBenchHost") == "tab" }
+
     public var body: some View {
-        NavigationStack {
-            TerminalScreen(model: bench.model)
-                // The page is on screen for the whole run, as a tab page says it is (TerminalTabPage):
-                // a page that never says so gives its size claim up after a second, and an attach
-                // slower than that held the Mac's grid as if hidden for the whole run (nothing drawn).
-                .onAppear { bench.model.setPageShown(true) }
-                .onDisappear { bench.model.setPageShown(false) }
+        Group {
+            if Self.hostsAsTab {
+                TerminalFloodBenchTabPage(model: bench.model)
+            } else {
+                NavigationStack {
+                    TerminalScreen(model: bench.model)
+                        // The page is on screen for the whole run, as a tab page says it is (TerminalTabPage):
+                        // a page that never says so gives its size claim up after a second, and an attach
+                        // slower than that held the Mac's grid as if hidden for the whole run (nothing drawn).
+                        .onAppear { bench.model.setPageShown(true) }
+                        .onDisappear { bench.model.setPageShown(false) }
+                }
+            }
         }
         .overlay(alignment: .top) {
             // Where the run is (idle, flood, after), for a UI test that acts in a phase
@@ -89,6 +100,32 @@ public struct TerminalFloodBenchRoot: View {
             }
         }
         .task { await bench.run() }
+    }
+}
+
+/// The terminal hosted as the app hosts it: a workspace tab's page (`TerminalTabPage`, the
+/// controller embedded, laid out full screen with the bar's and the screen's insets handed to
+/// it), with no navigation stack around it. `TerminalScreen`, the other host, is a DEBUG screen
+/// under a system navigation bar: on a 120 Hz iPhone that bar's own SwiftUI views were laid out
+/// again the first time the page left the bottom, 13 to 27 ms inside the drag's frames, which no
+/// terminal in the app pays (verify/terminal-scroll-flood.md).
+private struct TerminalFloodBenchTabPage: View {
+    @State private var host: TerminalTabHost
+
+    init(model: TerminalModel) {
+        _host = State(initialValue: TerminalTabHost(model: model))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let safe = geometry.safeAreaInsets
+            // TabsKit's bar is 44 pt under the status bar.
+            TerminalTabPage(host: host,
+                            insets: EdgeInsets(top: safe.top + 44, leading: safe.leading, bottom: safe.bottom, trailing: safe.trailing),
+                            isInteractive: true)
+                .ignoresSafeArea()
+        }
+        .background(Color.black)
     }
 }
 
@@ -312,6 +349,7 @@ final class TerminalFloodBench {
         summary["pendingEchoesAtEnd"] = probe.take().pendingEchoes
         summary["focused"] = focuses
         summary["frameLog"] = CommandLine.arguments.contains("-CmuxMobileFrameLog")
+        summary["host"] = TerminalFloodBenchRoot.hostsAsTab ? "tab" : "screen"
         summary["channels"] = ["main": daemon.main.counts(), "lane": daemon.lane.counts()]
         summary["connection"] = String(describing: model.connectionState)
         if let frames = Self.streamingFrameStats() { summary["streamingFrames"] = frames }
