@@ -31,7 +31,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { launchBrowser, settle, startDevServer, stubMockBridge, webviews } from "../agent-pane/mockLaunch.mjs";
+import {
+  launchBrowser,
+  runInPrivateNetwork,
+  settle,
+  startDevServer,
+  stubMockBridge,
+  webviews,
+} from "../agent-pane/mockLaunch.mjs";
+
+runInPrivateNetwork();
 
 const RULES = [
   "error-without-next-step",

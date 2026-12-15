@@ -475,6 +475,10 @@ path = "tests/test_ci_gallery_health_merge_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_gallery_mark_stale_quota.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_gateway_jobs_on_linux.py"
 lane = "linux-guard"
 
@@ -890,6 +894,10 @@ path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_cmux_tui_client_download.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_nightly_cmux_tui_client_download.py"
@@ -1115,6 +1123,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_piece_swap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pool_build_path_scope.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1526,10 +1538,6 @@ path = "tests/test_ci_rust_workspaces_disk.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_tui_clippy_disk.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_rust_workspaces_jobs.py"
 lane = "linux-guard"
 
@@ -1775,6 +1783,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_clippy_cold_resave.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
 lane = "linux-guard"
 
 [[test]]
