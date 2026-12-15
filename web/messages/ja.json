@@ -339,7 +339,7 @@
     "metaTitle": "cmux iOS — iPhone と iPad でチャット、ターミナル、ブラウザを",
     "metaDescription": "cmux iOS アプリは、Mac のエージェントとのチャットとターミナルを自分の Tailscale やローカルネットワーク経由で iPhone・iPad にリアルタイムでミラーリング。どこからでもコーディングエージェントを操作できます。",
     "title": "cmux iOS",
-    "tagline": "チャットも、ターミナルも、ブラウザも、ポケットに。",
+    "tagline": "スマートフォンから、エージェントを動かし続ける。",
     "subtitle": "cmux iOS アプリは、Mac のエージェントとのチャットとターミナルを iPhone と iPad にリアルタイムでミラーリングします。自分の Tailscale やローカルネットワーク経由で、どこからでもコーディングエージェントの操作、ビルドの確認、ワークスペースの切り替えができます。",
     "chiefAlt": "Mac 上のプロジェクトについて Chief とチャットする画面",
     "workspacesAlt": "iPhone の cmux に表示された Mac のワークスペース一覧",
