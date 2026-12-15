@@ -11,10 +11,64 @@ const {
   IMMUTABLE_RELEASE_ASSETS,
   REMOTE_DAEMON_NOTICE_ASSET,
   RELEASE_ASSET_GUARD_STATE,
+  createReleaseReadHook,
   evaluateReleaseAssetGuard,
   immutableReleaseAssetsFor,
   releaseProducesRemoteDaemonNotice,
 } = require("./release_asset_guard");
+
+function guardClock() {
+  let now = Date.parse("2026-12-15T14:40:41Z");
+  const waits = [];
+  const read = createReleaseReadHook({
+    now: () => now,
+    sleep: async (ms) => { waits.push(ms); now += ms; },
+    warn: () => {},
+  });
+  return { read, waits };
+}
+
+test("the guard waits for the installation reset and retries only the affected page", async () => {
+  const { read, waits } = guardClock();
+  const options = { method: "GET", url: "/releases?page=2" };
+  let calls = 0;
+  const response = await read(async (request) => {
+    assert.equal(request, options);
+    if (++calls === 1) throw { status: 403, response: { headers: {
+      "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1797347147",
+    } } };
+    return { data: [{ id: 42, draft: true }] };
+  }, options);
+  assert.deepEqual(waits, [1508000]);
+  assert.deepEqual(response.data, [{ id: 42, draft: true }]);
+});
+
+test("repeated throttling fails closed after three retries", async () => {
+  const { read, waits } = guardClock();
+  const error = { status: 429, response: { headers: { "retry-after": "5" } } };
+  await assert.rejects(read(async () => { throw error; }, { method: "GET" }), (e) => e === error);
+  assert.deepEqual(waits, [5000, 5000, 5000]);
+});
+
+test("an absent tag, forbidden read or write is never retried", async () => {
+  const { read, waits } = guardClock();
+  for (const [method, status] of [["GET", 404], ["GET", 403], ["POST", 429]]) {
+    const error = Object.assign(new Error("denied"), { status });
+    await assert.rejects(read(async () => { throw error; }, { method }), (e) => e === error);
+  }
+  assert.deepEqual(waits, []);
+});
+
+test("the guard shares a bounded retry budget across pages and never retries before Retry-After", async () => {
+  const { read, waits } = guardClock();
+  const error = { status: 429, response: { headers: { "retry-after": "1000" } } };
+  let first = true;
+  await read(async () => {
+    if (first) { first = false; throw error; }
+  }, { method: "GET" });
+  await assert.rejects(read(async () => { throw error; }, { method: "GET" }), (e) => e === error);
+  assert.deepEqual(waits, [1000000]);
+});
 
 const daemonAssets = [
   "cmuxd-remote-darwin-arm64",
