@@ -64,6 +64,6 @@ while IFS= read -r pair; do
     grep -E 'error:' "$log" | head -20
   fi
   echo "::endgroup::"
-done <<< "$targets"
+done < <(printf '%s\n' "$targets")
 echo "swift-isolation-typecheck: $count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
 exit $fail
