@@ -176,7 +176,9 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -684,7 +686,8 @@ impl Hub {
         // daemon's runtime) would leave its agent running for good: the agent's exit watcher
         // holds it, so its child's `kill_on_drop` never fires. The group ends on that drop.
         #[cfg(unix)]
-        let mut group = EndGroupOnDrop(child.pid.and_then(|p| i32::try_from(p).ok()));
+        let mut group =
+            early_options::EndGroupOnDrop(child.pid.and_then(|p| i32::try_from(p).ok()));
         // Drain anything the agent sends so its writer never blocks.
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
@@ -943,9 +946,6 @@ impl Hub {
     }
 }
 
-#[cfg(unix)]
-pub(super) use early_options::EndGroupOnDrop;
-
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
 pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     if wait {
@@ -979,10 +979,10 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "model_probe_efforts.rs"]
-mod efforts;
 #[path = "probe_early_options.rs"]
 mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
