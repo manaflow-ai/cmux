@@ -173,6 +173,27 @@ export async function runDuress(engine: BrowserType, name: string) {
         // installs its own resize rule, and the gate measures the app's.
         (globalThis as Record<string, unknown>).__cmuxScrollTrace = [];
       });
+      // DURESS_STACKS=1: the call stack of each offset write to the chat scroller, to tell its writers apart.
+      if (process.env.DURESS_STACKS)
+        await page.addInitScript(() => {
+          const stacks: { at: number; stack: string }[] = [];
+          (globalThis as Record<string, unknown>).__duressStacks = stacks;
+          const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+          Object.defineProperty(Element.prototype, "scrollTop", {
+            configurable: true,
+            get(this: Element) {
+              return own.get!.call(this);
+            },
+            set(this: Element, value: number) {
+              if (this.classList.contains("acpmux-scroll") && stacks.length < 20_000)
+                stacks.push({
+                  at: performance.now(),
+                  stack: (new Error().stack ?? "").split("\n").slice(2, 9).join(" <- "),
+                });
+              own.set!.call(this, value);
+            },
+          });
+        });
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const view = (await page.locator(".acpmux-scroll").boundingBox())!;
@@ -209,19 +230,24 @@ export async function runDuress(engine: BrowserType, name: string) {
         const holder = globalThis as unknown as {
           __cmuxScrollTrace: { writer: string; from: number; to: number; at: number }[];
         };
-        return { writes: holder.__cmuxScrollTrace.splice(0) };
-      })) as { writes: { writer: string; from: number; to: number; at: number }[] };
+        const stacks = (globalThis as unknown as { __duressStacks?: { at: number; stack: string }[] }).__duressStacks;
+        return { writes: holder.__cmuxScrollTrace.splice(0), stacks: stacks ? stacks.splice(0) : [] };
+      })) as {
+        writes: { writer: string; from: number; to: number; at: number }[];
+        stacks: { at: number; stack: string }[];
+      };
       let since = -Infinity;
       for (const sample of trace.samples) {
         const inFrame = <T extends { at: number }>(list: T[]) =>
           list.filter((each) => each.at > since && each.at <= sample.readAt);
         const why = inFrame(causes.writes).map((each) => `write ${each.writer} ${(each.to - each.from).toFixed(2)}`);
+        why.push(...inFrame(causes.stacks).map((each) => `at ${each.stack.replace(/\s+/g, " ")}`));
         since = sample.readAt;
         frames.push({
           drift: sample.drift,
           wheel: sample.wheelPixels,
           readAt: sample.readAt,
-          why: why.slice(0, 6).join("; "),
+          why: why.slice(0, 12).join("; "),
           room: sample.room,
           top: sample.scrollTop,
         });
