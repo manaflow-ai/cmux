@@ -323,9 +323,12 @@ export default function NextLandingPage() {
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
-        <MacBuildLinks edition="next" location="next-hero" className="mb-1.5" />
-        <p className="mb-4 text-[13px] text-muted">
-          {t("landing.requirements")}
+        <MacBuildLinks
+          edition="next"
+          location="next-hero"
+          className="mb-4"
+          showActiveBuild={false}
+        >
           {" · "}
           <Link href={nextEditionHref("/docs")} className={linkClass}>
             {t("landing.docsLink")}
@@ -341,7 +344,7 @@ export default function NextLandingPage() {
               </a>
             ),
           })}
-        </p>
+        </MacBuildLinks>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
         <div className="next-hero-stage mt-6 dark:overflow-hidden">

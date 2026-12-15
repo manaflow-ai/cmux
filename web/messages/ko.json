@@ -3563,7 +3563,6 @@
       "classicCallout": "이전 버전: <link>cmux classic</link>",
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
       "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
-      "requirements": "Apple silicon · macOS 14 이상",
       "heroAlt": "cmux: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
       "docsLink": "문서 보기",
       "showcases": {
@@ -5682,6 +5681,17 @@
     "successBody": "{platform} 버전이 준비되면 이메일로 알려드릴게요.",
     "successBodyAny": "cmux가 회원님의 플랫폼에서 준비되면 이메일로 알려드릴게요.",
     "done": "완료"
+  },
+  "ios": {
+    "ctaAppStore": "App Store에서 다운로드",
+    "chiefAlt": "Mac의 프로젝트에 대해 Chief와 나누는 대화",
+    "workspacesAlt": "iPhone용 cmux에 표시된 Mac 작업 공간 목록",
+    "galleryTitle": "iPhone용 cmux 둘러보기",
+    "terminalLabel": "터미널에서 실행 중인 {name}",
+    "chatLabel": "{name} 채팅",
+    "browserLabel": "브라우저",
+    "tabsLabel": "탭 개요",
+    "galleryItemAlt": "iPhone용 cmux의 {name} 화면"
   },
   "browserDownloads": {
     "eyebrow": "cmux 브라우저",

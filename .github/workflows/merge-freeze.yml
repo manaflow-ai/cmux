@@ -240,6 +240,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/merge_freeze.py
+            scripts/ci/app_spend_mark.py
             scripts/ci/api_call_log
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -248,7 +249,7 @@ jobs:
       # (manaflow-glaeda-route): its installation's hourly budget is for the runner mints.
       # A failed mint leaves GITHUB_TOKEN, which the checker also falls back to on a refusal.
       - name: Mint the cmux-bot token
-        id: glaeda-token
+        id: cmux-bot-token
         if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
@@ -259,11 +260,27 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-issues: write
+      # Every job that mints cmux-bot reads its pool after the mint and at the end, so its spend lands in the
+      # app-spend ledger (tests/test_ci_app_spend_mark.py holds every minting job to it).
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start merge-freeze/expire
       - name: Close freezes past their deadline
         env:
-          GH_TOKEN: ${{ steps.glaeda-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           python3 scripts/ci/merge_freeze.py expire --repo "$REPO"
           python3 scripts/ci/merge_freeze.py list --repo "$REPO" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end merge-freeze/expire

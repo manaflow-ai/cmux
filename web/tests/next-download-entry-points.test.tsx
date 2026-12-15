@@ -132,6 +132,18 @@ describe("cmux NEXT entry points on cmux.com", () => {
     expect(classicHtml).toContain('href="/download/confirmation?dl=1&amp;arch=universal"');
   });
 
+  test("MacBuildLinks can drop the active build and keep trailing links on its one line", () => {
+    const html = render(
+      <MacBuildLinks edition="next" location="next-hero" showActiveBuild={false}>
+        {" · "}
+        <a href="/docs">Read the docs</a>
+      </MacBuildLinks>,
+    );
+    expect(html.match(/<p\b/g)).toHaveLength(1);
+    const text = html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
+    expect(text).toBe("Other builds: Intel · Universal · Read the docs");
+  });
+
   test("the classic home page hero uses the original cmux NEXT invitation and links to the site root", () => {
     const html = render(<NextCallout />);
     expect(html).toContain('href="/"');
