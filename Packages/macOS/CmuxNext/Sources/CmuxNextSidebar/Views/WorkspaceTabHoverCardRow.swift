@@ -74,7 +74,7 @@ final class WorkspaceTabHoverCardRow: NSView {
         closeButton.isHidden = true
         closeButton.onPress = { [weak self] in self?.onClose?() }
         for view in [icon, title, detail, trailingLabel, activity, unreadDot, closeButton] { addSubview(view) }
-        addTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
@@ -255,7 +255,7 @@ final class WorkspaceTabHoverCardRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        addTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
@@ -283,13 +283,6 @@ final class WorkspaceTabHoverCardRow: NSView {
     override func mouseUp(with event: NSEvent) {
         pressed = false
         paint()
-    }
-
-    private func addTrackingArea() {
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited], owner: self)
-        addTrackingArea(area)
-        tracking = area
     }
 
     private func paint() {
