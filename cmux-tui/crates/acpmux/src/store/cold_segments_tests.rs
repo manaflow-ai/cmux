@@ -129,7 +129,8 @@ fn a_record_longer_than_a_chunk_goes_cold_in_pieces() {
     for seq in 1..=600 {
         let mut rec = record(seq);
         if seq == 200 || seq == 201 {
-            rec.msg = serde_json::json!({"text": "y".repeat(2 << 20)});
+            // Strings each shorter than a blob (`blobs::BLOB_MIN`): the line stays whole, in pieces.
+            rec.msg = serde_json::json!({"parts": vec!["y".repeat(4000); 520]});
         }
         store.append(ID, &rec).unwrap();
         want.push(rec);
@@ -413,7 +414,18 @@ fn a_copied_store_goes_cold_whole() {
         std::fs::read_dir(d)
             .map_or(0, |rd| rd.flatten().map(|e| e.metadata().map_or(0, |m| m.len())).sum())
     };
-    let size = || bytes(&dir.join("events")) + bytes(&dir.join(COLD_DIR));
+    let tree = |d: &Path| -> u64 {
+        let mut total = bytes(d);
+        for shard in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            if shard.path().is_dir() {
+                total += bytes(&shard.path());
+            }
+        }
+        total
+    };
+    let size = || {
+        bytes(&dir.join("events")) + bytes(&dir.join(COLD_DIR)) + tree(&dir.join(blobs::BLOBS_DIR))
+    };
     let store = LocalStore::new(sessions, 8 << 20).unwrap();
     let before = store.segment_files(&id).unwrap();
     let (raw, hot) = (size(), before.iter().filter(|(_, p)| !is_cold(p)).count());
@@ -423,9 +435,12 @@ fn a_copied_store_goes_cold_whole() {
     }
     let after = size();
     println!(
-        "COPY {id}: {} segments, {hot} hot before; moved {moved}; {raw} -> {after} bytes ({:.2}x)",
+        "COPY {id}: {} segments, {hot} hot before; moved {moved}; {raw} -> {after} bytes ({:.2}x); \
+         blobs {} on (ACPMUX_COLD_BLOBS), {} bytes of them",
         before.len(),
-        raw as f64 / after as f64
+        raw as f64 / after as f64,
+        blobs::on(),
+        tree(&dir.join(blobs::BLOBS_DIR)),
     );
     let left = store.segment_files(&id).unwrap().iter().filter(|(_, p)| !is_cold(p)).count();
     assert_eq!(left, 1, "every sealed segment went cold");
@@ -1467,4 +1482,207 @@ fn bench_cold_segment_8mb_context_reuse() {
         raw.len().div_ceil(CHUNK_RAW),
         old_ms / new_ms
     );
+}
+
+/// A chat's records with long strings: a screenshot sent again and again (as `session/prompt` and
+/// `claude.stdin` each carry the same one), long tool outputs each its own, and short records.
+fn with_long_strings(total: u64) -> Vec<EventRecord> {
+    // Base64 of an image compresses little: pseudo-random letters of its alphabet.
+    const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let shot: String = (0..300_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(B64[(state % 64) as usize])
+        })
+        .collect();
+    (1..=total)
+        .map(|seq| {
+            let mut rec = record(seq);
+            match seq % 10 {
+                3 => rec.msg = serde_json::json!({"prompt": [{"type": "image", "data": shot}]}),
+                6 => {
+                    let out = format!("{seq} \"out\" \\ {}\n", "line of output ".repeat(1500));
+                    rec.msg = serde_json::json!({"update": {"content": [{"text": out}]}});
+                }
+                _ => {}
+            }
+            rec
+        })
+        .collect()
+}
+
+fn tree_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let meta = entry.metadata().unwrap();
+        total += if meta.is_dir() { tree_bytes(&entry.path()) } else { meta.len() };
+    }
+    total
+}
+
+/// Long strings go cold as content-addressed blobs (`cold_segments/blobs.rs`): every record reads
+/// back as it was, by scan and by page, a repeated screenshot is one blob, the archives name their
+/// blobs (schema v2), and the chat's store is far smaller than with lines archived whole.
+#[test]
+fn long_strings_go_cold_as_blobs_once_and_read_back_byte_for_byte() {
+    let want = with_long_strings(400);
+    let run = |blobs_on: bool| {
+        blobs::OFF.with(|off| off.set(!blobs_on));
+        let home = tempfile::tempdir().unwrap();
+        let sessions = home.path().join("sessions");
+        let store = store(&sessions);
+        for rec in &want {
+            store.append(ID, rec).unwrap();
+        }
+        store.close_log(ID);
+        let local = pages(&store);
+        let segs = store.segment_files(ID).unwrap().len() as u64;
+        assert_eq!(move_all(&store), segs - 1);
+        assert_eq!(all(&store), want);
+        assert_eq!(pages(&store), local);
+        blobs::OFF.with(|off| off.set(false));
+        let session = sessions.join(ID);
+        (home, session, store)
+    };
+    let (_whole_home, whole, _) = run(false);
+    let (_home, session, store) = run(true);
+    let shards = tree_bytes(&session.join(blobs::BLOBS_DIR));
+    let files: usize = std::fs::read_dir(session.join(blobs::BLOBS_DIR))
+        .unwrap()
+        .flatten()
+        .map(|d| std::fs::read_dir(d.path()).unwrap().count())
+        .sum();
+    // One screenshot, and each of the 40 tool outputs its own.
+    assert_eq!(files, 41, "one blob per distinct long string");
+    let named: BTreeSet<String> = names(&session.join("events"))
+        .iter()
+        .filter_map(|n| idx_index(n))
+        .flat_map(|i| read_index(&session, i).unwrap().blobs)
+        .collect();
+    assert_eq!(named.len(), 41, "the indexes name every blob");
+    let with = tree_bytes(&session.join(COLD_DIR)) + shards;
+    let without = tree_bytes(&whole.join(COLD_DIR));
+    eprintln!("cold with blobs {with} bytes, lines whole {without} bytes");
+    assert!(with * 3 < without, "{with} with blobs vs {without} whole");
+    // A store opened again reads the same.
+    assert_eq!(all(&self::store(&session.parent().unwrap().to_path_buf())), want);
+    drop(store);
+}
+
+/// A warm brings blob segments back plain, byte for byte; their blobs go once past their grace.
+/// A whole-chat archive takes their bytes expanded and drops the blobs with the archives.
+#[test]
+fn blob_segments_warm_and_archive_whole_and_their_blobs_go() {
+    let want = with_long_strings(300);
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    for rec in &want {
+        store.append(ID, rec).unwrap();
+    }
+    store.close_log(ID);
+    move_all(&store);
+    let session = sessions.join(ID);
+    let blob_dir = session.join(blobs::BLOBS_DIR);
+    assert!(blob_dir.exists());
+    let warmed = store.warm_cold_segments(ID).unwrap();
+    assert!(warmed.left.is_empty(), "{:?}", warmed.left);
+    assert_eq!(all(&store), want);
+    // Too young to sweep, then past the grace: nothing names them, so they go.
+    assert!(blob_dir.exists(), "kept within the grace");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for shard in std::fs::read_dir(&blob_dir).unwrap().flatten() {
+        for blob in std::fs::read_dir(shard.path()).unwrap().flatten() {
+            std::fs::File::options()
+                .write(true)
+                .open(blob.path())
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    assert!(blobs::sweep(&session).unwrap() > 0);
+    assert!(!blob_dir.exists(), "every unnamed blob and the folder went");
+    // Cold again, then archived whole: rehydrated byte for byte, the blobs gone with the archives.
+    move_all(&store);
+    assert!(blob_dir.exists());
+    let staged = store.stage_cold(ID).unwrap().expect("a log to archive");
+    assert!(store.commit_cold(ID, staged).unwrap());
+    assert!(!blob_dir.exists(), "its blobs went with the cold segments");
+    assert_eq!(all(&store), want);
+}
+
+/// A damaged blob is a clear error on read, never other text; the archive's own check refuses
+/// an archive whose blob reads wrong.
+#[test]
+fn a_damaged_blob_is_a_clear_error() {
+    let want = with_long_strings(200);
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    for rec in &want {
+        store.append(ID, rec).unwrap();
+    }
+    store.close_log(ID);
+    move_all(&store);
+    let blob_dir = sessions.join(ID).join(blobs::BLOBS_DIR);
+    let shard = std::fs::read_dir(&blob_dir).unwrap().flatten().next().unwrap().path();
+    let blob = std::fs::read_dir(shard).unwrap().flatten().next().unwrap().path();
+    let len = std::fs::metadata(&blob).unwrap().len() as usize;
+    flip_byte(&blob, len / 2);
+    let mut out = Vec::new();
+    let read = store.scan(ID, 0, &mut |rec| {
+        out.push(rec);
+        true
+    });
+    assert!(read.is_err() || out != want, "a damaged blob never reads as the record");
+    assert!(read.is_err(), "{:?}", read.map(|_| out.len()));
+}
+
+/// A retention archive keeps a blob segment as its plain segment, expanded: the archive holds no
+/// blob folder.
+#[test]
+fn a_retention_archive_keeps_blob_segments_plain() {
+    let want = with_long_strings(300);
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    for rec in &want {
+        store.append(ID, rec).unwrap();
+    }
+    store.close_log(ID);
+    move_all(&store);
+    let session = sessions.join(ID);
+    let cold: Vec<u32> = names(&session.join(COLD_DIR))
+        .iter()
+        .filter_map(|n| n.strip_suffix(".zst")?.parse().ok())
+        .collect();
+    let with_blobs: Vec<u32> = cold
+        .iter()
+        .copied()
+        .filter(|&i| !read_index(&session, i).unwrap().blobs.is_empty())
+        .collect();
+    assert!(!with_blobs.is_empty());
+    let mut expanded = std::collections::HashMap::new();
+    for &index in &with_blobs {
+        let mut raw = Vec::new();
+        open_segment(&zst_path(&session, index)).unwrap().read_to_end(&mut raw).unwrap();
+        expanded.insert(index, raw);
+    }
+    let root = home.path().join("kept");
+    let staged = store
+        .stage_compaction(ID, CompactMode::Write { archive: Some(&root) })
+        .unwrap()
+        .expect("a log");
+    assert!(store.commit_compaction(ID, staged).unwrap());
+    let pass = std::fs::read_dir(root.join(ID)).unwrap().next().unwrap().unwrap().path();
+    for index in with_blobs {
+        let kept = pass.join("events").join(format!("{index:06}.ndjson"));
+        assert_eq!(std::fs::read(&kept).unwrap(), expanded[&index], "{}", kept.display());
+        assert!(!pass.join("events").join(format!("{index:06}.zst")).exists());
+    }
+    assert_eq!(all(&store), want);
 }

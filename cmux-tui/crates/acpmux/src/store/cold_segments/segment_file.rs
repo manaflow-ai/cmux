@@ -117,7 +117,7 @@ impl ColdFile {
         let index = read_index(session, index)?;
         let file = crate::config::private_state_file(path)
             .with_context(|| format!("open cold segment {}", path.display()))?;
-        let decoder = ChunkDecoder::new(&file)
+        let decoder = ChunkDecoder::new(&file, index.blob_dir(session))
             .with_context(|| format!("open cold segment {}", path.display()))?;
         Ok(Self {
             file,
@@ -223,12 +223,22 @@ pub(super) struct ChunkDecoder {
     decompressor: zstd::bulk::Decompressor<'static>,
     comp: Vec<u8>,
     file_len: u64,
+    /// A v2 archive's blobs (`blobs.rs`): a chunk that decodes shorter than its raw length names
+    /// them, and expands to it. None for a v1 archive.
+    blobs: Option<PathBuf>,
+    packed: Vec<u8>,
 }
 
 impl ChunkDecoder {
-    pub(super) fn new(file: &File) -> std::io::Result<Self> {
+    pub(super) fn new(file: &File, blobs: Option<PathBuf>) -> std::io::Result<Self> {
         let file_len = file.metadata()?.len();
-        Ok(Self { decompressor: zstd::bulk::Decompressor::new()?, comp: Vec::new(), file_len })
+        Ok(Self {
+            decompressor: zstd::bulk::Decompressor::new()?,
+            comp: Vec::new(),
+            file_len,
+            blobs,
+            packed: Vec::new(),
+        })
     }
 
     /// Decodes one chunk into `raw`, checking its frame checksum and exact length. A length the
@@ -262,6 +272,14 @@ impl ChunkDecoder {
         let cap = (raw_len as usize).saturating_add(1);
         raw.resize(cap, 0);
         let n = self.decompressor.decompress_to_buffer(&self.comp, raw)?;
+        if (n as u64) < raw_len
+            && let Some(dir) = self.blobs.as_deref()
+        {
+            // Packed: its lines name blobs, each replaced by its bytes (`blobs::expand`).
+            raw.truncate(n);
+            std::mem::swap(raw, &mut self.packed);
+            return super::blobs::expand(dir, &self.packed, raw_len, raw);
+        }
         if n as u64 != raw_len {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

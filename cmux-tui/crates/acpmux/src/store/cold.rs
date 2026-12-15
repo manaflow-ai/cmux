@@ -790,6 +790,9 @@ impl LocalStore {
         }
         let _ = crate::home_fs::remove_dir_all(dir.join(DROP_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(COLD_SEGMENTS_DROP_DIR));
+        // The blobs the cold segments named (`cold_segments/blobs.rs`): `cold.zst` holds their
+        // bytes expanded, and no cold segment is left to name them.
+        let _ = crate::home_fs::remove_dir_all(dir.join(super::cold_segments::blobs::BLOBS_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));

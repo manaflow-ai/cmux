@@ -90,6 +90,9 @@ const CHUNK_RAW: usize = 128 * 1024;
 /// the readers' bound (`segment_file::CHUNK_MAX`, `4 * CHUNK_RAW` and 1 MiB of slack).
 const CHUNK_PIECE: usize = 4 * CHUNK_RAW;
 const SCHEMA: &str = "acpmux.cold-seg.v1";
+/// An archive whose lines name blobs (`cold_segments/blobs.rs`): a daemon that reads only v1
+/// refuses it with a clear error instead of reading references as text.
+const SCHEMA_BLOBS: &str = "acpmux.cold-seg.v2";
 /// zstd's level when the setting names none.
 pub const DEFAULT_LEVEL: i32 = 3;
 
@@ -139,6 +142,17 @@ pub(crate) struct Index {
     compress_ms: u64,
     /// `[raw_off, raw_len, comp_off, comp_len, first_seq]`.
     chunks: Vec<[u64; 5]>,
+    /// The blobs its lines name (`cold-blobs/`, `blobs.rs`), sorted; empty in a v1 archive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) blobs: Vec<String>,
+}
+
+impl Index {
+    /// The blobs' folder its chunks expand from, for a chat folder `session`; None in a v1
+    /// archive, whose chunks are the segment's bytes as they are.
+    fn blob_dir(&self, session: &Path) -> Option<PathBuf> {
+        (!self.blobs.is_empty()).then(|| blobs::dir(session))
+    }
 }
 
 /// A chat id names one folder under `sessions/`: one plain path component, never `..`, a
@@ -198,7 +212,7 @@ pub(crate) fn read_index(session: &Path, index: u32) -> Result<Index> {
     let doc: Index = serde_json::from_slice(&text)
         .with_context(|| format!("the index of cold segment {} does not read", path.display()))?;
     anyhow::ensure!(
-        doc.schema == SCHEMA,
+        doc.schema == SCHEMA || (doc.schema == SCHEMA_BLOBS && !doc.blobs.is_empty()),
         "cold segment index {} has schema {:?}",
         path.display(),
         doc.schema
@@ -223,6 +237,7 @@ pub(crate) fn read_index(session: &Path, index: u32) -> Result<Index> {
     Ok(doc)
 }
 
+pub(crate) mod blobs;
 mod segment_file;
 use segment_file::{ChunkDecoder, ChunkEncoder};
 pub(crate) use segment_file::{SegmentFile, open_segment};
@@ -230,7 +245,9 @@ pub(crate) use segment_file::{SegmentFile, open_segment};
 /// Whether the archive at `zst` decodes to `index`'s bytes (its SHA-256 and length).
 fn archive_holds(zst: &Path, index: &Index) -> Result<()> {
     let mut file = crate::config::private_state_file(zst)?;
-    let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
+    let blob_dir = session_and_index(zst).and_then(|(session, _)| index.blob_dir(session));
+    let (mut decoder, mut bytes) =
+        (ChunkDecoder::new(&file, blob_dir)?, Vec::with_capacity(CHUNK_RAW));
     let mut hash = Sha256::new();
     let mut raw = 0u64;
     for (i, chunk) in index.chunks.iter().enumerate() {
@@ -500,29 +517,51 @@ fn write_archive(
         let mut hash = Sha256::new();
         let (mut chunks, mut raw_off, mut comp_off) = (Vec::new(), 0u64, 0u64);
         let mut encoder = ChunkEncoder::new(level)?;
+        // The segment's bytes (`chunk`) and, beside them, the same lines with their long strings
+        // as blob references (`packed`, `blobs.rs`); a chunk with references is stored packed.
         let mut chunk = Vec::with_capacity(CHUNK_RAW + 64 * 1024);
+        let mut packed = Vec::with_capacity(CHUNK_RAW + 64 * 1024);
+        let mut has_refs = false;
+        let mut packer = session_and_index(dst)
+            .filter(|_| blobs::on())
+            .map(|(session, _)| blobs::Packer::new(session, level));
+        let mut named = std::collections::BTreeSet::new();
         let mut line = Vec::new();
         let mut first: Option<u64> = None;
-        let mut flush =
-            |chunk: &mut Vec<u8>, first: &mut Option<u64>, out: &mut Out| -> Result<()> {
-                if chunk.is_empty() {
-                    return Ok(());
-                }
-                let comp = encoder.encode(chunk)?;
-                out.write_all(comp)?;
-                chunks.push([
-                    raw_off,
-                    chunk.len() as u64,
-                    comp_off,
-                    comp.len() as u64,
-                    first.unwrap_or(0),
-                ]);
-                raw_off += chunk.len() as u64;
-                comp_off += comp.len() as u64;
-                chunk.clear();
-                *first = None;
-                Ok(())
-            };
+        let mut flush = |chunk: &mut Vec<u8>,
+                         packed: &mut Vec<u8>,
+                         has_refs: &mut bool,
+                         packer: &mut Option<blobs::Packer>,
+                         first: &mut Option<u64>,
+                         out: &mut Out|
+         -> Result<()> {
+            if chunk.is_empty() {
+                return Ok(());
+            }
+            let refs = packer.as_mut().map(|p| std::mem::take(&mut p.chunk)).unwrap_or_default();
+            // A chunk with a line that holds a raw `MARK` byte (never one the store wrote) is
+            // stored as it is: a reader expands only a chunk that decodes short.
+            let packed_ok = *has_refs && memchr::memchr(blobs::MARK, chunk).is_none();
+            let comp = encoder.encode(if packed_ok { packed } else { chunk })?;
+            if packed_ok {
+                named.extend(refs);
+            }
+            out.write_all(comp)?;
+            chunks.push([
+                raw_off,
+                chunk.len() as u64,
+                comp_off,
+                comp.len() as u64,
+                first.unwrap_or(0),
+            ]);
+            raw_off += chunk.len() as u64;
+            comp_off += comp.len() as u64;
+            chunk.clear();
+            packed.clear();
+            *has_refs = false;
+            *first = None;
+            Ok(())
+        };
         loop {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
@@ -536,10 +575,45 @@ fn write_archive(
                 line.len(),
                 segment_file::LINE_MAX
             );
+            // Its long strings as blobs: the line whole, in one chunk, however long it was.
+            let short = match packer.as_mut() {
+                Some(p) => p.pack(&line, CHUNK_PIECE)?,
+                None => None,
+            };
+            if let Some(short) = short {
+                if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+                    flush(
+                        &mut chunk,
+                        &mut packed,
+                        &mut has_refs,
+                        &mut packer,
+                        &mut first,
+                        &mut out,
+                    )?;
+                    // The flush took the chunk's names; this line's go with the next chunk.
+                }
+                if first.is_none() {
+                    first = record_seq(&line);
+                }
+                chunk.extend_from_slice(&line);
+                packed.extend_from_slice(&short);
+                has_refs = true;
+                if chunk.len() >= CHUNK_RAW {
+                    flush(
+                        &mut chunk,
+                        &mut packed,
+                        &mut has_refs,
+                        &mut packer,
+                        &mut first,
+                        &mut out,
+                    )?;
+                }
+                continue;
+            }
             // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
             // line is a chunk on its own and every chunk's first seq is a line's.
             if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
-                flush(&mut chunk, &mut first, &mut out)?;
+                flush(&mut chunk, &mut packed, &mut has_refs, &mut packer, &mut first, &mut out)?;
             }
             if first.is_none() {
                 first = record_seq(&line);
@@ -553,25 +627,30 @@ fn write_archive(
             while chunk.len() + rest.len() > CHUNK_PIECE {
                 let (head, tail) = rest.split_at(CHUNK_PIECE - chunk.len());
                 chunk.extend_from_slice(head);
+                packed.extend_from_slice(head);
                 rest = tail;
-                flush(&mut chunk, &mut first, &mut out)?;
+                flush(&mut chunk, &mut packed, &mut has_refs, &mut packer, &mut first, &mut out)?;
                 first = Some(0);
             }
             chunk.extend_from_slice(rest);
+            packed.extend_from_slice(rest);
             if chunk.len() >= CHUNK_RAW {
-                flush(&mut chunk, &mut first, &mut out)?;
+                flush(&mut chunk, &mut packed, &mut has_refs, &mut packer, &mut first, &mut out)?;
             }
         }
-        flush(&mut chunk, &mut first, &mut out)?;
+        flush(&mut chunk, &mut packed, &mut has_refs, &mut packer, &mut first, &mut out)?;
         anyhow::ensure!(raw_off == len, "{} got shorter while it was read", src.display());
+        drop(flush);
+        let blobs: Vec<String> = named.into_iter().collect();
         let doc = Index {
-            schema: SCHEMA.into(),
+            schema: if blobs.is_empty() { SCHEMA } else { SCHEMA_BLOBS }.into(),
             raw_len: raw_off,
             comp_len: comp_off,
             sha256: hex(&hash.finalize()),
             level,
             compress_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             chunks,
+            blobs,
         };
         out.flush()?;
         drop(out);
@@ -630,7 +709,7 @@ fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathBuf, Index)>
             left: DISK_FULL_AFTER.with(std::cell::Cell::get),
         };
         let (mut decoder, mut bytes) =
-            (ChunkDecoder::new(&archive)?, Vec::with_capacity(CHUNK_RAW));
+            (ChunkDecoder::new(&archive, doc.blob_dir(session))?, Vec::with_capacity(CHUNK_RAW));
         let mut hash = Sha256::new();
         let mut raw = 0u64;
         for (i, chunk) in doc.chunks.iter().enumerate() {
@@ -1128,6 +1207,10 @@ impl LocalStore {
         if crate::home_fs::read_dir(&cold_dir).is_ok_and(|entries| entries.is_empty()) {
             let _ = crate::home_fs::remove_dir(&cold_dir);
         }
+        // Blobs only the warmed segments named go once they are past their grace.
+        if let Err(e) = blobs::sweep(&session) {
+            tracing::warn!(session = %id, "sweeping cold blobs: {e:#}");
+        }
         Ok(warmed)
     }
 
@@ -1151,7 +1234,8 @@ fn keep_for_bench(session: &Path, index: u32, doc: &Index) {
         let dir = Path::new(&keep).join(session.file_name().unwrap_or_default());
         crate::home_fs::create_dirs(&dir)?;
         let mut file = crate::config::private_state_file(&zst_path(session, index))?;
-        let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
+        let (mut decoder, mut bytes) =
+            (ChunkDecoder::new(&file, doc.blob_dir(session))?, Vec::with_capacity(CHUNK_RAW));
         let mut out = crate::home_fs::create_file(dir.join(format!("{index:06}.ndjson")))?;
         for chunk in &doc.chunks {
             decoder.decode_into(&mut file, chunk, &mut bytes)?;

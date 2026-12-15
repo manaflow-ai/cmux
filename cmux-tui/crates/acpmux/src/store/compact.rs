@@ -267,6 +267,12 @@ impl LocalStore {
                 // chat's whole history: each cold segment's archive and index as the chat holds
                 // them (`store/cold_segments.rs`), lossless (#43562 review P1-F1).
                 for index in cold {
+                    // One whose lines name blobs (`cold_segments/blobs.rs`) is kept as its plain
+                    // segment, decoded and expanded: the archive holds no blob folder.
+                    if !super::cold_segments::read_index(&session, index)?.blobs.is_empty() {
+                        keep_expanded(&kept, &session, index)?;
+                        continue;
+                    }
                     kept.keep(&super::cold_segments::zst_path(&session, index), true, false)?;
                     kept.keep(&super::cold_segments::idx_path(&session, index), true, true)?;
                 }
@@ -830,6 +836,24 @@ pub(super) fn drop_cache(file: &File) {
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn drop_cache(_file: &File) {}
+
+/// Keeps cold segment `index` of chat folder `session` in `kept` as its plain `NNNNNN.ndjson`,
+/// decoded from its archive with its blobs expanded, through a temporary folder in the chat's.
+fn keep_expanded(kept: &Archive, session: &Path, index: u32) -> Result<()> {
+    let tmp = session.join(format!(".compact-expand-{}-{index:06}", now_ms()));
+    crate::home_fs::create_dirs(&tmp)?;
+    let kept_it = (|| -> Result<()> {
+        let raw = tmp.join(format!("{index:06}.ndjson"));
+        let mut from =
+            super::cold_segments::open_segment(&super::cold_segments::zst_path(session, index))?;
+        let mut to = open_private_append(&raw)?;
+        std::io::copy(&mut from, &mut to)?;
+        to.sync_all()?;
+        kept.keep(&raw, true, true)
+    })();
+    let _ = crate::home_fs::remove_dir_all(&tmp);
+    kept_it
+}
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "compact_tests.rs"]
