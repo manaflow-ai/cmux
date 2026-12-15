@@ -35,6 +35,12 @@ import UIKit
 /// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
 /// own scroll to the top, as before the fix).
+/// What the stress Mac spent before the bench's chat could open (writing its chats' histories), so a
+/// launch's time to rows can be told apart from it.
+public enum ChatBenchClock {
+    nonisolated(unsafe) public static var mockSetupMs: Double = 0
+}
+
 @MainActor
 final class ChatScrollBench: NSObject {
     /// The transcript the bench drives (`ChatTranscriptController.benchPort`).
@@ -1616,7 +1622,8 @@ final class ChatScrollBench: NSObject {
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": Self.indicatorName(list),
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
             "openRowsMs": num(openRowsMs ?? 0, 0), "openWorstFrameMs": num(openWorstMs, 1),
-            "launchToRowsMs": num(launchToRowsMs ?? 0, 0),
+            "launchToRowsMs": num(launchToRowsMs ?? 0, 0), "mockSetupMs": num(ChatBenchClock.mockSetupMs, 0),
+            "launchToRowsAppMs": num(max(0, (launchToRowsMs ?? 0) - ChatBenchClock.mockSetupMs), 0),
         ]
         results.append(start)
         emit(Self.line(start))

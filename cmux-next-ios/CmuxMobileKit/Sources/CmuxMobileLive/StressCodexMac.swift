@@ -193,6 +193,28 @@ public actor StressCodexMac {
                 order.append(id)
             }
         }
+        // A fixed-seed run (the chat bench) writes every chat's history now, as a Mac's acpmux has its
+        // journal before the phone asks: opening a chat measures the phone, not this mock writing it.
+        if fixed {
+            let began = Date()
+            for id in order { writeHistory(id) }
+            #if os(iOS)
+            ChatBenchClock.mockSetupMs = Date().timeIntervalSince(began) * 1000
+            #endif
+        }
+    }
+
+    /// A record's JSON size, near enough for a page's `maxBytes` (its strings and keys and a little for
+    /// the rest), without encoding it: the history of a long chat is tens of thousands of records.
+    static func approxBytes(_ value: JSONValue) -> Int {
+        switch value {
+        case .string(let text): return text.utf8.count + 2
+        case .number: return 8
+        case .bool: return 5
+        case .null: return 4
+        case .array(let items): return items.reduce(2) { $0 + approxBytes($1) + 1 }
+        case .object(let fields): return fields.reduce(2) { $0 + $1.key.utf8.count + 4 + approxBytes($1.value) }
+        }
     }
 
     /// A new channel to this Mac (a hub binds it); the last one stops getting notices.
@@ -687,7 +709,7 @@ public actor StressCodexMac {
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
-        session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
+        session.sizes.append(Self.approxBytes(stamped) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
         sessions[sessionID] = session
         guard notify else { return }
