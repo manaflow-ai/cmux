@@ -281,36 +281,36 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
-    def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
+    def test_signer_shadow_is_opt_in_and_submits_inline_before_signing(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
+        fence = names.index("Refuse stray processes before secrets")
+        derive = names.index("Derive Sparkle public key from private key")
+        identity = names.index("Inject nightly identities and metadata")
+        manifest = names.index("Embed verified SSH daemon manifest")
         package = names.index("Package unsigned app for signer shadow")
         digest = names.index("Record unsigned app digest for signer shadow")
-        self.assertNotIn("Upload unsigned app for signer shadow", names)  # nothing read it; it held signing 4-5 min
-        first_secret = next(
-            i for i, step in enumerate(steps)
-            if self.SIGNING_SECRET.search(json.dumps(step))
-        )
+        submit = names.index("Sign a copy on the fleet's sign workers (shadow)")
+        self.assertNotIn("Upload unsigned app for signer shadow", names)
+        self.assertNotIn("Finish signer shadow upload before secrets", names)
+        self.assertLess(fence, derive)
+        self.assertLess(derive, identity)
+        self.assertLess(identity, manifest)
+        self.assertLess(manifest, package)
         self.assertLess(package, digest)
-        self.assertLess(digest, first_secret)
-        for index in (package, digest):
-            condition = one_line(steps[index].get("if"))
-            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
-            self.assertIn("!env.LEFT_SLOT", condition)
-        shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
-        shadow_join = names.index("Finish signer shadow upload before secrets")
-        stray_first = names.index("Refuse stray processes before secrets")
-        self.assertLess(digest, shadow_start)
-        self.assertLess(shadow_start, shadow_join)
-        self.assertLess(shadow_join, stray_first)
-        self.assertLess(stray_first, first_secret)
-        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
-        self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
-        for index in (shadow_start, shadow_join):
-            self.assertEqual(steps[index].get("continue-on-error"), True)
-            condition = one_line(steps[index].get("if"))
-            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
-            self.assertIn("!env.LEFT_SLOT", condition)
+        self.assertLess(digest, submit)
+        # Only the public key derivation uses a signing secret before inline submission finishes.
+        self.assertEqual([i for i, step in enumerate(steps[:submit + 1])
+                          if self.SIGNING_SECRET.search(json.dumps(step))], [derive])
+        self.assertNotRegex(json.dumps(steps[derive]), r"secrets\.(APPLE_|ASC_API_)")
+        self.assertLess(submit, names.index("Import signing cert"))
+        for index in (package, digest, submit):
+            self.assertEqual(one_line(steps[index].get("if")), "vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT")
+            self.assertNotIn("secrets.", json.dumps(steps[index]))
+        self.assertIs(steps[submit].get("continue-on-error"), True)
+        self.assertEqual(steps[submit].get("timeout-minutes"), 5)
+        self.assertEqual(steps[submit].get("uses"), "./.github/actions/nightly-sign-shadow")
+        self.assertEqual((steps[submit].get("with") or {}).get("mode"), "sync")
 
     def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
         compare = next(step for step in self.job["steps"]
@@ -326,6 +326,8 @@ echo provenance > "$2.ref"
             client.chmod(0o755)
             (root / "signer-shadow.json").write_text('{"id":"shadow-id"}\n')
             (root / "scripts").mkdir()
+            (root / "scripts/ci").mkdir()
+            shutil.copyfile(ROOT / "scripts/ci/timeout.sh", root / "scripts/ci/timeout.sh")
             (root / "scripts/signed-app-manifest.py").write_text(
                 'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
             )
