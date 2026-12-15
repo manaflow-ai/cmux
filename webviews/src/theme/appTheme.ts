@@ -303,14 +303,45 @@ function accentSeed(accent: AppAccent, fg: RGB, palette: ReadonlyArray<RGB>, own
   return slot === null ? neutral(fg) : palette[slot]!;
 }
 
-/** The app tokens of a terminal palette. Every pair in APP_THEME_CONTRACT meets its minimum. */
+/** Derived themes by what the derivation reads (themeKey), the oldest dropped past DERIVED_MAX. */
+const derived = new Map<string, AppTheme>();
+/** A theme picker and its accents are a few dozen themes; more than that is never shown at once. */
+const DERIVED_MAX = 64;
+
+/** Every input `derive` reads: the colors (not a GhosttyTheme's other fields) and the accent. */
+function themeKey(colors: TerminalColors, accent: AppAccent): string {
+  return [accent, colors.background, colors.foreground, colors.accent ?? "", colors.palette.join(",")].join("\0");
+}
+
+/**
+ * The app tokens of a terminal palette. Every pair in APP_THEME_CONTRACT meets its minimum.
+ * The derivation is pure and costs a few hundred OKLCH steps, and Settings > Appearance asks for it
+ * on every render of the theme studio and once per accent swatch: each colors-and-accent pair is
+ * derived once and the same frozen theme shared (a bounded cache, RFD 0199).
+ */
 export function deriveAppTheme(colors: TerminalColors, accent: AppAccent = "neutral"): AppTheme {
+  const key = themeKey(colors, accent);
+  const cached = derived.get(key);
+  if (cached) {
+    // Most recently used last, so the oldest is the first dropped.
+    derived.delete(key);
+    derived.set(key, cached);
+    return cached;
+  }
+  const theme = deriveUncached(colors, accent);
+  derived.set(key, theme);
+  if (derived.size > DERIVED_MAX) derived.delete(derived.keys().next().value!);
+  return theme;
+}
+
+function deriveUncached(colors: TerminalColors, accent: AppAccent): AppTheme {
   let theme = derive(colors, accent, 1);
   for (const scale of TINT_SCALES.slice(1)) {
     if (contrastReport(theme).every((result) => result.pass)) break;
     theme = derive(colors, accent, scale);
   }
-  return theme;
+  Object.freeze(theme.tokens);
+  return Object.freeze(theme);
 }
 
 function derive(colors: TerminalColors, accent: AppAccent, tint: number): AppTheme {
