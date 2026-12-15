@@ -282,6 +282,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test the lane's routing and selection
         run: python3 tests/test_ci_billing_lane.py
 

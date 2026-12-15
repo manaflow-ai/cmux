@@ -222,6 +222,7 @@ fn a_failed_heartbeat_without_a_reason_still_projects_failure() {
             updated_at: None,
             call_started_at: None,
             call_bound_ms: None,
+            roles: &[],
         },
     );
     assert_eq!(row["status"], "idle");
