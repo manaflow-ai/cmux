@@ -29,7 +29,7 @@ const fadeActions = [".cv-received-actions", ".cv-turn-actions"];
 /// opacity change over 0s after `var(--cv-reveal-delay`. It applies under every motion setting and
 /// pointer (test/hover-reveal-reach-grace.browser.test.ts).
 const graceOnly = (transition: string) => /^opacity 0s linear var\(--cv-reveal-delay/.test(transition.trim());
-const fades = (transition: string) => Boolean(transition) && transition !== "none" && !graceOnly(transition);
+const isFade = (transition: string) => Boolean(transition) && transition !== "none" && !graceOnly(transition);
 const actions = [".cv-user__actions", ...fadeActions];
 
 test("transcript hover fades require motion preference and a hover-capable fine pointer", () => {
@@ -37,7 +37,7 @@ test("transcript hover fades require motion preference and a hover-capable fine 
     ({ rule }) =>
       fadeActions.some((action) => rule.selectorText.includes(action)) &&
       // Always-visible pending controls disable transitions; that is not a hover fade, nor is the grace.
-      fades(rule.style.getPropertyValue("transition")) &&
+      isFade(rule.style.getPropertyValue("transition")) &&
       !rule.selectorText.includes(":focus"),
   );
   expect(fades.length).toBeGreaterThan(0);
@@ -61,7 +61,7 @@ test("keyboard focus and action visibility remain independent of pointer capabil
       expect(focus!.rule.style.getPropertyValue("transition")).not.toContain("--cv-actions-in-delay");
     } else {
       const transitions = rules
-        .filter(({ rule }) => rule.selectorText.includes(action) && fades(rule.style.getPropertyValue("transition")))
+        .filter(({ rule }) => rule.selectorText.includes(action) && isFade(rule.style.getPropertyValue("transition")))
         .map(({ rule }) => rule.selectorText);
       expect(transitions).toEqual([]);
     }
