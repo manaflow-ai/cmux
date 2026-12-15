@@ -276,6 +276,11 @@ path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_code_index_module_maps.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_code_index_module_maps.py"
+
+[[test]]
 path = "tests/test_commit_authors.py"
 lane = "linux-guard"
 
