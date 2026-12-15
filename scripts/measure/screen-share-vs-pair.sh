@@ -289,21 +289,38 @@ if profile:
     root.setdefault("remote", {})["screenSharingProfile"] = profile
 json.dump(root, open(path, "w"), indent=2)
 PY
+  side_launch || return 1
+  echo "SSVP app $who NIGHTLY $(plutil -extract CFBundleVersion raw -o - "$side_app/Contents/Info.plist" 2>/dev/null) \
+backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
+  side_hub "$who"
+}
+side_launch() {
   local env=(--env CMUX_NEXT_SOCKET_MODE=automation --env CMUX_NEXT_TEST_WINDOW_FRAME=0,0,1500,950)
   [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && env+=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
   # --shown: on the real main display; the presented leg refuses a window off the primary display.
   "$side_sh" launch "$side_name" --shown "${env[@]}" -- --skip-onboarding >>"$work/side.log" 2>&1 \
     || { echo "SSVP app FAIL rig: side-instance launch: $(tail -3 "$work/side.log" | tr '\n' ' ')"; return 1; }
-  echo "SSVP app $who NIGHTLY $(plutil -extract CFBundleVersion raw -o - "$side_app/Contents/Info.plist" 2>/dev/null) \
-backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
-  side_hub "$who"
 }
-# side_hub host|viewer: one line with the copy's device hub readiness, polled up to 30 s for it to run with this
+# side_hub host|viewer: one line with the copy's device hub readiness, polled up to 60 s for it to run with this
 # device registered; a hub that is not up also reads the app's auth.status and whether the copy traded the staged
 # session for an access token (scripts/measure/ssvp-side-hub.py). The presented leg needs the hub on both copies.
+# A copy that comes up signed out with the staged refresh token still untraded (`auth_signed_in=false
+# store="refresh token only"`) had its launch restore fail transiently, and a NIGHTLY before the auth runtime's
+# signed-out restore retry never tries again (run 49129835298: one half each time, at random): it is relaunched,
+# twice at most, so its launch restore runs again with the same untouched session.
 side_store=""
 side_hub() {
-  echo "SSVP app $1 hub $(python3 -I scripts/measure/ssvp-side-hub.py "$vs" "$side_app" --store "$side_store")"
+  local row tries=0
+  while true; do
+    row="$(python3 -I scripts/measure/ssvp-side-hub.py "$vs" "$side_app" --store "$side_store" --wait-s 60)"
+    echo "SSVP app $1 hub $row"
+    [[ "$row" == "NOT READY "* && "$row" == *"auth_signed_in=false"* && "$row" == *'store="refresh token only"'* ]] \
+      && (( tries < 2 )) || return 0
+    tries=$((tries + 1))
+    echo "SSVP app $1 relaunch $tries of 2: signed out with the staged session untraded"
+    "$side_sh" stop "$side_name" >>"$work/side.log" 2>&1 || true
+    side_launch || return 0
+  done
 }
 trap 'viewer_done; rig_quit; vd_stop; side_down; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; [[ -n "$side_root" ]] && rm -rf "$side_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"

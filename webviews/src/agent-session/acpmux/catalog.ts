@@ -1,5 +1,5 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect, useState } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -22,6 +22,11 @@ export type HarnessCatalogSource = {
 
 /** How long a fetched catalog counts as fresh. After that, focusing the pane refetches it. */
 export const HARNESS_CATALOG_STALE_MS = 60_000;
+
+/** How long a read in flight may draw a stored failed probe as Checking…: a read that never
+ *  answers (a busy or restarting daemon) then draws the stored state again, whose Sign In or
+ *  Refresh models the person can press, never Checking… for good (Kiro, 2026-12-13). */
+export const HARNESS_CHECKING_BOUND_MS = 20_000;
 
 export function createPaneQueryClient(): QueryClient {
   // One retry: a failed request usually means the socket closed, and the pane
@@ -103,8 +108,8 @@ export class HarnessCatalogCache {
 /// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
   return catalog.map((entry) => {
-    if (!entry.probeFailed || entry.refusalConfirmed) return entry;
-    const { unavailable: _unavailable, probeFailed: _probeFailed, ...rest } = entry;
+    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) return entry;
+    const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
     return { ...rest, checking: true as const };
   });
 }
@@ -163,12 +168,29 @@ export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[
 export function useRefreshOnPickerOpen(shown: boolean) {
   const client = useContext(QueryClientContext);
   useEffect(() => {
-    if (shown) {
-      void client?.refetchQueries(
-        { queryKey: ["acpmux", "harnesses"], type: "active", stale: true },
+    if (!shown || !client) return;
+    const queryKey = ["acpmux", "harnesses"];
+    // The first read can predate a CLI's model probe. Re-read incomplete lists
+    // on open and once more if a completion event was missed. Never force a CLI restart.
+    const read = (includeStale: boolean) =>
+      client.refetchQueries(
+        {
+          queryKey,
+          type: "active",
+          predicate: (query) => {
+            if (includeStale && query.isStale()) return true;
+            const rows = query.state.data as HarnessCatalog | undefined;
+            return (
+              rows?.some((row) => row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row))) ??
+              false
+            );
+          },
+        },
         { cancelRefetch: false },
       );
-    }
+    void read(true);
+    const retry = setTimeout(() => void read(false), 3000);
+    return () => clearTimeout(retry);
   }, [client, shown]);
 }
 
@@ -224,6 +246,7 @@ export function useHarnessCatalog(
   snapshotCatalog: HarnessCatalog,
   cache: HarnessCatalogCache = harnessCatalogCache,
   cwd?: string,
+  checkingBoundMs: number = HARNESS_CHECKING_BOUND_MS,
 ): HarnessCatalog {
   const query = useQuery({
     queryKey: harnessCatalogKey(source?.id ?? 0, cwd),
@@ -248,7 +271,8 @@ export function useHarnessCatalog(
   // Until this client's fetch lands, a catalog the host pushed wins over the cached one.
   else if (query.dataUpdatedAt === 0 && snapshotCatalog.length > 0) catalog = snapshotCatalog;
   else catalog = query.data ?? cached();
-  if (query.isFetching) catalog = unknownUntilFetched(catalog);
+  const checkingOutlasted = useOutlasted(query.isFetching, checkingBoundMs);
+  if (query.isFetching && !checkingOutlasted) catalog = unknownUntilFetched(catalog);
   return useMemo(
     () =>
       catalog.some((entry) => entry.folder && !profileCovers(entry.folder.folder, cwd))
@@ -282,4 +306,16 @@ export function useHarnessesListed(): boolean {
         .findAll({ queryKey: ["acpmux", "harnesses"] })
         .some((query) => query.state.status === "success" && query.state.dataUpdatedAt > 0) ?? false,
   );
+}
+
+/// Whether `active` has stayed true for `boundMs` since it last turned true; false again once it ends.
+function useOutlasted(active: boolean, boundMs: number): boolean {
+  const [outlasted, setOutlasted] = useState(false);
+  useEffect(() => {
+    setOutlasted(false);
+    if (!active) return;
+    const timer = setTimeout(() => setOutlasted(true), boundMs);
+    return () => clearTimeout(timer);
+  }, [active, boundMs]);
+  return active && outlasted;
 }

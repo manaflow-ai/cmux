@@ -134,7 +134,10 @@ export function mergeArtifactVersions(
   live: readonly Artifact[],
   scanned: readonly Artifact[] | undefined,
 ): readonly Artifact[] {
-  if (!scanned?.length) return live;
+  if (!scanned?.length || scanned === live) return live;
+  // Written files have no separate live version list. Their indexed history is already in
+  // display order, so read only the bounded tail instead of scanning and copying every version.
+  if (!live.length) return scanned.slice(-VERSION_LIMIT);
   const codes = new Set(live.map((version) => version.code));
   const fresh = (version: Artifact) => !codes.has(version.code);
   const first = scanned.findIndex((version) => codes.has(version.code));

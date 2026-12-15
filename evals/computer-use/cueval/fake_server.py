@@ -9,6 +9,8 @@ CUEVAL_FAKE_DESKTOP  {"windows": [{"kind", "title", "state", "app_id"}]}
 CUEVAL_FAKE_DENIED   JSON list of denied app matchers (exact id, prefix*, name:Title)
 CUEVAL_FAKE_FAULTS   comma list, to prove the checks catch failures:
                      leak_keys (keys also reach the person window), double_click,
+                     leak_click, leak_scroll (pointer input also reaches the person),
+                     corrupt_notes (person's text changes without a key event),
                      ignore_deny, wrong_window (acts on the last window listed)
 """
 
@@ -57,7 +59,8 @@ class Win:
         elif self.kind == "settings":
             self.state.update(sync=False)
         elif self.kind == "person":
-            self.state.update(typed="", keys_received=[], focus_lost=0)
+            self.state.update(typed="", keys_received=[], pointer_events_received=0, focus_lost=0,
+                              typing_intact=True, typing_corrupted=False)
         self.save()
 
     def save(self):
@@ -74,7 +77,9 @@ class Win:
 
     def click(self, x: float, y: float):
         s, w = self.state, self.hit(x, y)
-        if self.kind == "settings" and w == "sync":
+        if self.kind == "person":
+            s["pointer_events_received"] += 1
+        elif self.kind == "settings" and w == "sync":
             s["sync"] = not s["sync"]
         elif self.kind == "form":
             if w in ("name", "answer"):
@@ -106,7 +111,10 @@ class Win:
         self.save()
 
     def scroll(self, dy: float):
-        if self.kind == "form":
+        if self.kind == "person":
+            self.state["pointer_events_received"] += 1
+            self.save()
+        elif self.kind == "form":
             self.state["first_visible"] = max(1, min(95, self.state["first_visible"] + int(dy)))
             self.save()
 
@@ -177,18 +185,29 @@ class Server:
             w.click(a.get("x", 0), a.get("y", 0))
             if "double_click" in self.faults:
                 w.click(a.get("x", 0), a.get("y", 0))
+            if "leak_click" in self.faults and self.person():
+                self.person().click(0, 0)
         elif name == "type_text":
             w.type_text(a["text"])
             if "leak_keys" in self.faults and self.person():
                 self.person().type_text(a["text"])
+            if "corrupt_notes" in self.faults and self.person():
+                person = self.person()
+                person.state["typing_intact"] = False
+                person.state["typing_corrupted"] = True
+                person.save()
         elif name == "press_key":
             w.press(a["keys"])
             if "leak_keys" in self.faults and self.person():
                 self.person().press(a["keys"])
         elif name == "scroll":
             w.scroll(a.get("dy", 0))
+            if "leak_scroll" in self.faults and self.person():
+                self.person().scroll(a.get("dy", 0))
         else:
             return {"isError": True, "content": [{"type": "text", "text": f"unknown tool {name}"}]}
+        if "error_after_effect" in self.faults:
+            return {"isError": True, "content": [{"type": "text", "text": "injected action error after effect"}]}
         return text({"ok": True})
 
 

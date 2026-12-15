@@ -86,29 +86,28 @@ final class DebugSettingsService: InternalPageProvider {
                                      prepare: { ClassicFolderItemsMove().moveDebugTunables(to: $0, tag: launch.tag, bundleID: launch.bundleID) })
     }
 
-    /// Registers the catalog and activates the store before any window lays out (dev tools only).
-    func start(launch preloaded: TunableStore.LaunchRead? = nil, store: TunableStore = .shared, applyProcessSideEffects: Bool = true) {
-        guard isAvailable else { return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil)) }
-        store.register(TunableCatalog.all); AgentPaneTunables.registerRenames(store)
-        let launch = services.environment.launch
-        let url = preloaded?.fileURL ?? Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
-        if preloaded == nil { ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID) }
-        fileURL = url; if let preloaded { store.activate(launch: preloaded) } else { store.activate(file: url) }
-        guard applyProcessSideEffects else { return }
-        services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
-        IconPack.useOverlay((preloaded != nil ? IconFamily.tunable.value(in: store) : Self.launchIconFamily(url)).overlay)
-        InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
+    static func prepareLaunch(_ read: TunableStore.LaunchRead?, store: TunableStore = .shared,
+                              applyProcessSideEffects: Bool = true) -> URL? {
+        if let read {
+            store.register(TunableCatalog.all)
+            AgentPaneTunables.registerRenames(store)
+            store.activate(launch: read)
+            if applyProcessSideEffects { IconPack.useOverlay(IconFamily.tunable.value(in: store).overlay) }
+        }
+        if applyProcessSideEffects {
+            InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: DevTools.isEnabled, file: read?.fileURL))
+        }
+        return read?.fileURL
     }
 
-    /// Debug Settings `icons.family` as the override file holds it at launch (`pack` without one).
-    nonisolated static func launchIconFamily(_ url: URL?) -> IconFamily {
-        // concurrency-allow: one small Debug Settings file, read once at launch before the first icon draws
-        guard let url, let data = try? Data(contentsOf: url) else { return .pack }
-        return (TunableFile.decode(data)[IconFamily.tunable.key] as? String).flatMap(IconFamily.init(rawValue:)) ?? .pack
+    func start(preparedFileURL: URL?) {
+        fileURL = preparedFileURL
+        guard isAvailable, fileURL != nil else { return }
+        services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
     }
 
     /// `~/Library/Application Support/cmux-next/<tag or channel>/debug-tunables.json`
-    /// (``ClassicFolderItemsMove/debugTunables(tag:bundleID:)``, moved once at ``start()``) for a build
+    /// (``ClassicFolderItemsMove/debugTunables(tag:bundleID:)``) for a build
     /// that keeps its app names (``BuildIdentity/keepsAppNames``), the folder of its daemon state
     /// under `cmux-next` for every other build, so no build reads another's tunables (per-build
     /// isolation S5, cx-is1kf.6); or the `CMUX_NEXT_DEBUG_TUNABLES_FILE` override.

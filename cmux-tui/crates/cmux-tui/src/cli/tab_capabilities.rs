@@ -44,7 +44,9 @@ pub(super) fn negotiate(
     if response.get("protocol").and_then(Value::as_str) == Some(cmux_tui_core::resource::PROTOCOL) {
         let reply: cmux_tui_core::resource::ResponseEnvelope = serde_json::from_value(response)
             .map_err(|error| resolve::Failure::Transport(format!("protocol error: {error}")))?;
-        reply.validate().map_err(|error| resolve::Failure::Transport(error.message))?;
+        reply.validate().map_err(|error| {
+            resolve::Failure::Transport(format!("protocol error: {}", error.message))
+        })?;
         if reply.id.as_str() != id {
             return Err(resolve::Failure::Transport(
                 "protocol error: client capabilities response id mismatch".into(),

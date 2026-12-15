@@ -345,6 +345,26 @@ impl Windows {
         Self::default()
     }
 
+    /// A meter for a link that opened at `opened`: its first reading counts everything the
+    /// link carried since then (a link's totals start at zero when it opens), so what a launch
+    /// reads before the first tick is in the first window. [`Windows::new`] instead starts at
+    /// its first reading: for a meter that starts later (the timeline came on mid-link).
+    pub fn since(opened: Instant) -> Self {
+        let zero = Reading {
+            at: opened,
+            frame_bytes_out: 0,
+            frame_bytes_in: 0,
+            wire: WireReading::default(),
+            pings_sent: 0,
+            pings_answered: 0,
+            pings_waiting: 0,
+            echo_ms: None,
+            echo_samples: 0,
+            lanes: Vec::new(),
+        };
+        Self { last: Some(zero), acc: Some(Acc::new(opened)), srtt: (None, None) }
+    }
+
     /// One reading, about a second after the one before. Returns the window
     /// this reading closed, if any.
     pub fn tick(&mut self, reading: Reading) -> Option<Window> {
@@ -553,6 +573,53 @@ mod tests {
             closed.extend(windows.tick(reading));
         }
         closed
+    }
+
+    /// The phone's sampler first reads a link some seconds after it opened, and a launch's list
+    /// read is over by then: 3,022,054 bytes in on the pair, of which the windows told 40,254.
+    #[tokio::test(start_paused = true)]
+    async fn a_meter_started_at_link_up_counts_what_the_link_carried_before_its_first_reading() {
+        let origin = Instant::now();
+        let mut windows = Windows::since(origin);
+        let mut closed = Vec::new();
+        // The first reading comes five seconds in; the launch's read is already in the totals.
+        for second in 5..=14 {
+            let mut reading = at(origin, second);
+            reading.frame_bytes_in = 3_000_000 + second * 100;
+            reading.frame_bytes_out = 40_000;
+            reading.lanes[0].bytes_in = 3_000_000 + second * 100;
+            reading.lanes[0].bytes_out = 40_000;
+            closed.extend(windows.tick(reading));
+        }
+        assert_eq!(closed.len(), 1, "one window of ten readings");
+        let window = &closed[0];
+        assert_eq!((window.bytes_in, window.bytes_out), (3_001_400, 40_000));
+        assert_eq!(window.ms, 14_000, "the window starts where the link opened");
+        let bulk = window.lanes.iter().find(|lane| lane.lane == "bulk").expect("the bulk lane moved bytes");
+        assert_eq!((bulk.bytes_in, bulk.bytes_out), (3_001_400, 40_000));
+        // Five seconds between link up and the first reading: its bytes count, its rate does not.
+        assert_eq!(window.gaps, 1);
+        assert!(
+            window.rx_kbps_peak < 10,
+            "no rate is made of the late first reading: {}",
+            window.rx_kbps_peak
+        );
+    }
+
+    /// A meter that starts mid-link (the timeline came on) tells nothing from before it started.
+    #[tokio::test(start_paused = true)]
+    async fn a_meter_started_later_counts_from_its_first_reading() {
+        let origin = Instant::now();
+        let mut windows = Windows::new();
+        let mut closed = Vec::new();
+        for second in 60..=70 {
+            let mut reading = at(origin, second);
+            reading.frame_bytes_in = 3_000_000 + (second - 60) * 10_000;
+            reading.lanes[0].bytes_in = reading.frame_bytes_in;
+            closed.extend(windows.tick(reading));
+        }
+        assert_eq!(closed.len(), 1);
+        assert_eq!((closed[0].bytes_in, closed[0].ms, closed[0].gaps), (100_000, 10_000, 0));
     }
 
     #[tokio::test(start_paused = true)]

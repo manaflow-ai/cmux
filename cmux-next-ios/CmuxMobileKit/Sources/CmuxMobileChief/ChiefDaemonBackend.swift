@@ -20,12 +20,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     let core: Core
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
+    /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
+    /// next launch (``ChiefAttachmentBytes``); nil: they are kept for this run only.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
-                keptBytes: ChiefAttachmentBytes = .shared, bytesChannel: BytesChannel? = nil,
+                keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil,
                 shown: ChiefShownChannel? = nil) {
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
-                    keptBytes: keptBytes, bytesChannel: bytesChannel, shownChannel: shown)
+                    keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel, shownChannel: shown)
         control = ChiefControl(client: client)
     }
 
@@ -78,16 +80,20 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// ignores it and sends text, which reads the same.
     public static let channelArgs = ["compression": "deflate"]
 
-    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads), on the
-    /// link's bulk stream. With one, a send, a reply and typing never wait behind a photo's
-    /// pieces on `client`'s channel (verified against a Mac, 2026-12-11). The owner
-    /// keeps attachments by hash per conversation, so an upload on one connection is named by a
-    /// message sent on another.
+    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads). With one, a
+    /// send, a reply and typing never wait behind a photo's pieces on `client`'s channel (verified
+    /// against a Mac, 2026-12-11). The owner keeps attachments by hash per conversation, so an
+    /// upload on one connection is named by a message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient
 
-    /// A bytes channel on `link`'s bulk stream.
+    /// A bytes channel on `link`: on the lane for large bodies
+    /// (``BodyRouting``), like a terminal composer's upload and a file preview, so a picture is
+    /// last in the tunnel's order (keys, the tab on screen, the list, the other chats, then
+    /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
+    /// V9: Chief's picture on Bulk in both arms). A Mac without the lane: the main
+    /// stream, as before.
     public static func bytesChannel(on link: any MacLink) -> BytesChannel {
-        { client(on: try await link.openChannel(service: service, args: channelArgs)) }
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.
@@ -236,6 +242,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var attachmentBytes: [String: Data] = [:]
         /// Bytes read on earlier connections of this run (``ChiefAttachmentBytes``): a reconnect reads none again.
         private let keptBytes: ChiefAttachmentBytes
+        /// The account and Mac the bytes are kept on disk for; nil: not on disk.
+        private let keptScope: String?
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
         /// What one read of a message's attachment asks for at a time. The owner answers a
@@ -274,12 +282,13 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var bytesOpening: Task<DaemonClient?, Never>?
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
-             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, bytesChannel: BytesChannel? = nil,
-             shownChannel: ChiefShownChannel? = nil) {
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil,
+             bytesChannel: BytesChannel? = nil, shownChannel: ChiefShownChannel? = nil) {
             openBytes = bytesChannel
             self.shownChannel = shownChannel
             order = shownChannel?.order()
             self.keptBytes = keptBytes
+            self.keptScope = keptScope
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
@@ -440,7 +449,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             }
             // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
             // a video is read again when it is played. Its poster stays, to draw the bubble.
-            if video == nil { attachmentBytes[hash] = data }
+            // What this phone sent is kept like what it read: no later connection or launch reads
+            // its own picture back from the Mac.
+            if video == nil {
+                attachmentBytes[hash] = data
+                keptBytes.keep(data, hash: hash, scope: keptScope)
+            }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
@@ -463,6 +477,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             }
             if let posterHash = ChiefWire.posterHash(part), let poster, posterHash == poster.hash {
                 attachmentBytes[posterHash] = poster.data
+                keptBytes.keep(poster.data, hash: posterHash, scope: keptScope)
             }
             let attachment = wire.attachment(part, bytes: data, poster: ChiefWire.posterHash(part).flatMap { attachmentBytes[$0] }) ?? ConversationAttachment(
                 id: "att:\(hash)", kind: .file, width: 0, height: 0, url: nil, localData: data, file: file
@@ -500,7 +515,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
                 guard let key = video ? ChiefWire.posterHash(part) : hash else { continue }
                 if attachmentBytes[key] != nil { continue }
-                if let kept = keptBytes.data(key) {
+                if let kept = keptBytes.data(key, scope: keptScope) {
                     attachmentBytes[key] = kept
                     continue
                 }
@@ -530,7 +545,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     continue
                 }
                 attachmentBytes[next.key] = data
-                keptBytes.keep(data, hash: next.key)
+                keptBytes.keep(data, hash: next.key, scope: keptScope)
                 redraw(naming: next.key)
             }
             bytesReader = nil

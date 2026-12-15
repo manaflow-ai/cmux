@@ -17,6 +17,11 @@ use crate::config::{
 /// the alphabetically first profile won, so any discovered agent sorting before "claude"
 /// silently made new chats start elsewhere
 /// (dogfood 2026-10-26: "It was codex? Not claude?").
+///
+/// Cloud v2's bridge harness (`cloud-v2`, discovered beside every app's binary) runs its chats in
+/// Cloud, not on this Mac, so it is never the This Mac default either: alphabetically first of the
+/// rest, it became the default on a Mac with no Claude Code or Codex, and `cmux chat --on here`
+/// started a Cloud chat (chat-move readback run 48209129703: "this chat is already a Cloud chat").
 pub(crate) fn auto_default_harness<'a, I>(harnesses: I) -> Option<String>
 where
     I: IntoIterator<Item = (&'a String, &'a HarnessProfile)>,
