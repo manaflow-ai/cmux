@@ -353,15 +353,25 @@ def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     return str(path), benv
 
 
+def bridge_state() -> tuple[str, dict]:
+    path = BRIDGE.get("path")
+    env = BRIDGE.get("env")
+    if not isinstance(path, str) or not path or not isinstance(env, dict):
+        raise Rig("Cloud v2 bridge was not initialized")
+    return path, env
+
+
 def bridge_move(sid: str, to: str, timeout: float = 660) -> tuple[int, dict, str]:
     """`move --session SID --on cloud|local|auto --json`: status, place and policy, or an error."""
-    return call(BRIDGE["path"], BRIDGE["env"], ["move", "--session", sid, "--on", to, "--json"], timeout=timeout)
+    path, env = bridge_state()
+    return call(path, env, ["move", "--session", sid, "--on", to, "--json"], timeout=timeout)
 
 
 def bridge_command(sid: str, to: str) -> str:
     """The same move as one shell line, for the chat's own agent."""
-    names = " ".join(f"{k}={shlex.quote(BRIDGE['env'][k])}" for k in BRIDGE_AGENT_KEYS if k in BRIDGE["env"])
-    return f"env {names} {shlex.quote(BRIDGE['path'])} move --session {shlex.quote(sid)} --on {to} --json"
+    path, env = bridge_state()
+    names = " ".join(f"{k}={shlex.quote(env[k])}" for k in BRIDGE_AGENT_KEYS if k in env)
+    return f"env {names} {shlex.quote(path)} move --session {shlex.quote(sid)} --on {to} --json"
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -769,8 +779,9 @@ def readback_machines(machines, chats, now: float, since: float | None = None) -
 def delete_readback_machines(receipt: dict, tag: str) -> None:
     """Deletes readback_machines through the copy's bridge (`cloud machines delete`); receipt[machines_TAG]."""
     try:
-        code, listed, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "machines", "list", "--json"], timeout=90)
-        ccode, chats, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "chats", "--limit", "2000", "--json"],
+        path, env = bridge_state()
+        code, listed, _ = call(path, env, ["cloud", "machines", "list", "--json"], timeout=90)
+        ccode, chats, _ = call(path, env, ["cloud", "chats", "--limit", "2000", "--json"],
                                timeout=90)
         rows = listed.get("machines") if code == 0 else None
         chat_rows = chats.get("chats") if ccode == 0 else None
@@ -782,7 +793,7 @@ def delete_readback_machines(receipt: dict, tag: str) -> None:
         ids = readback_machines(rows, chat_rows, time.time(), since)
         done = {}
         for mid in ids:
-            dcode, _, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "machines", "delete", "--machine", mid, "--json"],
+            dcode, _, _ = call(path, env, ["cloud", "machines", "delete", "--machine", mid, "--json"],
                                timeout=120)
             done[mid] = dcode in (0, 5)  # 5: gone already
         receipt[f"machines_{tag}"] = {"read": True, "deleted": sum(done.values()), "of": len(done),

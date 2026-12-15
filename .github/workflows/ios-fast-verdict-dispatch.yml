@@ -168,6 +168,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           sparse-checkout: |
@@ -187,6 +188,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/gh_expressions.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py

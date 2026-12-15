@@ -448,6 +448,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/gh_expressions.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
@@ -553,7 +554,7 @@ jobs:
           PATHS_LISTED: ${{ steps.paths.outputs.listed }}
           TREE_LISTED: ${{ steps.tree.outputs.listed }}
           CAPTURE_LISTED: ${{ steps.renames.outputs.listed }}
-          FEED_URL: https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/
+          FEED_URL: ${{ vars.HQ_FEED_URL }}
           CHECKOUT: ${{ steps.checkout.outcome }}
           PICKED: ${{ steps.pick.outputs.steps }}
         run: |

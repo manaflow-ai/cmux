@@ -130,6 +130,10 @@ final class CEFSpareWindow {
     /// The web spare window and page were closed because no web page was live (`webPagesChanged`):
     /// none is made (`prepare` refuses) until a web page is live again or one is likely (`webPageLikely`).
     private(set) var released = false
+    /// A hibernation closed the spare while another web page remained live. The browser-close event for
+    /// the hibernated page must not immediately rewarm it; a new web registration or an explicit likely
+    /// signal clears this suppression.
+    private var releasedForHibernation = false
 
     var state: State {
         guard let host else { return made ? .taken : .none }
@@ -224,6 +228,9 @@ final class CEFSpareWindow {
             runtime.orphans.adopt(browser: other.browser, window: other.window, created: other.created)
         }
         guard browser != 0 else { return false }
+        // The page can load ahead before a tab owns it. Seed the same pane-ground state
+        // before freezing it so its first frame cannot expose Chromium's white default.
+        spare.placeholder?.applyPageBackground(to: browser)
         // No one sees it: no frames, timers or tasks until a tab takes it.
         page = (browser, spare, CEFPageFreeze.freeze(browser, runtime: runtime), false, nil)
         return true
@@ -365,7 +372,7 @@ final class CEFSpareWindow {
         if runtime.hasLiveWebPage {
             releaseTimer?.cancel()
             releaseTimer = nil
-            guard released else { return }
+            guard released, !releasedForHibernation else { return }
             released = false
             if runtime.acceptsNewBrowsers { onNeeded?() }
             return
@@ -380,11 +387,25 @@ final class CEFSpareWindow {
         }
     }
 
+    /// A CEF web page was hibernated. Its browser is already being closed, so release the untaken spare
+    /// window and page now instead of retaining two renderer processes while another web page remains live.
+    /// A later CEF registration or an explicit likely signal is allowed to rewarm the spare.
+    func webPageHibernated(runtime: CEFRuntime) {
+        guard !offTheRecord, runtime.acceptsNewBrowsers, host != nil || page != nil else { return }
+        releaseTimer?.cancel()
+        releaseTimer = nil
+        releasedForHibernation = true
+        released = true
+        drop(runtime: runtime)
+        runtime.logger.notice("web spare window and page released after CEF page hibernation")
+    }
+
     /// The quiet period ended with no web page live: the spare window's placeholder and the spare page
     /// close, and none is made until a web page is live or likely. A spare window still being built
     /// waits: its coming up (`windowCameUp`) starts the quiet period again.
     private func release(runtime: CEFRuntime) {
         guard !runtime.hasLiveWebPage, runtime.acceptsNewBrowsers, host?.isCreatingWindow != true else { return }
+        releasedForHibernation = false
         drop(runtime: runtime)
         released = true
         runtime.logger.notice("web spare window and page released: no web page live for \(self.releaseAfter, privacy: .public)")
@@ -395,8 +416,16 @@ final class CEFSpareWindow {
     /// used closes after the next quiet period.
     func webPageLikely(runtime: CEFRuntime) {
         guard released else { return }
+        releasedForHibernation = false
         released = false
         if runtime.acceptsNewBrowsers { onNeeded?() }
+    }
+
+    /// A new CEF web page registered. This is the real rewarm edge after a hibernation release;
+    /// browser-close notifications for the hibernated page use `webPagesChanged` and stay suppressed.
+    func webPageRegistered(runtime: CEFRuntime) {
+        releasedForHibernation = false
+        webPagesChanged(runtime: runtime)
     }
 
     /// Closes the untaken spare: its placeholder goes, and the window with it.
@@ -453,13 +482,8 @@ final class CEFSpareWindow {
 }
 
 extension CEFRuntime {
-    /// True when any web page has a live browser: a tab of a web store (not the cmux pages' store), no
-    /// spare window's placeholder. A hibernated or closed tab has no browser here. Stops at the first.
-    var hasLiveWebPage: Bool {
-        tabsByBrowser.values.contains { tab in
-            !tab.isClosed && tab.host.placeholder !== tab && pageSpareWindow?.serves(tab.host.key) != true
-        }
-    }
+    func isLiveWebPage(_ tab: CEFTab) -> Bool { !tab.isClosed && tab.host.placeholder !== tab && pageSpareWindow?.serves(tab.host.key) != true }
+    var hasLiveWebPage: Bool { liveWebPageBrowsers.contains { tabsByBrowser[$0].map(isLiveWebPage) == true } }
 }
 
 extension CEFPaneHost {

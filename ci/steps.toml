@@ -1118,8 +1118,8 @@ exit "$rc"
 job = "linux"
 timeout = 120
 pr_scope = false
-title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build on Windows (unix-only uses)"
-about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
+title = "acpmux, cmux-tui and Computer Use build on Windows (unix-only uses)"
+about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host, cmux-browser-host or cmux-computer-use outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/acpmux/**",
@@ -1129,6 +1129,7 @@ inputs = [
   "cmux-tui/crates/cmux-host/**",
   "cmux-tui/crates/cmux-browser-host/**",
   "cmux-tui/crates/cmux-tui-lib/**",
+  "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
@@ -1138,6 +1139,8 @@ run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
 python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# Cover Computer Use before adding it to the shared Windows-check crate list.
+python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -1766,7 +1769,7 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 tip="$(git rev-parse HEAD)"
 git cat-file -e "$base^{commit}"
-python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
+scripts/ci/new_red_only.sh "next-crash-safety test_check_appkit_nil_arguments.py" -- python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
 scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
 '''
 
@@ -2872,14 +2875,17 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+feed_link=""
+if [ -n "${FEED_URL:-}" ]; then
+  feed_link="[HQ feed card](${FEED_URL}?pr=${PR}&view=all) · "
+fi
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.
 build_ref=$HEAD_SHA
 if [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then build_ref=$HEAD_REF; fi
 cat > "$RUNNER_TEMP/review-link.md" <<EOF
-Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): [HQ feed card](${feed_url}?pr=${PR}&view=all) · [gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
+Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): ${feed_link}[gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
 <details><summary>App of this head (app.zip, kept 1 day)</summary>
 
 \`gh workflow run reload-build.yml -R $REPOSITORY --ref feat-cmux-next -f tag=pr$PR -f ref=$build_ref -f platform=macos -f backend_mode=local\`

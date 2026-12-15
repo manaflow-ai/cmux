@@ -330,10 +330,8 @@ fn loaded_list(global: &GlobalArgs, mut listed: Value) -> Value {
             ListWait::Proceed | ListWait::Unread => return listed,
             ListWait::Pause { pause_ms, read_after } => {
                 std::thread::sleep(Duration::from_millis(pause_ms));
-                if read_after {
-                    if let Ok(now) = super::cloud_start_chat::app_machines(global) {
-                        listed = now;
-                    }
+                if read_after && let Ok(now) = super::cloud_start_chat::app_machines(global) {
+                    listed = now;
                 }
             }
         }
@@ -547,10 +545,10 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         }
         let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
-        if let Err(error) = &ran {
-            if has_not_run(error) || !still_running(error) {
-                return Some(super::wire::print_local_error(error, global.output, 1));
-            }
+        if let Err(error) = &ran
+            && (has_not_run(error) || !still_running(error))
+        {
+            return Some(super::wire::print_local_error(error, global.output, 1));
         }
         match arrive(&route_global, route) {
             Ok(()) => {}

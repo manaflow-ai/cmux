@@ -5,7 +5,7 @@ Description=Nightly cmux idea ledger (scripts/cmux-next/idea-ledger.py)
 Type=oneshot
 Nice=10
 Environment=LEDGER_CHECKOUT=%h/Projects/cmux
-# User units get a bare PATH; gh, glaeda-gh, codex and claude live in these.
+# User units get a bare PATH; gh, cmux-gh, codex and claude live in these.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-%h/.config/cmux-idea-ledger.env
 # Run the runner as merged on feat-cmux-next, whatever branch the checkout has out, from a file
