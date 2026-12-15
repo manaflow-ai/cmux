@@ -75,6 +75,8 @@ public final class LayoutPassGuard {
     public private(set) var viewLayoutCalls = 0
     public private(set) var windowLayoutPasses = 0
     #if DEBUG || CMUX_BENCH_HOOKS
+    /// Tracking-area churn per view class (``TrackingAreaCounts``): installs nothing until a bench starts it.
+    public let trackingAreas = TrackingAreaCounts()
     /// ``windowLayoutPasses`` per window (DEV and bench builds), only while `debug.frames` runs
     /// (``countsPassesByWindow``): it names the window of each pass by its role (``LayoutPassRoleNaming``). Fixed slots
     /// made when counting starts; the probe's frame tick gives each window a slot (``registerWindowsForPassCounts(_:)``),
