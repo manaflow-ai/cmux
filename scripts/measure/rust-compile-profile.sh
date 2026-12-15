@@ -7,11 +7,15 @@
 #   touch   : after a whitespace-free edit of LEAF (default crates/acpmux/src/lib.rs)
 # Each phase prints a `RUST-COMPILE <phase> <seconds> <units-compiled>` line and the
 # crates it compiled; cargo --timings HTML for each phase goes to $FAST_CHECKS_OUT.
+# Needs the ghostty-next submodule (fetched here when missing). Leaves HEAD where it found it.
 # Run: cmux-ci test --not-tests --timeout 5400 --artifact /tmp/rcp -- bash scripts/measure/rust-compile-profile.sh [PROFILE] [PACKAGE] [LEAF]
 set -uo pipefail
 PROFILE=${1:-dev}; PACKAGE=${2:-cmux-tui}; LEAF=${3:-crates/acpmux/src/lib.rs}
 OUT=${FAST_CHECKS_OUT:-/tmp/rust-compile-profile}; mkdir -p "$OUT"
-root=$(git rev-parse --show-toplevel); cd "$root/cmux-tui"
+root=$(git rev-parse --show-toplevel)
+# ghostty-vt-sys builds libghostty-vt from the ghostty-next submodule; job trees arrive without it.
+[ -f "$root/ghostty-next/build.zig" ] || git -C "$root" submodule update --init --depth 1 ghostty-next || { echo "no ghostty-next"; exit 2; }
+cd "$root/cmux-tui"
 echo "MACHINE $(uname -sm) cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu) load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg) host=$(hostname -s)"
 rustc -V; cargo -V
 echo "env: RUSTC_WRAPPER=${RUSTC_WRAPPER:-} RUSTFLAGS=${RUSTFLAGS:-} CARGO_HOME=${CARGO_HOME:-} CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-} linker=$(grep -rh 'linker\|link-arg' .cargo/config.toml ~/.cargo/config.toml 2>/dev/null | tr '\n' ' ')"
@@ -30,7 +34,7 @@ phase() {
 cargo fetch -q
 phase clean
 phase noop
-git -c user.name=m -c user.email=m@m -c core.hooksPath=/dev/null commit -q --allow-empty --no-verify -m measure && phase commit
+git -c user.name=m -c user.email=m@m -c core.hooksPath=/dev/null commit -q --allow-empty --no-verify -m measure && { phase commit; git reset -q --soft HEAD~1; }
 echo "// rust-compile-profile $(date +%s)" >> "$LEAF" && phase touch
 git checkout -q -- "$LEAF"
 du -sh "$CARGO_TARGET_DIR" 2>/dev/null
