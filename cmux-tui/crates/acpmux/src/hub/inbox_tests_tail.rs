@@ -36,17 +36,13 @@ fn judged(mut item: Item, folds: &page_rule::Folds, session: bool) -> Item {
 fn the_coordinator_list_is_the_page_rule_config_by_name_or_host_slash_name() {
     assert!(page_rule::session_names(None).is_empty());
     let rule = crate::config::PageRuleConfig {
-        sessions: vec![
-            " cosmic-gray/claude-sr2-coord ".into(),
-            "interim-coord-2".into(),
-            " ".into(),
-        ],
+        sessions: vec![" coord-host/coord-session ".into(), "interim-coord-2".into(), " ".into()],
     };
     let names = page_rule::session_names(Some(&rule));
-    assert!(names.contains("cosmic-gray/claude-sr2-coord"));
-    assert!(names.contains("claude-sr2-coord"));
+    assert!(names.contains("coord-host/coord-session"));
+    assert!(names.contains("coord-session"));
     assert!(names.contains("interim-coord-2"));
-    assert!(!names.contains("claude-sr2-coord-old"));
+    assert!(!names.contains("coord-session-old"));
     assert!(!names.contains(""));
 }
 
@@ -285,27 +281,26 @@ async fn a_held_result_is_delivered_at_its_deadline_while_the_receivers_wait_han
 // ---- inbox_fold.rs: the fold, the archive, and a thread read at 10k threads ----
 
 fn notice_text(src: &str, level: &str, body: &str) -> String {
-    format!("[notice from {src} on cmux16 \u{b7} {level}] {body}")
+    format!("[notice from {src} on runner-host \u{b7} {level}] {body}")
 }
 
-/// One `ws-check-coverage` FIRE names eight PRs; it opened a thread per first PR it named.
+/// One `notice-source` FIRE names eight PRs; it opened a thread per first PR it named.
 /// Same source and kind is one thread now, whichever PR leads its first line.
 #[test]
 fn a_notice_of_one_source_and_kind_is_one_thread_whatever_pull_request_it_names() {
-    let a =
-        notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9423 7ace (62 min), #10349");
-    let b = notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9898 ca09 (60 min)");
-    let warn = notice_text("ws-check-coverage", "WARN", "#9898 slow");
-    let key = |t: &str| thread_key(None, "cmux16/ws-check-coverage", t);
-    assert_eq!(key(&a), "from:cmux16/ws-check-coverage/fire");
+    let a = notice_text("notice-source", "FIRE", "8 open PR head(s): #9423 7ace (62 min), #10349");
+    let b = notice_text("notice-source", "FIRE", "8 open PR head(s): #9898 ca09 (60 min)");
+    let warn = notice_text("notice-source", "WARN", "#9898 slow");
+    let key = |t: &str| thread_key(None, "runner-host/notice-source", t);
+    assert_eq!(key(&a), "from:runner-host/notice-source/fire");
     assert_eq!(key(&a), key(&b));
     assert_ne!(key(&a), key(&warn), "another kind is another thread");
     // A message that is no notice keeps its pull request thread.
-    assert_eq!(key("merged #27133"), "from:cmux16/ws-check-coverage/pr:27133");
+    assert_eq!(key("merged #27133"), "from:runner-host/notice-source/pr:27133");
     // A thread journaled before the fold reads as the new one.
     assert_eq!(
-        fold::refolded("from:cmux16/ws-check-coverage/pr:9423".into(), &a),
-        "from:cmux16/ws-check-coverage/fire"
+        fold::refolded("from:runner-host/notice-source/pr:9423".into(), &a),
+        "from:runner-host/notice-source/fire"
     );
     assert_eq!(fold::refolded("pr:7".into(), &a), "pr:7");
     assert_eq!(fold::refolded("from:lane-a/pr:7".into(), "plain words #7"), "from:lane-a/pr:7");
