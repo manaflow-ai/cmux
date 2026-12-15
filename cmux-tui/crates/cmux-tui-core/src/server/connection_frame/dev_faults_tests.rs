@@ -160,7 +160,8 @@ fn a_failed_line_gets_the_injected_error_in_its_protocol_and_exempt_lines_run() 
     assert_eq!(legacy["error_code"], json!(INJECTED_CODE));
     let v2 = json!({
         "protocol": "cmux.protocol/2", "type": "request", "id": "dev-faults-v2",
-        "operation": "workspace.list", "params": {},
+        "operation": "workspace.list",
+        "params": {"machine": "current", "session": "current"},
     });
     let v2 = send(&mux, client, &v2).unwrap();
     assert_eq!(v2["id"], json!("dev-faults-v2"), "{v2}");
