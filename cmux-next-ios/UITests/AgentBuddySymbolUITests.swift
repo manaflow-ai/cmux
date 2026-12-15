@@ -11,6 +11,7 @@ import XCTest
 /// - `strip`, `drawer`, `palette`: an agent tab's chip, its tab drawer, and the Command Palette's
 ///   tab rows and Ask in New Agent Chat. A Claude or Codex tab draws its agent's logo
 ///   (`cmux.agent.claude`, `cmux.agent.codex`); buddy is the mark of an agent without one.
+/// - `newtab`: the Safari layout's tab overview with its (+) menu open.
 /// - `feed`: the Feed's "Asked you" caption over an agent's quoted request.
 final class AgentBuddySymbolUITests: XCTestCase {
     private static let sizes = [
@@ -100,6 +101,32 @@ final class AgentBuddySymbolUITests: XCTestCase {
         field.typeText("well")
         pause(1.2)
         shot(app, "palette", look, size)
+        app.terminate()
+        newTab(look, size, category)
+    }
+
+    /// The Safari layout's tab overview, its (+) opened: New Agent Chat with buddy, Launch Claude
+    /// Teams and Launch Codex Teams with their logos (each drawn by `Image(tabsSymbol:)`).
+    @MainActor
+    private func newTab(_ look: String, _ size: String, _ category: String) {
+        let app = launch(look, category, environment: ["CMUX_MOBILE_MOCK_STRIP": "1"],
+                         arguments: ["-cmux-mobile-tab", "workspaces", "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                     "-devswitch.shell.toolbarPlacement", "top",
+                                     "-devswitch.features.claudeTeams", "on", "-devswitch.features.codexTeams", "on"])
+        defer { app.terminate() }
+        let row = app.buttons["workspace.row.ws-strip"]
+        guard row.waitForExistence(timeout: 30) else { return XCTFail("strip workspace row (\(look) \(size))") }
+        row.tap()
+        let tabs = app.buttons["Tabs"].firstMatch
+        guard tabs.waitForExistence(timeout: 15) else { return XCTFail("Tabs button (\(look) \(size))") }
+        tabs.tap()
+        let new = app.descendants(matching: .any)["tabs.overview.new"].firstMatch
+        guard new.waitForExistence(timeout: 10) else { return XCTFail("tab overview (+) (\(look) \(size))") }
+        pause(1.0)
+        new.tap()
+        pause(1.2)
+        XCTAssertTrue(app.buttons["New Agent Chat"].firstMatch.exists, "(+) lists New Agent Chat (\(look) \(size))")
+        shot(app, "newtab", look, size)
     }
 
     /// The Feed's seeded events: event 7 quotes an agent's request under "Asked you".

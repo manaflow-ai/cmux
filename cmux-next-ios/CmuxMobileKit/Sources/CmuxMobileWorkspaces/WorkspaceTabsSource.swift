@@ -550,7 +550,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         switch kind {
         case .agent(let start):
             let id = start == .macDefault ? "agent" : "agent:\(start.harness ?? "")|\(start.model ?? "")"
-            return TabsKitNewTabOption(id: id, title: newAgentChatTitle, systemImage: CmuxSymbol.agent, kind: TabsKitTabKind("agent"))
+            // An explicit agent draws its logo; the Mac's default agent, buddy.
+            return TabsKitNewTabOption(id: id, title: newAgentChatTitle,
+                                       systemImage: WorkspaceTab.agentMark(start.harness) ?? CmuxSymbol.agent, kind: TabsKitTabKind("agent"))
         case .terminal:
             return TabsKitNewTabOption(id: "terminal", title: "New Terminal", systemImage: "apple.terminal", kind: .terminal)
         case .browser:
