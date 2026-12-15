@@ -564,6 +564,9 @@ final class ShellModel {
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
             }
+            NativeBrowserTabs.shared.machineOfTab = { [store] key in
+                NativeBrowserTabs.machine(ofKey: key, in: store.workspaces)
+            }
             NativeBrowserTabs.shared.macForwardsPrivateHost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.privateHostForwardCapability) ?? false
             }
@@ -583,7 +586,9 @@ final class ShellModel {
             PhonePageChannel.answer = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.machineOfTab = { _ in nil }
             NativeBrowserTabs.shared.macForwardsPrivateHost = { _ in false }
+            NativeBrowserTabs.shared.macForwardsMachines = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
