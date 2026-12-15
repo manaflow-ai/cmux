@@ -100,6 +100,10 @@ afterEach(() => {
 });
 
 const fireRowResize = async (node: HTMLElement, height: number) => {
+  Object.defineProperty(node, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new dom.window.DOMRect(0, 0, viewportWidth, height),
+  });
   const entry = {
     target: node,
     borderBoxSize: [{ blockSize: height, inlineSize: viewportWidth }],
@@ -460,8 +464,9 @@ test("mounted Working for shrink moves Thinking without leaving a gap", async ()
 
     const workedAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
     const liveAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
-    console.log("thinking gap", before, placedY(liveAfter) - placedY(workedAfter));
-    expect(placedY(liveAfter) - placedY(workedAfter)).toBeLessThanOrEqual(100);
+    const after = placedY(liveAfter) - placedY(workedAfter);
+    expect(after).toBeLessThan(before);
+    expect(after).toBeLessThanOrEqual(100);
   } finally {
     await act(async () => root.unmount());
   }
