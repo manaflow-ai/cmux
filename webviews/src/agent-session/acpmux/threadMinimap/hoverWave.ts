@@ -60,7 +60,9 @@ class TickPartsIndex {
     if (list !== this.list) {
       this.clear();
       this.list = list;
-      const Observer = list.ownerDocument.defaultView?.MutationObserver;
+      // The list's own window's observer (a test's JSDOM window, not the global one).
+      const view = list.ownerDocument.defaultView as (Window & typeof globalThis) | null;
+      const Observer = view?.MutationObserver;
       if (Observer) {
         this.observer = new Observer(() => {
           this.stale = true;
