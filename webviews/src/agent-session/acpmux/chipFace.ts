@@ -5,9 +5,10 @@
 // harness that runs it: a Codex harness behind a router runs Opus, and Opus is Claude's). Only a chip
 // that names no model (a harness still starting, the bare harness name) draws its harness's mark.
 // The person, 2026-12-13, on an OpenCode chat drawn with only Claude's logo: "this should show the model
-// harness. if im using opencode it should show the opencode logo and then model picker please". So a
-// model another brand makes than the harness that runs it carries that harness's mark too (`harness`),
-// drawn before the provider's; the provider's logo stays the model's own.
+// harness. if im using opencode it should show the opencode logo and then model picker please"; and
+// 2026-12-14, on a Grok chat drawn with Grok's logo and Claude's: "there should not be two model pickers
+// here please fix this". So the chip draws one logo: the harness that runs the model when another brand
+// makes it (OpenCode, Antigravity, Grok on Opus), else the model's own provider (Claude Code on Opus).
 import { agentBrand } from "../shared/agentBrand";
 import { providerMarkId } from "../shared/harnessIcons";
 
@@ -16,8 +17,6 @@ declare const chipFaceBrand: unique symbol;
 /// What the model chip draws: its logo (an AgentMark key), its text and its effort level.
 export type ChipFace = {
   readonly mark: string | undefined;
-  /// The harness that runs the model, drawn before `mark`, when another brand than the model's makes it.
-  readonly harness?: string;
   readonly name: string;
   /// The model the face names, when it names one; its provider chose `mark`.
   readonly model?: string;
@@ -65,13 +64,12 @@ function markOf(raw: string): string | undefined {
   return undefined;
 }
 
-/// The face of a chip that names `model` as `name`. Its logo is the model's provider; only a model
-/// no known provider makes takes `harnessMark` (it is that harness's own model).
+/// The face of a chip that names `model` as `name`. Its one logo is `harnessMark` when another brand
+/// makes the model, else the model's provider; a model no known provider makes takes `harnessMark`.
 export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
   const provider = providerMark(model);
   return {
-    mark: provider ?? harnessMark,
-    ...(provider && harnessMark && !sameBrand(provider, harnessMark) ? { harness: harnessMark } : {}),
+    mark: provider && !(harnessMark && !sameBrand(provider, harnessMark)) ? provider : harnessMark,
     name,
     model,
     ...(detail.detail ? { detail: detail.detail } : {}),

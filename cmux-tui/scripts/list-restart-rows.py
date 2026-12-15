@@ -63,7 +63,7 @@ def slim_rows():
 def phone():
     """A phone that reads the second slim row, and the cursor of the list it read first."""
     k = Conn(sock); k.call("set-client-info", name="iPhone", kind="ios", capabilities=SLIM2)
-    d = k.call("list-workspaces", limit=100000)["data"]
+    d = k.call("list-workspaces", limit=100000, snapshot=True)["data"]
     return k, {"epoch": d.get("epoch"), "seq": d.get("seq")}, k.last
 def caught_up(k, cur):
     """What that phone is sent for everything since its first list: rows, bytes, the reply's keys."""

@@ -1730,6 +1730,45 @@ test.each(["grok", "copilot"])("Connect opens %s sign-in dialog", async (provide
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
+test("SuperGrok names a missing sign-in link instead of a bare failure", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  expect(panel()?.textContent).toContain("Grok didn't show a sign-in link. Update Grok and try again.");
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
+test("SuperGrok waits on its browser page when the unified Grok CLI shows no code", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "waiting", userCode: "", verificationURL: "", expiresAt: Date.now() / 1000 + 900 },
+    }),
+  );
+  expect(panel()?.querySelector("code")).toBeNull();
+  expect(panel()?.querySelector('[data-chatgpt-device="waiting"]')).not.toBeNull();
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
 test.each(["nvidia", "mistral", "groq"])("a fixed %s endpoint connects with its key alone", async (id) => {
   const rendered = await render({ ...mockModels.empty, connectionTools: true });
   await pick(id);

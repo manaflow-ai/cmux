@@ -13,13 +13,19 @@ import rivals
 
 
 class RivalsExit(unittest.TestCase):
-    def run_and_report(self, apps, *, available=False, gui=True):
+    def run_and_report(self, apps, *, available=False, gui=True, idle=True, partial=False, soak=None):
         def session(run, app, round_no, purge):
             run.record(app.name, round_no, "fresh-window", 123)
+            if idle:
+                run.record(app.name, round_no, "soak-memory-start", 456)
+                if not partial:
+                    run.completed_soaks.add((app.name, round_no))
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             args = ["rivals.py", "run", "--out", tmp, "--work", tmp, "--cache", tmp, "--apps", apps]
+            if soak is not None:
+                args.extend(["--soak", str(soak)])
             if available:
                 args.extend(["--app", f"cmux={tmp}"])
             xbench = Mock()
@@ -57,6 +63,24 @@ class RivalsExit(unittest.TestCase):
     def test_no_gui_with_available_app_keeps_its_distinct_status(self):
         status, _, _ = self.run_and_report("cmux", available=True, gui=False)
         self.assertEqual(status, 3)
+
+    def test_missing_idle_series_fails_but_preserves_launch_report(self):
+        status, result, text = self.run_and_report("cmux", available=True, idle=False)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["rows"]["fresh-window"]["cmux"]["median"], 123)
+        self.assertEqual(result["rows"].get("soak-memory-start"), None)
+        self.assertIn("no complete idle soak was recorded", text)
+
+    def test_partial_idle_series_does_not_count_as_complete(self):
+        status, result, text = self.run_and_report("cmux", available=True, partial=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["rows"]["soak-memory-start"]["cmux"]["median"], 456)
+        self.assertIn("no complete idle soak was recorded", text)
+
+    def test_zero_soak_keeps_launch_only_run_successful(self):
+        status, result, _ = self.run_and_report("cmux", available=True, idle=False, soak=0)
+        self.assertEqual(status, 0)
+        self.assertEqual(result["rows"]["fresh-window"]["cmux"]["median"], 123)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ import { UiProvider, languageDirection } from "../../ui/UiProvider";
 import { createPageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
 import { createStrings, type Strings, type StringTable } from "../shared/i18n";
-import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/ImmersiveOnboarding";
+import { ImmersiveSplashEntry } from "./immersive/ImmersiveSplashEntry";
+import type { ImmersivePayload } from "./immersive/ImmersiveOnboarding";
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
 import "./styles.css";
@@ -38,7 +39,7 @@ if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
     const reactRoot = createRoot(root);
     const drawImmersive = (strings: Strings) => (
       <UiProvider container={root} dir={languageDirection(strings.language)}>
-        <ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} strings={strings} />
+        <ImmersiveSplashEntry client={client} initial={probe as ImmersivePayload} strings={strings} />
       </UiProvider>
     );
     if (shipped?.en) {

@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 import ghostty_source_archive as archive  # noqa: E402
 
@@ -239,6 +241,110 @@ class GhosttySourceArchiveTest(unittest.TestCase):
         self.assertIn("https://github.com/manaflow-ai/cmux/releases/download/nightly-next/", text)
         self.assertIn("https://github.com/manaflow-ai/cmux/tree/cmux-next-src-<commit, 11 characters>", text)
         self.assertNotIn("\n", text)
+
+
+def test_source_archive_reuses_offer_and_reports_phases() -> None:
+    script = ROOT / "scripts/cmux-next/build-ghostty-source-archive.sh"
+    for source, tarball, failure in (
+        ("ghostty-next", "0", ""),
+        ("ghostty", "0", ""),
+        ("ghostty-next", "1", ""),
+        ("ghostty-next", "0", "offer"),
+        ("ghostty-next", "0", "ghostty-next.verify"),
+    ):
+        with tempfile.TemporaryDirectory(prefix="cmux-archive-phases-") as raw:
+            root = Path(raw)
+            scripts = root / "scripts/cmux-next"
+            scripts.mkdir(parents=True)
+            target = scripts / script.name
+            target.write_bytes(script.read_bytes())
+            (root / "ghostty").mkdir()
+            (root / "ghostty-next").mkdir()
+            trace = root / "calls"
+            out = root / "output with spaces"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            git = bin_dir / "git"
+            git.write_text('#!/bin/bash\ncase "$4:$2" in\n'
+                           '  HEAD:*/ghostty-next) printf "%040d\\n" 2 ;;\n'
+                           '  HEAD:*/ghostty|HEAD:ghostty:*) printf "%040d\\n" 1 ;;\n'
+                           '  *) printf "%040d\\n" 3 ;;\nesac\n')
+            git.chmod(0o755)
+            fetch = scripts / "zig-fetch-all.sh"
+            fetch.write_text('#!/bin/bash\nprintf "%s.fetch:%s\\n" "${1##*/}" "$ZIG" >> "$TRACE"\n')
+            fetch.chmod(0o755)
+            python = bin_dir / "python3"
+            python.write_text('#!' + sys.executable + '\n' + '''import os, sys
+from pathlib import Path
+args = sys.argv[2:]
+name = Path(sys.argv[1]).name
+source = os.environ["VT_SOURCE"]
+trace = Path(os.environ["TRACE"])
+def emit(line):
+    with trace.open("a") as log:
+        log.write(line + "\\n")
+    if os.environ["FAIL_PHASE"] == line:
+        sys.exit(23)
+def arg(name):
+    return args[args.index(name) + 1]
+if name == "ghostty_source_archive.py":
+    command = args[0]
+    emit(command)
+    if command == "offer":
+        print("shared release offer")
+    elif command == "build":
+        Path(arg("--out")).write_bytes(b"deterministic archive")
+    elif command == "verify":
+        assert Path(arg("--archive")).read_bytes() == b"deterministic archive"
+elif name == "check_ghostty_vt_notices.py":
+    print("libghostty-vt source:", source, f"{2 if source == 'ghostty-next' else 1:040d}")
+elif name == "collect-ghostty-licenses.py":
+    tree = Path(arg("--ghostty-source")).name
+    emit(tree + ".collect")
+    assert arg("--release-source-offer") in ("shared release offer", "")
+    Path(arg("--output")).mkdir(parents=True, exist_ok=True)
+    (Path(arg("--output")) / "SOURCE-MANIFEST.json").write_text(arg("--release-source-offer"))
+elif name == "verify-ghostty-license-bundle.py":
+    tree = Path(arg("--root")).name.removesuffix("-licenses")
+    emit(tree + ".verify")
+else:
+    raise AssertionError(name)
+''')
+            python.chmod(0o755)
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       TRACE=str(trace), VT_SOURCE=source, FAIL_PHASE=failure,
+                       CMUX_NEXT_SOURCE_ARCHIVE_TARBALL=tarball,
+                       CMUX_VT_ZIG="zig-next", ZIG_GLOBAL_CACHE_DIR=str(root / "cache"))
+            result = subprocess.run(["bash", str(target), str(out)], env=env,
+                                    capture_output=True, text=True, timeout=30)
+            calls = trace.read_text().splitlines()
+            assert calls.count("offer") == 1, calls
+            if failure == "offer":
+                assert result.returncode == 23, result
+                assert calls == ["ghostty.fetch:zig", "offer"], calls
+                continue
+            assert (out / "ghostty-licenses/SOURCE-MANIFEST.json").read_text() == "shared release offer"
+            expected = ["ghostty.fetch:zig", "offer", "ghostty.collect", "ghostty.verify"]
+            phases = ["ghostty.fetch", "ghostty.collect", "ghostty.verify"]
+            if source == "ghostty-next":
+                expected += ["ghostty-next.fetch:zig-next", "ghostty-next.collect", "ghostty-next.verify"]
+                phases += ["ghostty-next.fetch", "ghostty-next.collect", "ghostty-next.verify"]
+                assert (out / "ghostty-next-licenses/SOURCE-MANIFEST.json").read_text() == "shared release offer"
+            if tarball == "1":
+                expected += ["build", "build", "verify"]
+            assert calls == expected, calls
+            assert result.returncode == (23 if failure else 0), result
+            for phase in phases:
+                status = 23 if phase == failure else 0
+                assert re.search(rf"^Ghostty archive phase: {re.escape(phase)} seconds=\d+ status={status}$",
+                                 result.stdout, re.MULTILINE), result.stdout
+            archives = list(out.glob("*.tar.gz"))
+            assert len(archives) == int(tarball), archives
+
+
+class SourceArchivePhaseTest(unittest.TestCase):
+    def test_archive_phases(self) -> None:
+        test_source_archive_reuses_offer_and_reports_phases()
 
 
 if __name__ == "__main__":

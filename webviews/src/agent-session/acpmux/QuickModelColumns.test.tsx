@@ -385,8 +385,8 @@ const levels = () =>
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     checked: node.getAttribute("aria-checked") === "true",
   }));
-/// The levels shown but not the shown model's own: the tab's other models have them (disabled, so the
-/// column keeps its rows as the highlight moves).
+/// Levels drawn disabled. The column lists only the shown model's own levels (the person, 2026-12-14:
+/// "we should just not show it in the reasoning, if it is not an available effort to pick"), so none.
 const offLevels = () =>
   [...tune().querySelectorAll<HTMLElement>("[role=radio][aria-disabled=true]")].map(
     (node) => node.querySelector(".acpmux-cols-name")?.textContent,
@@ -1001,14 +1001,13 @@ test("the running model clicked after another pick in the same opening lands it 
 test("a picked model keeps the chat's level when it has it, else takes its recommended one", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
-  // The chat is on Medium: Sol has no Medium (Astra's, shown disabled), so it takes its recommended Low.
+  // The chat is on Medium: Sol has no Medium (Astra's, not listed for Sol), so it takes its recommended Low.
   await click(row("Sol"));
   expect(levels()).toEqual([
     { name: "Low", checked: true },
-    { name: "Medium", checked: false },
     { name: "High", checked: false },
   ]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(offLevels()).toEqual([]);
   expect(calls.picks[0]).toMatchObject({ id: "codex-Sol", effort: "low" });
   // Astra has Medium: it keeps it.
   await click(row("Astra"));
@@ -1113,9 +1112,9 @@ test("a Claude Code model shown but not picked lists Ultracode, and its pick lan
   await press("ArrowDown");
   expect(row("Sonnet").hasAttribute("data-hl")).toBe(true);
   expect(calls.picks).toEqual([]);
-  // Medium is Opus's (the running model's session levels), disabled for Sonnet.
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High", "Extra High", "Ultracode"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  // Medium is Opus's (the running model's session levels), not Sonnet's: not listed for it.
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High", "Extra High", "Ultracode"]);
+  expect(offLevels()).toEqual([]);
   const ultracode = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
     (node) => node.textContent === "Ultracode",
   )!;
@@ -1138,7 +1137,6 @@ test("another model, then a level, then Fast each land at once, the level kept w
   await click(fastSwitch());
   expect(levels()).toEqual([
     { name: "Low", checked: false },
-    { name: "Medium", checked: false },
     { name: "High", checked: true },
   ]);
   expect(calls.picks.map((pick) => [pick.id, pick.effort, !!pick.fast])).toEqual([
@@ -1157,8 +1155,8 @@ test("a tab without the running model shows its first model's catalog levels", a
   await openMenu();
   await click(tab("Codex"));
   expect(row("Sol").hasAttribute("data-hl")).toBe(true);
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High"]);
+  expect(offLevels()).toEqual([]);
 });
 
 test("a level on the running model goes through the session's effort", async () => {
@@ -2260,7 +2258,10 @@ test("frames: no two model rows ever draw in one slot when a pick or late data r
   expectNoOverlapInAnyFrame();
 });
 
-test("the Reasoning column keeps every level of the tab, a level the shown model lacks disabled", async () => {
+// The person, 2026-12-14, on Grok's Opus 5.5 drawn with Minimal, None and Extra High dimmed: "for some of
+// these, we should just not show it in the reasoning, if it is not an available effort to pick.. come on".
+// The column lists the shown model's own levels only, and the next model's when the highlight moves.
+test("the Reasoning column lists only the shown model's own levels, none of the tab's others", async () => {
   const wide: QuickFamily = {
     ...codex,
     models: [gpt("6.2 Sol"), gpt("6.1 Sol", ["low", "medium", "high", "xhigh", "max", "ultra"]), gpt("6 Luna")],
@@ -2271,27 +2272,22 @@ test("the Reasoning column keeps every level of the tab, a level the shown model
       node.querySelector(".acpmux-cols-name")?.textContent,
       node.getAttribute("aria-disabled") === "true",
     ]);
-  // The running 6.2 Sol shows the session's levels; Extra High, Max and Ultra are the tab's, disabled for it.
+  // The running 6.2 Sol shows the session's levels alone: 6.1 Sol's Extra High, Max and Ultra are not its.
   const onRunning = shownLevels();
-  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
-  expect(onRunning.filter(([, off]) => off).map(([name]) => name)).toEqual(["Extra High", "Max", "Ultra"]);
+  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High"]);
+  expect(onRunning.every(([, off]) => !off)).toBe(true);
   await press("ArrowDown");
   expect(row("6.1 Sol").hasAttribute("data-hl")).toBe(true);
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
+  expect(shownLevels().map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
   expect(shownLevels().every(([, off]) => !off)).toBe(true);
-  await press("ArrowDown");
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
 });
 
-test("a disabled level lands nothing, by click or by key", async () => {
+test("a level the shown model lacks is not listed, so nothing lands it", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
   await click(row("Sol"));
-  const medium = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
-    (node) => node.textContent === "Medium",
-  )!;
-  expect(medium.getAttribute("aria-disabled")).toBe("true");
-  await click(medium);
+  const names = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].map((node) => node.textContent);
+  expect(names).not.toContain("Medium");
   expect(calls.picks.map((pick) => [pick.id, pick.effort])).toEqual([["codex-Sol", "low"]]);
   expect(calls.efforts).toEqual([]);
 });

@@ -6,6 +6,7 @@
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
                        [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
+    hot-verify.py inspect --side NAME
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
 
@@ -114,6 +115,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -167,8 +169,8 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
 RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
-# hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
+# A head's webviews checkout for a dev server: everything but the large folders no bundle imports,
+# then the inputs web-bundle-key.py names outside them.
 # cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
 # cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
 # crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
@@ -1488,6 +1490,17 @@ class Shooter:
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
         self.sockets: dict[int, str] = {}
+        self._window_ids: dict[int, int] = {}
+
+    def _resolve_window(self, pid: int, *, fresh: bool = False) -> int | None:
+        if not fresh and pid in self._window_ids:
+            return self._window_ids[pid]
+        wid = window_id(pid)
+        if wid is not None:
+            self._window_ids[pid] = wid
+        else:
+            self._window_ids.pop(pid, None)
+        return wid
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1498,13 +1511,24 @@ class Shooter:
             if not path.is_file() or path.stat().st_size == 0:
                 raise LookError("the kit's window shot wrote no image")
             return method
-        wid = window_id(pid)
+        cached = pid in self._window_ids
+        wid = self._resolve_window(pid)
         if wid is None:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
         if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
             return "screencapture"
+        if cached:
+            # Window ID may have changed (e.g. window reopened); refresh once before failing/falling back.
+            fresh_wid = self._resolve_window(pid, fresh=True)
+            if fresh_wid is not None and fresh_wid != wid:
+                wid = fresh_wid
+                path.unlink(missing_ok=True)
+                done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True,
+                                      text=True, timeout=30)
+                if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+                    return "screencapture"
         why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
         sock = self.sockets.get(pid)
         if sock:
@@ -1608,8 +1632,10 @@ class Video:
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
-            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
-                          str(mp4)])
+            # record-window's frames come on a 120 Hz clock (its --fps default): a 1/120 s track timescale keeps
+            # each one and makes the file read 120 fps (r_frame_rate 120/1) instead of the movie's 1/19200 ticks.
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-video_track_timescale",
+                          "120", "-movflags", "+faststart", str(mp4)])
         if shutil.which("avconvert"):
             tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
                           "PresetPassthrough", "--replace"])
@@ -3226,7 +3252,9 @@ def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, recei
             # The first theme may be the one the copy has: only a later switch must show a change.
             repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or first_changed)
             shot = out / stage / f"{mode}.png"
-            shoot(pid, shot)
+            take = getattr(repaint, "take", None)
+            if not (isinstance(take, types.MethodType) and take(shot)):
+                shoot(pid, shot)
             repaint.saw(shot)
             if index == 0 and on_first is not None:
                 on_first()
@@ -3279,6 +3307,7 @@ class Repaint:
     def __init__(self, shoot: Shooter, pid: int, scratch: Path):
         self.shoot, self.pid, self.path = shoot, pid, scratch / "repaint.png"
         self.last = None
+        self.settled = False
 
     def pixels(self):
         try:
@@ -3289,19 +3318,39 @@ class Repaint:
 
     def saw(self, path: Path) -> None:
         """PATH is the look's latest shot of the window: a later wait(changed=True) waits to differ from it."""
+        self.settled = False
         with contextlib.suppress(OSError):
             self.last = png_pixels(path)
 
+    def take(self, dest: Path) -> bool:
+        """Reuse the settled frame already captured by wait() when valid, saving a redundant window shot."""
+        if not self.settled or not isinstance(self.last, str) or not self.path.is_file():
+            return False
+        try:
+            if self.path.stat().st_size <= 0:
+                return False
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.path, dest)
+            self.settled = False
+            return True
+        except OSError:
+            return False
+
     def wait(self, what: str, seconds: float, changed: bool = False) -> None:
+        self.settled = False
         began = time.monotonic()
         if changed and self.last is not None:
             last = self.last
             if not wait_until(lambda: self.pixels() != last, f"the window to change after {what}", seconds,
                               interval=0.2, raise_on_timeout=False):
                 log(f"the window did not change within {seconds:g} s after {what}; shooting it as it is")
+                # Pixels stayed identical for the full wait window; skip a redundant extra wait_stable pass.
+                self.settled = isinstance(self.last, str) and self.path.is_file()
+                return
         left = max(5.0, seconds - (time.monotonic() - began))
         try:
             self.last = wait_stable(self.pixels, f"the window after {what}", left, interval=0.2, reads=3)
+            self.settled = isinstance(self.last, str) and self.path.is_file()
         except StateWaitTimeout as error:
             log(f"{error}; shooting it as it is")
 
@@ -3450,7 +3499,7 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
     why = "no GIF made"
-    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in look_flow.GIF_STEPS:
         try:
             tool = swift_tool(HERE / "media/make-gif.swift")
             done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
@@ -3596,6 +3645,19 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     return flow, steps, info
 
 
+# The start both sides of a look with no route take (cmux#82857, 2026-12-14): a launch lands on Chief Home or on
+# workspace-1's New Tab page (cmux-window-rules launch.rs fresh_landing), and the head's fresh copy and NIGHTLY's
+# need not land alike, so a look shot two different screens and read the launch's difference as the change's. These
+# steps make the sidebar Chief plus workspace-1 and show a New Tab page whatever the launch opened: a bulk close never
+# closes the home workspace (layout_bulk.rs).
+LOOK_START = [
+    {"cmux": ["workspace", "create", "--empty", "--focus", "--name", "look-start"], "wait": 1.5},
+    {"cmux": ["workspace", "look-start", "close", "--others"], "wait": 1.0},
+    {"cmux": ["workspace", "look-start", "rename", "workspace-1"], "wait": 0.5},
+    {"cmux": ["tab", "new-page"], "wait": 2.0},
+]
+
+
 def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
     """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
     scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
@@ -3608,11 +3670,12 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         return [], info
     try:
         table = ui_routes.load()
-        entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
-        if entry is None:
-            info["note"] = "no ui goto route shows the change's paths"
-            return [], info
-        shown, steps, skipped = ui_routes.expand(table, entry["id"])
+        entry, target, paths = ui_routes.pick_target(table, list(planned.get("changed") or []))
+        if entry is None or target is None:
+            info.update(id="look-start", note="no ui goto route shows the change's paths: both sides start from the "
+                        "same screen (Chief plus workspace-1, on a New Tab page)")
+            return list(LOOK_START), info
+        shown, steps, skipped = ui_routes.expand(table, target)
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
         return [], info
@@ -3806,9 +3869,42 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     step_env = None
     page_log = None
 
+    def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
+        """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
+        if not getattr(args, "reuse_side", False) or kit is not None or built_app is not None:
+            return None
+        if planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []):
+            return None
+        if not side.exists():
+            return None
+        state = side.state()
+        if state.get("look_app") != app_info(app) or state.get("look_engine") != engine:
+            return None
+        if state.get("look_mutated_binary"):
+            return None
+        pid = side.running_pid()
+        if pid is None:
+            return None
+        sock = control_socket(pid, side.socket())
+        if not sock:
+            return None
+        # Clear any web overlay or dev server from the prior look so before shots see clean base app.
+        with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
+            subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                           capture_output=True, text=True, timeout=60)
+        if isinstance(getattr(shoot, "sockets", None), dict):
+            shoot.sockets[pid] = sock
+        repaint = Repaint(shoot, pid, scratch)
+        repaint.wait("warm side reset", REPAINT_THEME)
+        receipt["side_reused"] = True
+        return pid, sock, repaint
+
     def copy_of(app: Path):
-        """A fresh side copy of APP, launched: its pid, control socket and repaint watch."""
+        """A fresh side copy of APP, launched (or reused when --reuse-side matches): pid, socket, repaint."""
         nonlocal prepared, step_env
+        reused = reusable_running_look(app)
+        if reused is not None:
+            return reused
         if side.exists():
             errors = side.stop()
             if errors:
@@ -3839,6 +3935,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
             shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
+        side.remember(look_app=app_info(app), look_engine=engine,
+                      look_mutated_binary=bool(planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []) or built_app is not None))
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
         return pid, sock, repaint
@@ -3971,12 +4069,21 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
                     subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
                                    capture_output=True, text=True, timeout=60)
-        if not args.watch:
+        keep_warm = (bool(getattr(args, "keep_side", False)) and kit is None and built_app is None
+                     and not planned.get("ffi_baseline") and "rust" not in (planned.get("layers") or []))
+        if not args.watch and not keep_warm:
             with phases("stop"):
                 receipt["errors"] += side.stop()
             if prepared is not None:
                 prepared.finish()
             shutil.rmtree(scratch, ignore_errors=True)
+        elif keep_warm and not args.watch:
+            # Leave the warm side copy running for subsequent --reuse-side looks after clearing the overlay.
+            with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
+                subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                               capture_output=True, text=True, timeout=60)
+            shutil.rmtree(scratch, ignore_errors=True)
+            log(f"keeping warm side {side.name} running for --reuse-side")
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
     if flow is not None and "steps" not in receipt:
@@ -4744,6 +4851,38 @@ def command_run(args) -> int:
         golden_held.close()
 
 
+def inspect_side(side: Side) -> dict:
+    """Observe a named child once; this is not a capture or input authorization."""
+    result = {"schema": 1, "side": side.name, "state": "unavailable"}
+    if sys.platform != "darwin":
+        result["state"] = "unsupported_platform"
+        return result
+    if not side.exists():
+        return result
+    pid = side.running_pid()
+    if pid is None:
+        result["state"] = "stopped"
+        return result
+    # Inspect only this copy's named endpoint, without the launch-time socket scan.
+    named = side.socket()
+    if not named or rpc(named, "system.identify", timeout=2).get("pid") != pid:
+        result["state"] = "waiting_for_control"
+        return result
+    # Observe a window using the same child-specific selector as the existing look.
+    # A window observation is neither a committed frame nor a grant to view or drive it.
+    wid = window_id(pid)
+    if side.running_pid() != pid:
+        result["state"] = "instance_changed"
+        return result
+    result["state"] = "window_observed" if wid is not None else "waiting_for_window"
+    return result
+
+
+def command_inspect(args) -> int:
+    print(json.dumps(inspect_side(Side(args.side))), flush=True)
+    return EXIT_LOOKED
+
+
 def command_extract(args) -> int:
     """The code a run swapped in, kept: the branch cmux-try/NAME at the commit it ran (the working tree as it was
     then) and a patch of the change (from its fork with the app's commit to that commit) under the cache, so both
@@ -4797,6 +4936,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rust-binary-head", help="the cmux-tui built from the head itself, for a plan with no "
                    "daemon_from whose head tree CI has not published (a lane head): used only while it is unpublished")
     p.add_argument("--watch", action="store_true")
+    p.add_argument("--reuse-side", action="store_true",
+                   help="reuse an already-running warm copy of --app when eligible, skipping clone/seal/cold launch")
+    p.add_argument("--keep-side", action="store_true",
+                   help="keep the clean base side copy running after the look so later --reuse-side looks start warm")
     p.add_argument("--pr", type=int, help="the pull request a sha: source is the head of: its published web layer")
     p.add_argument("--record", action="store_true",
                    help="after a look at pull request --pr, post its proof record (cmux/ui-proof reads it: "
@@ -4828,6 +4971,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=str(ROOT))
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_golden)
+    p = sub.add_parser("inspect", help="read a named side copy's process, control and window readiness")
+    p.add_argument("--side", required=True)
+    p.set_defaults(func=command_inspect)
     p = sub.add_parser("extract")
     p.add_argument("--side", required=True)
     p.add_argument("--out")

@@ -51,8 +51,8 @@ const nativeAgent = (url: string, shell: string) =>
 const NODE_HOME = "$HOME/.local/share/cmux-node";
 // l10n-allow: a shell command Install runs, never shown as text
 const nodeBootstrap = [
-  "node_bin=",
-  "if ! command -v npm >/dev/null 2>&1; then",
+  // cmux's own Node: fetched once, then reused; leaves `node_bin` first on PATH.
+  "cmux_node() {",
   `  node_bin="${NODE_HOME}/current/bin"`,
   `  if [ ! -x "$node_bin/npm" ]; then`,
   `    case "$(uname -m)" in arm64|aarch64) node_arch=arm64 ;; x86_64) node_arch=x64 ;; *) echo "cmux-install: no Node build for this CPU" >&2; exit 1 ;; esac`,
@@ -72,22 +72,44 @@ const nodeBootstrap = [
   `    rm -rf "$node_tmp"`,
   "  fi",
   `  export PATH="$node_bin:$PATH"`,
-  "fi",
+  "}",
+  "node_bin=",
+  "command -v npm >/dev/null 2>&1 || cmux_node",
 ].join("\n");
 
-/// After an install that used the Node above, links `programs` and Node itself into ~/.local/bin,
-/// which acpmux and the login shell search: an npm program starts with `env node`.
-function linkFromNode(programs: readonly string[]): string {
-  const names = ["node", ...programs].join(" ");
+/// When `spec`'s `engines.node` is a range this Mac's Node misses (dsh 0.3.0-rc.2 needs
+/// `^24.22.3 || >=26.13.1`; the person's Homebrew Node was 26.9.0, 2026-12-14), the install uses
+/// cmux's own Node instead, checked with the semver npm itself ships.
+function nodeFor(spec: string): string {
   // l10n-allow: a shell command Install runs, never shown as text
-  return ` && { [ -z "$node_bin" ] || { mkdir -p "$HOME/.local/bin" && for p in ${names}; do ln -sf "$(npm prefix -g)/bin/$p" "$HOME/.local/bin/$p" || exit $?; done; }; }`;
+  return [
+    `node_range=$(npm view ${spec} engines.node 2>/dev/null | tail -n 1)`,
+    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }\" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
+    `if ! node_fits; then [ -n "$node_bin" ] || cmux_node; node_fits || { echo "cmux-install: Node $(node --version) does not meet $node_range, which ${spec} needs" >&2; exit 1; }; fi`,
+  ].join("\n");
+}
+
+/// After an install that used cmux's own Node, puts launchers for `programs` in ~/.local/bin, which
+/// acpmux and the login shell search. Each starts its program with that Node first on PATH: an npm
+/// program starts with `env node`, and another Node earlier on PATH may not meet its range. Node
+/// itself is never linked there: it would shadow the person's own Node in their shell.
+function linkFromNode(programs: readonly string[]): string {
+  const names = programs.join(" ");
+  // l10n-allow: a shell command Install runs, never shown as text
+  return ` && { [ -z "$node_bin" ] || { mkdir -p "$HOME/.local/bin" && for p in ${names}; do { echo "#!/bin/sh"; echo "PATH=\\"$node_bin:\\$PATH\\" exec \\"$prefix/bin/$p\\" \\"\\$@\\""; } > "$HOME/.local/bin/$p" && chmod 755 "$HOME/.local/bin/$p" || exit $?; done; }; }`;
 }
 
 /// An npm-installed harness: npm wherever it is, else Node from nodejs.org first (nodeBootstrap).
-function nodeAgent(packages: string, program: string, { strict = true, also = [] as string[] } = {}) {
+/// `engines`: the package spec whose `engines.node` the Node must meet (nodeFor).
+function nodeAgent(
+  packages: string,
+  program: string,
+  { strict = true, also = [] as string[], engines = undefined as string | undefined } = {},
+) {
   const install = npmInstall((strict ? "--engine-strict " : "") + packages, program);
   const adapter = also.map((bin) => ` && test -x "$prefix/bin/${bin}"`).join("");
-  return withNetworkRetry(`${nodeBootstrap}\n${install}${adapter}${linkFromNode([program, ...also])}`, {
+  const node = engines ? `${nodeBootstrap}\n${nodeFor(engines)}` : nodeBootstrap;
+  return withNetworkRetry(`${node}\n${install}${adapter}${linkFromNode([program, ...also])}`, {
     probeUrl: "https://registry.npmjs.org",
   });
 }
@@ -120,11 +142,18 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   opencode: openCodeInstall,
   "github-copilot": openCodeInstall,
   openrouter: openCodeInstall,
+  // Use the same pinned launch profiles as Settings. In particular, installing the
+  // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
+  "kimi-code": "cmux harness add kimi-code --registry",
+  "qwen-code": "cmux harness add qwen-code --registry",
+  // Factory signs in through its terminal UI, so it needs droid on PATH.
+  "factory-droid": nodeAgent("droid", "droid"),
   "github-copilot-cli": copilotInstall,
   copilot: copilotInstall,
   // Google ships Gemini CLI through npm (and Homebrew): Node from nodejs.org when npm is missing.
   gemini: nodeAgent("@google/gemini-cli", "gemini", { strict: false }),
-  deepseek: nodeAgent("@deepseek-ai/dsh", "dsh"),
+  // Every dsh release is a prerelease, so only its dist-tag names one (npm's `*` matches none).
+  deepseek: nodeAgent("@deepseek-ai/dsh@latest", "dsh", { engines: "@deepseek-ai/dsh@latest" }),
   prime: nativeAgent("https://app.primeintellect.ai/prime-agent/install.sh", "sh"),
   omp: nativeAgent("https://omp.sh/install", "sh"),
   hermes: nativeAgent(
@@ -142,7 +171,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
   // OpenClaw's own installer needs Homebrew (and installs it, behind an admin prompt): npm instead,
   // with Node from nodejs.org when it is missing. `openclaw onboard` then starts its Gateway.
-  openclaw: nodeAgent("openclaw", "openclaw", { strict: false }),
+  openclaw: nodeAgent("openclaw", "openclaw", { strict: false, engines: "openclaw@latest" }),
   cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
   grok: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
@@ -157,8 +186,21 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
 };
 
 export const setupHarnesses = new Set([
-  "muse", "muse-code", "grok", "prime", "pi", "deepseek", "kiro", "openclaw", "cursor", "hermes", "omp",
-  "github-copilot", "openrouter", "copilot", "github-copilot-cli",
+  "muse",
+  "muse-code",
+  "grok",
+  "prime",
+  "pi",
+  "deepseek",
+  "kiro",
+  "openclaw",
+  "cursor",
+  "hermes",
+  "omp",
+  "github-copilot",
+  "openrouter",
+  "copilot",
+  "github-copilot-cli",
 ]);
 
 export type HarnessRow = {

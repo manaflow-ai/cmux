@@ -369,17 +369,20 @@ impl Engine {
         menu_only: Option<u32>,
         pixels: Pixels,
     ) {
-        let opts = look.outline_options();
-        let new = outline::build(root, truncated, &opts);
-        let key = (session.to_string(), window_id.to_string());
-        let menus = menu_only.map(|acted| open_menus(root, acted)).unwrap_or_default();
-        // What the model reads becomes its last look: not a script's JSON,
-        // and not a menu-only look, which showed only the menu.
-        let old = if look.json || !menus.is_empty() {
-            self.last_seen(&key.0, &key.1)
-        } else {
-            self.record_seen(&key.0, &key.1, new.clone())
-        };
+        // JSON-only callers need the tree and its shown ids, but no text
+        // outline or previous text snapshot.
+        let text_outline = (!look.json).then(|| {
+            let opts = look.outline_options();
+            let new = outline::build(root, truncated, &opts);
+            let menus = menu_only.map(|acted| open_menus(root, acted)).unwrap_or_default();
+            // A menu-only look does not replace the model's last whole look.
+            let old = if !menus.is_empty() {
+                self.last_seen(session, window_id)
+            } else {
+                self.record_seen(session, window_id, new.clone())
+            };
+            (opts, new, menus, old)
+        });
         // The JSON tree stays in the result for direct callers (the CLI, a
         // bench); the MCP result a model reads drops it when it has the
         // outline (ToolOutput::to_mcp).
@@ -399,12 +402,12 @@ impl Engine {
         }
         walk(root, &mut shown_ids);
         self.record_shown(session, window_id, &shown_ids);
-        if look.json {
+        let Some((opts, new, menus, old)) = text_outline else {
             if !windows.is_empty() {
                 body.insert("windows_changed".into(), json!(windows));
             }
             return;
-        }
+        };
         // The evidence in a fixed shape beside the text, for an outcome
         // (confirmed / no_effect / uncertain) to be decided from: what changed
         // in the elements, the windows over the target, and the pixels.

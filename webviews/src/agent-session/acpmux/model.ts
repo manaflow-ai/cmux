@@ -1725,6 +1725,9 @@ export type AcpmuxSnapshot = {
     /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
      * stored catalog turns it into checking; only acpmux's answer clears it. */
     refusalConfirmed?: true;
+    /** `unavailable` is the agent's own sign-in, which its login clears (`probeSignIn`,
+     * recovery::probe_wants_sign_in): the picker offers that login, whatever the refusal's words. */
+    signInRefusal?: true;
     /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
      * unavailable. The picker says Checking… */
     checking?: true;
@@ -3002,9 +3005,13 @@ const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || 
 /// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
 const drawsNothing = (row: AcpmuxRow) =>
   row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+// Edge styling skips zero-height overlays while layout carry keeps them in its row sequence. This
+// separation preserves cold-open anchors and keeps footer, reply-room, status, and step edges stable.
+const drawsNothingForEdges = (row: AcpmuxRow) =>
+  drawsNothing(row) || row.kind === DATE || (row.kind === SINCE_DIVIDER && !row.since?.recap);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];
+  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothingForEdges(rows[next]!)) return rows[next];
   return undefined;
 }
 /// Rows a mounted row's frame props are read from (step joins, footer and status edges, reply room):
@@ -3012,14 +3019,14 @@ export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxR
 /// when nothing follows, so an appended row changes the window too.
 export function rowPropsWindow(rows: readonly AcpmuxRow[], index: number): { first: number; last: number } {
   let first = index - 2;
-  while (first > 0 && drawsNothing(rows[first]!)) first -= 1;
+  while (first > 0 && drawsNothingForEdges(rows[first]!)) first -= 1;
   let last = index + 1;
-  while (last < rows.length && drawsNothing(rows[last]!)) last += 1;
+  while (last < rows.length && drawsNothingForEdges(rows[last]!)) last += 1;
   return { first: Math.max(0, first), last };
 }
 /// The drawn row above `index` (`statusEdge` reads it).
 export function prevDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothing(rows[prev]!)) return rows[prev];
+  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothingForEdges(rows[prev]!)) return rows[prev];
   return undefined;
 }
 /// The chat's last footer ends at the message gap, not the turn gap: no band over the composer
@@ -3238,8 +3245,9 @@ function fallbackRowHeight(
   // "Worked for" box (WorkingFor.tsx).
   if (row.kind === WORKED || row.kind === WORKING) return finish(toolRowHeight() + WORKED_GAP_PT * chromeScale);
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
-  // The 20px date line with 8px above it.
-  if (row.kind === DATE) return finish(20);
+  // The date line takes no height (conversation/DateLine.tsx: it lies centered in the gap above
+  // its turn, like SINCE_DIVIDER), so appearing or going never layout-shifts the transcript.
+  if (row.kind === DATE) return finish(0);
   // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
   if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered

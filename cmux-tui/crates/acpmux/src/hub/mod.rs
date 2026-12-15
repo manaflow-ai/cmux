@@ -108,6 +108,7 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
+mod claude_keep;
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -1298,7 +1299,7 @@ pub struct Hub {
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// What each ACP probe last ran and saw, for a harness it left with no list (`probe_stamps.rs`).
-    pub(super) probe_stamps: model_probe::probe_stamps::ProbeStamps,
+    pub(in crate::hub) probe_stamps: model_probe::probe_stamps::ProbeStamps,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,

@@ -32,11 +32,52 @@ if [[ -z "$relay" ]] && curl -fsS -m 2 http://127.0.0.1:18451/health >/dev/null 
   relay=http://127.0.0.1:18451/ts01
 fi
 [[ "$relay" != none ]] || relay=""
+# Under concurrent signing on one host, each signing job imports the same Developer ID identity
+# into its own per-job keychain in the shared user search list. Pin codesign to this job's own
+# active CI signing keychain when the caller did not pass --keychain and is not ad-hoc signing
+# (--sign -), so a sibling job creating or deleting its keychain never hijacks or invalidates
+# this job's signatures.
+has_keychain=0
+adhoc_sign=0
+prev=""
+for a in "$@"; do
+  case "$a" in
+    --keychain|--keychain=*) has_keychain=1 ;;
+    --sign=-|-s-) adhoc_sign=1 ;;
+  esac
+  if [[ "$prev" == "--sign" || "$prev" == "-s" ]] && [[ "$a" == "-" ]]; then
+    adhoc_sign=1
+  fi
+  prev="$a"
+done
+pin_keychain=()
+if (( ! has_keychain && ! adhoc_sign )); then
+  kc_state="${CMUX_SIGNING_KEYCHAIN_STATE_DIR:-${RUNNER_TEMP:+$RUNNER_TEMP/cmux-signing-keychain}}"
+  if [[ -n "$kc_state" && -d "$kc_state" ]]; then
+    kc_found=()
+    for pf in "$kc_state"/*.password; do
+      [[ -f "$pf" ]] || continue
+      kc_found+=("${pf##*/}")
+    done
+    if (( ${#kc_found[@]} == 1 )); then
+      kc_name="${kc_found[0]%.password}"
+      kc_dir="${CMUX_KEYCHAIN_DIR:-$HOME/Library/Keychains}"
+      if [[ -e "$kc_dir/$kc_name-db" ]]; then
+        pin_keychain=(--keychain "$kc_dir/$kc_name-db")
+      elif [[ -e "$kc_dir/$kc_name" ]]; then
+        pin_keychain=(--keychain "$kc_dir/$kc_name")
+      else
+        pin_keychain=(--keychain "$kc_name")
+      fi
+    fi
+  fi
+fi
+
 err="$(mktemp "${TMPDIR:-/tmp}/codesign-retry.XXXXXX")" || exit 1
 trap 'rm -f "$err"' EXIT
 
 for ((attempt = 1; ; attempt++)); do
-  args=("$@")
+  args=(${pin_keychain[@]+"${pin_keychain[@]}"} "$@")
   if [[ -n "$relay" ]] && (( attempt % 2 == 1 )); then
     for i in "${!args[@]}"; do [[ "${args[$i]}" != --timestamp ]] || args[$i]="--timestamp=$relay"; done
   fi
