@@ -365,6 +365,8 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
+        case .widgets:
+            shellModel.current?.openWidgetsSettings()
         case .devSwitch(let command):
             // Only the stored value changes; views reading `devswitch.<name>` redraw in place.
             #if DEBUG

@@ -1151,6 +1151,11 @@ final class ShellModel {
         navigate([.tab(.settings), .settings([.chiefCalls])])
     }
 
+    /// Settings > Widgets (`cmux://widgets`, a widget with none chosen).
+    func openWidgetsSettings() {
+        navigate([.tab(.settings), .settings([.feature("widgets")])])
+    }
+
     func invite(to team: Team) {
         if live != nil {
             if team.id.hasPrefix("personal-") {
