@@ -3368,14 +3368,18 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
                 # It takes the owned pool's light slice (#78407), a literal label.
                 own = "cmux-linux"
+                # path_route is a job land waits on: attempt 1 takes the gate label (cmux#83903), a re-run the
+                # owned pool, so it never waits in the cmux-linux FIFO behind non-gating work.
+                first = "cmux-need-gate" if name == "path_route" else own
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = own if name == "path_route" else "overflow-linux"
+                want = first if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
-                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})),
+                                     first if attempt == 1 else own)
+                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), first)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
