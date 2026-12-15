@@ -112,6 +112,7 @@ import { followMotion } from "./conversation/followMotion.experiment";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
+import { disclosureRows } from "./conversation/disclosureRows";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
@@ -7083,11 +7084,7 @@ function TranscriptView({
         return row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : undefined;
       },
       scrollBy: () => {},
-      rowsAfter: (rowId) => {
-        const ids = rowsRef.current.map((row) => row.id);
-        const at = ids.indexOf(rowId);
-        return at < 0 ? [] : ids.slice(at + 1);
-      },
+      rowsAfter: (rowId) => disclosureRows(rowsRef.current, rowId),
       // Rows under a disclosure play from where they were drawn to where the list places them (rowFlip.ts), one `MOTION_MS.micro` clock, read before the change. A fold at the very bottom moves the rows above instead (`bottomStackFold`): nothing here moves.
       capture: (rowId, ids) => {
         endRowFlip(rowFlip.current);
