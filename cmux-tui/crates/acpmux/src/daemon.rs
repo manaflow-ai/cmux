@@ -17,13 +17,13 @@ mod lock;
 mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
+pub(crate) use lock::LockOwner;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
-    DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path,
-    wait_for_lock_release, wait_for_lock_release_with_budget,
+    DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
+    wait_for_lock_release_with_budget,
 };
-pub(crate) use lock::LockOwner;
 #[cfg(unix)]
 pub(crate) use lock::{holder_cgroup, live_holder_owner, live_holder_pid};
 mod running;
