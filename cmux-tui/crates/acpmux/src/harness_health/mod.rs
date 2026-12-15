@@ -943,9 +943,9 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         found = channel::bun::recorded_path(plan, Path::new(path))
             .and_then(|path| path.to_str().map(str::to_owned));
     }
-    // Without a profile check, the agent's own answer; a sign-in it proves,
-    // or a provider that `codex login` cannot fix, outranks an older probe's
-    // sign-in error.
+    // Without a profile check, the agent's own answer; a sign-in it proves, or a provider that
+    // `codex login` cannot fix, outranks an older probe's sign-in error (g: Gemini's own refusal).
+    let g = crate::recovery::gemini_owes_sign_in;
     let builtin = (s.check.is_empty() && found.is_some()).then(|| builtin_auth(&s, None)).flatten();
     let (auth, auth_detail) = match &s.probe_error {
         _ if !s.check.is_empty() && found.is_some() => {
@@ -972,7 +972,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             Auth::SignedOut,
             Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
         ),
-        Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired || (s.family == "gemini" && crate::recovery::probe_wants_sign_in_for(&s.family, e)) => {
+        Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired || g(&s.family, e) => {
             (auth_failure(e), Some(e.clone()))
         }
         _ => builtin.unwrap_or((Auth::Unknown, None)),

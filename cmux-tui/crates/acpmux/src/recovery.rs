@@ -279,9 +279,14 @@ pub fn probe_wants_sign_in(message: &str) -> bool {
 /// its login fixes it: for the Gemini family that refusal is its sign-in. Any other family's
 /// missing key stays a key to set up elsewhere.
 pub fn probe_wants_sign_in_for(family: &str, message: &str) -> bool {
-    probe_wants_sign_in(message)
-        || (family == "gemini"
-            && message.to_ascii_lowercase().contains("gemini api key is missing or not configured"))
+    probe_wants_sign_in(message) || gemini_owes_sign_in(family, message)
+}
+
+/// Whether `message` is Gemini CLI's own refusal with no sign-in ([`probe_wants_sign_in_for`]),
+/// for a harness of the Gemini `family`: its health reads signed out on it too.
+pub fn gemini_owes_sign_in(family: &str, message: &str) -> bool {
+    family == "gemini"
+        && message.to_ascii_lowercase().contains("gemini api key is missing or not configured")
 }
 
 /// Whether `message` is OpenClaw's ACP bridge refused by its own local Gateway, which nothing
