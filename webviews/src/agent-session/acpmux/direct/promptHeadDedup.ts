@@ -76,6 +76,17 @@ export function dedupPromptHeadsByPromptId(heads: readonly InternalPromptHead[])
   return out;
 }
 
+function omitRetainedHeads(list: PromptHeads, omit: ReadonlySet<number>): PromptHeads {
+  const kept: PromptHead[] = [];
+  for (let index = 0; index < list.length; index += 1) if (!omit.has(index)) kept.push(PromptHeads.head(list, index));
+  return PromptHeads.withPrefix(
+    PromptHeads.of(kept),
+    PromptHeads.total(list) - list.length,
+    list.omittedOthers,
+    list.omitted,
+  );
+}
+
 export function omitPromptSeqs(list: PromptHeads, omitSeqs: ReadonlySet<number>): PromptHeads {
   if (omitSeqs.size === 0 || list.length === 0) return list;
   let omit: Set<number> | undefined;
@@ -83,10 +94,7 @@ export function omitPromptSeqs(list: PromptHeads, omitSeqs: ReadonlySet<number>)
     const at = PromptHeads.indexOfSeq(list, seq);
     if (at >= 0) (omit ??= new Set()).add(at);
   }
-  if (!omit) return list;
-  const kept: PromptHead[] = [];
-  for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return PromptHeads.withPrefix(PromptHeads.of(kept), PromptHeads.total(list) - list.length, list.omittedOthers);
+  return omit ? omitRetainedHeads(list, omit) : list;
 }
 
 export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): PromptHeads {
@@ -96,10 +104,7 @@ export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): Prom
     const at = PromptHeads.indexOfPromptId(list, pid);
     if (at >= 0) (omit ??= new Set()).add(at);
   }
-  if (!omit) return list;
-  const kept: PromptHead[] = [];
-  for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return PromptHeads.withPrefix(PromptHeads.of(kept), PromptHeads.total(list) - list.length, list.omittedOthers);
+  return omit ? omitRetainedHeads(list, omit) : list;
 }
 
 /// Merges `extra` into `base` on `[from, before)` while dropping any steer head in `extra` whose

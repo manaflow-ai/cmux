@@ -94,6 +94,19 @@ test("bounded older prompts retain compact identity keys without text or replies
   expect(PromptHeads.reply(bounded.omitted!, 0)).toBe("");
 });
 
+test("deduplicating a retained prompt preserves older rail keys", () => {
+  const all = heads(8);
+  const tail = PromptHeads.tail(PromptHeads.of(all), 3);
+  for (const list of [omitPromptIds(tail, new Set(["p-6"])), omitPromptSeqs(tail, new Set([all[6]!.seq]))]) {
+    const rows = turnRows([], 0, "chat", list);
+    expect(rows.length).toBe(7);
+    expect(rows.at(0)!.key).toBe("chat#prompt-p-0");
+    expect(rows.keyIndex("chat#prompt-p-4")).toBe(4);
+    expect(rows.keyIndex("chat#prompt-p-6")).toBeUndefined();
+    expect(rows.at(-1)!.key).toBe("chat#prompt-p-7");
+  }
+});
+
 test("person-only bounded rails retain keys for known people in the omitted prefix", () => {
   const all = heads(8, false);
   all[0]!.others = true;
