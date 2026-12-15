@@ -2317,7 +2317,7 @@ function noticeHeight(text: string, width: number): number {
 /// the box. Closed, nothing.
 const SHELL_LINE = 18;
 /// An opened call that is not a shell (ToolRow.tsx, its row disclosure; Verbose opens every one): the fold's gap over
-/// its output, or its diff, on 18px lines up to PREVIEW_LINES before the box scrolls, in a card with 12px padding.
+/// its output, or its diff, on 18px lines up to OUTPUT_BOX_LINES before the box scrolls, in a card with 12px padding.
 /// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
 /// Verbose run of them (each drawn open) was estimated a few hundred px short.
 function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
@@ -2325,7 +2325,7 @@ function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: str
     ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
     : (tool.output ?? "");
   if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
-  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  const lines = Math.min(OUTPUT_BOX_LINES, text.replace(/\n$/, "").split("\n").length);
   return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
 }
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
