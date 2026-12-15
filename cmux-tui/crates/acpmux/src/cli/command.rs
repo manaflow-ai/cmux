@@ -313,6 +313,13 @@ pub enum Command {
     /// timeout, 4 head moved off --sha (`cli/pr_wait.rs`).
     #[command(name = "pr-wait")]
     PrWait(crate::cli::pr_wait::PrWaitArgs),
+    /// `task-wait ARGS`, the standalone tool, run as it is: its output and exit are the command's
+    /// (`cli/task_wait.rs`). Agents told to run `task-wait` write `acpmux task-wait`.
+    #[command(name = "task-wait", hide = true, disable_help_flag = true)]
+    TaskWait {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// One GitHub read of a repos/OWNER/REPO/... path through this machine's one poller: a kept
     /// answer while it is fresh, a conditional read (a 304 costs no quota) when not, the kept
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
