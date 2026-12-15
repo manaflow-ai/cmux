@@ -244,7 +244,9 @@ read_preread() {
   # Redirect time's diagnostics independently from the reader's JSON.
   echo "LB-PREREAD-REPORT reboot=$REBOOT arm=$ARM $(cat "$report")"
   [[ $rc == 0 ]] || fail "cmux-launch-preread exited $rc"
-  [[ -s "$report" ]] || fail "cmux-launch-preread emitted no report"
+  # The login agent intentionally exits zero even for no_bundle and usage errors.
+  python3 -I "$LB_DIR/../bench/benchlib/launch_preread.py" "$report" "$APP" \
+    || fail "invalid cmux-launch-preread report"
   echo "LB-PREREAD reboot=$REBOOT arm=$ARM s_since_login=$(since) $(awk '
     / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000; timed = 1 }
     /maximum resident set size/ { rss = $1 }
