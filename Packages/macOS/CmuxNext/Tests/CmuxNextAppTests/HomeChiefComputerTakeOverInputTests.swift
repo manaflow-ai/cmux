@@ -47,16 +47,19 @@ import Testing
 
     @Test func pasteTypesTheMacsClipboardOnTheComputer() {
         let screen = HomeChiefComputerScreenView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
-        let board = NSPasteboard(name: NSPasteboard.Name("cmux-66881-\(UUID().uuidString)"))
-        defer { board.releaseGlobally() }
-        board.clearContents()
-        board.setString("one\r\ntwo", forType: .string)
+        /// An in-memory clipboard: CI test steps have no pasteboard server, where a named NSPasteboard reads nil.
+        final class Board: HomeChiefPasteSource {
+            var text: String?
+            func string(forType type: NSPasteboard.PasteboardType) -> String? { type == .string ? text : nil }
+        }
+        let board = Board()
+        board.text = "one\r\ntwo"
         screen.paste(from: board)  // the Chief drives: nothing goes
         var sent: [HomeChiefComputerInput] = []
         screen.input = { sent.append($0) }
         screen.paste(from: board)
         #expect(sent == [.type("one\ntwo")], "Mac line ends become the computer's")
-        board.clearContents()
+        board.text = nil
         screen.paste(from: board)
         #expect(sent.count == 1, "an empty clipboard types nothing")
     }
