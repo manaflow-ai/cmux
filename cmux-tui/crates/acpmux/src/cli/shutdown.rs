@@ -377,7 +377,7 @@ async fn run_on(
     // The daemon holds its lock until it exits, so a `daemon start` right
     // after this cannot lose the lock to the stopping one.
     let stopping_pid = stopping.as_ref().map(|owner| owner.pid());
-    match crate::daemon::wait_for_exit_of(stopping).await {
+    match crate::daemon::wait_for_exit_of(stopping.clone()).await {
         crate::daemon::Exited::Released => {}
         // A daemon that still runs still owns its hosts: none is touched.
         crate::daemon::Exited::StillHeld => {
