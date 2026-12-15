@@ -440,13 +440,13 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     private func watch() {
-        withObservationTracking { _ = rig.store.macData[macID] } onChange: { [weak self] in
+        withObservationTracking { _ = rig.store.macData[rig.macID] } onChange: { [weak self] in
             Task { @MainActor in self?.check() }
         }
     }
 
     private func check() {
-        guard rig.store.macData[macID]?.source == .live else { return watch() }
+        guard rig.store.macData[rig.macID]?.source == .live else { return watch() }
         let since = rig.session.workspacesRebindHeldSince
         read = (since == rig.live.instants.now(), since.map { "\($0)" } ?? "never")
     }
