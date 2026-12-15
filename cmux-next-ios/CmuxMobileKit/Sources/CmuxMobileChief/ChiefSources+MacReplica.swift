@@ -52,7 +52,7 @@ extension ChiefSources {
         if let replica = mac.backend as? ChiefReplicaBackend {
             context = await replica.recentMessages(20)
         } else {
-            context = Array(mac.store.messages.suffix(20))
+            context = Array(mac.store.newestLoaded.suffix(20))
         }
         cloud.sendKeepingDraft(ConversationComposeMessage(text: Self.handOffText(trimmed, context: context, meID: ChiefIdentity.standard.meID)))
     }

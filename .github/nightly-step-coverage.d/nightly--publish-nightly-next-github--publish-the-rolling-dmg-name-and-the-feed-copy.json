@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Publish the rolling DMG name and the feed copy",
+  "nightly_only": "replaces the rolling DMG and feed assets on the GitHub release"
+}

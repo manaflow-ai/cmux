@@ -314,6 +314,23 @@ fn a_chat_in_its_own_account_home_signs_in_there() {
 }
 
 #[test]
+fn copilot_login_clears_only_a_prior_sign_out_in_its_own_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([("COPILOT_HOME".into(), tmp.path().display().to_string())]);
+    let config = tmp.path().join("config.json");
+    for family in ["copilot", "github-copilot-cli"] {
+        let changed =
+            |after, state| credential_file_changed(family, &env, None, after, state, None);
+        std::fs::write(&config, r#"{"lastLoggedInUser":{}}"#).unwrap();
+        assert_eq!(changed(1, State::SignedOut), None);
+        std::fs::write(&config, r#"{"loggedInUsers":[{"login":"alice"}]}"#).unwrap();
+        let at = changed(1, State::SignedOut).unwrap();
+        assert_eq!(changed(at, State::SignedOut), None);
+        assert_eq!(changed(1, State::Expired), None);
+    }
+}
+
+#[test]
 fn claude_config_oauth_account_clears_stale_sign_out_on_macos() {
     let tmp = tempfile::tempdir().unwrap();
     let env = BTreeMap::from([("HOME".into(), tmp.path().display().to_string())]);

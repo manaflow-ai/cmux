@@ -63,7 +63,7 @@ FREESTYLE_LINUX = "cmux-freestyle-linux-x64"
 PERSISTENT_LINUX = "cmux-linux"
 
 TOKEN = re.compile(
-    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>&&|\|\||==|!=|<=|>=|[!(),<>])|(?P<prop>\.[A-Za-z_][A-Za-z0-9_]*)"
+    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>&&|\|\||==|!=|<=|>=|[!(),<>\[\]])|(?P<prop>\.[A-Za-z_][A-Za-z0-9_]*)"
     r"|(?P<num>-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)|(?P<ident>[A-Za-z_][A-Za-z0-9_.*-]*))"
 )
 
@@ -188,8 +188,15 @@ class _Parser:
                         self.take()
                 self.take(")")
                 node = ("call", value.lower(), args)
-                while self.peek() and self.peek()[0] == "prop":
-                    node = ("prop", node, self.take()[1][1:])
+                while self.peek() and (self.peek()[0] == "prop" or self.peek() == ("op", "[")):
+                    token = self.take()
+                    if token[0] == "prop":
+                        node = ("prop", node, token[1][1:])
+                    else:
+                        # fromJSON(vars.CI_LINUX_SPLIT || '{}')['job']: a key read, as unknown as a property.
+                        key = self.primary()
+                        self.take("]")
+                        node = ("prop", node, key[1])
                 return node
             return ("ctx", value)
         raise ValueError(f"unexpected {value!r}")

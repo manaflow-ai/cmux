@@ -56,10 +56,12 @@ impl Starved {
         }
         let second = self.second(at);
         let i = (second % KEPT as u64) as usize;
-        if self.epochs[i].swap(second, Relaxed) != second {
-            self.millis[i].store(0, Relaxed);
+        if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i)) {
+            if epoch.swap(second, Relaxed) != second {
+                ms.store(0, Relaxed);
+            }
+            ms.fetch_add(late.as_millis() as u64, Relaxed);
         }
-        self.millis[i].fetch_add(late.as_millis() as u64, Relaxed);
     }
 
     /// The time this process was starved in the `window` before `now` (to the second, one
@@ -70,8 +72,10 @@ impl Starved {
         let mut millis = 0;
         for second in last.saturating_sub(seconds)..=last {
             let i = (second % KEPT as u64) as usize;
-            if self.epochs[i].load(Relaxed) == second {
-                millis += self.millis[i].load(Relaxed);
+            if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i))
+                && epoch.load(Relaxed) == second
+            {
+                millis += ms.load(Relaxed);
             }
         }
         Duration::from_millis(millis).min(window)

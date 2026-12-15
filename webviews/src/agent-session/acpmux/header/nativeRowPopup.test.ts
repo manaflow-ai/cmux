@@ -5,7 +5,7 @@ import {
   receiveNativeRowPopup,
   resetNativeRowPopupForTests,
 } from "./nativeRowPopup";
-import { nativeRowPopupAnchor } from "./NativeRowPopups";
+import { nativeRowPopupAnchor } from "./useNativeRowPopup";
 import type { RowToolBinding } from "./nativeRowTools";
 
 // Leo 2026-12-09: "can you have the swift buttons then the display is in react? the popover/react?"

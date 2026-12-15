@@ -47,6 +47,7 @@ on:
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/r2-artifact/artifact.py"
       - ".github/actions/r2-artifact/download/action.yml"
       - ".github/actions/r2-artifact/upload/action.yml"
       - ".github/actions/setup-cmux-tui-rust/action.yml"
@@ -67,6 +68,7 @@ on:
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
       # Scripts and actions its steps run (as on push).
+      - ".github/actions/r2-artifact/artifact.py"
       - ".github/actions/r2-artifact/download/action.yml"
       - ".github/actions/r2-artifact/upload/action.yml"
       - ".github/actions/setup-cmux-tui-rust/action.yml"
@@ -95,17 +97,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cas-replay
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   cas_replay_build:
     name: Build cas-replay once
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -117,17 +112,14 @@ jobs:
       artifact_name: ${{ steps.artifact_name.outputs.name }}
       # An exhausted fleet store outage (r2-upload's failure_kind) hands the executable over through GitHub's artifact service.
       artifact_transport: ${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Verify CAS replay artifact validation
         run: python3 tests/test_verify_cas_replay_artifact.py
@@ -249,6 +241,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -270,10 +263,8 @@ jobs:
           save-if: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
@@ -282,7 +273,9 @@ jobs:
           cargo test -p cmux-cas --locked
 
       - name: Download cas-replay executable from R2
+        id: r2-download
         if: needs.cas_replay_build.outputs.artifact_transport == 'r2'
+        continue-on-error: true
         uses: ./.github/actions/r2-artifact/download
         with:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
@@ -295,7 +288,22 @@ jobs:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
           path: ${{ runner.temp }}/cas-replay-artifact
 
+      - name: Fail on a non-infrastructure R2 download error
+        if: steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind != 'infrastructure'
+        run: exit 1
+
+      - name: Rebuild cas-replay after an R2 outage
+        if: steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
+        working-directory: cmux-tui
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "::notice::R2 handoff unavailable; rebuilding cas-replay from the run's locked source"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
+
       - name: Verify cas-replay provenance and install it
+        if: steps.r2-download.outcome != 'failure'
         run: |
           python3 scripts/ci/verify_cas_replay_artifact.py "$RUNNER_TEMP/cas-replay-artifact" \
             --source-sha "$(git rev-parse HEAD)" \
@@ -337,6 +345,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # The merge commit and its first parent (the base), so the scope step can diff them.
@@ -378,10 +387,8 @@ jobs:
           lookup-only: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Decide whether this run needs the seed replay
         id: scope
@@ -409,7 +416,9 @@ jobs:
           [[ "$replay" == true ]] || echo "::notice::B1 seed replay skipped: this pull request changes none of its inputs (main's row stands)"
 
       - name: Download cas-replay executable from R2
+        id: r2-download
         if: steps.scope.outputs.replay == 'true' && needs.cas_replay_build.outputs.artifact_transport == 'r2'
+        continue-on-error: true
         uses: ./.github/actions/r2-artifact/download
         with:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
@@ -422,8 +431,26 @@ jobs:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
           path: ${{ runner.temp }}/cas-replay-artifact
 
+      - name: Fail on a non-infrastructure R2 download error
+        if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind != 'infrastructure'
+        run: exit 1
+
+      - name: Set up pinned Rust for local recovery
+        if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Rebuild cas-replay after an R2 outage
+        if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
+        working-directory: cmux-tui
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "::notice::R2 handoff unavailable; rebuilding cas-replay from the run's locked source"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
+
       - name: Verify cas-replay provenance and install it
-        if: steps.scope.outputs.replay == 'true'
+        if: steps.scope.outputs.replay == 'true' && steps.r2-download.outcome != 'failure'
         run: |
           python3 scripts/ci/verify_cas_replay_artifact.py "$RUNNER_TEMP/cas-replay-artifact" \
             --source-sha "$(git rev-parse HEAD)" \
@@ -478,6 +505,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -517,7 +545,9 @@ jobs:
           echo "$d" >> "$GITHUB_PATH"
 
       - name: Download cas-replay executable from R2
+        id: r2-download
         if: steps.seen.outputs.cache-hit != 'true' && needs.cas_replay_build.outputs.artifact_transport == 'r2'
+        continue-on-error: true
         uses: ./.github/actions/r2-artifact/download
         with:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
@@ -532,13 +562,29 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.seen.outputs.cache-hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+      - name: Fail on a non-infrastructure R2 download error
+        if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind != 'infrastructure'
+        run: exit 1
+
+      - name: Set up pinned Rust for local recovery
+        if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Rebuild cas-replay after an R2 outage
+        if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind == 'infrastructure'
+        working-directory: cmux-tui
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "::notice::R2 handoff unavailable; rebuilding cas-replay from the run's locked source"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
+
       - name: Verify cas-replay provenance and install it
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome != 'failure'
         run: |
           python3 scripts/ci/verify_cas_replay_artifact.py "$RUNNER_TEMP/cas-replay-artifact" \
             --source-sha "$(git rev-parse HEAD)" \
@@ -589,9 +635,9 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Discovery keys feat-cmux-next's first-parent commits; published builds are coalesced.
@@ -668,10 +714,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'

@@ -297,7 +297,7 @@ pub(crate) fn detach_command(args: &[String]) -> anyhow::Result<Value> {
             "--socket" => socket = words.next().map(PathBuf::from),
             "--at" => at = words.next().cloned(),
             "--name" => {
-                name = Some(words.next().cloned().context("--name needs a projection name")?)
+                name = Some(words.next().cloned().context("--name needs a projection name")?);
             }
             "--chat" => chat = Some(words.next().cloned().context("--chat needs a chat id")?),
             other if other.starts_with("--") => bail!("unknown flag {other}"),
@@ -404,7 +404,7 @@ const BATCH_BYTES: u64 = 256 * 1024 * 1024;
 
 /// `paths` in order, cut into runs of at most [`BATCH_PATHS`] paths and [`BATCH_BYTES`] bytes
 /// by `size`; never an empty run.
-fn batches<'a>(paths: &'a [String], size: impl Fn(&str) -> u64) -> Vec<&'a [String]> {
+fn batches(paths: &[String], size: impl Fn(&str) -> u64) -> Vec<&[String]> {
     let mut runs = Vec::new();
     let (mut start, mut bytes) = (0, 0u64);
     for (at, path) in paths.iter().enumerate() {
@@ -417,10 +417,10 @@ fn batches<'a>(paths: &'a [String], size: impl Fn(&str) -> u64) -> Vec<&'a [Stri
         }
         bytes = bytes.saturating_add(len);
     }
-    if start < paths.len() {
-        if let Some(batch) = paths.get(start..) {
-            runs.push(batch);
-        }
+    if start < paths.len()
+        && let Some(batch) = paths.get(start..)
+    {
+        runs.push(batch);
     }
     runs
 }
@@ -1073,7 +1073,7 @@ fn apply(
     })();
     if let Err(error) = outcome {
         if let Err(left) = transaction.roll_back() {
-            let _ = staging.keep();
+            staging.keep();
             bail!(
                 "{error:#}; these could not be put back and are in {}: {}",
                 staging.0.display(),

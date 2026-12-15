@@ -15,6 +15,16 @@ const LAZY: Record<string, string> = {
     "Session Info drawn by the App: only once the host says so (LazyNativeSessionInfo.tsx)",
   "src/agent-session/acpmux/CloudEnvironmentEditorContent.tsx": "the Cloud environment editor: only when opened",
   "src/agent-session/acpmux/conversation/artifactJsx.ts": "the artifact runtime: only for a JSX artifact",
+  "src/agent-session/acpmux/session-info/SessionInfo.tsx": "Session Info drawer: only when opened",
+  "src/agent-session/acpmux/subagents/SubagentTray.tsx": "Subagent tray: only when a chat has running tray items",
+  "src/agent-session/acpmux/CloudStartView.tsx": "Cloud start screen: only while starting a cloud chat",
+  "src/agent-session/acpmux/share/ShareControl.tsx": "Share dialog host: only when Share is opened",
+  "src/agent-session/acpmux/conversation/CloudSignInDeviceCard.tsx":
+    "Device sign-in card & multi-locale signIn strings: only during active device/GitHub sign-in",
+  "src/agent-session/acpmux/onboardingReplay.ts": "Onboarding replay debug helper: only when invoked via debug API",
+  "src/agent-session/acpmux/AddAccountDialog.tsx":
+    "Add-account panel & device sign-in strings: only when adding an account",
+  "src/pages/shared/signIn/strings.ts": "Multi-locale sign-in string table (88.6 kB): only during active sign-in",
 };
 
 // The classic JSX runtime: scanImports only reads imports, and the automatic runtime throws on a

@@ -1988,8 +1988,8 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     let argv0 = std::env::args_os().next()?;
     let name = Path::new(&argv0).file_name()?.to_str()?;
     // A tool the app downloads on first use (`tool_packs`): runs it in this process's place.
-    // Not a folded host: the bundle links no name for it.
-    if name == "cmux-mobile-host" {
+    // Not a folded host.
+    if cmux_tui_core::tool_packs::TOOLS.contains(&name) {
         let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
         return cmux_tui_core::tool_packs::run_as(name, &exe).map(low_byte);
     }

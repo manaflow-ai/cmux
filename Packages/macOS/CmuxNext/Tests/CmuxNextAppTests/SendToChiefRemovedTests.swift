@@ -29,6 +29,15 @@ struct SendToChiefRemovedTests {
         let shown = rows(menu)
         #expect(!shown.contains { $0.id == "home.sendSelectionToChief" }, "\(shown.map(\.title))")
         #expect(!shown.contains { $0.title.localizedCaseInsensitiveContains("Chief") }, "\(shown.map(\.title))")
-        #expect(shown.contains { $0.id == "home.sendSelectionTo" }, "\(shown.map(\.title))")
+        if context == .browserSelection {
+            #expect(shown.contains { $0.id == "home.sendSelectionTo" }, "\(shown.map(\.title))")
+        } else {
+            #expect(!shown.contains { $0.id == "home.sendSelectionTo" }, "\(shown.map(\.title))")
+            // Comment… is gated on Labs comment threads and a workspace agent chat
+            // (TerminalHandlers.commentTarget); this bare app has neither, so the row stays out of the menu.
+            #expect(services.settings?.snapshot.commentThreads != true)
+            #expect(!shown.contains { $0.id == "terminal.sendSelectionToChat" }, "\(shown.map(\.title))")
+            #expect(shown.contains { $0.id == "terminalCopy" }, "\(shown.map(\.title))")
+        }
     }
 }
