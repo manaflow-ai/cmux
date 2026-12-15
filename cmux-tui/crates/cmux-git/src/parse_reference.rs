@@ -309,15 +309,21 @@ fn tokens(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
 
 // MARK: The differential property
 
+/// `bytes` as a byte-string literal, for failure messages.
+pub fn show(bytes: &[u8]) -> String {
+    format!("b\"{}\"", bytes.escape_ascii())
+}
+
 /// Asserts the NUL-record parsers in [`crate::parse`] (`name_status`, `numstat`,
 /// `branch_headers`, `file_list`) return what their references return on `bytes`.
 /// The proptest, the `nul_records` fuzz target and the regression replay all call this.
 pub fn assert_nul_records_same(bytes: &[u8]) {
     use crate::parse as fast;
-    assert_eq!(fast::name_status(bytes), name_status(bytes), "name_status on {bytes:?}");
-    assert_eq!(fast::numstat(bytes), numstat(bytes), "numstat on {bytes:?}");
-    assert_eq!(fast::branch_headers(bytes), branch_headers(bytes), "branch_headers on {bytes:?}");
-    assert_eq!(fast::file_list(bytes), file_list(bytes), "file_list on {bytes:?}");
+    let at = show(bytes);
+    assert_eq!(fast::name_status(bytes), name_status(bytes), "name_status on {at}");
+    assert_eq!(fast::numstat(bytes), numstat(bytes), "numstat on {at}");
+    assert_eq!(fast::branch_headers(bytes), branch_headers(bytes), "branch_headers on {at}");
+    assert_eq!(fast::file_list(bytes), file_list(bytes), "file_list on {at}");
 }
 
 /// Asserts the patch parsers in [`crate::parse`] (`patches`, `blob_fingerprints`, the
@@ -326,23 +332,24 @@ pub fn assert_nul_records_same(bytes: &[u8]) {
 /// replay all call this.
 pub fn assert_diff_sections_same(bytes: &[u8]) {
     use crate::parse as fast;
+    let at = show(bytes);
     let want_patches = patches(bytes);
     let want_fingerprints = blob_fingerprints(bytes);
-    assert_eq!(fast::patches(bytes), want_patches, "patches on {bytes:?}");
-    assert_eq!(fast::blob_fingerprints(bytes), want_fingerprints, "blob_fingerprints on {bytes:?}");
+    assert_eq!(fast::patches(bytes), want_patches, "patches on {at}");
+    assert_eq!(fast::blob_fingerprints(bytes), want_fingerprints, "blob_fingerprints on {at}");
     let both = fast::patches_and_fingerprints(bytes);
-    assert_eq!(both.patches, want_patches, "patches_and_fingerprints.patches on {bytes:?}");
+    assert_eq!(both.patches, want_patches, "patches_and_fingerprints.patches on {at}");
     assert_eq!(
         both.fingerprints, want_fingerprints,
-        "patches_and_fingerprints.fingerprints on {bytes:?}"
+        "patches_and_fingerprints.fingerprints on {at}"
     );
     let text = String::from_utf8_lossy(bytes).into_owned();
     let len = text.len();
     for limit in [0, 1, len / 3, len / 2, len.saturating_sub(1), len, len + 1] {
         let (mut got, mut want) = (text.clone(), text.clone());
         let cut = fast::truncate_patch(&mut got, limit);
-        assert_eq!(cut, truncate_patch(&mut want, limit), "truncate_patch({limit}) on {bytes:?}");
-        assert_eq!(got, want, "truncate_patch({limit}) on {bytes:?}");
+        assert_eq!(cut, truncate_patch(&mut want, limit), "truncate_patch({limit}) on {at}");
+        assert_eq!(got, want, "truncate_patch({limit}) on {at}");
     }
 }
 
