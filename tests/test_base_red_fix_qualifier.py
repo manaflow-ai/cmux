@@ -283,6 +283,47 @@ class ConditionalReads(unittest.TestCase):
         self.assertEqual(sum("/files" in c for c in calls), 2, calls)
         self.assertEqual(sum(c.endswith("/pulls/1") for c in calls), 5, calls)
 
+    def test_a_head_not_finished_green_is_read_only_to_its_first_pending_or_red_page(self):
+        """A head that is running or red cannot qualify, so the pass needs one pending or red check, not all of
+        them. Every page was read anyway: run 49607048049 made 73 check-runs reads of its 157 calls, on heads of
+        206 to 2,021 latest check runs whose first page already showed a pending or red one."""
+        import os
+        import subprocess
+        import tempfile
+        calls: list[str] = []
+
+        def fake(argv, **_):
+            path = argv[-1]
+            calls.append(path)
+            if "/files" in path:
+                body = json.dumps([f("tests/test_x.py")])
+            elif "/check-runs" in path:
+                first = "page=1&" in path
+                body = json.dumps({"check_runs": [{"name": f"job {i}", "conclusion": None if first and i == 7
+                                                   else "success"} for i in range(100)]})
+            else:
+                body = json.dumps({**pr(1), "head": {"sha": "a" * 40, "repo": {"full_name": "manaflow-ai/cmux"}},
+                                   "base": {"ref": "main", "sha": "c" * 40, "repo": {"full_name": "manaflow-ai/cmux"}}})
+            return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                q._CACHE.clear()
+                v = q.judge_pr("manaflow-ai/cmux", 1, None, 0)
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertTrue(v.in_scope, v.reasons)
+        self.assertFalse(v.qualifies, v.reasons)
+        self.assertEqual(sum("/check-runs" in c for c in calls), 1, calls)
+
     def _judge_three(self, graphql_ok: bool) -> tuple[list[str], list[dict]]:
         import contextlib
         import io
