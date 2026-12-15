@@ -2,8 +2,8 @@
 // under a React Profiler, its list scrolled a step a frame.
 import { Profiler, useRef } from "react";
 import { createRoot } from "react-dom/client";
-// outline-under-test: resolved by the bench to MarkdownFilePane.tsx, or to a copy of it from another commit.
-import { MarkdownOutlineRail } from "outline-under-test";
+// The bench may resolve this import to a copy of MarkdownFilePane.tsx from another commit (OUTLINE_MODULE).
+import { MarkdownOutlineRail } from "../src/pages/files/MarkdownFilePane";
 
 declare global {
   interface Window {

@@ -11,19 +11,22 @@ import { chromium } from "./browsers";
 const [eventsArg, runsArg] = process.argv.slice(2).map(Number);
 const EVENTS = eventsArg || 120;
 const RUNS = runsArg || 5;
-const target = resolve(process.env.OUTLINE_MODULE ?? `${import.meta.dir}/../src/pages/files/MarkdownFilePane.tsx`);
+const swap = process.env.OUTLINE_MODULE;
+const target = resolve(swap ?? `${import.meta.dir}/../src/pages/files/MarkdownFilePane.tsx`);
 
 const built = await Bun.build({
   entrypoints: [`${import.meta.dir}/outline-scroll.page.tsx`],
   minify: true,
-  plugins: [
-    {
-      name: "outline-under-test",
-      setup(build) {
-        build.onResolve({ filter: /^outline-under-test$/ }, () => ({ path: target }));
-      },
-    },
-  ],
+  plugins: swap
+    ? [
+        {
+          name: "outline-under-test",
+          setup(build) {
+            build.onResolve({ filter: /\/pages\/files\/MarkdownFilePane$/ }, () => ({ path: target }));
+          },
+        },
+      ]
+    : [],
 });
 if (!built.success) throw new Error(built.logs.join("\n"));
 const script = await built.outputs.find((output) => output.path.endsWith(".js"))!.text();
