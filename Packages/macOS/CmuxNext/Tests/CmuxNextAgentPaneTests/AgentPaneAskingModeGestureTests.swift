@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// A switch into a mode that still asks before acting needs no gesture at the relay. It only takes
-/// access away, so it never fails on a lost or spent gesture. Muse Code calls its asking modes
+/// A switch into a mode that still asks or refuses before acting needs no gesture at the relay, as
+/// Plan and Default never did, so it never fails on a lost or spent gesture. Muse Code calls its asking modes
 /// `onRequest`, `promptUnmatched` and `denyUnmatched`. They were missing from the host's list, so on
 /// a New Tab "Allow all" → "Deny unmatched" came back "Couldn't switch to denyUnmatched: Click the
 /// choice again to apply it." and the chat ran in Muse's default mode, and picking it again in the
@@ -39,7 +39,7 @@ struct AgentPaneAskingModeGestureTests {
     @Test(arguments: ["denyUnmatched", "promptUnmatched", "onRequest", "plan", "default"])
     func aSwitchIntoAModeThatStillAsksGoesWithoutAGesture(mode: String) async throws {
         let (error, reached) = try await setModeWithoutGesture(mode)
-        #expect(error == nil, "\(mode) only takes access away: a lost gesture must not refuse it")
+        #expect(error == nil, "\(mode) still asks: a lost gesture must not refuse it")
         #expect(reached, "\(mode) must reach acpmux")
     }
 
