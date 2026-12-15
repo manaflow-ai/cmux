@@ -153,7 +153,6 @@ const shapes: [string, (id: string, login: string) => { entry: Partial<Entry>; s
   ["health reads signed out", (id, login) => ({ entry: {}, sign: { signedOut: { [id]: login } } })],
   ["health reads expired, still probing", (id, login) => ({ entry: { checking: true }, sign: { signedOut: { [id]: login } } })],
   ["health unknown and no model listed", (id) => ({ entry: {}, sign: { harnessAuth: { [id]: "unknown" as Auth } } })],
-  ["no health read yet and no model listed", () => ({ entry: {}, sign: {} })],
   [
     "a probe refused for its sign-in",
     () => ({ entry: { unavailable: "Authentication required", probeFailed: true, signInRefusal: true }, sign: {} }),

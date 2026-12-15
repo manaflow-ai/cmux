@@ -809,7 +809,9 @@ export function ModelPicker(given: ModelPickerProps) {
       // account: its unrelated free models are not evidence of a connected Copilot provider.
       const auth = [id, ...entry.ids].map((candidate) => signInCtx?.harnessAuth?.[candidate]).find(Boolean);
       const listsNone = id === "github-copilot" ? !entry.top?.length && !entry.models.length : !ownModels(entry);
-      if (!coveredByRoute && listsNone && !entry.unavailable && !entry.checking && auth !== "signedIn") {
+      // Health not read yet is still loading (review 2025-11-25: an unanswered probe waits); Copilot
+      // needs no health read, since its OpenCode route answers with foreign models.
+      if (!coveredByRoute && listsNone && !entry.unavailable && !entry.checking && (auth || id === "github-copilot") && auth !== "signedIn") {
         const login = fallback();
         if (login) return login;
       }
