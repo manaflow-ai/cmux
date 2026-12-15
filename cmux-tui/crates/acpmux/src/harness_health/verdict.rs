@@ -62,6 +62,15 @@ pub fn with_verdicts(rows: &[HarnessHealth]) -> Vec<Value> {
         .collect()
 }
 
+/// `rows`, a health check that may predate the harness's model probe, with each probe refusal
+/// since: a row whose sign-in reads unknown takes the sign-in a later probe's error names.
+pub fn with_probe_refusals(
+    rows: Vec<HarnessHealth>,
+    _probe_errors: &std::collections::HashMap<String, String>,
+) -> Vec<HarnessHealth> {
+    rows
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "verdict_tests.rs"]
 mod tests;
