@@ -1,0 +1,129 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileMarkdown
+import SwiftUI
+import UIKit
+
+/// A long message body in another agent's card, drawn by UIKit labels (`NativeMarkdownView`, the Feed's)
+/// instead of SwiftUI `Text`. An agent's message is never folded (Aziz, 2026-12-15: "a long but important
+/// message from the agent should be preserved"), and a 16 KB one laid out by SwiftUI cost 25 to 32 ms to
+/// measure off screen and 57 to 64 ms the first time it scrolled in (verifier 004, 84 ms frames). Here its
+/// layout is plain attributed-text work, cached per text and width, and its labels draw off the main
+/// thread at commit. A hold selects text in place, as the transcript's native rows do.
+struct ChatNativeMarkdownBody: UIViewRepresentable {
+    let text: String
+    @Environment(\.openURL) private var openURL
+    @Environment(\.sizeCategory) private var sizeCategory
+
+    /// Bodies longer than this draw natively; shorter ones stay `MarkdownView`.
+    static let minBytes = 1_400
+
+    /// Whether `text` draws here: long, and nothing in it needs the web renderer (math).
+    @MainActor static func draws(_ text: String) -> Bool {
+        guard text.utf8.count > minBytes else { return false }
+        if let known = supported[text] { return known }
+        let draws = !MarkdownDocument(parsing: text).needsWebRenderer
+        if supported.count > 64 { supported.removeAll() }
+        supported[text] = draws
+        return draws
+    }
+    @MainActor private static var supported: [String: Bool] = [:]
+
+    /// Layouts by text, width and text size: SwiftUI asks for the size more than once per pass, and a row
+    /// measured off screen draws the same layout when it scrolls in.
+    @MainActor static func layout(_ text: String, width: CGFloat, category: UIContentSizeCategory) -> NativeMarkdownLayout {
+        let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue)
+        if let layout = layouts[key] { return layout }
+        let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: NativeTextStyles(category: category))
+        if layouts.count > 48 { layouts.removeAll() }
+        layouts[key] = layout
+        return layout
+    }
+    private struct Key: Hashable { var text: String; var width: CGFloat; var category: String }
+    @MainActor private static var layouts: [Key: NativeMarkdownLayout] = [:]
+
+    func makeUIView(context: Context) -> ChatNativeMarkdownBodyView {
+        let view = ChatNativeMarkdownBodyView()
+        view.setContentHuggingPriority(.required, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: ChatNativeMarkdownBodyView, context: Context) {
+        view.open = { url in openURL(url) }
+        view.show(text, category: UIContentSizeCategory(sizeCategory))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatNativeMarkdownBodyView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let layout = Self.layout(text, width: width, category: UIContentSizeCategory(sizeCategory))
+        return CGSize(width: width, height: layout.height)
+    }
+}
+
+/// `ChatNativeMarkdownBody`'s view: the labels at the width it is laid out at, a hold's in-place selection,
+/// and a tap on a link.
+final class ChatNativeMarkdownBodyView: UIView {
+    private let markdown = NativeMarkdownView()
+    private var text = ""
+    private var category = UIContentSizeCategory.large
+    private var shownKey: (String, CGFloat, UIContentSizeCategory)?
+    var open: (URL) -> Void = { _ in }
+
+    private lazy var selection: InPlaceTextSelection = {
+        let selection = InPlaceTextSelection(host: markdown) { [weak self] in self?.markdown.selectableLabels ?? [] }
+        selection.shouldBegin = { [weak self] point in self?.markdown.link(at: point) == nil }
+        // The transcript does not scroll under the finger while it drags the selection out.
+        selection.onChange = { [weak self] selecting in
+            guard selecting, let list = self?.enclosingScrollView() else { return }
+            list.panGestureRecognizer.isEnabled = false
+            list.panGestureRecognizer.isEnabled = true
+        }
+        return selection
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(markdown)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
+        _ = selection
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(_ text: String, category: UIContentSizeCategory) {
+        guard text != self.text || category != self.category else { return }
+        self.text = text
+        self.category = category
+        selection.end()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        guard width > 0 else { return }
+        markdown.frame = bounds
+        if let shownKey, shownKey.0 == text, abs(shownKey.1 - width) < 0.5, shownKey.2 == category { return }
+        shownKey = (text, width, category)
+        markdown.apply(ChatNativeMarkdownBody.layout(text, width: width, category: category))
+    }
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        guard !selection.isSelecting else {
+            selection.end()
+            return
+        }
+        if let url = markdown.link(at: tap.location(in: markdown)) { open(url) }
+    }
+
+    private func enclosingScrollView() -> UIScrollView? {
+        var view = superview
+        while let current = view, !(current is UICollectionView) { view = current.superview }
+        return view as? UIScrollView
+    }
+}
+#endif

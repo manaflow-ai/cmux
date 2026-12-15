@@ -85,6 +85,9 @@ struct AgentIncomingCard: View {
             if incoming.messages.count == 1 {
                 if incoming.isNotice {
                     ChatLongBody(text: incoming.messages[0].text, rowID: foldRowID)
+                } else if ChatNativeMarkdownBody.draws(incoming.messages[0].text) {
+                    // A long agent message draws whole, in UIKit labels (`ChatNativeMarkdownBody`).
+                    ChatNativeMarkdownBody(text: incoming.messages[0].text)
                 } else {
                     MarkdownView(markdown: incoming.messages[0].text, margin: 0)
                 }
@@ -196,7 +199,11 @@ struct AgentIncomingCard: View {
             .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
-                MarkdownView(markdown: message.text, margin: 0)
+                if ChatNativeMarkdownBody.draws(message.text) {
+                    ChatNativeMarkdownBody(text: message.text)
+                } else {
+                    MarkdownView(markdown: message.text, margin: 0)
+                }
             }
         }
         .padding(.vertical, 8)
