@@ -1379,6 +1379,10 @@ jobs:
             echo "No variant appcasts found in release-stage" >&2
             exit 1
           fi
+          if [ -f appcast.xml ]; then
+            test -s appcast.xml
+            grep -q 'sparkle:edSignature' appcast.xml
+          fi
           echo "feeds=$feeds" >> "$GITHUB_OUTPUT"
           echo "Composed stable feeds: $feeds"
 
