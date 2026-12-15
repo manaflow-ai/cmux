@@ -2,6 +2,10 @@
 
   cascade.py tasks XCODEBUILD_LOG        task counts per kind and target, from xcodebuild's own log lines
                                          ("SwiftCompile normal arm64 ... (in target 'X' from project 'Y')")
+  cascade.py hashes DERIVED_DATA MODULE [BEFORE]
+                                         sha256 of MODULE's .swiftmodule, .swiftdoc, .abi.json and
+                                         .swiftsourceinfo under DERIVED_DATA/Build; with BEFORE (this command's
+                                         earlier output) prints which changed bytes and which only mtime
   cascade.py times XCACTIVITYLOG [TOP]   seconds per module of SwiftCompile and SwiftEmitModule tasks, from the
                                          build's activity log (Xcode's SLF format: each task's start and stop)
 
@@ -65,6 +69,9 @@ def slf(data):
             yield "inst", int(num); i = j + 1
         elif c == ord("("):
             yield "arr", int(num); i = j + 1
+        elif c == ord("*"):
+            # A length-prefixed JSON payload (task metrics attachments: 94*{"maxRSS":...}), Xcode 16 and later.
+            ln = int(num); yield "json", data[j + 1:j + 1 + ln]; i = j + 1 + ln
         elif c == ord('"'):
             ln = int(num)
             end = j + 1 + ln
@@ -81,7 +88,58 @@ def slf(data):
             raise ValueError("bad SLF token %r at %d" % (chr(c), j))
 
 
-MODULE = re.compile(rb"/Sources/([^/ ]+)/")
+# A task's module, in order: its source dir, its emit-module title, its target's intermediates dir (X-t.build,
+# not the project's CmuxNext.build that holds it).
+MODULE = [re.compile(rb"/Sources/([^/ ]+)/"), re.compile(rb"Emitting\\ module\\ for\\ ([^ ]+)"),
+          re.compile(rb"/([A-Za-z0-9_]+)-t\.build/"), re.compile(rb"SwiftDriver ([^ ]+) ")]
+
+
+def module_of(sig):
+    for rx in MODULE:
+        m = rx.search(sig)
+        if m:
+            return m.group(1).decode()
+    return "?"
+
+
+def hashes(dd, module, before=None):
+    import hashlib
+    import os
+    rows = {}
+    for root, _dirs, files in os.walk(os.path.join(dd, "Build")):
+        for f in files:
+            if f.startswith(module + ".") or (root.endswith(module + ".swiftmodule") and f.endswith(
+                    (".swiftmodule", ".swiftdoc", ".abi.json", ".swiftsourceinfo"))):
+                if not f.endswith((".swiftmodule", ".swiftdoc", ".abi.json", ".swiftsourceinfo")):
+                    continue
+                p = os.path.join(root, f)
+                st = os.stat(p)
+                rows[os.path.relpath(p, dd)] = (hashlib.sha256(open(p, "rb").read()).hexdigest()[:16], int(st.st_mtime_ns))
+    if before is None:
+        for p, (h, mt) in sorted(rows.items()):
+            print("%s\t%s\t%d" % (p, h, mt))
+        return 0
+    old = {}
+    for line in open(before):
+        p, h, mt = line.rstrip("\n").split("\t")
+        old[p] = (h, int(mt))
+    changed, touched, same = [], [], 0
+    for p, (h, mt) in sorted(rows.items()):
+        oh, omt = old.get(p, (None, None))
+        name = p.split("/Build/", 1)[-1]
+        if oh != h:
+            changed.append(name)
+        elif omt != mt:
+            touched.append(name)
+        else:
+            same += 1
+    print("debug_link   %s module files: %d bytes changed, %d only rewritten (same bytes, new mtime), %d untouched" % (
+        module, len(changed), len(touched), same))
+    for name in changed:
+        print("debug_link     bytes changed: " + name)
+    for name in touched:
+        print("debug_link     same bytes, new mtime: " + name)
+    return 0
 
 
 def times(path, top=10):
@@ -95,8 +153,9 @@ def times(path, top=10):
     window = []
     for kind, val in toks:
         if kind == "class":
+            # Only names a class; the object that follows is its "N@" instance (1-based).
             classes.append(val)
-            name = val
+            continue
         elif kind == "inst":
             name = classes[val - 1] if 0 < val <= len(classes) else ""
         else:
@@ -109,13 +168,13 @@ def times(path, top=10):
                         sections += 1
                         word = sig.split(b" ", 1)[0]
                         if word in (b"SwiftCompile", b"SwiftEmitModule", b"SwiftDriver"):
-                            m = MODULE.search(sig)
-                            mod = m.group(1).decode() if m else "?"
+                            mod = module_of(sig)
                             per[(word.decode(), mod)] += max(0.0, t1 - t0)
                             count[(word.decode(), mod)] += 1
                     pending, window = None, []
             continue
-        if "ActivityLogSection" in name:
+        if name.endswith("ActivityLogSection") or name.endswith("ActivityLogCommandInvocationSection") \
+                or name.endswith("ActivityLogMajorGroupSection") or name.endswith("ActivityLogUnitTestSection"):
             pending, window = name, []
     by_mod = collections.defaultdict(float)
     for (word, mod), s in per.items():
@@ -133,6 +192,8 @@ def times(path, top=10):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "tasks":
         return tasks(sys.argv[2])
+    if len(sys.argv) >= 4 and sys.argv[1] == "hashes":
+        return hashes(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     if len(sys.argv) >= 3 and sys.argv[1] == "times":
         return times(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 10)
     print(__doc__, file=sys.stderr)

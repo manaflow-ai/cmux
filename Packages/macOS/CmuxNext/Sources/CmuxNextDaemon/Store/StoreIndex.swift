@@ -19,18 +19,19 @@ import Foundation
     /// The owning ``DaemonStore``'s identity, used to stamp tab models with their direct owner.
     /// It survives index rebuilds and never participates in Observation.
     var ownerStoreID: ObjectIdentifier?
-    private(set) var tabsBySurface: [SurfaceID: TabModel] = [:]
-    private(set) var tabsByID: [String: TabModel] = [:]
-    private(set) var tabsByTerminal: [TerminalID: TabModel] = [:]
-    private(set) var tabsByResource: [ResourceID: TabModel] = [:]
-    private(set) var tabsByTerminalResource: [ResourceID: TabModel] = [:]
-    private(set) var panesByHandle: [PaneID: PaneModel] = [:]
-    private(set) var panesByResource: [ResourceID: PaneModel] = [:]
+    init(ownerStoreID: ObjectIdentifier? = nil) { self.ownerStoreID = ownerStoreID }
+    var tabsBySurface: [SurfaceID: TabModel] = [:]
+    var tabsByID: [String: TabModel] = [:]
+    var tabsByTerminal: [TerminalID: TabModel] = [:]
+    var tabsByResource: [ResourceID: TabModel] = [:]
+    var tabsByTerminalResource: [ResourceID: TabModel] = [:]
+    var panesByHandle: [PaneID: PaneModel] = [:]
+    var panesByResource: [ResourceID: PaneModel] = [:]
     /// Indexed pane records per durable id (``PaneModel/id``), oldest first: a watcher asks about its
     /// own panes, a lookup by id reads the first. A list, not one record: while a pane moves between
     /// workspaces its added delta indexes a second record of the same id before the source's closed
     /// delta drops the first.
-    private var paneRecordsByID: [String: [ObjectIdentifier]] = [:]
+    var paneRecordsByID: [String: [ObjectIdentifier]] = [:]
 
     /// Whether any indexed pane record has durable id `id`.
     func listsPane(id: String) -> Bool { paneRecordsByID[id] != nil }
@@ -39,43 +40,43 @@ import Foundation
     func pane(id: String) -> PaneModel? {
         paneRecordsByID[id]?.first.flatMap { entries[$0]?.record as? PaneModel }
     }
-    private(set) var screensByHandle: [ScreenID: ScreenModel] = [:]
-    private(set) var screensByResource: [ResourceID: ScreenModel] = [:]
-    private(set) var screensByID: [String: ScreenModel] = [:]
-    private(set) var workspacesByHandle: [WorkspaceHandle: WorkspaceModel] = [:]
-    private(set) var workspacesByKey: [WorkspaceKey: WorkspaceModel] = [:]
-    private(set) var workspacesByID: [String: WorkspaceModel] = [:]
-    private(set) var workspacesByResource: [ResourceID: WorkspaceModel] = [:]
+    var screensByHandle: [ScreenID: ScreenModel] = [:]
+    var screensByResource: [ResourceID: ScreenModel] = [:]
+    var screensByID: [String: ScreenModel] = [:]
+    var workspacesByHandle: [WorkspaceHandle: WorkspaceModel] = [:]
+    var workspacesByKey: [WorkspaceKey: WorkspaceModel] = [:]
+    var workspacesByID: [String: WorkspaceModel] = [:]
+    var workspacesByResource: [ResourceID: WorkspaceModel] = [:]
     /// The cells of the waits for one workspace public id (``DaemonStore/listedWorkspace(resourceID:)``): touched each
     /// time a workspace is keyed under an id it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
-    private(set) var workspaceResourceWaits = IDWaitCells<ResourceID>()
+    var workspaceResourceWaits = IDWaitCells<ResourceID>()
     /// The cells of the waits for one workspace key (``DaemonStore/listsConversationTab(inWorkspace:)``): touched each
     /// time a workspace is keyed under a key it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
-    private(set) var workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
-    private(set) var tabGroupsByID: [TabGroupID: TabGroupModel] = [:]
+    var workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
+    var tabGroupsByID: [TabGroupID: TabGroupModel] = [:]
     /// The cells of the lookups of one tab (StoreIndex+TabWaits.swift). Kept by ``rebuild(_:)``.
     var tabWaits = IDWaitCells<TabLookup>()
     /// What each tab lookup a reader holds answered before the first change of it since the last publish.
     var tabLookupsBefore: [TabLookup: TabPlace] = [:]
     /// Indexed tabs the intent overlay shows (``isOverlayTab(id:surface:)``).
-    private(set) var provisionalTabCount = 0
+    var provisionalTabCount = 0
     /// An order-free digest of which tab sits in which pane, and which panes there are (XOR of one
     /// hash per indexed tab and its pane, and one per pane): a remove and re-add of the same tab in
     /// the same pane leaves it as it was, so a refresh changes it only when a tab came, went or
     /// moved to another pane, or a pane came or went (with tabs or not).
-    private var tabMembership = 0
+    var tabMembership = 0
     private var takenMembership = 0
     /// An order change inside a pane, or of the workspaces, noted by its
     /// writer (`noteTabOrderChanged`).
-    private var tabOrderChanged = false
+    var tabOrderChanged = false
     /// An order-free digest of which panes there are, each in which screen of which workspace (XOR of one hash per
     /// indexed pane). A record indexed again as it was leaves it as it was, and no tab changes it: it moves only
     /// when a pane came, went or sits in another screen or workspace. A snapshot that applies a workspace again
     /// notes a tab order change each time (`tabOrderChanged`); this digest does not move for it.
-    private var paneMembership = 0
-    private var takenPaneMembership = 0
+    var paneMembership = 0
+    var takenPaneMembership = 0
 
-    private enum Keys {
+    enum Keys {
         case workspace(handle: WorkspaceHandle, key: WorkspaceKey?, id: String, resource: ResourceID?)
         case screen(handle: ScreenID, id: String, resource: ResourceID?)
         case pane(handle: PaneID, resource: ResourceID?, groups: [TabGroupModel])
@@ -83,7 +84,7 @@ import Foundation
                  agentSession: String?)
     }
 
-    private struct Entry {
+    struct Entry {
         let record: AnyObject
         var keys: Keys
         var parent: ObjectIdentifier?
@@ -94,14 +95,14 @@ import Foundation
         var paneMembership = 0
     }
 
-    private var entries: [ObjectIdentifier: Entry] = [:]
+    var entries: [ObjectIdentifier: Entry] = [:]
     /// Records indexed since creation (each ``insert`` counts its subtree): what a store change
     /// cost here. Tests and `debug.store` read it; a snapshot that changed one workspace must add
     /// that workspace's records, not the session's.
-    private(set) var indexedRecords = 0
+    var indexedRecords = 0
     /// Every indexed tab record per surface: normally one; two for the
     /// moment a move's added delta carries its own record of the moved tab.
-    private var recordsBySurface: [SurfaceID: [ObjectIdentifier]] = [:]
+    var recordsBySurface: [SurfaceID: [ObjectIdentifier]] = [:]
 
     /// The indexed tab records on `surface` (normally one).
     func tabs(onSurface surface: SurfaceID) -> [TabModel] {
@@ -111,12 +112,12 @@ import Foundation
     /// Every indexed agent chat tab record per acpmux session id (``TabModel/agentSession``): a turn end
     /// of one chat reaches only that chat's tabs, never a walk of every tab of every workspace (design
     /// audit 2026-11-18 finding 7: O(1,600 tabs) on main per turn end of any of ~30 machines).
-    private var recordsByAgentSession: [String: [ObjectIdentifier]] = [:]
+    var recordsByAgentSession: [String: [ObjectIdentifier]] = [:]
 
     /// Every indexed tab record per terminal public id (``TabModel/terminalResourceID``): each view of a
     /// terminal shown in several tabs, which an `agent-changed` of the terminal reaches in O(its tabs)
     /// (cmux#49392). ``tabsByTerminalResource`` keeps one of them.
-    private var recordsByTerminalResource: [ResourceID: [ObjectIdentifier]] = [:]
+    var recordsByTerminalResource: [ResourceID: [ObjectIdentifier]] = [:]
 
     /// The indexed tab records that show terminal `terminal` (its views), in O(its tabs).
     func tabs(terminalResource terminal: ResourceID) -> [TabModel] {
@@ -144,39 +145,6 @@ import Foundation
 
     // MARK: Writes
 
-    /// Indexes `workspaces` only (snapshot apply; the one O(tree) write).
-    mutating func rebuild(_ workspaces: [WorkspaceModel]) {
-        let counted = indexedRecords
-        let owner = ownerStoreID
-        let waits = workspaceResourceWaits
-        let keyedBefore: [ResourceID: WorkspaceModel] = workspacesByResource
-        let keyWaits = workspaceKeyWaits
-        let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
-        let takenPanes = takenPaneMembership
-        // Every tab lookup a reader holds: its answer before the rebuild, compared at the publish.
-        for lookup in tabWaits.ids { noteTabLookup(lookup) }
-        let (tabCells, tabsBefore) = (tabWaits, tabLookupsBefore)
-        // `self = StoreIndex(...)` below drops records that the new snapshot no longer lists;
-        // clear their owner before the entries disappear so an old model cannot route through
-        // a stale store identity after a close or reconnect.
-        for entry in entries.values {
-            if let tab = entry.record as? TabModel, tab.storeOwnerID == owner { tab.storeOwnerID = nil }
-        }
-        self = StoreIndex(ownerStoreID: owner) // its own new cells, which no wait reads: the inserts below touch none of `waits`
-        (tabWaits, tabLookupsBefore) = (tabCells, tabsBefore)
-        indexedRecords = counted
-        takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
-        for workspace in workspaces { insert(workspace) }
-        workspaceResourceWaits = waits
-        // Only an id whose workspace changed (came, went, or another record) wakes its waits.
-        for (id, record) in keyedBefore where workspacesByResource[id] !== record { waits.touch(id) }
-        for (id, record) in workspacesByResource where keyedBefore[id] !== record { waits.touch(id) }
-        workspaceKeyWaits = keyWaits
-        for (key, record) in keysBefore where workspacesByKey[key] !== record { keyWaits.touch(key) }
-        for (key, record) in workspacesByKey where keysBefore[key] !== record { keyWaits.touch(key) }
-        tabOrderChanged = true
-    }
-
     /// The order of tabs in a pane, or of the workspaces, changed.
     mutating func noteTabOrderChanged() { tabOrderChanged = true }
 
@@ -196,7 +164,7 @@ import Foundation
 
     /// With the screen and the workspace: a pane that leaves one workspace and comes to another in one publish
     /// (alone, or with its screen) keeps its id and its handle, and the two records must not cancel in the XOR.
-    private static func paneMembership(_ pane: PaneModel, screen: ScreenID?, workspace: String?) -> Int {
+    static func paneMembership(_ pane: PaneModel, screen: ScreenID?, workspace: String?) -> Int {
         var hasher = Hasher()
         hasher.combine(pane.id)
         hasher.combine(pane.handle)
@@ -207,7 +175,7 @@ import Foundation
 
     /// By the pane's handle, not its record: an overlay that makes the same
     /// provisional pane again on every restore changes nothing.
-    private static func membership(_ tab: TabModel, _ pane: PaneID?) -> Int {
+    static func membership(_ tab: TabModel, _ pane: PaneID?) -> Int {
         var hasher = Hasher()
         hasher.combine(tab.id)
         hasher.combine(tab.resourceID)
@@ -217,7 +185,7 @@ import Foundation
         return hasher.finalize()
     }
 
-    private static func membership(_ pane: PaneModel) -> Int {
+    static func membership(_ pane: PaneModel) -> Int {
         var hasher = Hasher()
         hasher.combine("pane")
         hasher.combine(pane.id)
@@ -395,7 +363,7 @@ import Foundation
     /// Whether a tab is the overlay's stand-in: a provisional id, or a provisional surface. A
     /// terminal split's stand-in carries the split's client-minted `tab_…` id, which the
     /// daemon's tab keeps, so only its surface tells it apart.
-    private static func isOverlayTab(id: String, surface: SurfaceID) -> Bool {
+    static func isOverlayTab(id: String, surface: SurfaceID) -> Bool {
         ProvisionalTab.isProvisional(id) || ProvisionalTab.isProvisional(surface: surface)
     }
 

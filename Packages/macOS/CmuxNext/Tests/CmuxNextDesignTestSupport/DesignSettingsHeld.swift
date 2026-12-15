@@ -30,8 +30,8 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         }
     }
 
-    /// The settings a test changes, kept to put back. A test that resets the settings to the defaults (a
-    /// cmux.json load of `{}`) takes one first and restores it after the reset, so it leaves them as it found them.
+    /// The settings a test changes, kept to put back. A test that loads a cmux.json or sets a density takes one
+    /// first and restores it in its `defer`, so it leaves the settings as it found them, whatever ran before it.
     public struct Snapshot: Sendable {
         let densityTokens: DensityTokens
         let chromeStyle: ChromeStyle
