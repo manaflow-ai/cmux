@@ -6,6 +6,7 @@
 // FindReveal, the tool group or call that holds it (cx-ncc.70).
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { joinedFindCursor } from "./joinedFindCursor";
 import { commandFolder } from "./commandFolder";
 import { execParts, execText, execView, isCmuxExec } from "./cmuxExec";
 import { cleanText, mcpCall, mcpOutputResult, prettyOutput, type McpCall } from "./mcpCalls";
@@ -539,18 +540,6 @@ function findRuns(walker: TreeWalker): Node[][] {
   return runs;
 }
 
-/** Where offset `at` of a run's joined text lies: its node and the offset in it. An end that falls
- * on a boundary stays in the node before it; a start moves to the node after it. */
-function nodeAt(nodes: readonly Node[], at: number, end: boolean): [Node, number] {
-  let rest = at;
-  for (const [index, node] of nodes.entries()) {
-    const length = node.textContent?.length ?? 0;
-    if (rest < length || (end && rest === length) || index === nodes.length - 1) return [node, rest];
-    rest -= length;
-  }
-  return [nodes[0]!, 0];
-}
-
 /** Clears the find highlights. */
 export function clearFindHighlights() {
   const highlights = registry();
@@ -614,13 +603,19 @@ export function paintFindHighlights(
       const pair = presentation?.dataset.findPrimary ?? presentation?.dataset.findFallback;
       const kind = presentation?.hasAttribute("data-find-primary") ? "primary" : "fallback";
       const counts = pair === undefined ? undefined : alternatives.get(pair);
-      const text = foldFind(nodes.map((node) => node.textContent ?? "").join(""));
+      const single = nodes.length === 1 ? nodes[0] : undefined;
+      const text = foldFind(single ? (single.textContent ?? "") : nodes.map((node) => node.textContent ?? "").join(""));
+      let locate: ((at: number, end: boolean) => [Node, number]) | undefined;
       for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
         const range = document.createRange();
-        const [startNode, startAt] = nodeAt(nodes, at, false);
-        const [endNode, endAt] = nodeAt(nodes, at + needle.length, true);
-        range.setStart(startNode, startAt);
-        range.setEnd(endNode, endAt);
+        if (single) {
+          range.setStart(single, at);
+          range.setEnd(single, at + needle.length);
+        } else {
+          locate ??= joinedFindCursor(nodes);
+          range.setStart(...locate(at, false));
+          range.setEnd(...locate(at + needle.length, true));
+        }
         if (counts) counts[kind]++;
         candidates.push({ range, pair, kind });
       }

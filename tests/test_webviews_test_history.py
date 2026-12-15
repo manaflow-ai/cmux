@@ -1574,6 +1574,61 @@ class Workflow(unittest.TestCase):
             self.assertEqual(output.read_text(encoding="utf-8"), "replay=1\nreplay=3\n")
             self.assertEqual(json.loads(Path(temp, "base-known.json").read_text(encoding="utf-8")), {})
 
+    def test_only_full_ci_enumerates_the_early_replay_files(self):
+        import yaml
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["web-subarea-scope"]["steps"]
+        pick = next(step for step in steps if step.get("id") == "react-shards")
+        plan = next(step for step in steps if step.get("id") == "base-bundle-plan")
+        self.assertEqual(plan["if"], "${{ steps.react-shards.outputs.early_base == 'true' }}")
+        for full in ("false", "true"):
+            with self.subTest(full=full), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                durations = root / "webviews-durations"
+                durations.mkdir()
+                files = durations / "pr-shard-files"
+                files.write_text("stale\n")
+                scripts = root / "scripts/ci"
+                scripts.mkdir(parents=True)
+                (scripts / "webviews_pr_shards.py").write_text(
+                    'import sys\nif "--files-of" in sys.argv: print("picked.ts")\n'
+                    'else: print(\'[ {"shard": 1} ]\')\n')
+                (scripts / "react_apps_fleet.py").write_text('print("actions")\n')
+                output = root / "output"
+                subprocess.run(["bash", "-eo", "pipefail", "-c", 'timeout() { shift; "$@"; }\n' + pick["run"]],
+                               check=True, cwd=root, capture_output=True, env={**os.environ, "RUNNER_TEMP": temp,
+                               "GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "pull_request", "FULL_CI": full,
+                               "CI_WEBVIEWS_PR_BASE": "feat-cmux-next", "CI_WEBVIEWS_FULL_TO_BATCH": "1",
+                               "REACT_APPS_SHARDS": "24"})
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(json.loads(outputs["matrix"]), [{"shard": 1}])
+                self.assertEqual(outputs["fleet"], "false")
+                self.assertEqual(outputs.get("early_base", "false"), full)
+                self.assertEqual(files.read_text() if files.exists() else None, "picked.ts\n" if full == "true" else None)
+
+    def test_direct_shard_uses_the_graph_only_without_a_plan(self):
+        import yaml
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["react-apps-check-shard"]["steps"]
+        run = next(step["run"] for step in steps if step["name"] == "Test webviews")
+        start = run.index('affected_files="$RUNNER_TEMP/webviews-affected-files"')
+        select = run[start:run.index('\nfi\n', start)].replace("${{ matrix.shard }}", "1")
+        for direct, expected in ((["own file.ts"], "own file.ts\n"), ([], "{}\n"), (None, "closure.ts\n")):
+            with self.subTest(direct=direct), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / "webviews").mkdir()
+                (root / "scripts/ci").mkdir(parents=True)
+                (root / "scripts/ci/webviews_affected.py").write_text(
+                    'from pathlib import Path\nPath("graph").touch()\nprint("closure.ts")\n')
+                if direct is not None:
+                    (root / "webviews-durations").mkdir()
+                    (root / "webviews-durations/pr-shard-direct.json").write_text(json.dumps({"1": direct}))
+                result = root / "results"
+                subprocess.run(["bash", "-eo", "pipefail", "-c", select + '\ncat "$CMUX_WEB_TEST_FILES_FROM" > "$CMUX_WEB_TEST_RESULTS"'],
+                               check=True, cwd=root / "webviews", capture_output=True, env={**os.environ,
+                               "RUNNER_TEMP": temp, "CMUX_WEB_TEST_RESULTS": str(result), "CMUX_WEB_TEST_SHARD": "1",
+                               "REACT_APPS_CLASS": "sampled", "BASE_REF": "HEAD^1"})
+                self.assertEqual(result.read_text(), expected)
+                self.assertEqual((root / "webviews/graph").exists(), direct is None)
+
     def test_the_early_base_job_runs_the_replay_its_way_and_never_blocks_the_check(self):
         import yaml
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -1615,12 +1670,10 @@ class Workflow(unittest.TestCase):
         self.assertLess(pick.index("cp scripts/ci/run-webviews-tests.sh"), pick.index("git checkout -q --detach HEAD^1"))
         self.assertLess(pick.index("webviews_affected.py --base HEAD^1 --head HEAD"), pick.index("git checkout -q --detach HEAD^1"))
         self.assertIn("early-files", pick)
-        # A narrowed pick hands the early job its shards' files (RFD 0023 item 3); they replace the affected list.
-        # The manifest path is a file name, not a timing; its index is read once for both order checks.
-        shard_files_at = pick.index("webviews-durations/pr-shard-files")
-        self.assertLess(pick.index("webviews_affected.py --base HEAD^1 --head HEAD"), shard_files_at)
-        self.assertLess(shard_files_at, pick.index('only=(--only'))
         scope = {s["name"]: s for s in jobs["web-subarea-scope"]["steps"]}
+        for script in (pick, scope["Plan the early base bundle"]["run"]):
+            self.assertLess(script.index("webviews-durations/pr-shard-files"), script.index("webviews_affected.py --base"))
+            self.assertLess(script.index("webviews_affected.py --base"), script.index('only=(--only'))
         self.assertIn("--files-of", scope["Pick the react-apps-check shards"]["run"])
         self.assertIn("webviews-durations/pr-shard-files", scope["Upload the duration manifest"]["with"]["path"])
         self.assertEqual(steps["Upload the early base results"]["with"]["name"], "react-apps-base-early-shard${{ matrix.shard }}")
