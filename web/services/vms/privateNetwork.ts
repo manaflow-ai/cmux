@@ -395,7 +395,7 @@ function resolveTeamNetwork(input: {
   readonly providerMetadata?: Record<string, unknown>;
   readonly providers: PrivateNetworkGateway;
   readonly repo: PrivateNetworkRepo;
-}): Effect.Effect<TeamNetworkResolution, import("./errors").VmProviderOperationError> {
+}): Effect.Effect<TeamNetworkResolution, VmDatabaseError | import("./errors").VmProviderOperationError> {
   return Effect.gen(function* () {
     if (!input.billingTeamId || input.billingTeamId === input.userId) return { network: null, fallbackReason: "solo_team" as const };
     const getNetwork = input.providers.getNetwork;
