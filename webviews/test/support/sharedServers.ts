@@ -20,7 +20,8 @@
 //   `// cmux-web-test-own-vite`.
 //
 // Without CMUX_WEB_TEST_SHARED_SERVERS (a single file run by hand, `bun test FILE`) nothing changes, and
-// CMUX_WEB_TEST_SHARED_SERVERS=0 for the runner turns the sharing off. test/shared-servers.test.ts covers it.
+// CMUX_WEB_TEST_SHARED_SERVERS=0 for the runner turns the sharing off (CMUX_WEB_TEST_SHARED_BROWSER=0 or
+// CMUX_WEB_TEST_SHARED_VITE=0 only one half). test/shared-servers.test.ts covers it.
 
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -266,6 +267,9 @@ export async function installSharedServers(chromium: LaunchingType, env: Env = p
     return;
   }
   const shares = sharesFromSource(source);
+  // One half alone, to tell which one a file needs its own of.
+  if (env.CMUX_WEB_TEST_SHARED_BROWSER === "0") shares.browser = false;
+  if (env.CMUX_WEB_TEST_SHARED_VITE === "0") shares.vite = false;
   if (shares.browser) shareBrowserLaunches(chromium, url);
   // Only files that drive a browser import Vite for a dev server; a jsdom file never pays for loading it here.
   if (shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(source)) {
