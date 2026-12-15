@@ -104,6 +104,9 @@ public struct RootView: View {
         // `-cmux-mobile-mac-appearance NAME`: a Mac's appearance frame as a fixture (the chat's look).
         CmuxMobileMacTheme.shared.applyLaunchFixture()
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        DiagnosticsOptInOffer.forgetChoiceForTests()
+        #endif
     }
 
     private enum Destination: Hashable { case welcome, setup, shell }
@@ -426,15 +429,21 @@ public struct RootView: View {
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
         if let step = options.setupStep {
             return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
-                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue,
+                                          diagnostics: asksDiagnostics || step == SetupFlow.Step.diagnostics.rawValue)
         }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
         return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
-                                           permissions: PermissionsOnboardingVariant.current())
+                                           permissions: PermissionsOnboardingVariant.current(), asksDiagnostics: asksDiagnostics)
     }
+
+    /// Whether setup asks the Share diagnostics question: the signed-in account has the switch (an App Store
+    /// build, not a cmux team account) and no choice is stored. From the account's email, not the shared
+    /// recorder's audience, which is set after this view first reads it.
+    private var asksDiagnostics: Bool { DiagnosticsOptInOffer.isDue(email: auth.user?.email) }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
     /// (mock sign-in, a build with no billing service, billing off).
@@ -538,7 +547,8 @@ public struct RootView: View {
                                    macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
-                                   permissions: PermissionsOnboardingVariant.current())
+                                   permissions: PermissionsOnboardingVariant.current(),
+                                   asksDiagnostics: asksDiagnostics)
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).

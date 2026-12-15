@@ -151,6 +151,7 @@ let package = Package(
                 "CmuxMobileModel",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+                .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             ],
             resources: [.process("Resources")]
         ),
@@ -364,7 +365,7 @@ let package = Package(
         ]),
         .testTarget(name: "CmuxMobileSettingsTests", dependencies: ["CmuxMobileSettings", .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileShellTests", dependencies: ["CmuxMobileShell", "CmuxMobileAuth", "CmuxMobileNotifications", "CmuxMobileModel", "CmuxMobileLive", "CmuxMobileDesign", "CmuxMobileFeed", .product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CmuxTheme", package: "CmuxTheme")]),
-        .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
+        .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign", .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
             // ChiefAttachmentDiskTests: the kept files Chief's pictures are among.

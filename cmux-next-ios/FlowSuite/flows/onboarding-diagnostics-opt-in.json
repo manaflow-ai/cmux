@@ -1,0 +1,24 @@
+{
+  "id": "onboarding-diagnostics-opt-in",
+  "title": "Setup asks a person who has the Share diagnostics switch and no stored choice whether to share, once: after setup's own pages, with what is sent, the IP-derived approximate location, the privacy policy and Settings named, and two answers of the same size; each answer is stored with the preference's own writer and kept on a relaunch; a stored choice, a cmux team account, cmux INTERNAL and a development build are never asked; light and dark, an accessibility text size, Japanese, Arabic and German",
+  "source": [
+    "aziz:2026-12-15"
+  ],
+  "kit": [
+    "CmuxMobileOnboardingTests/DiagnosticsStepTests",
+    "CmuxMobileSettingsTests/DiagnosticsOptInOfferTests"
+  ],
+  "ui": [
+    "DiagnosticsOnboardingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/DiagnosticsOptIn.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/DiagnosticsOptInOffer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/HelpPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+    "Packages/Shared/CmuxTelemetryUplink/Sources/CmuxTelemetryUplink/TelemetryPreference.swift",
+    "cmux-next-ios/UITests/DiagnosticsOnboardingUITests.swift"
+  ]
+}

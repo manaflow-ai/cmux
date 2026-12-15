@@ -22,7 +22,7 @@ struct HelpPage: View {
     }
 
     /// The build's rule. `bundleID` is the app's, `audience` the signed-in account's.
-    static func sharing(bundleID: String?, audience: ConnectivityAudience) -> Sharing {
+    nonisolated static func sharing(bundleID: String?, audience: ConnectivityAudience) -> Sharing {
         switch bundleID {
         case "com.cmux.app": audience == .team ? .always : .choice
         case "dev.cmux.app.internal": .always
@@ -30,12 +30,15 @@ struct HelpPage: View {
         }
     }
 
-    static var currentSharing: Sharing {
+    static var currentSharing: Sharing { currentSharing(audience: ConnectivityTelemetry.shared.audience) }
+
+    /// The build's rule for an account of `audience` (setup asks before the shared recorder may know the account).
+    nonisolated static func currentSharing(audience: ConnectivityAudience) -> Sharing {
         #if DEBUG && targetEnvironment(simulator)
         // UI tests exercise the release switch without enabling uploads on a developer build.
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE"] == "1" { return .choice }
         #endif
-        return sharing(bundleID: Bundle.main.bundleIdentifier, audience: ConnectivityTelemetry.shared.audience)
+        return sharing(bundleID: Bundle.main.bundleIdentifier, audience: audience)
     }
 
     @State private var codeCopied = false

@@ -1,0 +1,174 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "onboarding.diagnostics.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Help improve cmux?"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Hilfst du, cmux zu verbessern?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aider à améliorer cmux ?"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هل تريد المساعدة في تحسين cmux؟"}},
+        "es": {"stringUnit": {"state": "translated", "value": "¿Quieres ayudar a mejorar cmux?"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要協助改進 cmux 嗎？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要帮助改进 cmux 吗？"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 개선에 참여하시겠어요?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmuxの改善に協力しますか？"}}
+      }
+    },
+    "onboarding.diagnostics.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share diagnostics so we can fix crashes and connection problems sooner. This is optional, and cmux works the same either way."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Teile Diagnosedaten, damit wir Abstürze und Verbindungsprobleme schneller beheben können. Das ist freiwillig, und cmux funktioniert in beiden Fällen gleich."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partagez les diagnostics pour nous aider à corriger plus vite les plantages et les problèmes de connexion. C’est facultatif, et cmux fonctionne de la même façon dans les deux cas."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "شارك بيانات التشخيص لنتمكن من إصلاح الأعطال ومشكلات الاتصال بسرعة أكبر. هذا اختياري، ويعمل cmux بالطريقة نفسها في الحالتين."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comparte diagnósticos para que podamos corregir antes los fallos y los problemas de conexión. Es opcional, y cmux funciona igual en ambos casos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分享診斷資料，讓我們能更快修正當機和連線問題。這是選擇性的，無論是否分享，cmux 的運作都相同。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享诊断数据，让我们能更快修复崩溃和连接问题。这是可选的，无论是否共享，cmux 的使用都一样。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보를 공유하면 충돌과 연결 문제를 더 빨리 해결할 수 있습니다. 선택 사항이며, 어느 쪽을 선택해도 cmux는 똑같이 작동합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有すると、クラッシュや接続の問題をより早く修正できます。これは任意で、どちらを選んでもcmuxは同じように動作します。"}}
+      }
+    },
+    "onboarding.diagnostics.sent.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What is sent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was gesendet wird"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce qui est envoyé"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ما الذي يُرسل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Qué se envía"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "會傳送的內容"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "会发送的内容"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송되는 정보"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信される情報"}}
+      }
+    },
+    "onboarding.diagnostics.sent.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Usage, performance, crash and connection reports."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Berichte zu Nutzung, Leistung, Abstürzen und Verbindungen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapports d’utilisation, de performance, de plantage et de connexion."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الاستخدام والأداء والأعطال والاتصال."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informes de uso, rendimiento, fallos y conexión."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用情況、效能、當機和連線報告。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用情况、性能、崩溃和连接报告。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용, 성능, 충돌 및 연결 보고서."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "使用状況、パフォーマンス、クラッシュ、接続に関するレポート。"}}
+      }
+    },
+    "onboarding.diagnostics.location.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "IP address and location"}},
+        "de": {"stringUnit": {"state": "translated", "value": "IP-Adresse und Standort"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Adresse IP et position"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "عنوان IP والموقع"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Dirección IP y ubicación"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "IP 位址與位置"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "IP 地址与位置"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "IP 주소 및 위치"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "IPアドレスと位置情報"}}
+      }
+    },
+    "onboarding.diagnostics.location.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Our crash reporting provider may keep your IP address and use it to estimate your approximate location."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Unser Anbieter für Absturzberichte kann deine IP-Adresse speichern und damit deinen ungefähren Standort schätzen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Notre fournisseur de rapports de plantage peut conserver votre adresse IP et l’utiliser pour estimer votre position approximative."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قد يحتفظ مزوّد تقارير الأعطال لدينا بعنوان IP الخاص بك ويستخدمه لتقدير موقعك التقريبي."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuestro proveedor de informes de fallos puede conservar tu dirección IP y usarla para estimar tu ubicación aproximada."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "我們的當機報告供應商可能會保留你的 IP 位址，並用來估算你的大概位置。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "我们的崩溃报告服务商可能会保留你的 IP 地址，并用它估算你的大致位置。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "충돌 보고 서비스 제공업체가 IP 주소를 보관하고 이를 사용해 대략적인 위치를 추정할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラッシュレポートの提供元がIPアドレスを保持し、おおよその位置の推定に使用する場合があります。"}}
+      }
+    },
+    "onboarding.diagnostics.excluded.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What is never sent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was nie gesendet wird"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce qui n’est jamais envoyé"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ما الذي لا يُرسل أبدًا"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Qué no se envía nunca"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "絕不會傳送的內容"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "绝不会发送的内容"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송되지 않는 정보"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信されない情報"}}
+      }
+    },
+    "onboarding.diagnostics.excluded.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Terminal content, messages and files."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Terminalinhalte, Nachrichten und Dateien."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le contenu des terminaux, les messages et les fichiers."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "محتوى الطرفية والرسائل والملفات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El contenido de los terminales, los mensajes y los archivos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "終端機內容、訊息和檔案。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "终端内容、消息和文件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "터미널 내용, 메시지 및 파일."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ターミナルの内容、メッセージ、ファイル。"}}
+      }
+    },
+    "onboarding.diagnostics.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You can change this at any time in Settings."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du kannst das jederzeit in den Einstellungen ändern."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous pouvez modifier ce choix à tout moment dans Réglages."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يمكنك تغيير هذا في أي وقت من الإعدادات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Puedes cambiarlo en cualquier momento en Ajustes."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你可以隨時在「設定」中更改。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你可以随时在“设置”中更改。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정에서 언제든지 변경할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この設定は「設定」でいつでも変更できます。"}}
+      }
+    },
+    "onboarding.diagnostics.policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Privacy Policy"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Datenschutzrichtlinie"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Politique de confidentialité"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سياسة الخصوصية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Política de privacidad"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱私權政策"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
+      }
+    },
+    "onboarding.diagnostics.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share diagnostics"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partager les diagnostics"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مشاركة بيانات التشخيص"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Compartir diagnósticos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分享診斷資料"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享诊断数据"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보 공유"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
+      }
+    },
+    "onboarding.diagnostics.decline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Don’t share"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ne pas partager"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "عدم المشاركة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No compartir"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "不分享"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不共享"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "공유 안 함"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "共有しない"}}
+      }
+    }
+  },
+  "version": "1.0"
+}
