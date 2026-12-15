@@ -51,19 +51,20 @@ capture it in one command and render it directly in chat:
    - Side-by-side videos (with cmux's built-in synchronized **Compare** player):
      `Before: [Before](/tmp/before.mp4) After: [After](/tmp/after.mp4)`
 
-## 1. Before your first UI edit: start live mode and open the preview
+## 1. Before your first UI edit: start an isolated copy and open the preview
 
-Start the live mode for the surface (details in the `cmux-live` skill):
+Start live mode in an isolated copy of the person's app so their own running cmux and open chats
+are never reloaded (details in the `cmux-live` and `cmux-hot-loop` skills):
 
 | Surface | Start |
 |---|---|
-| Web (`webviews/`, any Vite or React app) | `cmux live start --worktree <checkout>` (saved edits show at once) |
-| Rust (cmux-tui, acpmux) | `cmux live start --rust --build-host HOST`; a merged commit: `scripts/cmux-next/hot-apply.py apply SHA` |
-| Swift edits inside function bodies | nothing: a tagged DEV build (`reload.sh --tag T --launch`) is live from launch, every save shows in seconds with state kept; `cmux live start --swift` for an app built otherwise (live code) |
-| A copy of the person's NIGHTLY with your web or daemon change | `cmux app try .` |
+| cmux's own UI (`webviews/` and daemon Rust) | `cmux app try .` (default: runs an isolated copy of NIGHTLY beside the person's app with live web reload; target any extra `cmux live` commands at the copy's socket via `cmux --app-socket SOCKET ...`) |
+| Rust daemon (`cmux-tui`, `acpmux`) | `cmux app try .` (or `cmux --app-socket SOCKET live start --rust --build-host HOST` on the copy); a merged commit: `scripts/cmux-next/hot-apply.py apply SHA` |
+| Standalone web app (any Vite/React site) | Start the app's dev server and open it in a cmux browser tab below |
+| Swift edits inside function bodies | nothing: a tagged DEV build (`reload.sh --tag T --launch`) is live from launch, every save shows in seconds with state kept; for another copy, `cmux --app-socket SOCKET live start --swift` (live code) |
 | Swift view changes no hot-swap takes (new views, layout, a new type) | the tiny shell build below, not the app build |
 
-Prefer, in order: hot-swap (`cmux live start --swift`, web hot reload) > a tiny UI shell build > a full app
+Prefer, in order: isolated hot-swap (`cmux app try .`, tagged DEV build / `--app-socket SOCKET live start --swift`) > a tiny UI shell build > a full app
 build. The tiny build compiles one host of `Prototypes/UiLayerHost` (never the app) and shoots its scene in
 light and dark on a fleet Mac:
 
@@ -128,5 +129,6 @@ skill lists the branch, commit and working-copy forms). When you want their answ
 }
 ```
 
-When you are done previewing, `cmux live stop` (`--rust`, `--swift` for those), unless the person
-wants to keep looking.
+When you are done previewing, stop the isolated copy with `cmux app try . --stop` (and, if you
+started extra live watchers on its socket, `cmux --app-socket SOCKET live stop` with `--rust` or
+`--swift`), unless the person wants to keep looking.
