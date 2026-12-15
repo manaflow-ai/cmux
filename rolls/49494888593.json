@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49494888593",
+  "recorded_at": "2026-12-15T08:20:17Z",
+  "reason": "cmux-tui 04e6f079f0c6 changes the image's cmux-tui (pinned 8520b6af976b)",
+  "dry_run": false,
+  "cmux_tui": "04e6f079f0c630f30098c8d42ff902a05b38e180",
+  "fixes": [
+    {
+      "sha": "04e6f079f0c630f30098c8d42ff902a05b38e180",
+      "mergedAt": "2026-12-15T07:38:36Z",
+      "subject": "perf(acpmux): bound HistoryFold turn ring to O(limit) and eliminate O(N) full-history clones in newest() (#84131)"
+    },
+    {
+      "sha": "82aac64718a5eedb630cf3fa1f42587d495490e7",
+      "mergedAt": "2026-12-14T23:37:47-08:00",
+      "subject": "fix(acpmux,picker): detect signed-out muse-code/hermes/prime and avoid false CLI login (#84315)"
+    },
+    {
+      "sha": "8c76999c8411d328f00bf7a1a32cf0c12c78cecd",
+      "mergedAt": "2026-12-15T06:58:38Z",
+      "subject": "perf(cargo): eliminate unconditional build.rs writes, spurious reruns, and missing build.rs watches (#84171)"
+    },
+    {
+      "sha": "9cd41ea007c2d6d24836ce6798a77d3bc382e969",
+      "mergedAt": "2026-12-15T06:48:43Z",
+      "subject": "style(acpmux): rustfmt the 18 files base feat-cmux-next left unformatted (#83971)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T08:20:17Z",
+    "snapshot_id": "sh-6dda0a6386e7485ea162b64a1de6cd51",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49494888593): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "01b64010ceda844cedadd38686f53b69bdc26c33",
+    "image": "cloud-native-auto-04e6f079-49494888593-1",
+    "revision": "ci-49494888593-1",
+    "at": "2026-12-15T08:20:17Z"
+  },
+  "rolled_back": false
+}
