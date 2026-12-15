@@ -56,6 +56,10 @@ import UIKit
     @Test func contextUsageWhileTheAgentRunsDoesNotRebuildTheMenu() throws {
         let page = page()
         defer { page.window.isHidden = true }
+        // A running chat already shows its context ring: its first reading adds the ring to the
+        // card's row once (iOS 27 builds the menu again then), which is not the churn measured here.
+        page.store.apply(.update(.usage(used: 500, size: 200_000)))
+        page.frames(3)
         let built = page.builds
         try #require(built > 0, "the composer shows its + menu")
         for tick in 1 ... 30 {
