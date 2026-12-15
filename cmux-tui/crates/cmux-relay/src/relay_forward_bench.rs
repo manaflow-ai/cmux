@@ -393,10 +393,13 @@ async fn cached_cpu_per_frame(fleet: &mut Fleet, runs: usize) -> Result<f64, Str
     Ok(best)
 }
 
+#[cfg(target_os = "linux")]
 const FAST_FRAMES: usize = 20_000;
 /// A frame's CPU at 2,000 ready circuits may be at most this many times its CPU at 20.
+#[cfg(target_os = "linux")]
 const FLAT_RATIO: f64 = 3.0;
 /// Absolute ceiling per cached forward (ns of thread CPU), far over a CI host's 1-3 us.
+#[cfg(target_os = "linux")]
 const CACHED_CPU_CEILING_NS: f64 = 50_000.0;
 
 /// RFD 0225 gap 8 (docs/benches/coverage-map.md row 11): the relay's per-frame cost at the

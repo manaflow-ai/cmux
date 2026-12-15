@@ -7,9 +7,10 @@
 use super::*;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 
 const LAUNCHER: &str = r#"#!/usr/bin/env python3
-import os, select, signal, socket, subprocess, sys, time, uuid
+import fcntl, os, select, signal, socket, subprocess, sys, time, uuid
 if sys.argv[1] != '--server':
     home = os.environ.get('ACPMUX_HOME', '')
     if not home or not os.path.isfile(os.path.join(home, 'duress-control', 'active')):
@@ -43,15 +44,22 @@ else:
 # harness selects its new daemon's ACPMUX_HOME instead of the source's epoch.
 os.environ['DURESS_CONTROL_HOME'] = home
 os.environ['DURESS_CONTROL_ROOT'] = root
+path = os.path.join(root, kind + '-' + uuid.uuid4().hex[:8] + '.sock')
+# Held from before the socket exists until this server and its group's anchor
+# have both exited: the production owner may SIGKILL every process under the
+# launcher, so no finally runs and the socket stays with no listener. A free
+# lock is then the proof that none of them runs (the anchor's last act is
+# SIGKILL to its whole group). The actual command never holds it.
+lock = os.open(path[:-len('.sock')] + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(lock, fcntl.LOCK_EX)
 # A watchdog is the group leader and is not reaped before the last signal.
 # Its only trigger writer belongs to this supervisor (never its children).
 read, trigger = os.pipe()
 anchor = subprocess.Popen(['/bin/sh', '-c', 'read -r x; kill -9 0'],
     stdin=read, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    preexec_fn=lambda: os.setpgid(0, 0), close_fds=True)
+    preexec_fn=lambda: os.setpgid(0, 0), close_fds=True, pass_fds=(lock,))
 os.close(read)
 listener = socket.socket(socket.AF_UNIX)
-path = os.path.join(root, kind + '-' + uuid.uuid4().hex[:8] + '.sock')
 child = None
 current = None
 stopping = False
@@ -123,6 +131,7 @@ finally:
     listener.close()
     if os.path.exists(path):
         os.unlink(path)
+    os.unlink(path[:-len('.sock')] + '.lock')
 sys.exit(status if status >= 0 else 128 - status)
 "#;
 
@@ -214,16 +223,23 @@ pub(super) fn signal(home: &Path, state: &str) -> Vec<u32> {
                 }
                 Err(error) if state == "KILL" => {
                     // Durable KILL can be applied before this connection is read.
-                    // Only disappearance after the supervisor's finally completes
-                    // proves that its group was killed and its children reaped.
-                    while path.exists() && Instant::now() < deadline {
+                    // Disappearance after the supervisor's finally completes proves
+                    // that its group was killed and its children reaped. The owner
+                    // may SIGKILL the supervisor first (no finally, the socket stays):
+                    // then its lock, held by it and its group's anchor from before the
+                    // socket existed until both exit, is free, and nothing of it runs.
+                    let lock = path.with_extension("lock");
+                    let gone = || {
+                        !path.exists()
+                            || std::fs::File::open(&lock).is_ok_and(|f| f.try_lock().is_ok())
+                    };
+                    while !gone() && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
-                    assert!(
-                        !path.exists(),
-                        "KILL {} was not acknowledged: {error}",
-                        path.display()
-                    );
+                    assert!(gone(), "KILL {} was not acknowledged: {error}", path.display());
+                    // A killed supervisor's leftovers: no later walk meets them.
+                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(&lock);
                     continue;
                 }
                 Err(error) => panic!("{state} {} was not acknowledged: {error}", path.display()),
@@ -240,3 +256,73 @@ pub(super) fn signal(home: &Path, state: &str) -> Vec<u32> {
 }
 
 use std::time::Instant;
+
+/// The pids under `root`, by parent, from one `ps` listing: what the production owner of a
+/// direct agent (`ChildAgent::terminate`, `agent_host::tree::descendants`) takes before it
+/// signals the agent's group.
+fn under(root: u32) -> Vec<u32> {
+    let out = std::process::Command::new("ps").args(["-axww", "-o", "pid=,ppid="]).output();
+    let table: Vec<(u32, u32)> = String::from_utf8_lossy(&out.expect("ps").stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?))
+        })
+        .collect();
+    let (mut found, mut frontier) = (Vec::new(), vec![root]);
+    while let Some(parent) = frontier.pop() {
+        for &(pid, _) in table.iter().filter(|(_, ppid)| *ppid == parent) {
+            found.push(pid);
+            frontier.push(pid);
+        }
+    }
+    found
+}
+
+/// The production owner SIGKILLs every process it found under an agent's launcher once the
+/// group signal is out (cx-n3uid): this control server too, so its `finally` never runs and
+/// its socket stays, listener closed. KILL must still be acknowledged, and only once no
+/// process of that launcher runs (place_cancel_matrix's "was not acknowledged: Connection
+/// refused" flake).
+#[test]
+fn kill_is_acknowledged_after_the_owner_kills_every_launcher_process() {
+    // Short, under /tmp: the socket path must stay under the macOS limit.
+    let home = daemon_env::Scratch::under(Path::new("/tmp"), "amx-pcx", false);
+    install(&home);
+    let controls = home.join("duress-control");
+    std::fs::create_dir(controls.join("e0")).expect("epoch");
+    std::fs::write(controls.join("e0").join("state"), "RUN").expect("state");
+    std::fs::write(controls.join("active"), "e0").expect("active epoch");
+    let mut launcher = std::process::Command::new("python3")
+        .arg(home.join("duress-control.py"))
+        .args(["agent", "sleep", "60"])
+        .env("ACPMUX_HOME", home.path())
+        .env_remove("DURESS_CONTROL_HOME")
+        .env_remove("DURESS_CONTROL_ROOT")
+        .process_group(0)
+        .spawn()
+        .expect("agent launcher");
+    let sock = || {
+        std::fs::read_dir(controls.join("e0"))
+            .expect("epoch entries")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("sock"))
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // Its server, anchor and the actual command all run: the server listens, then spawns.
+    let mut taken = under(launcher.id());
+    while sock().is_none() || taken.len() < 3 {
+        assert!(Instant::now() < deadline, "the controlled launcher did not start");
+        std::thread::sleep(Duration::from_millis(20));
+        taken = under(launcher.id());
+    }
+    // The owner's order at its worst: the processes under the launcher end before its
+    // server sees the launcher go.
+    for pid in &taken {
+        unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+    }
+    unsafe { libc::killpg(launcher.id() as i32, libc::SIGTERM) };
+    let _ = launcher.wait();
+    signal(&home, "KILL");
+    assert!(sock().is_none(), "a killed supervisor's socket stays for the next walk");
+}

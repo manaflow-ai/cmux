@@ -33,7 +33,7 @@ final class ConversationHistoryDatabase {
     }
 
     /// The schema this build writes (`PRAGMA user_version`).
-    static let schemaVersion: Int32 = 1
+    static let schemaVersion: Int32 = 3
 
     let url: URL
     private var handle: OpaquePointer?
@@ -93,6 +93,10 @@ final class ConversationHistoryDatabase {
                 PRIMARY KEY (conversation, id)
             )
             """)
+            // Version 2 kept what a transcript measured for its scroll indicator (`scroll_knob`,
+            // a cache of row heights). The indicator counts only what the reader reaches now and
+            // reads nothing stored (version 3): the table goes.
+            try exec("DROP TABLE IF EXISTS scroll_knob")
             try exec("PRAGMA user_version = \(Self.schemaVersion)")
         }
     }

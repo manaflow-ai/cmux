@@ -1,4 +1,5 @@
 import { focusedArea } from "./composerFocus";
+import { isEffortOption } from "./heldOptions";
 import { sessionModels } from "./modelCatalog";
 import { turnFiles, turnPathsOnly } from "./diff";
 import { pathKey, type AcpmuxRow, type AcpmuxSnapshot } from "./model";
@@ -295,10 +296,7 @@ export async function setModel(host: AutomationHost, model: string, effort?: str
   }
   await host.call("chat.model", { modelId: model });
   if (effort) {
-    const option = snapshot.summary?.configOptions?.find(
-      (candidate) =>
-        candidate.category === "thought_level" || candidate.id === "effort" || candidate.id === "reasoning_effort",
-    );
+    const option = snapshot.summary?.configOptions?.find(isEffortOption);
     if (!option) return { model, error: "the session offers no effort option" };
     await host.call("chat.effort", { configId: option.id, value: effort });
   }

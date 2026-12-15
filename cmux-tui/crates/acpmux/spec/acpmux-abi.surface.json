@@ -724,6 +724,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/session/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/session/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -733,6 +737,10 @@
         ]
       },
       "/session/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/session/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -31724,13 +31732,13 @@
         "nullable": true
       }
     },
-    "request:_acpmux/workspace_roster": {
+    "request:_acpmux/workspace_roots_set": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
       }
     },
-    "request:_acpmux/workspace_roots_set": {
+    "request:_acpmux/workspace_roster": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -35304,6 +35312,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/session/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/session/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -35313,6 +35325,10 @@
         ]
       },
       "/data/session/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/session/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -38741,6 +38757,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -38750,6 +38770,10 @@
         ]
       },
       "/data/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -40638,6 +40662,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/sessions/*/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -40647,6 +40675,10 @@
         ]
       },
       "/data/sessions/*/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -42690,6 +42722,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/sessions/*/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -42699,6 +42735,10 @@
         ]
       },
       "/data/sessions/*/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -43841,13 +43881,13 @@
         "nullable": true
       }
     },
-    "response:_acpmux/workspace_roster": {
+    "response:_acpmux/workspace_roots_set": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
       }
     },
-    "response:_acpmux/workspace_roots_set": {
+    "response:_acpmux/workspace_roster": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

@@ -145,6 +145,10 @@ path = "tests/test_ios_live_build_slots.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_checkout_stops.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_live_lease_log.py"
 lane = "linux-guard"
 
@@ -188,6 +192,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ios_release_stubs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_review_mac_build_space.py"
 lane = "linux-guard"
 
 [[test]]

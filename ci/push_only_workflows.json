@@ -155,6 +155,10 @@
       "kind": "dispatch",
       "why": "Asks the DEV dispatcher for the newest build after each merge."
     },
+    "cmux-next-dev-landing.yml": {
+      "kind": "deploy",
+      "why": "The feat-cmux-next landing's DEV Release compile and placement, split out of cmux-next.yml for its size; these jobs only ever ran on a push (their if reads github.event_name == 'push'), so a pull request never ran them before the split either."
+    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "seed",
       "why": "Seeds the cache the fast tier restores."
@@ -259,10 +263,6 @@
     "cmux-tui-headless-debug.yml": {
       "kind": "seed",
       "why": "Builds the headless debug cmux-tui once per input key and stores it for later runs."
-    },
-    "cmux-tui-linux-bench.yml": {
-      "kind": "probe",
-      "why": "Times one cmux-tui Linux leg on a runner named at dispatch, build only; the push on its own path only registers the file and its build job skips on it."
     },
     "cmux-tui-team-signed.yml": {
       "kind": "deploy",

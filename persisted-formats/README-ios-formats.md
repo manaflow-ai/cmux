@@ -9,7 +9,7 @@ build and as a stand-in for a newer build's file (the fixture's `newer_build_sql
 | Format | Policy | Fixtures | Test |
 |---|---|---|---|
 | `MobilePairedMacStore#currentSchemaVersion` (12) | migrate | `mobile-paired-mac-store/v1, v11, v12` | `pairedMacStoreFixturesLoad` (CmuxMobilePairedMacTests) |
-| `ConversationHistoryDatabase#schemaVersion` (1) | migrate | `conversation-history-database/v1` | `conversationHistoryFixturesLoad` (CmuxConversationCoreTests) |
+| `ConversationHistoryDatabase#schemaVersion` (3) | migrate | `conversation-history-database/v1, v2, v3` | `conversationHistoryFixturesLoad` (CmuxConversationCoreTests) |
 | `DiagnosticReport#currentSchemaVersion` (1) | migrate | `diagnostic-report/v1` | `diagnosticReportFixturesLoad` (CMUXMobileCoreTests) |
 | `DiagnosticReport#currentHumanReadableFormatVersion` (2) | rebuild | none | none: not stored |
 
@@ -44,13 +44,21 @@ stored but hidden until the person forgets the Mac or pairs it again.
 **Stores:** one account's Chief conversation history. Message bodies are `JSONEncoder` output of
 `ConversationMessage` in a BLOB, keyed by conversation and id and ordered by seq. Per conversation it keeps the
 info (title, participants, list state), my participant id, and the synced range. It also keeps deleted-for-me
-marks, which a later sync never brings back.
+marks, which a later sync never brings back. v2 also kept, per conversation, what the transcript measured for
+its scroll indicator (`scroll_knob`: the layout the rows were measured in, the first message number, the mean
+used for unmeasured messages, and a BLOB of Float32 heights). That was a cache for an indicator that counted
+the whole stored history; since v3 the indicator counts only what the reader reaches and reads nothing stored,
+so the table is gone. Losing it costs no work.
 
-**Older file, newer build:** v1 is the only version so far. The fixture includes a message written before
-`tables` existed; `@ConversationEmptyWhenMissing` reads it as `[]`.
+**Older file, newer build:** `migrate()` creates what is missing (`CREATE TABLE IF NOT EXISTS`), drops
+`scroll_knob` when the file has it (`DROP TABLE IF EXISTS`) and sets `user_version` to 3; a v1 or v2 file keeps
+every message, conversation and deleted mark. The v1 fixture includes a message written before `tables`
+existed; `@ConversationEmptyWhenMissing` reads it as `[]`.
 
 **Newer file, older build:** `migrate()` returns early when `user_version` is newer, so the file is left as
-it is. The reads select columns by name.
+it is. The reads select columns by name. A v2 build that opens a v3 file finds no `scroll_knob`: it checks for
+the table and then reads, keeps and deletes nothing there, so its indicator measures the rows again and
+nothing else changes. A v1 build never read or wrote the table.
 
 **Risk (no loss today):** a body that fails to decode is skipped silently. A new non-optional
 `ConversationMessage` field would therefore hide every stored message from an older build, and an older build
