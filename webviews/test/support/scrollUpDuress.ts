@@ -98,6 +98,12 @@ export async function runDuress(engine: BrowserType, name: string) {
   });
   try {
     const page = await pane.open({ width: 900, height: 800 }, async (page) => {
+      // DURESS_RULE=anchor: an A/B of useChatVirtualizer's resize rule (`adjustsScrollOnResize`), through its probe.
+      if (process.env.DURESS_RULE)
+        await page.addInitScript((rule: string) => {
+          (globalThis as Record<string, unknown>).__cmuxResizeTrace = [];
+          (globalThis as Record<string, unknown>).__cmuxResizeRule = rule;
+        }, process.env.DURESS_RULE);
       await page.addInitScript(() => {
         // Each offset write (scrollController `__cmuxScrollTrace`, which changes nothing it traces), on the page's
         // clock: a jump names what moved the view in its frame. Not useChatVirtualizer's `__cmuxResizeTrace`: it
@@ -124,6 +130,7 @@ export async function runDuress(engine: BrowserType, name: string) {
       ).cmuxAcpmuxDebug?.loadStreamStart({ seconds: 600 }),
     )) as Record<string, unknown> | undefined;
     const streaming = !!started && !started.error;
+    if (!streaming) console.log(`transcript-scroll-up-duress ${name} no stream: ${JSON.stringify(started ?? null)}`);
     await loadBackground(page);
 
     const frames: DuressFrame[] = [];
