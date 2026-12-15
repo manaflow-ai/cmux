@@ -121,11 +121,32 @@ export function sharedViteAddress(url: string, key: ViteKey): Promise<SharedAddr
   return ask<SharedAddress>(url, "/vite", key);
 }
 
-/** What files read of a dev server they started; anything else throws, naming the way out. */
-export function viteStandIn(address: SharedAddress, key: ViteKey) {
+/** The shared server's control routes (sharedServers.vite.ts), under its own origin. */
+export const SHARED_CONTROL = "/__cmux_shared";
+
+/**
+ * What files read of a dev server they started; anything else throws, naming the way out. Its
+ * `environments.client` is what galleryFrame.ts's warm-up reads: `waitForRequestsIdle()` waits in the shared
+ * server for its requests and dependency optimizer to settle, and every full-page reload the shared server
+ * sent since this stand-in was made goes through `hot.send`, where the warm-up counts reloads.
+ */
+export function viteStandIn(address: SharedAddress, key: ViteKey, reloadsAtStart = 0) {
   const { port } = address;
   const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
   const local = `http://${key.host === "localhost" || key.host === undefined ? "localhost" : host}:${port}/`;
+  const control = `http://${host}:${port}${SHARED_CONTROL}`;
+  let reloadsSeen = reloadsAtStart;
+  const hot = { send: (..._payload: unknown[]) => {} };
+  const client = {
+    hot,
+    depsOptimizer: undefined,
+    waitForRequestsIdle: async () => {
+      const response = await fetch(`${control}/settle`, { method: "POST" });
+      if (!response.ok) throw new Error(`shared Vite server ${control}/settle: ${response.status}`);
+      const { reloads } = (await response.json()) as { reloads: number };
+      for (; reloadsSeen < reloads; reloadsSeen++) hot.send({ type: "full-reload", path: "*" });
+    },
+  };
   const known: Record<string | symbol, unknown> = {
     shared: true,
     listen: async () => proxy,
@@ -134,6 +155,7 @@ export function viteStandIn(address: SharedAddress, key: ViteKey) {
     httpServer: { address: () => address, listening: true, on: () => {}, once: () => {}, off: () => {} },
     resolvedUrls: { local: [local], network: [] },
     config: { root: key.root, mode: key.mode, configFile: key.configFile, base: "/", server: { port, host: key.host } },
+    environments: { client },
   };
   const proxy: Record<string, unknown> = new Proxy(known, {
     get(target, property) {
@@ -179,7 +201,13 @@ export function sharedCreateServer<F extends (options?: never) => Promise<unknow
   return (async (options?: unknown) => {
     const key = shareableVite(options);
     if (!key) return createServer(options as never);
-    return viteStandIn(await sharedViteAddress(url, key), key);
+    const address = await sharedViteAddress(url, key);
+    const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
+    const reloads = await fetch(`http://${host}:${address.port}${SHARED_CONTROL}/reloads`)
+      .then((response) => response.json() as Promise<{ reloads: number }>)
+      .then((reply) => reply.reloads)
+      .catch(() => 0);
+    return viteStandIn(address, key, reloads);
   }) as F;
 }
 

@@ -45,6 +45,10 @@ await requireBrowserLane("shared-servers.test.ts", async () => {
         const page = await fetch(`http://127.0.0.1:${portOf(first)}/`);
         expect(page.status).toBe(200);
         expect(await page.text()).toContain("<script");
+        // What a gallery warm-up reads off its server (galleryFrame.ts) waits in the shared one.
+        const client = (second as unknown as { environments: { client: { waitForRequestsIdle: () => Promise<void> } } })
+          .environments.client;
+        await client.waitForRequestsIdle();
         // Closing one file's server leaves it to the next file.
         await first.close();
         expect((await fetch(`http://127.0.0.1:${portOf(second)}/`)).status).toBe(200);
