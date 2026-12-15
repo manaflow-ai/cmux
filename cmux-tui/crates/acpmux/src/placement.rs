@@ -69,6 +69,7 @@ pub mod run_vm_env;
 pub mod run_vm_rows;
 pub mod run_vm_shell;
 pub mod run_vm_tree;
+pub mod slots_plan;
 pub mod sub_fork;
 pub mod sub_fork_run;
 pub mod sub_fork_wire;
