@@ -45,7 +45,18 @@ class PoolBuildPathScopeTests(unittest.TestCase):
         steps = doc["jobs"]["app-ffi"]["steps"]
         checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
         with_ = checkout.get("with") or {}
-        self.assertIn("cmux-tui", str(with_.get("sparse-checkout", "")))
+        sparse = str(with_.get("sparse-checkout", ""))
+        for required in (
+            "cmux-tui",
+            "Resources/sidebar-looks",
+            "Resources/theme-files",
+            "art",
+            "docs/mdm",
+            "plans/cmux-next/spec-proposals/visuals",
+            "schemas",
+            "scripts/measure/screen-stream-eval",
+        ):
+            self.assertIn(required, sparse)
         self.assertTrue(with_.get("sparse-checkout-cone-mode"))
 
     def test_plan_scopes_to_ffi_root_in_sparse_checkout(self) -> None:

@@ -138,9 +138,16 @@ jobs:
           sparse-checkout: |
             .cargo
             .github
+            Resources/sidebar-looks
+            Resources/theme-files
+            art
             cmux-tui
+            docs/mdm
+            plans/cmux-next/spec-proposals/visuals
+            schemas
             scripts/ci
             scripts/cmux-next
+            scripts/measure/screen-stream-eval
           sparse-checkout-cone-mode: true
 
       - name: Does this change reach the app FFI workspace?
