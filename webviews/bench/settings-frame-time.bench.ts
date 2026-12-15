@@ -27,6 +27,9 @@ const SCROLL_SECTIONS = (process.env.SECTIONS ?? "general,appearance,agents,term
 const SCROLL_FRAMES = Number(process.env.FRAMES ?? 90);
 const ROUNDS = Number(process.env.ROUNDS ?? 2);
 const BUDGET = 1000 / 120;
+// PROFILE=1: an unminified production build, and one more round of switches under the CPU profiler,
+// printed as the top self time by function and by source file.
+const PROFILE = process.env.PROFILE === "1";
 
 const pct = (values: number[], p: number) => {
   if (!values.length) return 0;
@@ -94,6 +97,41 @@ async function metrics(cdp: Cdp): Promise<Record<string, number>> {
   return Object.fromEntries(metrics.map((m: { name: string; value: number }) => [m.name, m.value]));
 }
 
+type ProfileNode = { id: number; callFrame: { functionName: string; url: string; lineNumber: number } };
+
+/** One round of every switch under the CPU profiler: the top self time by function and by file. */
+async function profileSwitches(page: Page, cdp: Cdp, sections: string[], label: string) {
+  await cdp.send("Profiler.enable");
+  await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
+  await cdp.send("Profiler.start");
+  for (const section of sections) {
+    await timedFrame(page, "hash", section);
+    await settle(page);
+  }
+  const { profile } = (await cdp.send("Profiler.stop")) as {
+    profile: { nodes: ProfileNode[]; samples?: number[]; timeDeltas?: number[] };
+  };
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const byFunction = new Map<string, number>();
+  const byFile = new Map<string, number>();
+  (profile.samples ?? []).forEach((id, index) => {
+    const frame = byId.get(id)?.callFrame;
+    if (!frame || ["(idle)", "(program)", "(root)"].includes(frame.functionName)) return;
+    const ms = (profile.timeDeltas?.[index + 1] ?? 0) / 1000;
+    const file = frame.url.replace(/^.*\/(assets|src|node_modules)\//, "$1/") || "(native)";
+    const name = `${frame.functionName || "(anonymous)"} ${file}:${frame.lineNumber + 1}`;
+    byFunction.set(name, (byFunction.get(name) ?? 0) + ms);
+    byFile.set(file, (byFile.get(file) ?? 0) + ms);
+  });
+  const top = (map: Map<string, number>, n: number) =>
+    [...map]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, n)
+      .map(([k, ms]) => `  ${(ms / sections.length).toFixed(2)}ms/switch ${k}`);
+  console.log(`settings-frame-time ${label} profile self time by function:\n${top(byFunction, 30).join("\n")}`);
+  console.log(`settings-frame-time ${label} profile self time by file:\n${top(byFile, 15).join("\n")}`);
+}
+
 async function run(page: Page, cdp: Cdp, label: string) {
   const sections = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLAnchorElement>("nav a[href*='/settings/']")]
@@ -123,6 +161,7 @@ async function run(page: Page, cdp: Cdp, label: string) {
         .map((w) => `${w.section.replace("#/settings/", "")}:${f(w.ms)}`)
         .join(",")}`,
   );
+  if (PROFILE) await profileSwitches(page, cdp, sections, label);
   const per = (k: string) => f(split[k]! / Math.max(1, switches.length));
   console.log(
     `settings-frame-time ${label} switch-split per switch: script=${per("ScriptDuration")}ms ` +
@@ -155,7 +194,7 @@ async function run(page: Page, cdp: Cdp, label: string) {
 }
 
 const browser = await chromium.launch({ headless: true });
-const served = await serveBenchPage("/test/browser/settings-frame-time.html");
+const served = await serveBenchPage("/test/browser/settings-frame-time.html", { unminified: PROFILE });
 try {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   const page = await context.newPage();
