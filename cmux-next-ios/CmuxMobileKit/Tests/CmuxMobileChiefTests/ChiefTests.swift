@@ -219,6 +219,37 @@ final class FakeDaemon: @unchecked Sendable {
         }
     }
 
+    /// A message as the owner holds it, with the next seq and id: its parts as given, and any
+    /// other field a test names (`reply_to`, `edited_at`, `reactions`, `created_at`).
+    @discardableResult
+    func seed(author: String = "agent_mux", parts: [[String: Any]], fields: [String: Any] = [:]) -> String {
+        lock.withLock {
+            var posted = message(author: author, text: "", client: "seed-\(messages.count + 1)", parts: parts)
+            for (key, value) in fields { posted[key] = value }
+            messages.append(posted)
+            return posted["id"] as! String
+        }
+    }
+
+    /// The owner holds these bytes under `hash` (an attachment a seeded message names), and a
+    /// video's poster under the video's hash.
+    func hold(_ bytes: Data, hash: String, poster: Data? = nil) {
+        lock.withLock {
+            stored[hash] = bytes
+            if let poster { storedPosters[hash] = poster }
+        }
+    }
+
+    /// `participant` has read up to `seq` (the summary's `read_cursors`).
+    func setRead(_ seq: Int, by participant: String = "agent_mux") {
+        lock.withLock { conversations[0]["read_cursors"] = [participant: seq] }
+    }
+
+    /// How many times `command` was asked.
+    func count(of command: String) -> Int {
+        lock.withLock { commands.count { $0 == command } }
+    }
+
     /// A video Chief sent earlier (a screen recording), stored by the owner with its poster.
     func seedChiefVideo(_ bytes: Data, poster: Data) -> String {
         lock.withLock {
@@ -322,7 +353,9 @@ final class FakeDaemon: @unchecked Sendable {
                 return [ok(["conversation": summary(), "messages": Array(messages.suffix(tail))])]
             case "conversation-history":
                 let before = object["before_seq"] as! Int
-                return [ok(["messages": messages.filter { ($0["seq"] as! Int) < before }])]
+                // The newest `limit` below `before`, as the owner answers.
+                let limit = object["limit"] as? Int ?? Int.max
+                return [ok(["messages": Array(messages.filter { ($0["seq"] as! Int) < before }.suffix(limit))])]
             case "conversation-typing":
                 return [ok([:])]
             case "conversation-attachment-upload":
