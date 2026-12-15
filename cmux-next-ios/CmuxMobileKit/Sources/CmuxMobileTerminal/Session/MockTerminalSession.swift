@@ -229,6 +229,26 @@ public final class MockTerminalSession: TerminalSession {
         handler = nil
     }
 
+    /// The `links` command's rows, at `columns` (row 3 is broken at that edge).
+    nonisolated static func linkFixtures(columns: Int) -> String {
+        let broken = "3 broken  ⎿ "
+        let long = "https://example.com/claude/broke/this/link/at/the/edge?step=3"
+        let split = max(8, min(long.count - 4, columns - broken.count))
+        return [
+            "\u{1B}[1mlinks\u{1B}[0m: select any part of one",
+            "1 plain   https://cmux.com/docs/ios (docs)",
+            "2 wrapped https://github.com/manaflow-ai/cmux/pull/71234/files?diff=split&w=1#diff-terminal-links-selection-open-link-menu",
+            broken + long.prefix(split),
+            "  " + long.dropFirst(split),
+            "4 osc8    \u{1B}]8;;https://cmux.com/blog/terminal-links\u{1B}\\\u{1B}[4mcmux blog: terminal links\u{1B}[24m\u{1B}]8;;\u{1B}\\",
+            "5 local   ➜ Local: localhost:5173/",
+            "6 file    /Users/me/App.swift:12: warn",
+            "7 punct   (see https://cmux.com/blog).",
+            "8 prose   nothing to open here",
+            "9 two     https://a.test and https://b.test",
+        ].joined(separator: "\r\n") + "\r\n"
+    }
+
     // MARK: Output
 
     private func write(_ text: String) {
@@ -455,6 +475,11 @@ public final class MockTerminalSession: TerminalSession {
                 "shell row \(index)" + (columns > 2 ? "\u{1B}[\(columns - 1)G" + Self.rowCode(index) : "")
             }
             try await stream(lines, lineDelay: 2, batch: 20)
+        case "links":
+            // Link fixtures for the selection's Open Link (TerminalLinkDemo): a plain URL, one
+            // the terminal wraps, one a program broke at the edge itself, an OSC 8 link, a dev
+            // server, a file path, trailing punctuation, prose and two links on one row.
+            write(Self.linkFixtures(columns: columns))
         case "clear": write("\u{1B}[H\u{1B}[2J")
         case "echo": write(MockOutput.expand(arguments.joined(separator: " "), directory: directory) + "\r\n")
         case "cat": try await stream(MockOutput.file(named: parts.dropFirst().first ?? ""))

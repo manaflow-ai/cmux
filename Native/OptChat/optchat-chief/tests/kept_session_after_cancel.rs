@@ -617,22 +617,93 @@ fn a_background_task_claude_code_answers_on_its_own_after_the_turn_posts_its_rep
     );
 }
 
+/// `stop` while Claude Code runs a turn of its own in the kept session (a
+/// background task ended): it was a noop ("no turn is running") and the
+/// model wrote on (a summary, `NO_REPLY`), about 5 s each time (Leo's Chief,
+/// Dec 7-13: 6 times). Now it ends that turn: the session is cancelled once
+/// no tool call runs, and nothing the turn said is posted.
+#[test]
+fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say(
+        "user_local",
+        "start the build in the background and tell me when it ends",
+    );
+    h.settle_posts();
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "started", "id": "b1", "trigger": "task_notification"}}),
+            update(
+                "agent_message_chunk",
+                serde_json::json!({"content": {"type": "text", "text": "Summary of the build so far."}}),
+            ),
+        ],
+    );
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "started".into(),
+        },
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply: tx });
+    let answer = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(answer.starts_with("outcome: done"), "{answer}");
+    h.agents.wait_cancels(1);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.cancels, vec!["s1"], "the session's own turn is cut");
+        // The fake's cancel answers its next prompt; acpmux's cuts only
+        // the turn that runs.
+        inner.answer = None;
+    }
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "ended", "id": "b1", "trigger": "task_notification", "quiet": false, "reason": "cancelled"}}),
+        ],
+    );
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "ended".into(),
+        },
+    ));
+    h.settle_posts();
+    assert_eq!(
+        posted(&h, "Summary of the build so far."),
+        0,
+        "a stopped turn posts nothing"
+    );
+    // The session is still kept for the next turn.
+    h.say("user_local", "thanks");
+    h.settle_posts();
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompt_sessions,
+        vec!["s1", "s1"]
+    );
+}
+
 #[test]
 fn a_session_with_moved_work_outlives_its_turn_until_the_work_reports() {
-    moved_work_outlives_its_turn(None);
+    moved_work_outlives_its_turn(false);
 }
 
 /// acpmux answers the move after the turn it moved has ended (a loaded host:
 /// the answer thread runs late, or Claude Code read the steer and finished
 /// first). The runner decided at once and ended the session, killing the
 /// moved work and its report: 1 of 192 loaded runs of the test above failed
-/// so (cmux-ci fleet job c83af13da9008dc2c1cb75b6, 2026-12-14).
+/// so (cmux-ci fleet job c83af13da9008dc2c1cb75b6, 2026-12-14). The answer is
+/// held until the agent answered the turn, not slept on: a 400 ms sleep let a
+/// slow turn end after the answer, and the run tested the early case instead.
 #[test]
 fn moved_work_survives_a_move_answer_that_comes_after_the_turn_ends() {
-    moved_work_outlives_its_turn(Some(Duration::from_millis(400)));
+    moved_work_outlives_its_turn(true);
 }
 
-fn moved_work_outlives_its_turn(answer_after: Option<Duration>) {
+fn moved_work_outlives_its_turn(answer_late: bool) {
     // keep_turn_session off: the session would end with the turn.
     let dir = tempfile::tempdir().unwrap();
     let s = settings(dir.path());
@@ -647,7 +718,7 @@ fn moved_work_outlives_its_turn(answer_after: Option<Duration>) {
         inner.steering = true;
         inner.steer_at_end = true;
         inner.backgrounds = true;
-        inner.background_answer_after = answer_after;
+        inner.background_answer_held = answer_late;
     }
     h.brain.set_steer_deadline(Some(Duration::from_millis(20)));
     running(&mut h, "run the long build");
@@ -661,7 +732,24 @@ fn moved_work_outlives_its_turn(answer_after: Option<Duration>) {
     h.agents.release();
     // Timers too (the re-armed steer deadline): settle alone steps inputs.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !h.brain.is_idle() {
+    if answer_late {
+        // The agent answered the turn: the runner now waits for the move's
+        // answer before it decides the session (6 s), and the brain is idle
+        // only after that decision. Holding the answer until the brain was
+        // idle outlasted the runner's wait, so the move counted as not made
+        // (cmux-ci fleet job ba7ed12a8d9368e05eabc182, 2026-12-14).
+        while h.agents.inner.lock().unwrap().answered_turns == 0 {
+            assert!(std::time::Instant::now() < deadline, "the turn never ended");
+            tick(&mut h);
+        }
+        assert_eq!(
+            h.agents.inner.lock().unwrap().background_answers,
+            0,
+            "the move answered before its turn ended"
+        );
+        h.agents.answer_background();
+    }
+    while !h.brain.is_idle() || h.agents.inner.lock().unwrap().background_answers == 0 {
         assert!(std::time::Instant::now() < deadline, "the turn never ended");
         tick(&mut h);
     }

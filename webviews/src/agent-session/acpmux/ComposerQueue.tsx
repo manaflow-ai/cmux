@@ -385,12 +385,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const pullingAll = useRef(false);
   // Guards async pull-all continuations if this chat's queue unmounts on a chat switch.
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   // Each row's latest Save: an older one settling after a newer began must not reopen superseded text.
   const saveGeneration = useRef(new Map<string, number>());
   // Unanswered Saves per row. Cancel and edit waits for them: a Save in flight changes the text it hands the composer, and one failing after the row was taken back would restore its text beside it.
@@ -599,7 +599,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (!held.current) fitList(current);
   };
   // The open edit; a prompt starting mid-edit hands it to the prompt.
-  const draft = useRef<{ id: string; original: string; text: string }>(undefined);
+  const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
+  // A refreshed listing can replace a row while its editor still has focus.
+  // Hold the text the editor opened on, including before the first keystroke.
+  const beginEdit = (entry: QueuedEntry) => {
+    if (entry.previewOnly || entry.author !== undefined) return;
+    const request = parseAnnotatedPrompt(entry.prompt)?.request ?? entry.prompt;
+    const initial = withoutSkillDollars(withoutAttachedFileNotes(request), skills);
+    draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
+    setEditing(entry.id);
+  };
   // Reopens the next waiting recovery once the editor is free; a row gone by then hands its text to
   // the composer, and one saved again since is dropped (the newer save counts).
   const reopenRecovered = () => {
@@ -660,7 +669,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // return the typed text to the composer.
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
-      if (open?.id === editing && open.text.trim() && open.text !== open.original) onLost?.(open.text.trim(), editing);
+      if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
+        onLost?.(open.text.trim(), editing);
       draft.current = undefined;
       setDropped(new Set());
       setEditingId(undefined);
@@ -911,6 +921,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const restoreEntry = async (entry: QueuedEntry) => {
     const local = readLocalDraft?.(entry.id);
     if (local) return local;
+    // A queue listing collapses whitespace even when the prompt fits on one line.
+    if (entry.previewOnly) return undefined;
     try {
       const restored = await queuedPromptRestore(entry, readImage);
       if (restored.unavailable !== undefined) {
@@ -922,6 +934,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       return undefined;
     }
   };
+  // A refresh can replace just the attachments while images load. Compare their contents in
+  // order, as mergeQueue does, so a fresh copy of an unchanged row still comes back.
+  const sameRestorablePrompt = (now: QueuedEntry, entry: QueuedEntry) =>
+    !now.previewOnly &&
+    now.prompt === entry.prompt &&
+    (now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
+    (now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -934,7 +953,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
-      if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
+      if (!now || theirs(now) || !sameRestorablePrompt(now, entry) || saveGeneration.current.get(entry.id) !== began)
+        return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(list.current, entry.id));
       await act(entry.id, () => onCancelEdit(entry.id, restored.text, restored.attachments));
@@ -950,7 +970,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sideChat =
     onSideChat &&
     ((entry: QueuedEntry) =>
-      hasAttachments(entry) || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
+      entry.previewOnly || hasAttachments(entry) || entry.held
+        ? undefined
+        : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
   // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
   // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
   // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
@@ -1002,6 +1024,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               return Boolean(
                 now &&
                 !theirs(now) &&
+                sameRestorablePrompt(now, entry) &&
                 !leavingNow.current.has(entry.id) &&
                 saveGeneration.current.get(entry.id) === began.get(entry.id),
               );
@@ -1120,7 +1143,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(index);
   };
   const save = (entry: QueuedEntry, text: string) => {
-    if (entry.author !== undefined) return cancel(shown.indexOf(entry));
+    const open = draft.current;
+    if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
+      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
+      return cancel(shown.indexOf(entry));
+    }
     const images = entry.images ?? [];
     const kept = images.filter((image) => !dropped.has(image.id));
     draft.current = undefined;
@@ -1221,9 +1248,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           clientY: rect.bottom,
         }),
       );
-    } else if (event.key === "Enter" && plain && onChange && mine) {
+    } else if (event.key === "Enter" && plain && onChange && mine && !entry.previewOnly) {
       done();
-      setEditing(entry.id);
+      beginEdit(entry);
     } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && event.altKey && move && mine) {
       done();
       move(entry, index + (event.key === "ArrowUp" ? -1 : 1));
@@ -1299,7 +1326,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                     },
               ]
             : []),
-          ...(onChange ? [item("edit", t("composer.queueEditMessage"), "↩", () => setEditing(entry.id))] : []),
+          ...(onChange && !entry.previewOnly
+            ? [
+                item("edit", t("composer.queueEditMessage"), "↩", () => {
+                  const row = drawnRows.current.find((row) => row.id === entry.id);
+                  if (row && canActOnRow(row)) beginEdit(row);
+                }),
+              ]
+            : []),
           ...sideChatItem(entry),
           {
             id: "queueing",
@@ -1373,7 +1407,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             type="button"
             className="acpmux-queued-action"
             data-action="cancel-edit"
-            disabled={busy}
+            disabled={busy || entry.previewOnly}
             aria-label={t("message.edit")}
             title={t("message.edit")}
             onClick={() => void cancelEdit(entry)}
@@ -1418,7 +1452,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                   type="button"
                   className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
                   data-action="cancel-edit"
-                  disabled={busy}
+                  disabled={busy || entry.previewOnly}
                   aria-label={t("message.edit")}
                   title={t("message.edit")}
                   onClick={() => void cancelEdit(entry)}
@@ -1536,7 +1570,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             entry={entry}
             label={t("composer.queueEdit")}
             initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills)}
-            onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
+            onInput={(text) => {
+              if (draft.current?.id === entry.id) draft.current.text = text;
+            }}
             onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
           />
         ) : inTranscript ? (
@@ -1702,9 +1738,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             aria-keyshortcuts={
               !canActOnRow(entry)
                 ? undefined
-                : willStopTurn && canSendNow(entry)
-                  ? "Meta+Enter Enter Alt+ArrowUp Alt+ArrowDown Delete"
-                  : "Enter Alt+ArrowUp Alt+ArrowDown Delete"
+                : [
+                    willStopTurn && canSendNow(entry) && "Meta+Enter",
+                    !entry.previewOnly && "Enter",
+                    "Alt+ArrowUp Alt+ArrowDown Delete",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
             }
             {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
           >
