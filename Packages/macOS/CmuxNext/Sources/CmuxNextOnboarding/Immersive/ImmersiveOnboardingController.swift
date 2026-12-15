@@ -41,7 +41,7 @@ public final class ImmersiveOnboardingController {
     private var isEnforcingWindowLock = false
 
     private(set) var backdropWindow: ImmersiveStageWindow?
-    private var backdropContainerView: ImmersiveBackdropContainerView?
+    private(set) var backdropContainerView: ImmersiveBackdropContainerView?
     private(set) var overlayWindow: ImmersiveStageWindow?
     private(set) var tourTopWindow: ImmersiveStageWindow?
     private(set) var tourBottomWindow: ImmersiveStageWindow?
@@ -59,12 +59,13 @@ public final class ImmersiveOnboardingController {
     /// changes (`handleAppDidBecomeActive`) or late preview-ready callbacks never reset the live
     /// cmux window back to `alpha = 0` on Splash.
     private var splashWindowRevealedAlpha: CGFloat = 0
-    private var splashPresentStart: CFAbsoluteTime = 0
-    private var splashTimingLines: [String] = []
+    private(set) var splashPresentStart: CFAbsoluteTime = 0
+    var splashTimingLines: [String] = []
 
-    private func logSplashTiming(_ label: String) {
+    func logSplashTiming(_ label: String) {
         let ms = splashPresentStart > 0 ? Int(round((CFAbsoluteTimeGetCurrent() - splashPresentStart) * 1000)) : 0
         splashTimingLines.append("\(label)=\(ms)ms")
+        if label == "settled" { splashTimingLines += state.splashIntro.settledLogLines(presentStart: splashPresentStart) }
         let payload = Data((splashTimingLines.joined(separator: " ") + "\n").utf8)
         Task.detached(priority: .utility) {
             _ = FileManager.checked.createFile(atPath: "/tmp/cmux-onboarding-splash.log", contents: payload)
@@ -76,7 +77,7 @@ public final class ImmersiveOnboardingController {
     private var isOmnibarTypedNonEmpty = false
     private var lastCoachmarkFrame: NSRect = .zero
     private var spotlightMaskView: OnboardingSpotlightMaskView?
-    private var overlayPage: PageWebView?
+    private(set) var overlayPage: PageWebView?
     private var tourTopPage: PageWebView?
     private var tourBottomPage: PageWebView?
     private enum StageLayer {
@@ -107,11 +108,14 @@ public final class ImmersiveOnboardingController {
     private let backdropFadeProxy = BackdropFadeProxy()
     private var backdropFadeStartTime: CFTimeInterval = 0
     private var backdropFadeStartAlpha: CGFloat = 0
-    private var hasReceivedSplashIntroMounted = false
+    /// The Splash page is on screen in the opening terminal's place.
+    var hasReceivedSplashIntroMounted = false
+    /// The intro's lead-in, the launch's hold and the page's takeover of the opening terminal.
+    private let splashIntro = SplashIntroTakeover()
     private var closeTask: Task<Void, Never>?
     private var beat4RowTrackTask: Task<Void, Never>?
-    private var splashPointerTask: Task<Void, Never>?
-    private var splashPrewarmFallbackTask: Task<Void, Never>?
+    private let pageOverlayProcess = PageOverlayProcess(pagesPerProcess: 4)
+    var splashPrewarmFallbackTask: Task<Void, Never>?
     private var windowRecoveryTask: Task<Void, Never>?
     private var isAnimatingSplashExpansion = false
     private var isLanguageMenuOpen = false
@@ -148,23 +152,7 @@ public final class ImmersiveOnboardingController {
         self.state.onShortcutHUDFlash = { [weak self] keys, label, holdMs in
             self?.spotlightMaskView?.flashKeystrokeHUD(keys: keys, label: label, holdMs: holdMs)
         }
-        self.state.onSplashIntroMounted = { [weak self] in
-            guard let self else { return }
-            self.hasReceivedSplashIntroMounted = true
-            self.logSplashTiming("introMounted")
-            if self.state.stage == .splash, let overlay = self.overlayWindow {
-                // `SplashOpeningTerminalView` and `.imm-bb-intro-terminal` are pixel-identical `v74`
-                // terminals, so snap `overlayWindow` to alpha 1 and hide the native backing view in
-                // one single atomic transaction with zero 120ms lag.
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                overlay.alphaValue = 1
-                self.backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-                CATransaction.commit()
-            } else {
-                self.backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-            }
-        }
+        splashIntro.attach(to: self)
         self.state.onSplashTypingFinished = { [weak self] in
             guard let self, self.isPresented, self.state.stage == .splash else { return }
             self.logSplashTiming("typingDone")
@@ -182,6 +170,7 @@ public final class ImmersiveOnboardingController {
         self.state.onSplashPreviewReady = { [weak self] in
             self?.logSplashTiming("realReady")
             self?.presentSplashStageIfReady()
+            self?.splashIntro.realWindowReady()
         }
         self.state.onSplashWindowAlpha = { [weak self] alpha, durationMs in
             self?.animateSplashWindowAlpha(alpha: alpha, durationMs: durationMs)
@@ -236,6 +225,7 @@ public final class ImmersiveOnboardingController {
         }
         isPresented = true
         hasReceivedSplashIntroMounted = false
+        splashIntro.reset()
         splashWindowRevealedAlpha = 0
         splashPresentStart = CFAbsoluteTimeGetCurrent()
         splashTimingLines = []
@@ -243,12 +233,6 @@ public final class ImmersiveOnboardingController {
         // Boot CoreAudio + WAV samples strictly off `@MainActor` BEFORE AppKit/WebKit stage setup
         // so `AVAudioEngine` and the decoded WAV bank are already hot before Splash starts typing.
         state.sound.start()
-        if stage == .splash {
-            // Start hidden real-window + settings + workspace prep immediately at t = 0 while the
-            // static native terminal shell is visible (before WebKit boots), so zero heavy MainActor
-            // work collides with the domino cascade, sidebar slide, or hero expand animations.
-            state.prewarmSplashPreviewIfNeeded()
-        }
         closeTask?.cancel()
         closeTask = nil
 
@@ -352,7 +336,7 @@ public final class ImmersiveOnboardingController {
         installKeyMonitor()
         installRightClickMonitor()
         FocusRoute(.person, "immersive onboarding present").activateApp()
-        state.start(at: stage, beat: beat)
+        state.start(at: stage, beat: beat, deferSplashPreview: stage == .splash)
 
         // Keep `featuredAppWindow` key on `.splash` & `.personalize` so all three macOS traffic lights
         // (Red, Yellow, Green) stay vivid from frame 0 through Beat 1; `overlayPage` has
@@ -362,11 +346,12 @@ public final class ImmersiveOnboardingController {
             backdrop.displayIfNeeded()
             backdrop.orderFrontRegardless()
             overlay.acceptsKey = false
-            showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+            showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
             FocusRoute(.person, "immersive splash window key").makeKey(featuredAppWindow)
+            if clampedInitialAlpha >= 0.99 { splashIntro.startLeadIn() }
             splashPrewarmFallbackTask?.cancel()
             splashPrewarmFallbackTask = Task { [weak self] in
-                await OnboardingClock.pause(milliseconds: 2800)
+                await OnboardingClock.pause(milliseconds: 900)
                 guard let self, !Task.isCancelled, self.isPresented, self.state.stage == .splash else { return }
                 self.state.prewarmSplashPreviewIfNeeded()
             }
@@ -415,17 +400,22 @@ public final class ImmersiveOnboardingController {
         }
     }
 
+    /// Runs `body`, the rest of the app's launch, when `walk`'s Splash page has begun its intro, or after `milliseconds`
+    /// at most; at once with no walk (``SplashIntroTakeover/holdLaunch(upTo:_:)``).
+    public static func afterSplashIntro(of walk: ImmersiveOnboardingController?, upTo milliseconds: Int, _ body: @escaping @MainActor () -> Void) {
+        if let walk { walk.splashIntro.holdLaunch(upTo: milliseconds, body) } else { body() }
+    }
+
     public func dismiss(completed: Bool) {
         guard isPresented else { return }
         isPresented = false
+        splashIntro.dismissed()
         state.cancelInFlightWork()
         handoff.stop()
         backdropFadeDisplayLink?.invalidate()
         backdropFadeDisplayLink = nil
         beat4RowTrackTask?.cancel()
         beat4RowTrackTask = nil
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
         splashPrewarmFallbackTask?.cancel()
         splashPrewarmFallbackTask = nil
         windowRecoveryTask?.cancel()
@@ -593,7 +583,7 @@ public final class ImmersiveOnboardingController {
 
         overlay.acceptsKey = false
         if shouldFloatAboveDock {
-            showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+            showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
         }
     }
 
@@ -710,8 +700,6 @@ public final class ImmersiveOnboardingController {
         backdropContainerView?.warmStaticAuroraIfNeeded()
         state.startPostSplashWarmupIfNeeded()
         backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
         guard isPresented, let backdrop = backdropWindow, let overlay = overlayWindow else { return }
         let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
@@ -846,7 +834,6 @@ public final class ImmersiveOnboardingController {
         opticalScaler.cancel(resetWindow: true)
         opticalScaler.reset(window: featuredAppWindow)
         syncPresentationOptions(for: stage)
-        syncSplashPointerTracking(for: stage)
         syncOnboardingActionLock(active: handoff.isIdle)
 
         let screen = resolveLockedStageScreen()
@@ -867,6 +854,7 @@ public final class ImmersiveOnboardingController {
         backdropContainerView?.setAuroraOpacity(stage == .splash ? 0 : 1)
         if stage != .splash {
             backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
+            splashIntro.leftSplash()
         }
         if stage == .tour {
             installTourPagesIfNeeded()
@@ -1045,7 +1033,7 @@ public final class ImmersiveOnboardingController {
                 overlay.setFrame(screenFrame, display: false)
             }
             if shouldFloatAboveDock {
-                showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+                showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
@@ -1097,50 +1085,6 @@ public final class ImmersiveOnboardingController {
         let target = StagePresentation.target(stageInFront: isAppActive && handoff.isIdle, saved: savedPresentationOptions, current: NSApp.presentationOptions)
         if NSApp.presentationOptions != target {
             NSApp.presentationOptions = target
-        }
-    }
-
-    /// Streams live AppKit `NSEvent.mouseLocation` into the overlay WebView at 60Hz whenever the cursor
-    /// moves on Splash or Welcome Card, so Liquid Glass tiles and the holographic Welcome Card respond
-    /// immediately from frame 0 even before clicking or when another window/display had focus.
-    private func syncSplashPointerTracking(for stage: ImmersiveStage) {
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
-        guard isPresented, stage == .splash || stage == .welcomeCard else { return }
-        let targetStage = stage
-        let jsHandler = (stage == .splash) ? "__cmuxSplashPointer" : "__cmuxCardPointer"
-
-        splashPointerTask = Task { [weak self] in
-            var lastX: Double = .nan
-            var lastY: Double = .nan
-            var lastInside = false
-            var tick = 0
-            while let self, self.isPresented, self.state.stage == targetStage, !self.state.isExpandingFromSplash, !Task.isCancelled {
-                if targetStage == .splash && !self.state.isSplashRealWindowReady {
-                    await OnboardingClock.pause(milliseconds: 80)
-                    continue
-                }
-                if let overlay = self.overlayWindow, let page = self.overlayPage {
-                    let frame = overlay.frame
-                    let loc = NSEvent.mouseLocation
-                    let inside = frame.contains(loc)
-                    let cssX = Double(loc.x - frame.minX)
-                    let cssY = Double(frame.maxY - loc.y)
-                    let moved = lastX.isNaN || abs(cssX - lastX) >= 0.4 || abs(cssY - lastY) >= 0.4 || inside != lastInside
-                    // Also re-seed a few early ticks so the WebView receives the initial cursor position right after mount.
-                    let earlySeed = (tick == 0 || tick == 10 || tick == 24)
-                    if moved || earlySeed {
-                        lastX = cssX
-                        lastY = cssY
-                        lastInside = inside
-                        let xStr = String(format: "%.1f", cssX)
-                        let yStr = String(format: "%.1f", cssY)
-                        page.evaluate("window.\(jsHandler) && window.\(jsHandler)(\(xStr), \(yStr), \(inside ? "true" : "false"));")
-                    }
-                }
-                tick += 1
-                await OnboardingClock.pause(milliseconds: 33)
-            }
         }
     }
 
@@ -2075,11 +2019,12 @@ public final class ImmersiveOnboardingController {
 
     private func installLivePage(surface: ImmersiveOnboardingPageProvider.Surface, in window: NSWindow) -> PageWebView? {
         let provider = ImmersiveOnboardingPageProvider(state: state, surface: surface)
-        let options = PageEngineOptions(fullFrameRate: true, requiresWebKit: .transparentOverlay, acceptsFirstMouse: true)
+        let options = PageEngineOptions(fullFrameRate: surface == .overlay, requiresWebKit: .transparentOverlay, acceptsFirstMouse: true)
         guard let page = PageWebView(
             descriptor: .onboarding,
             routes: [PageRoute(prefix: "cmux.onboarding.", provider: provider)],
-            options: options
+            options: options,
+            overlayProcess: pageOverlayProcess
         ) else {
             window.contentView = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
             return nil
