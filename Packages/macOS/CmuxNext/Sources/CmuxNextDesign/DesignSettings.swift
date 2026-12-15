@@ -414,10 +414,7 @@ public final class DesignSettings {
     /// 2026-11-19), every web glass surface is solid with a hairline rim (``WebTheme/glass`` is `off`).
     public var liquidGlass = false
     /// `appearance.matchSystemGlass`: on (the default), the floating glass that would take the theme's tint
-    /// (``FloatingGlassStyle/veilTakesThemeTint``: the prompts over every app, the transient menus, popovers,
-    /// toasts and sheets) draws the system's own material untinted, so it looks like every other app's glass
-    /// and follows the macOS Liquid Glass look and Reduce Transparency (``OverlaySurfaceView/followsSystemMaterial``).
-    /// Off, it takes the theme's tint. Read as a surface draws.
+    /// draws the system's own material untinted (``OverlaySurfaceView/followsSystemMaterial``); off, the tint.
     public var matchSystemGlass = true
     /// `appearance.fontSmoothing`: what web pages draw with now (``WebTheme``). Chrome text cmux draws
     /// itself follows it too (``ProcessFontSmoothing/chrome``); stock AppKit text keeps the launch's
