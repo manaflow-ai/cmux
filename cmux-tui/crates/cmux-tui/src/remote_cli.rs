@@ -58,6 +58,7 @@ use crate::remote_runtime::{
 use crate::session::{RemoteSession, Session};
 mod acpmux_peer;
 mod daemon_lifecycle;
+mod mux_monitor;
 mod enroll;
 mod exec_cp;
 #[cfg(test)]
