@@ -233,14 +233,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             #if DEBUG || CMUX_BENCH_HOOKS
             if let services, services.environment.showcase { _ = DebugShowcase.seed(["focus": .bool(false)], services: services) }
             #endif
-            // An App Store request made while no window existed shows in this window (S22).
-            if let apps = services?.apps, apps.isStoreWaiting { Task { @MainActor in apps.windowDidShowContent() } }
-            // Recovered unsaved changes from a quit, crash or power-off (R96 quit hook).
-            // And a chat's unsent text the last quit's deadline ended before it saved (AgentPaneStateLoss).
-            if let window = services?.windows.active?.window, let drafts = services?.recoveryDrafts, let services {
-                Task { @MainActor in
-                    await RecoveryNotice.show(store: drafts, in: window)
-                    await services.agentPaneStateLoss.showNotices(in: window, pairedSealCleared: { await services.iphone.pairedSealClearedForCutOff() })
+            // Defer launch notices until the first frame has committed so their main-actor work
+            // cannot drain ahead of the launch completion mark.
+            firstFrame.whenOpen { [weak services] in
+                // An App Store request made while no window existed shows in this window (S22).
+                if let apps = services?.apps, apps.isStoreWaiting { apps.windowDidShowContent() }
+                // Recovered unsaved changes from a quit, crash or power-off (R96 quit hook).
+                // And a chat's unsent text the last quit's deadline ended before it saved (AgentPaneStateLoss).
+                if let window = services?.windows.active?.window, let drafts = services?.recoveryDrafts, let services {
+                    Task { @MainActor in
+                        await RecoveryNotice.show(store: drafts, in: window)
+                        await services.agentPaneStateLoss.showNotices(in: window, pairedSealCleared: { await services.iphone.pairedSealClearedForCutOff() })
+                    }
                 }
             }
             DebugTimings.markLaunch("frame.commit_start"); CATransaction.setMainCompletion { [weak self] in
