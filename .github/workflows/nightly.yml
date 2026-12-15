@@ -6685,6 +6685,7 @@ jobs:
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
+          CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
