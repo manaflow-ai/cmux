@@ -40,6 +40,7 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
             resolved.write_text("resolved v1")
             sdk = root / "vendor/stack-auth-swift-sdk-prerelease"
             sdk.mkdir(parents=True)
+            (root / "cmux-next-ios").mkdir()
             (root / "scripts/ci").mkdir(parents=True)
             listed = root / "scripts/ci/swift-linux-packages.txt"
             listed.write_text("list v1")
@@ -49,6 +50,10 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
             swift = tools / "swift"
             swift.write_text("#!/bin/sh\nprintf 'Swift version 6.2\\n'\n")
             swift.chmod(0o755)
+            date = tools / "date"
+            date.write_text("#!/bin/sh\nif [ \"$*\" = '-u +%F' ]; then echo 2027-01-04; "
+                            "else exec /usr/bin/date \"$@\"; fi\n")
+            date.chmod(0o755)
             git = tools / "git"
             git.write_text("#!/bin/sh\nprintf 'fatal: detected dubious ownership\\n' >&2\nexit 128\n")
             git.chmod(0o755)
@@ -62,6 +67,8 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
                                cwd=root, env=env, check=True, capture_output=True)
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 self.assertIn("inputs", values)
+                self.assertEqual(values["week"], "2027-W01")
+                self.assertEqual(values["previous_week"], "2026-W53")
                 return values["inputs"]
 
             before = key()
@@ -155,7 +162,7 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
 
 
 class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
-    """Every group, the listed one included, restores before it builds and saves after."""
+    """Every local group restores before it builds and saves after."""
 
     LISTED = WORKFLOW
 
@@ -178,6 +185,35 @@ class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
         build = next(i for i, s in enumerate(steps) if "package-test-lane.sh" in s.get("run", ""))
         self.assertLess(steps.index(restore), build, names)
         self.assertGreater(steps.index(save), build, names)
+
+    def test_cache_waits_for_the_execution_route(self):
+        steps = self.steps()
+        fetch = next(s for s in steps if s.get("id") == "fleet")
+        key = next(s for s in steps if s.get("id") == "key")
+        restore = next(s for s in steps if s.get("id") == "build_cache")
+        local = next(s for s in steps if s.get("name") == "package-test-lane.sh suite, every listed package")
+        portable = next(s for s in steps if s.get("name") == "Build and test")
+        self.assertLess(steps.index(fetch), steps.index(key))
+        self.assertLess(steps.index(key), steps.index(restore))
+        self.assertLess(steps.index(restore), steps.index(local))
+        self.assertLess(steps.index(restore), steps.index(portable))
+        for reached in ("0", "1"):
+            for group in ("listed", "shared", "stack-auth"):
+                for client in ("", "/tmp/client"):
+                    with self.subTest(reached=reached, group=group, client=client):
+                        context = {"env.REACHED": reached, "matrix.group": group,
+                                   "steps.fleet.outputs.client": client}
+                        expected = reached == "1" and (group != "listed" or not client)
+                        for step in (key, restore):
+                            self.assertIs(Expression(step["if"], context).evaluate(), expected)
+
+    def test_previous_week_fallback_keeps_exact_input_identity(self):
+        restore = next(s for s in self.steps() if s.get("id") == "build_cache")
+        key = restore["with"]["key"]
+        previous = key.replace("steps.key.outputs.week", "steps.key.outputs.previous_week")
+        current_prefix = key.rsplit("-", 1)[0] + "-"
+        self.assertEqual(restore["with"]["restore-keys"].splitlines(), [current_prefix, previous])
+        self.assertNotEqual(previous, key)
 
     def test_key_covers_the_list_and_build_flags(self):
         command = next(s["run"] for s in self.steps() if s.get("id") == "key")
@@ -209,9 +245,16 @@ class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
                                           fleet=fleet):
                             context = {"github.event_name": event, "github.ref": ref, "job_succeeded": succeeded,
                                        "steps.build_cache.outputs.cache-hit": hit, "steps.handoff.outputs.handed": handed,
-                                       "steps.fleet-suites.outcome": fleet}
+                                       "steps.fleet-suites.outcome": fleet, "steps.key.outcome": "success"}
                             self.assertIs(WithJobStatus(condition, context).evaluate(),
                                           expected and hit != "true" and handed != "1" and fleet != "success")
+
+    def test_skipped_local_cache_cannot_save(self):
+        condition = next(s["if"] for s in self.steps() if s.get("name") == "Save .build")
+        context = {"github.event_name": "push", "github.ref": "refs/heads/feat-cmux-next",
+                   "steps.build_cache.outputs.cache-hit": "", "steps.handoff.outputs.handed": "",
+                   "steps.fleet-suites.outcome": "skipped", "steps.key.outcome": "skipped"}
+        self.assertIs(Expression(condition, context).evaluate(), False)
 
     def test_our_listed_suites_are_one_linux_then_mac_fleet_request_each(self):
         steps = self.steps()

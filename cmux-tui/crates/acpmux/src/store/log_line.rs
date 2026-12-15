@@ -46,7 +46,7 @@ enum HeadBody<'a> {
 }
 
 impl<'a> RecordHead<'a> {
-    pub(super) fn parsed(rec: &'a EventRecord) -> Self {
+    pub(crate) fn parsed(rec: &'a EventRecord) -> Self {
         Self {
             seq: rec.seq,
             at: rec.at,

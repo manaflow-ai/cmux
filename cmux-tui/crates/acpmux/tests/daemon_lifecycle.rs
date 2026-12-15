@@ -624,6 +624,54 @@ async fn exits_within(
     }
 }
 
+/// A daemon started from an app in a job's temporary folder exits once that folder is deleted
+/// and no build comes back there (a CI probe's daemon ran on for hours, with no parent, from its
+/// deleted runner temp folder, holding the account's acpmux home). Before: it served on.
+#[tokio::test]
+async fn a_daemon_whose_install_folder_is_deleted_exits() {
+    let dir = scratch("install-gone");
+    let app = dir.join("job-temp").join("app").join("bin");
+    std::fs::create_dir_all(&app).unwrap();
+    let copy = app.join("acpmux");
+    std::fs::copy(daemon_env::bin(), &copy).expect("copy the acpmux binary");
+    std::fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = daemon_env::command_at(&copy, &dir, daemon_env::Agents::StandIn, &[])
+        .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "info"])
+        .env("ACPMUX_HOME", &home)
+        .env("ACPMUX_SOCKET", dir.join("s.sock"))
+        .env("TMPDIR", &dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .env("ACPMUX_TEST_INSTALL_GONE_EXIT_MS", "1500")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+        let ready = lines.by_ref().find_map(|line| {
+            serde_json::from_str::<Value>(&line).ok().filter(|v| v["ready"] == true)
+        });
+        // Keep draining: the daemon's later output must not meet a closed pipe.
+        std::thread::spawn(move || lines.for_each(drop));
+        ready
+    });
+    let ready = tokio::time::timeout(Duration::from_secs(20), ready).await.unwrap().unwrap();
+    if ready.is_none() {
+        let _ = child.kill();
+        panic!("the daemon exited without a readiness line: {:?}", child.wait());
+    }
+    // The runner deletes the job's temporary folder, the app in it with it.
+    std::fs::remove_dir_all(dir.join("job-temp")).unwrap();
+    let status = exits_within(&mut child, Duration::from_secs(30)).await;
+    assert!(status.is_some(), "the daemon still ran 30 s after its install folder was deleted");
+    // The home survives: only the daemon ended.
+    assert!(home.is_dir());
+}
+
 fn end(child: &mut std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();

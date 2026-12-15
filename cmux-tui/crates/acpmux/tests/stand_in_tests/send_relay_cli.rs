@@ -66,7 +66,7 @@ fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(crate::daemon_env::chat_folder(&dir))
+        .current_dir(crate::daemon_env::chat_folder(dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
