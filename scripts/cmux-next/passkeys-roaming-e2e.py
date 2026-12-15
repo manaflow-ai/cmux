@@ -36,6 +36,7 @@ from state_wait import wait_until, wait_stable
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
 parser.add_argument("--pid", type=int, default=0)
+parser.add_argument("--launch-start-ms", type=int, help="measure a fresh DEV launch from this epoch time, then exit")
 parser.add_argument("--capture", default="")
 parser.add_argument("--out", default="/tmp")
 parser.add_argument("--transports", default="usb,usb-u2f,nfc,ble,cable")
@@ -284,8 +285,21 @@ def platform_ceremony(tab):
     """
     if not load_site(tab):
         return "FAIL", f"{opts.site} did not load: {js(tab, 'location.href')}"
-    devtools("Network.clearBrowserCookies")
-    probe = js(tab, "JSON.stringify({secure: isSecureContext, uvpa: PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable ? 'present' : 'missing'})")
+    # browser.page.eval doesn't await promises. Store the resolved boolean in
+    # an object so a negative answer is distinct from a pending probe.
+    js(tab, """(async () => {
+        window.__cmuxPlatform = null;
+        try {
+            const uvpa = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+            window.__cmuxPlatform = {secure: isSecureContext, uvpa};
+        } catch (error) {
+            window.__cmuxPlatform = {error: error.name};
+        }
+    })()""")
+    probe = wait(lambda: js(tab, "window.__cmuxPlatform"), 10)
+    if not isinstance(probe, dict) or probe.get("secure") is not True or probe.get("uvpa") is not True:
+        return "FAIL", f"platform availability: {probe!r}"
+    row("platform availability", "PASS", probe)
     username = f"cmux-platform-{uuid.uuid4().hex[:8]}"
     if fill(tab, username, "platform") != "platform":
         selected = js(tab, "document.getElementById('attachment').value")
@@ -388,8 +402,58 @@ def typing(tab):
     return ("PASS" if value == text[:-1] else "FAIL"), f"field value {value!r} (expected {text[:-1]!r})"
 
 
+def launch_check():
+    """Force CEF to answer a page evaluation and sample the app, not the renderer."""
+    sample = os.path.join(opts.out, "launch.sample")
+    sampler = subprocess.Popen(["/usr/bin/sample", str(opts.pid), "10", "5", "-file", sample])
+    def elapsed():
+        return round(time.time() - opts.launch_start_ms / 1000, 3)
+
+    def responsive():
+        reply = rpc("system.identify", timeout=1)
+        return isinstance(reply, dict) and "error" not in reply
+
+    ready = wait(responsive, max(0, 35 - elapsed()))
+    identified = elapsed()
+    opened = run("openBrowser", {"url": "about:blank", "engine": "cef"}) if ready else {}
+    tab = ((opened or {}).get("created") or [None])[0]
+    chromium = tab and wait(lambda: js(tab, "navigator.userAgent.includes('Chrome/')") is True,
+                            max(0, 35 - elapsed()))
+    evaluated = elapsed()
+    # Two consecutive low-CPU readings plus a live socket distinguish idle from hung.
+    consecutive = 0
+    def idle():
+        nonlocal consecutive
+        cpu = subprocess.check_output(["ps", "-p", str(opts.pid), "-o", "%cpu="], text=True)
+        consecutive = consecutive + 1 if float(cpu) < 10 and responsive() else 0
+        return consecutive >= 2
+
+    quiet = chromium and wait(idle, max(0, 35 - elapsed()), 1)
+    finished = elapsed()
+    sampled = sampler.wait(timeout=20) == 0
+    main = []
+    if sampled:
+        with open(sample, errors="replace") as stream:
+            for line in stream:
+                if "Thread_" in line:
+                    if main:
+                        break
+                    if "main-thread" not in line and "DispatchQueue_1 " not in line:
+                        continue
+                if main or "Thread_" in line:
+                    main.append(line)
+    blocked = any("isDeviceConfiguredForPasskeys" in line for line in main)
+    ok = quiet and finished < 35 and main and not blocked
+    row("launch", "PASS" if ok else "FAIL",
+        dict(identify_s=identified if ready else None, chromium_s=evaluated if chromium else None,
+             idle_s=finished if quiet else None, sampled_main=bool(main), main_passkey_frame=blocked))
+    return 0 if ok else 1
+
+
 def main():
     os.makedirs(opts.out, exist_ok=True)
+    if opts.launch_start_ms:
+        return launch_check()
     if not wait(lambda: "error" not in (rpc("system.identify") or {"error": 1}), 90):
         sys.exit("the app does not answer")
     run("palette.closeOtherWorkspaces")

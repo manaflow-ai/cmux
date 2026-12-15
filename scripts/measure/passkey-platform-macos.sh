@@ -3,6 +3,7 @@
 # Usage: cmux-ci run --class light --measurement --display \
 #   --script scripts/measure/passkey-platform-macos.sh --ref SHA \
 #   --arg build=JOB --artifact .build/passkey-platform/report.tgz
+# Add --arg launch=1 for two fresh Chromium launches without a passkey dialog.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
@@ -10,9 +11,11 @@ out="$root/.build/passkey-platform"
 [[ ! -e "$out" ]] || mine-trash "$out"
 mkdir -p "$out"
 source_arg=""
+launch=0
 for arg in "$@"; do
   case "$arg" in
     build=*) source_arg="${arg#build=}" ;;
+    launch=1) launch=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -54,12 +57,37 @@ else
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 fi
 [[ -f "$app/Contents/Info.plist" ]] || { echo "passkey-platform: no app bundle" >&2; exit 3; }
+echo "PASSKEY_PLATFORM macOS=$(sw_vers -productVersion) model=$(sysctl -n hw.model) build=$source_arg"
+if [[ "$launch" == 1 ]]; then
+  printf '%s\n' '{"browser":{"defaultEngine":"chromium"}}' >"$work/chromium.json"
+  rc=0
+  for arm in a b; do
+    name="passkey-launch-$arm"
+    "$side" make "$name" --fresh --from "$app" --label "$name" >&2 || exit 3
+    sock="$("$side" socket "$name")"
+    start="$(python3 -c 'import time; print(int(time.time()*1000))')"
+    SIDE_INSTANCE_CLI_WAIT_S=0 "$side" launch "$name" --shown \
+      --env "CMUX_NEXT_CONFIG_FILE=$work/chromium.json" -- --skip-onboarding >&2 || exit 3
+    pid="$(cat "$CMUX_SIDE_ROOT/$name/pid")" || exit 3
+    python3 scripts/cmux-next/passkeys-roaming-e2e.py --socket "$sock" --pid "$pid" \
+      --launch-start-ms "$start" --out "$out/$arm" 2>&1 | tee "$out/$arm.log"
+    [[ "${PIPESTATUS[0]}" == 0 ]] || rc=1
+    "$side" remove "$name" || exit 3
+    printf '{"pid":%s,"start_epoch_ms":%s}\n' "$pid" "$start" | \
+      python3 scripts/measure/launch-ready-cef.py | tee "$out/$arm-cef.json" || rc=1
+  done
+  tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
+  exit "$rc"
+fi
+xcrun swift -e '
+import LocalAuthentication
+let context = LAContext()
+_ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+print("PASSKEY_PLATFORM touchID=\(context.biometryType == .touchID)")
+' || exit 3
 "$side" make "$name" --from "$app" --label "passkey platform" >&2 || exit 3
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 sock="$("$side" socket "$name")"
-for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
-[[ -S "$sock" ]] || { echo "passkey-platform: app socket did not appear" >&2; exit 3; }
-sleep 5
 python3 scripts/cmux-next/passkeys-roaming-e2e.py --socket "$sock" --site https://webauthn.io \
   --platform --platform-seconds 90 --transports '' --no-dialogs --out "$out" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
