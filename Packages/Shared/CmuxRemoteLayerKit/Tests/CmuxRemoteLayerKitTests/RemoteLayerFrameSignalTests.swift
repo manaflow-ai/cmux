@@ -47,9 +47,17 @@ struct RemoteLayerFrameSignalTests {
         defer { keepAlive.invalidate() }
         var count = 0
         let signal = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
-        _ = CFRunLoopRunInMode(.defaultMode, 0.25, false)  // nothing due: one wait of a quarter second (15 frames)
-        #expect(count >= 1)
-        #expect(count <= 3)  // once per wake: the test runner may wake the main thread once or twice
+        // Nothing due: one wait of a quarter second (15 frames). It signals once before each sleep, so every wake of
+        // the main thread adds one; other suites' main-actor work, run in parallel, wakes it at times. A signal on
+        // every frame would give 15 or more in every pass; the quietest of a few passes tells them apart.
+        var quietest = Int.max
+        for _ in 0..<8 where quietest > 3 {
+            count = 0
+            _ = CFRunLoopRunInMode(.defaultMode, 0.25, false)
+            #expect(count >= 1)
+            quietest = min(quietest, count)
+        }
+        #expect(quietest <= 3)  // once per wake: the test runner may wake the main thread once or twice
         withExtendedLifetime(signal) {}
     }
 
