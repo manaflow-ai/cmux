@@ -546,5 +546,33 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
         self.assertEqual(raw_reads(source), [])
 
 
+    def test_document_cache_isolates_mutations_preserves_aliases_and_respects_mocks(self) -> None:
+        text = (
+            "env: {PIN: orig}\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: &shared\n"
+            "      - run: echo ok\n"
+            "    mirrors: *shared\n"
+        )
+        workflow_jobs._cached_yaml_document.cache_clear()
+        self.addCleanup(workflow_jobs._cached_yaml_document.cache_clear)
+        first = workflow_jobs.document(text)
+        self.assertIs(first["jobs"]["a"]["steps"], first["jobs"]["a"]["mirrors"])
+        first["jobs"]["a"]["steps"][0]["run"] = "mutated"
+        first["env"]["PIN"] = "mutated"
+        second = workflow_jobs.document(text)
+        self.assertEqual(second["jobs"]["a"]["steps"][0]["run"], "echo ok")
+        self.assertEqual(second["env"]["PIN"], "orig")
+        self.assertIs(second["jobs"]["a"]["steps"], second["jobs"]["a"]["mirrors"])
+        self.assertIsNot(first["jobs"]["a"]["steps"], second["jobs"]["a"]["steps"])
+        self.assertEqual(workflow_jobs._cached_yaml_document.cache_info().hits, 1)
+        # Patching yaml.load bypasses the text cache so mock-based tests observe every load.
+        with mock.patch.object(workflow_jobs.yaml, "load", wraps=workflow_jobs.yaml.load) as load:
+            workflow_jobs.document(text)
+            self.assertEqual(load.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

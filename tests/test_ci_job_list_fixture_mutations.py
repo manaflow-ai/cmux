@@ -89,14 +89,55 @@ KEYCHAIN = "test_ci_signing_keychain_is_deleted_before_bundle_code"
 _RAW_RUNS_ON = workflow_jobs.runs_on
 
 
-@functools.lru_cache(maxsize=512)
+_ORIG_SAFE_LOAD = yaml.safe_load
+_CSafeLoader = getattr(yaml, "CSafeLoader", None)
+
+
+def _clone_yaml_graph(value: Any, memo: dict[int, Any] | None = None) -> Any:
+    """Fast graph-preserving clone for YAML trees and workflow_jobs.Job instances."""
+    t = type(value)
+    if t is str or t is int or t is bool or value is None or t is float:
+        return value
+    if memo is None:
+        memo = {}
+    obj_id = id(value)
+    existing = memo.get(obj_id)
+    if existing is not None:
+        return existing
+    if t is dict:
+        out: dict[Any, Any] = {}
+        memo[obj_id] = out
+        for k, v in value.items():
+            out[k] = _clone_yaml_graph(v, memo)
+        return out
+    if t is list:
+        out_list: list[Any] = []
+        memo[obj_id] = out_list
+        out_list.extend(_clone_yaml_graph(v, memo) for v in value)
+        return out_list
+    if t is workflow_jobs.Job:
+        out_job = workflow_jobs.Job.__new__(workflow_jobs.Job)
+        memo[obj_id] = out_job
+        for k, v in value.items():
+            out_job[k] = _clone_yaml_graph(v, memo)
+        out_job.inherited_env = _clone_yaml_graph(value.inherited_env, memo)
+        out_job.document = _clone_yaml_graph(value.document, memo)
+        return out_job
+    out_other = copy.deepcopy(value, memo)
+    memo[obj_id] = out_other
+    return out_other
+
+
+@functools.lru_cache(maxsize=8192)
 def _prefixed_yaml(text: str) -> Any:
-    # Keep the historical loader and its quirks; only reuse parsing of identical text.
-    # Callers always deep-copy the result, so one fixture cannot mutate another.
+    # Keep the historical loader semantics; reuse libyaml CSafeLoader when safe_load is unpatched.
+    # Callers always clone the result, so one fixture cannot mutate another.
+    if yaml.safe_load is _ORIG_SAFE_LOAD and _CSafeLoader is not None:
+        return yaml.load(text, Loader=_CSafeLoader)
     return yaml.safe_load(text)
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=2048)
 def _prefixed_job_map(text: str, header: re.Pattern[str]) -> dict[str, dict[str, Any]]:
     """Exact-source historical job map; independent per-job aliases, private until copied."""
     start = text.find("\njobs:\n")
@@ -109,7 +150,7 @@ def _prefixed_job_map(text: str, header: re.Pattern[str]) -> dict[str, dict[str,
         # land in the job before it, as they did.
         lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
         try:
-            parsed = copy.deepcopy(_prefixed_yaml("\n".join(lines)))
+            parsed = _clone_yaml_graph(_prefixed_yaml("\n".join(lines)))
         except yaml.YAMLError:
             parsed = {}
         found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
@@ -129,14 +170,14 @@ class PreFixReader:
     @staticmethod
     def document(source: str | Path) -> dict[str, Any]:
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        return copy.deepcopy(_prefixed_yaml(text))
+        return _clone_yaml_graph(_prefixed_yaml(text))
 
     @classmethod
     def jobs(cls, source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(source, Mapping):
             return dict(source.get("jobs") or {})
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        return copy.deepcopy(_prefixed_job_map(text, cls.HEADER))
+        return _clone_yaml_graph(_prefixed_job_map(text, cls.HEADER))
 
     @staticmethod
     def runs_on_cells(job: Mapping[str, Any], *_: Any) -> list[str] | None:
@@ -178,7 +219,7 @@ _CURRENT_DOCUMENT = workflow_jobs.document
 _CURRENT_INHERITING = workflow_jobs.inheriting
 
 
-@functools.lru_cache(maxsize=512)
+@functools.lru_cache(maxsize=2048)
 def _current_document(text: str) -> dict:
     return workflow_jobs.document(text)
 
@@ -188,7 +229,7 @@ def _fixture_document(path: Path) -> dict:
     if workflow_jobs.document is not _CURRENT_DOCUMENT or workflow_jobs.inheriting is not _CURRENT_INHERITING:
         return workflow_jobs.document(path)
     # Copy the whole graph together so Job.document and inherited_env point into this fixture.
-    return copy.deepcopy(_current_document(path.read_text(encoding="utf-8")))
+    return _clone_yaml_graph(_current_document(path.read_text(encoding="utf-8")))
 
 
 def _documents() -> dict[str, dict]:
@@ -757,6 +798,30 @@ class PreFixMutation(unittest.TestCase):
         inherited = workflow_jobs.inheriting({"env": {"K": "${{ secrets.S }}"}, "jobs": {"a": {"steps": []}}})
         self.assertEqual(workflow_jobs.secret_names(inherited["jobs"]["a"]), {"S"})
         self.assertEqual(PreFixReader.secret_names(inherited["jobs"]["a"]), set())
+
+
+    def test_clone_graph_preserves_job_pointers_and_caches_hold_full_workflow_set(self) -> None:
+        self.assertGreaterEqual(_prefixed_job_map.cache_info().maxsize, 2048)
+        self.assertGreaterEqual(_prefixed_yaml.cache_info().maxsize, 8192)
+        self.assertGreaterEqual(_current_document.cache_info().maxsize, 2048)
+        text = (
+            "env: {TOKEN: secret}\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: &s\n"
+            "      - run: echo ok\n"
+            "    mirrors: *s\n"
+        )
+        doc = workflow_jobs.document(text)
+        cloned = _clone_yaml_graph(doc)
+        self.assertEqual(cloned, doc)
+        self.assertIsInstance(cloned["jobs"]["a"], workflow_jobs.Job)
+        self.assertIs(cloned["jobs"]["a"].document, cloned)
+        self.assertIs(cloned["jobs"]["a"].inherited_env, cloned["env"])
+        self.assertIs(cloned["jobs"]["a"]["steps"], cloned["jobs"]["a"]["mirrors"])
+        cloned["jobs"]["a"]["steps"][0]["run"] = "mutated"
+        self.assertEqual(doc["jobs"]["a"]["steps"][0]["run"], "echo ok")
 
 
 if __name__ == "__main__":

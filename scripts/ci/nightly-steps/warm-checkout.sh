@@ -175,7 +175,7 @@ git -C "$git_work" show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_
   || cp scripts/ci/git_fetch_retry.py scripts/ci/ci_process_tree.py "$RUNNER_TEMP/" 2>/dev/null \
   || rm -f "$fetch_retry"
 retry() {
-  if [ -s "$fetch_retry" ]; then python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$git_work" -- "$@"
+  if [ -s "$fetch_retry" ]; then (cd "$git_work" && python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$git_work" -- "$@")
   else
     echo "::warning title=warm checkout::git_fetch_retry.py unavailable; running git up to 3 times with the low-speed abort"
     local try
@@ -187,7 +187,7 @@ retry() {
   fi
 }
 once() {
-  if [ -s "$fetch_retry" ]; then python3 "$fetch_retry" --tries 1 --timeout 600 --repo "$git_work" -- "$@"
+  if [ -s "$fetch_retry" ]; then (cd "$git_work" && python3 "$fetch_retry" --tries 1 --timeout 600 --repo "$git_work" -- "$@")
   else "$1" -C "$git_work" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "${@:2}"; fi
 }
 if [ -z "$source" ] && [ -z "${FETCH_TOKEN:-}" ]; then

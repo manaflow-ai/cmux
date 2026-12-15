@@ -47,6 +47,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -349,16 +350,31 @@ def hits(root: Path = ROOT, only: set[str] | None = None) -> list[tuple[str, int
         if shell_tree.shebang(text) == "unresolved":
             first = text.split("\n", 1)[0]
             out.append((path, 1, first, first, 0))
-        # A shell block shell_tree cannot parse is a hit of its own, its first line: what it runs is unknown, and its
-        # raw text is scanned besides, never read line by line (shell_tree.unparsed).
+        # Parse each shell block once (combining shell_tree.unparsed and shell_tree.scan_file):
+        # scan_block() returns None iff parse() raises Unparsed (independent of Sources), so a single pass
+        # records every unparsed block and keeps its raw lines while following repo sources for whole shell files.
         text_lines = text.split("\n")
-        for n in shell_tree.unparsed(path, text):
-            first = text_lines[n - 1]
-            out.append((path, n, first, first.strip(), len(first) - len(first.lstrip())))
-        # The file is read whole where it is shell (shell_tree.scan_file), so a here-document, a continued line or
-        # a quote across lines keeps its context; the hit keeps the line's own text.
-        scans = shell_tree.scan_file(path, text, root=str(root))  # a source in the repository is followed
-        for n, (line, scan) in enumerate(zip(text.split("\n"), scans), 1):
+        is_yaml = path.endswith((".yml", ".yaml"))
+        scans: list[str | None] = [None] * len(text_lines)
+        for a, b in shell_tree.shell_blocks(path, text):
+            whole = (a, b) == (0, len(text_lines)) and not is_yaml
+            got = shell_tree.scan_block(text_lines[a:b], shell_tree.Sources.of(str(root), path) if whole else None)
+            if got is None:
+                n = a + 1 + next((k for k, line in enumerate(text_lines[a:b]) if line.strip()), 0)
+                first = text_lines[n - 1]
+                out.append((path, n, first, first.strip(), len(first) - len(first.lstrip())))
+                scans[a:b] = text_lines[a:b]
+            else:
+                scans[a:b] = got
+        # Sound prefilter: scan_text(code(line)) only blanks characters with spaces, never inserts them,
+        # and NOCLOBBER requires "set" while SHARED_TMP requires "/tmp" or "TMPDIR".
+        for n, (line, scan) in enumerate(zip(text_lines, scans), 1):
+            if scan is None:
+                if "/tmp" not in line and "TMPDIR" not in line and "set" not in line:
+                    continue
+                scan = shell_tree.scan_text(shell_tree.code(line))
+            if "/tmp" not in scan and "TMPDIR" not in scan and "set" not in scan:
+                continue
             for m in [*NOCLOBBER.finditer(scan), *SHARED_TMP.finditer(scan)]:
                 out.append((path, n, line, m.group(0), m.start()))
     return out
@@ -511,6 +527,42 @@ class ScratchClassificationTests(unittest.TestCase):
         self.assertEqual(paths, {"scripts/shebang-unresolved", "scripts/mixed.sh"})
 
 
+    def test_single_pass_hits_matches_two_pass_unparsed_and_scan_file(self):
+        files = [
+            *shell_tree.FILES,
+            ("scripts/unrelated.py", "x = 1 + 2\ny = 'hello world'\n", False),
+            ("scripts/non_shell_hit.py", "p = '/tmp/foo.$USER'\n", True),
+            ("scripts/non_shell_noclobber.py", "cmd = 'set -C'\n", True),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q", tmp], check=True, env=env)
+            for rel, text, _ in files:
+                dest = Path(tmp) / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text)
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True, env=env)
+            root = Path(tmp)
+            fast = hits(root)
+            baseline = []
+            for rel in subprocess.run(["git", "-C", tmp, "ls-files", "--", *DIRS],
+                                      capture_output=True, text=True, check=True).stdout.splitlines():
+                if skipped(rel):
+                    continue
+                text = (root / rel).read_text()
+                if shell_tree.shebang(text) == "unresolved":
+                    first = text.split("\n", 1)[0]
+                    baseline.append((rel, 1, first, first, 0))
+                text_lines = text.split("\n")
+                for n in shell_tree.unparsed(rel, text):
+                    first = text_lines[n - 1]
+                    baseline.append((rel, n, first, first.strip(), len(first) - len(first.lstrip())))
+                for n, (line, scan) in enumerate(zip(text_lines, shell_tree.scan_file(rel, text, root=tmp)), 1):
+                    for m in [*NOCLOBBER.finditer(scan), *SHARED_TMP.finditer(scan)]:
+                        baseline.append((rel, n, line, m.group(0), m.start()))
+            self.assertEqual(fast, baseline)
+
+
 class NoclobberSweep(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -596,12 +648,28 @@ class NoclobberSweep(unittest.TestCase):
 
     def test_the_corpus_is_shell(self):
         self.assertTrue(shutil.which("bash"), "bash is needed to read the corpus; a host without it fails, never skips")
-        bad = [line for line, _ in shell_tree.corpus() if line not in shell_tree.NOT_SHELL
-               and subprocess.run(["bash", "-n", "-c", line], capture_output=True, stdin=subprocess.DEVNULL).returncode != 0]
-        # -O extglob: bash -n runs no shopt, and a FILES case turns extglob on (the upstream's extglob rows).
-        bad += [path for path, text, _ in shell_tree.FILES if not path.endswith(".yml")
-                and subprocess.run(["bash", "-O", "extglob", "-n"], input=text, capture_output=True,
-                                   text=True, timeout=60).returncode != 0]
+        lines = [line for line, _ in shell_tree.corpus() if line not in shell_tree.NOT_SHELL]
+        files = [(path, text) for path, text, _ in shell_tree.FILES if not path.endswith(".yml")]
+
+        # Pure offline syntax check (`bash -n`): strip BASH_ENV so non-interactive startup does not expand
+        # and source CI hook scripts on every corpus line (~1,200+ spawns).
+        bash_env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
+
+        def check_line(line: str) -> str | None:
+            done = subprocess.run(["bash", "-n", "-c", line], capture_output=True, stdin=subprocess.DEVNULL,
+                                  env=bash_env)
+            return line if done.returncode != 0 else None
+
+        def check_file(item: tuple[str, str]) -> str | None:
+            path, text = item
+            # -O extglob: bash -n runs no shopt, and a FILES case turns extglob on (the upstream's extglob rows).
+            done = subprocess.run(["bash", "-O", "extglob", "-n"], input=text, capture_output=True,
+                                  text=True, timeout=60, env=bash_env)
+            return path if done.returncode != 0 else None
+
+        with ThreadPoolExecutor(max_workers=min(16, (os.cpu_count() or 1) * 2)) as pool:
+            bad = [row for row in pool.map(check_line, lines) if row is not None]
+            bad += [row for row in pool.map(check_file, files) if row is not None]
         self.assertEqual(bad, [])
 
     def test_a_whole_file_is_read_in_context(self):

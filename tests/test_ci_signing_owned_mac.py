@@ -222,7 +222,7 @@ LABEL_LITERAL = re.compile(r"'([^']*)'")
 def dotted(value: Any) -> Any:
     """value with every literal index (['x'] or [\"x\"]) in its expressions written as .x."""
     if isinstance(value, str):
-        return LITERAL_INDEX.sub(lambda m: "." + (m.group(1) or m.group(2)), value)
+        return LITERAL_INDEX.sub(lambda m: "." + (m.group(1) or m.group(2)), value) if "[" in value else value
     if isinstance(value, workflow_jobs.Job):
         return workflow_jobs.Job({dotted(key): dotted(item) for key, item in value.items()}, dotted(value.inherited_env),
                                  value.document)
@@ -604,7 +604,7 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
     exclusive = picked = 0
     seen: set[tuple[str, str]] = set()
     for workflow, document in documents.items():
-        jobs = dotted(document).get("jobs") or {}
+        jobs = dotted(document.get("jobs") or {})
         for name, job in jobs.items():
             if not isinstance(job, dict):
                 continue
@@ -1380,9 +1380,12 @@ class ClassificationTests(unittest.TestCase):
 
     @staticmethod
     def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:
-        documents = copy.deepcopy(documents)
-        documents[workflow]["jobs"][name] = job
-        return documents
+        # Only copy the single modified workflow entry instead of deep-copying all ~350 workflows.
+        updated_doc = dict(documents[workflow])
+        updated_jobs = dict(updated_doc["jobs"])
+        updated_jobs[name] = job
+        updated_doc["jobs"] = updated_jobs
+        return {**documents, workflow: updated_doc}
 
     def test_a_new_job_with_the_trait_and_no_entry_is_named(self) -> None:
         documents = workflows()
@@ -1469,6 +1472,16 @@ class ClassificationTests(unittest.TestCase):
         found, _, _ = classification_failures(self._with(documents, "release.yml", "build-sign-notarize-blacksmith", twin))
         self.assertTrue(any(why.startswith("release.yml build-sign-notarize-blacksmith: in EXCLUSIVE_EXEMPT")
                             and "can reach an owned Mac" in why for why in found), found)
+
+    def test_with_isolates_modified_workflow_and_dotted_fast_path_matches_regex(self) -> None:
+        base = {"a.yml": {"jobs": {"j1": {"runs-on": "ubuntu-24.04"}}}, "b.yml": {"jobs": {"j2": {"runs-on": "macos-26"}}}}
+        added = {"runs-on": "${{ needs['pick'].outputs['runner'] }}"}
+        mutated = self._with(base, "a.yml", "j_new", added)
+        self.assertIn("j_new", mutated["a.yml"]["jobs"])
+        self.assertNotIn("j_new", base["a.yml"]["jobs"])
+        self.assertIs(mutated["b.yml"], base["b.yml"])
+        self.assertEqual(dotted("plain string"), "plain string")
+        self.assertEqual(dotted(added)["runs-on"], "${{ needs.pick.outputs.runner }}")
 
     def test_every_exempt_entry_gives_a_reason(self) -> None:
         for key, reason in {**EXCLUSIVE_EXEMPT, **OWNED_PICK_EXEMPT}.items():

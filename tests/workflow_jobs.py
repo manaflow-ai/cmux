@@ -20,6 +20,7 @@ PyYAML reads the `on:` key as the boolean True; a guard that needs the triggers 
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import re
@@ -256,13 +257,66 @@ def inheriting(document: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def document(source: str | Path) -> dict[str, Any]:
-    """The whole workflow, from a path or from its text. Each job is a Job, carrying the workflow env it inherits."""
-    text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
+_ORIG_YAML_LOAD = yaml.load
+
+
+def _clone_yaml_plain(value: Any) -> Any:
+    """Fast recursive clone for parsed YAML trees without aliases."""
+    t = type(value)
+    if t is str or t is int or t is bool or value is None or t is float:
+        return value
+    if t is dict:
+        return {k: _clone_yaml_plain(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml_plain(v) for v in value]
+    return copy.deepcopy(value)
+
+
+def _clone_yaml_aliased(value: Any, memo: dict[int, Any]) -> Any:
+    """Fast recursive clone preserving shared object identity for YAML anchors/aliases."""
+    t = type(value)
+    if t is str or t is int or t is bool or value is None or t is float:
+        return value
+    obj_id = id(value)
+    existing = memo.get(obj_id)
+    if existing is not None:
+        return existing
+    if t is dict:
+        out: dict[Any, Any] = {}
+        memo[obj_id] = out
+        for k, v in value.items():
+            out[k] = _clone_yaml_aliased(v, memo)
+        return out
+    if t is list:
+        out_list: list[Any] = []
+        memo[obj_id] = out_list
+        out_list.extend(_clone_yaml_aliased(v, memo) for v in value)
+        return out_list
+    out_other = copy.deepcopy(value, memo)
+    memo[obj_id] = out_other
+    return out_other
+
+
+@lru_cache(maxsize=2048)
+def _cached_yaml_document(text: str) -> tuple[dict[str, Any], bool]:
+    """Parse a workflow YAML document with _UniqueKeyLoader once per exact text."""
     loaded = yaml.load(text, Loader=_UniqueKeyLoader)
     if not isinstance(loaded, dict):
         raise ValueError(f"workflow is not a mapping: {type(loaded).__name__}")
-    return inheriting(loaded)
+    return loaded, ("&" in text and "*" in text)
+
+
+def document(source: str | Path) -> dict[str, Any]:
+    """The whole workflow, from a path or from its text. Each job is a Job, carrying the workflow env it inherits."""
+    text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
+    if yaml.load is not _ORIG_YAML_LOAD:
+        loaded = yaml.load(text, Loader=_UniqueKeyLoader)
+        if not isinstance(loaded, dict):
+            raise ValueError(f"workflow is not a mapping: {type(loaded).__name__}")
+        return inheriting(loaded)
+    cached, has_aliases = _cached_yaml_document(text)
+    cloned = _clone_yaml_aliased(cached, {}) if has_aliases else _clone_yaml_plain(cached)
+    return inheriting(cloned)
 
 
 # RFD 0284: the step that lays ci-stable scripts/ci over a checkout (.github/actions/ci-infra-lay). A guard of a
