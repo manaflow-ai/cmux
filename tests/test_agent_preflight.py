@@ -383,6 +383,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
         job = self.tmp / "job"
         shutil.rmtree(job, True)
         (job / "temp").mkdir(parents=True)
+        (job / "base").symlink_to(ROOT)  # the trusted scripts checkout
         output = job / "github-output"
         output.write_text("", encoding="utf-8")
         env = {
@@ -397,6 +398,9 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
+            "CMUX_PR_HISTORY_STORE": str(self.tmp / "no-store"),
+            "CMUX_PR_HISTORY_DEPTHS": "2 4",
+            "CMUX_PR_HISTORY_RETRY_S": "0",
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": f"url.file://{self.remote}.insteadOf",
             "GIT_CONFIG_VALUE_0": "https://github.com/o/r.git",

@@ -115,6 +115,7 @@ jobs:
             scripts/cmux-next/arch_counts.py
             scripts/cmux-next/arch_rules
             scripts/cmux-next/check-no-godfiles.sh
+            scripts/cmux-next/fetch-pr-history.sh
             scripts/cmux-next/godfile-baseline.tsv
             scripts/check-profanity.py
             scripts/profanity
@@ -186,9 +187,10 @@ jobs:
           # as this change's files. GitHub's compare names the merge base and how many commits the head
           # has past it: fetch the base tip and the merge base at depth 1 and the head that many commits
           # deep plus one, so the head's history reaches the merge base (blobless: commits and trees only).
-          # The compare is a hint, not the proof: when it fails, or refs/pull/N/head moved past HEAD_SHA so
-          # that depth falls short, deepen (doubling, bounded) until `git merge-base` finds it. A merge base
-          # still out of reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
+          # The compare is the fast path, not the proof: when it fails, or refs/pull/N/head moved past
+          # HEAD_SHA so that depth falls short, the shared scripts/cmux-next/fetch-pr-history.sh deepens
+          # (64, 512, 4096, then whole) until `git merge-base` finds it. A merge base still out of reach
+          # fails this step as infra (::error::), never as the PR's NEEDS_FIX.
           fetch() {
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
               fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
@@ -201,23 +203,17 @@ jobs:
             fetch --depth="$((ahead + 1))" pr-head "refs/pull/$PR_NUM/head" || fetch --depth="$((ahead + 1))" pr-head "$HEAD_SHA"
           else
             echo "::warning::GitHub compare ${BASE_SHA}...${HEAD_SHA} gave no merge base (got '${compare}'); deepening to find it"
-            merge_base="" ahead=0
-            fetch --depth=1 pr-head "$BASE_SHA"
-            fetch --depth=1 pr-head "refs/pull/$PR_NUM/head" || fetch --depth=1 pr-head "$HEAD_SHA"
+            merge_base=""
           fi
-          git -C pr-head cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null || fetch --depth="$((ahead + 1))" pr-head "$HEAD_SHA"
-          found() { git -C pr-head merge-base "${merge_base:-$BASE_SHA}" "$HEAD_SHA" 2>/dev/null; }
-          deepen=$(( ahead + 1 > 32 ? ahead + 1 : 32 ))
-          for _round in 1 2 3 4; do
-            [ -n "$(found)" ] && break
-            if [ -n "$merge_base" ]; then fetch --deepen="$deepen" pr-head "$HEAD_SHA"
-            else fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"; fi
-            deepen=$((deepen * 2))
-          done
-          reached="$(found)" || true
-          [ -n "$reached" ] && [ -z "$merge_base" ] && merge_base="$reached"
-          [ -n "$merge_base" ] && [ "$reached" = "$merge_base" ] || {
-            echo "::error::infra: the fetched head ${HEAD_SHA} does not reach its merge base with ${BASE_SHA} (${merge_base:-unknown}) after bounded deepening; not a finding of this PR"; exit 1; }
+          if [ -z "$merge_base" ] || ! git -C pr-head cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
+            || [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA" 2>/dev/null)" != "$merge_base" ]; then
+            (
+              n="${GIT_CONFIG_COUNT:-0}"
+              export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
+              cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
+            ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
+            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
+          fi
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
           git -C pr-head sparse-checkout init --no-cone
