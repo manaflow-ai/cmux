@@ -38,7 +38,7 @@ struct PerfPage: View {
 
             Section {
                 Toggle(isOn: Binding(get: { monitor == "on" }, set: { tools.setMonitoring($0) })) {
-                    SettingsLabel(verbatim: "Performance Monitor", symbol: "gauge.with.dots.needle.67percent")
+                    SettingsLabel(verbatim: "Performance Monitor")
                 }
                 .accessibilityIdentifier("settings.perf.monitor")
                 ForEach(tools.addresses, id: \.self) { address in // visible-only: this iPhone's few addresses
@@ -55,7 +55,7 @@ struct PerfPage: View {
                 }
                 if tools.monitoring {
                     ShareLink(item: PerfRecordingFile(), preview: SharePreview(Text(verbatim: "cmux performance recording"))) {
-                        SettingsLabel(verbatim: "Share Recording", symbol: "square.and.arrow.up")
+                        SettingsLabel(verbatim: "Share Recording")
                     }
                     .accessibilityIdentifier("settings.perf.share")
                 }
@@ -80,7 +80,7 @@ struct PerfPage: View {
                     Button(role: .destructive) {
                         tools.stop()
                     } label: {
-                        SettingsLabel(verbatim: "Stop \(running.title)", symbol: "stop.circle")
+                        SettingsLabel(verbatim: "Stop \(running.title)", action: "stop.circle")
                     }
                     .accessibilityIdentifier("settings.perf.stop")
                 } else {
@@ -91,7 +91,7 @@ struct PerfPage: View {
                         Text(verbatim: "3 min").tag(180.0)
                         Text(verbatim: "10 min").tag(600.0)
                     } label: {
-                        SettingsLabel(verbatim: "Run for", symbol: "timer")
+                        SettingsLabel(verbatim: "Run for")
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.seconds")
@@ -100,12 +100,12 @@ struct PerfPage: View {
                         Text(verbatim: "Skim").tag("skim")
                         Text(verbatim: "Hard: flings, turns, crawls").tag("hard")
                     } label: {
-                        SettingsLabel(verbatim: "Scroll the list for me", symbol: "arrow.up.and.down")
+                        SettingsLabel(verbatim: "Scroll the list for me")
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.scroll")
                     Toggle(isOn: $wholeList) {
-                        SettingsLabel(verbatim: "Every workspace at once (no pages)", symbol: "list.bullet")
+                        SettingsLabel(verbatim: "Every workspace at once (no pages)")
                     }
                     .accessibilityIdentifier("settings.perf.whole")
                     ForEach(PerfTools.presets) { preset in
