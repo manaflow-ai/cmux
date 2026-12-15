@@ -154,14 +154,10 @@ fn retry_decided_on(error: &str) -> bool {
         || crate::model_catalog::is_model_error(error)
 }
 
+pub use crate::hub_parts::auto_resume_delays::MAX_CONFIGURED_ATTEMPTS;
+
 /// Waits before attempts 1, 2, 3 and 4, in milliseconds.
 pub const DEFAULT_DELAYS_MS: [u64; 4] = [10_000, 60_000, 300_000, 1_200_000];
-
-/// Most attempts `autoResumeDelaysMs` may set. The default's four span about 26 minutes, which a
-/// capacity outage outlives; twelve entries of up to an hour each let a configured loop ride one
-/// out, and still bound the attempt a prompt id's suffix carries and what one cut turn writes to
-/// the log. Never a floor on the default, which stays four.
-pub const MAX_CONFIGURED_ATTEMPTS: usize = 12;
 
 /// How many attempts the configured waits allow, for a chain of daemon restarts as for a turn a
 /// transport cut: one per wait, or the default's four when the config says nothing. 0 (`[]`)
@@ -298,9 +294,7 @@ pub(in crate::hub) fn resent_command(text: &str) -> Option<&str> {
     (t == "/compact" || t.starts_with("/compact ")).then_some(t)
 }
 
-/// Shortest and longest configured wait, in milliseconds.
-const MIN_DELAY_MS: u64 = 1_000;
-const MAX_DELAY_MS: u64 = 3_600_000;
+use crate::hub_parts::auto_resume_delays::{MAX_DELAY_MS, MIN_DELAY_MS};
 
 /// The prompt-id suffix of an automatic continuation, before its attempt number.
 const SUFFIX: &str = "~resume-";
@@ -670,40 +664,6 @@ pub(super) fn staggered(delay: u64, session_id: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     session_id.hash(&mut h);
     delay.saturating_add(h.finish() % (delay / 5 + 1))
-}
-
-/// `autoResumeDelaysMs` as the config gives it, checked: see the module doc.
-pub(crate) fn delays_from_config<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Vec<u64>>, D::Error> {
-    use serde::Deserialize;
-    Ok(Option::<Value>::deserialize(d)?.and_then(|v| checked_delays(&v)))
-}
-
-fn checked_delays(v: &Value) -> Option<Vec<u64>> {
-    let refuse = |why: String| -> Option<Vec<u64>> {
-        tracing::warn!("autoResumeDelaysMs: {why}; using the default waits");
-        None
-    };
-    let Some(items) = v.as_array() else {
-        return refuse(format!("{v} is not a list of milliseconds"));
-    };
-    let mut delays = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(ms) = item.as_u64() else {
-            return refuse(format!("{item} is not a whole number of milliseconds of 0 or more"));
-        };
-        delays.push(ms.clamp(MIN_DELAY_MS, MAX_DELAY_MS));
-    }
-    if delays.len() > MAX_CONFIGURED_ATTEMPTS
-        || delays.iter().zip(items).any(|(d, i)| i.as_u64() != Some(*d))
-    {
-        delays.truncate(MAX_CONFIGURED_ATTEMPTS);
-        tracing::warn!(
-            "autoResumeDelaysMs: kept to {MAX_CONFIGURED_ATTEMPTS} attempts of 1 s to 1 h each: {delays:?}"
-        );
-    }
-    Some(delays)
 }
 
 impl TurnInfo {

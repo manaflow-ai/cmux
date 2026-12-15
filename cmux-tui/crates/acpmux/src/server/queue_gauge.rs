@@ -65,3 +65,13 @@ pub(crate) fn status() -> Value {
         "largest": top,
     })
 }
+
+/// `gauges` in `_acpmux/status`: [`crate::gauges::Gauges::status`] with each connection's queue.
+pub fn daemon_status() -> Value {
+    let mut status = crate::gauges::global().status();
+    if let Some(fields) = status.as_object_mut() {
+        fields.insert("queues".into(), status());
+        fields.insert("log".into(), crate::log_repeats::status());
+    }
+    status
+}
