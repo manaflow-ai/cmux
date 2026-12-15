@@ -89,3 +89,41 @@ fn ls_shows_one_compact_line() {
         )
     );
 }
+
+#[test]
+fn ls_shows_live_waiting_depth_after_counters_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outbox.json");
+    write(&path, b"{").unwrap();
+    let reset = read(&path, 42);
+    assert_eq!(
+        ls_line(&reset.status(3, Some(65_000))).as_deref(),
+        Some("sends: 3 waiting now, oldest waiting 65 s")
+    );
+    // A writer can hold the book before the first cached stats answer exists.
+    assert_eq!(
+        ls_line(&Counters::default().status(3, None)).as_deref(),
+        Some("sends: 3 waiting now")
+    );
+    assert_eq!(ls_line(&reset.status(0, None)), None);
+}
+
+#[test]
+fn ls_shows_deliveries_completed_after_counters_reset() {
+    let mut reset = Counters::starting(42);
+    reset.note_change((State::Delivering, 1), State::Delivered, 1, 0, None, 9);
+    assert_eq!(
+        ls_line(&reset.status(0, None)).as_deref(),
+        Some("sends: 0 queued, 1 delivered, 0 failed, 0 held, 0 retries, p50 ≤16 ms, p95 ≤16 ms")
+    );
+}
+
+#[test]
+fn ls_preserves_relay_only_summary() {
+    let mut c = Counters::starting(1);
+    c.note_relay_lease(2);
+    assert_eq!(
+        ls_line(&c.status(0, None)).as_deref(),
+        Some("sends: 0 queued, 0 delivered, 0 failed, 0 held, 0 retries; relay 1 leases, 1 again")
+    );
+}

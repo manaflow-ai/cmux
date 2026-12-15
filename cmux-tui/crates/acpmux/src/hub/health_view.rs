@@ -80,11 +80,16 @@ impl Hub {
         }
         self.refresh_for_version_changes(&rows, None).await;
         if update {
+            self.refresh_for_sign_in_changes(&rows).await;
             self.announce_harnesses().await;
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
         // Each row with its one verdict, which the picker, Settings and onboarding read.
+        // A check can predate the model probe: a sign-in refusal the probe met since is the
+        // evidence (Cursor read ready and unknown while its probe said "Authentication required").
+        let rows =
+            crate::harness_health::verdict::with_probe_refusals(rows, &self.probe_failures_raw());
         Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
@@ -288,6 +293,7 @@ impl Hub {
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
             let rows = self.health.check_in_background(self.health_subjects().await).await;
             self.refresh_for_version_changes(&rows, None).await;
+            self.refresh_for_sign_in_changes(&rows).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
@@ -344,6 +350,53 @@ impl Hub {
         let hub = self.clone();
         self.scope.spawn_named("version-change-live-models", async move {
             hub.probe_live_models(false, Some(changed)).await;
+        });
+    }
+
+    /// A health refresh (for example `followLogin` watching a sign-in terminal) saw
+    /// `row.auth == Auth::SignedIn` while the harness still holds a pre-login sign-in refusal or
+    /// has no cached ACP models yet. Evict any pre-login pooled spare and re-probe immediately in
+    /// the background (skipping any harness already checking) so models populate right away
+    /// instead of waiting for `FAILED_REPROBE_AGE` (60 s) or `LIVE_MAX_AGE` (especially for
+    /// Keychain-backed CLIs whose sign-in changes no watched file).
+    pub(super) async fn refresh_for_sign_in_changes(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+    ) {
+        let mut to_probe = std::collections::BTreeSet::new();
+        let failed = self.probe_failures_raw();
+        for row in rows {
+            if row.auth != crate::harness_health::Auth::SignedIn || !self.probes(&row.id) {
+                continue;
+            }
+            let (_, _, checking) = self.probe_view(&row.id);
+            if checking {
+                continue;
+            }
+            let stale_sign_in_refusal = failed.get(&row.id).is_some_and(|err| {
+                crate::harness_health::names_sign_in(err)
+                    || crate::recovery::probe_wants_sign_in(err)
+            });
+            let missing_acp_without_error = !failed.contains_key(&row.id)
+                && self.live_models_for(&row.id).is_none()
+                && self.model_lists.acp_list(&row.id).is_none();
+            if stale_sign_in_refusal || missing_acp_without_error {
+                to_probe.insert(row.id.clone());
+            }
+        }
+        if to_probe.is_empty() {
+            return;
+        }
+        tracing::info!(
+            agents = ?to_probe,
+            "harness health read signed in after a sign-in refusal or empty model list; probing again"
+        );
+        for id in &to_probe {
+            self.pool_evict_harness(id);
+        }
+        let hub = self.clone();
+        self.scope.spawn_named("health-sign-in-reprobe", async move {
+            hub.probe_models_with(true, false, Some(to_probe)).await;
         });
     }
 }
