@@ -605,10 +605,10 @@ pub(crate) fn file_auth(
             // 1.4.28 refuses every session then ("log in to Muse before opening a session",
             // scratch HOME 2026-12-14), and nothing else (no keychain) holds its login.
             let default = muse_default_auth_file(env, &home);
-            let files = if default == file { vec![file] } else { vec![file, default] };
-            files.iter().all(|file| muse_providers(file) == Some(false)).then(|| {
-                (Auth::SignedOut, Some(format!("no Muse sign-in in {}", files[0].display())))
-            })
+            let signed_out = muse_providers(&file) == Some(false)
+                && (default == file || muse_providers(&default) == Some(false));
+            signed_out
+                .then(|| (Auth::SignedOut, Some(format!("no Muse sign-in in {}", file.display()))))
         }),
         _ => None,
     }
