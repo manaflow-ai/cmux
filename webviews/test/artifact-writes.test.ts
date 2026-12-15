@@ -55,13 +55,15 @@ test("a complete create opens its document", () => {
   ).toEqual(opened(newDoc));
 });
 
-test.each([
+const temporaryWrites: [string, string, Artifact["kind"], string][] = [
   ["/tmp/notes.md", "md", "markdown", "# Notes"],
   ["/private/tmp/plan.MARKDOWN", "markdown", "markdown", "# Plan"],
   ["/var/tmp/map.svg", "svg", "svg", "<svg />"],
   ["/private/var/folders/ab/cd/T/demo.jsx", "jsx", "html", "<main>Demo</main>"],
   ["/tmp/demo.tsx", "tsx", "html", "export default () => <main>Demo</main>"],
-])("a completed temporary write keeps the recorded %s source", (path, lang, kind, code) => {
+];
+
+test.each(temporaryWrites)("a completed temporary write keeps the recorded %s source", (path, lang, kind, code) => {
   const expected = [{ path, lang, kind, code }];
   expect(toolArtifacts(call({ diffs: [{ path, newText: code }] }))).toEqual(expected);
   expect(toolArtifacts(call({ inputSummary: JSON.stringify({ file_path: path, content: code }) }))).toEqual(expected);

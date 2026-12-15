@@ -94,8 +94,7 @@ export function outputsSection(
       trailing: String(artifacts),
       action: actions.add("outputs.openGallery", onOpenArtifacts),
     });
-  for (const file of [...files, ...linkedFiles]) {
-    const diff = "edits" in file ? file : undefined;
+  const addFile = (file: OutputFile, diff?: TurnFile) => {
     const open = diff ? onOpenFile : input.onOpenPath;
     const cut = file.displayPath.lastIndexOf("/");
     const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
@@ -112,7 +111,9 @@ export function outputsSection(
           }
         : {}),
     });
-  }
+  };
+  for (const file of files) addFile(file, file);
+  for (const file of linkedFiles) addFile(file);
   for (const link of links)
     rows.push({
       id: `link:${link.url}`,
