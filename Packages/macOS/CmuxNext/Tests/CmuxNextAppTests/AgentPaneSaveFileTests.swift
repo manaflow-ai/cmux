@@ -1,3 +1,4 @@
+import AppKit
 @testable import CmuxNextAgentPane
 import Foundation
 import Testing
@@ -55,6 +56,42 @@ struct AgentPaneSaveFileTests {
         _ = await Self.ask(model, "pane.saveLog", ["text": "{}\n", "suggestedName": ""])
         #expect(saved.last?.suggestedName == "acp.jsonl")
         #expect(saved.last?.kind == .log)
+    }
+
+    @Test func sharingIsAFreshChoiceForDocumentsOnly() throws {
+        let panel = AgentPaneSavePanel()
+        for kind in [AgentPaneSave.Kind.html, .svg, .markdown] {
+            let option = try #require(panel.shareOption(for: kind))
+            #expect(option.state == .off)
+            option.state = .on
+            #expect(panel.shareOption(for: kind)?.state == .off)
+        }
+        for kind in [AgentPaneSave.Kind.log, .csv, .json] {
+            #expect(panel.shareOption(for: kind) == nil)
+        }
+    }
+
+    @Test func onlyAConfirmedSuccessfulSaveCanOfferTheChosenFile() throws {
+        let panel = AgentPaneSavePanel()
+        let document = try #require(AgentPaneSave(text: "# Selected version", suggestedName: "Plan", kind: .markdown))
+        let option = try #require(panel.shareOption(for: document.kind))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var offered: [URL] = []
+        let show = { (file: URL) in offered.append(file) }
+        let saved = try panel.finish(document, destination: url, share: option, showPicker: show)
+        #expect(saved)
+        option.state = .on
+        let cancelled = try panel.finish(document, destination: nil, share: option, showPicker: show)
+        #expect(!cancelled)
+        #expect(throws: (any Error).self) {
+            _ = try panel.finish(document, destination: url.appendingPathComponent("invalid"), share: option, showPicker: show)
+        }
+        #expect(offered.isEmpty)
+        let shared = try panel.finish(document, destination: url, share: option, showPicker: show)
+        #expect(shared)
+        #expect(offered == [url])
+        #expect(try String(contentsOf: url, encoding: .utf8) == document.text)
     }
 
     @Test func refusesAnotherKindNoTextOrNoSavePanel() async {

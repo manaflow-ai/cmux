@@ -39396,6 +39396,18 @@
         }
       }
     },
+    "agentPane.shareAfterSaving": {
+      "comment": "Checkbox in the Save Document dialog that opens the system share menu for the saved file.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share after saving"
+          }
+        }
+      }
+    },
     "agentPane.harness.unavailable": {
       "extractionState": "manual",
       "localizations": {
