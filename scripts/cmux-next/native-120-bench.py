@@ -39,6 +39,7 @@ import argparse, glob, importlib.util, json, os, plistlib, signal, socket, subpr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from bench_launch import socket_candidates, wait_for_socket  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
 
 NEXT_DIR = "cmux-next" if sys.platform == "darwin" else "cmux"
@@ -69,7 +70,8 @@ with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
     PLIST = plistlib.load(f)
 TAG = opts.tag or os.path.basename(APP)[len("cmux DEV "):-len(".app")]
 BINARY = os.path.join(APP, "Contents/MacOS", PLIST["CFBundleExecutable"])
-SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
+SOCKETS = socket_candidates(TAG, APP)  # the app's control socket names (ControlSocketPath), most likely first
+SOCKET = None
 START = [int(v) for v in opts.start.split(",")]
 WANTED = [p for p in opts.phases.split(",") if p]
 JSON_PATH = opts.json or os.path.join(opts.out, "report.json")
@@ -337,8 +339,6 @@ def save(report):
         json.dump(report, f, indent=1)
 
 
-if os.path.exists(SOCKET):
-    os.unlink(SOCKET)
 for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.path.isdir(tag_state) and not os.path.islink(tag_state):
@@ -366,8 +366,9 @@ REPORT = {"suite": "native-120", "tag": TAG, "app": APP, "pid": APP_PROC.pid, "c
 CONTEXT = {}
 status = 0
 try:
-    if not wait(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), 180):
-        sys.exit("native-120: the app did not come up")
+    SOCKET = wait_for_socket(SOCKETS, timeout=180)
+    if not SOCKET or not wait(lambda: "error" not in (rpc("debug.focus") or {"error": 1}), 120):
+        sys.exit(f"native-120: the app did not come up (control socket {SOCKET or 'not found'}; looked in {SOCKETS[:3]})")
     wait_until(focused_pane, "a focused pane in the app's first window", timeout=30)
     REPORT["screens"] = rpc("debug.screens")
     REPORT["probes"] = rpc("perf.probes.enable", {"on": True, "ttl_s": 3600})
