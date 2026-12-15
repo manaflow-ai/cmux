@@ -16,11 +16,17 @@
 //!   the one it holds, and reads `list-personal` for any other.
 //! - `workspaces`: the change set of the reply's `workspaces`
 //!   (`cmux_layout_reducer::personal_rows`). It is left out when the change is not one of their
-//!   order alone: a session, profile, pin, group, terminal or browser profile record changed, or a
-//!   workspace row that stays changed its group or theme. It is also left out when the client's
-//!   rows are not numbered by their place (`index` 0, 1, 2, ...) before and after: a remote device
-//!   that may not see an incognito workspace gets the rows after it with the places they have on
-//!   the Mac, and a change set says no `index`. The client reads `list-personal` then, as it did.
+//!   order and of the room pins alone: a session, profile, group, terminal or browser profile
+//!   record changed, or a workspace row that stays changed its group or theme. It is also left out
+//!   when the client's rows are not numbered by their place (`index` 0, 1, 2, ...) before and
+//!   after: a remote device that may not see an incognito workspace gets the rows after it with
+//!   the places they have on the Mac, and a change set says no `index`. The client reads
+//!   `list-personal` then, as it did.
+//! - `pins`: the change set of the reply's `pins` (`cmux_layout_reducer::personal_pins`), beside
+//!   `workspaces` and only with it, when a pin changed. The Mac app pins a new workspace to its
+//!   window's room before it creates it, so a workspace added from the Mac changes both: without
+//!   this part each such add was a whole `list-personal` read (31 and 30 of them, 1.74 and 1.89 MB,
+//!   for two bursts of 50 adds on a pair, 2026-12-14).
 //!
 //! Nothing here trusts a commit path to say what it wrote: the change set is the difference
 //! between the reply this subscription was last told and the one `list-personal` answers this
@@ -29,7 +35,7 @@
 //! (`incognito_remote::prune_reply`). One event can cover several commits, and an event that
 //! finds nothing new says the revision it already said.
 
-use cmux_layout_reducer::personal_rows;
+use cmux_layout_reducer::{personal_pins, personal_rows};
 use serde_json::{Value, json};
 
 use crate::Mux;
@@ -39,11 +45,12 @@ use crate::Mux;
 /// change set. `identify` lists it.
 pub(crate) const PERSONAL_DELTAS_CAPABILITY: &str = "personal-deltas-v1";
 
-/// What `list-personal` answers one client: its `personal_revision`, its `workspaces`, and every
-/// other part as one value.
+/// What `list-personal` answers one client: its `personal_revision`, its `workspaces`, its `pins`,
+/// and every other part as one value.
 struct View {
     revision: u64,
     workspaces: Vec<Value>,
+    pins: Vec<Value>,
     /// Each row's `index` is its place in `workspaces`: what a client that applies a change set
     /// numbers them (`personal_rows::apply`).
     numbered_by_place: bool,
@@ -57,10 +64,11 @@ impl View {
         let parts = reply.as_object_mut()?;
         let revision = parts.remove("personal_revision")?.as_u64()?;
         let Value::Array(workspaces) = parts.remove("workspaces")? else { return None };
+        let Value::Array(pins) = parts.remove("pins")? else { return None };
         let numbered_by_place = workspaces.iter().enumerate().all(|(place, row)| {
             row.get("index").and_then(Value::as_u64) == u64::try_from(place).ok()
         });
-        Some(Self { revision, workspaces, numbered_by_place, rest: reply })
+        Some(Self { revision, workspaces, pins, numbered_by_place, rest: reply })
     }
 }
 
@@ -86,11 +94,17 @@ impl Follower {
             return personal_changed_json(personal_revision, None, None);
         };
         let previous = self.held.as_ref().map(|held| held.revision);
+        // Both change sets or neither: a client applies an event whole or reads the reply.
         let changes = match &self.held {
             Some(held)
                 if held.rest == now.rest && held.numbered_by_place && now.numbered_by_place =>
             {
-                personal_rows::changes(&held.workspaces, &now.workspaces)
+                let pins = if held.pins == now.pins {
+                    Some(None)
+                } else {
+                    personal_pins::changes(&held.pins, &now.pins).map(Some)
+                };
+                personal_rows::changes(&held.workspaces, &now.workspaces).zip(pins)
             }
             _ => None,
         };
@@ -100,15 +114,23 @@ impl Follower {
     }
 }
 
-fn personal_changed_json(revision: u64, previous: Option<u64>, workspaces: Option<Value>) -> Value {
+/// `changes`: the workspace rows' change set and, when a pin changed, the pins'.
+fn personal_changed_json(
+    revision: u64,
+    previous: Option<u64>,
+    changes: Option<(Value, Option<Value>)>,
+) -> Value {
     let mut event = json!({
         "event": "personal-changed",
         "personal_revision": revision,
     });
     if let (Some(previous), Some(parts)) = (previous, event.as_object_mut()) {
         parts.insert("previous_revision".to_string(), json!(previous));
-        if let Some(workspaces) = workspaces {
+        if let Some((workspaces, pins)) = changes {
             parts.insert("workspaces".to_string(), workspaces);
+            if let Some(pins) = pins {
+                parts.insert("pins".to_string(), pins);
+            }
         }
     }
     event

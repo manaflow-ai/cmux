@@ -45620,6 +45620,11 @@ Result<Json> Codec<PersonalChangedEvent>::encode(const PersonalChangedEvent& val
     auto encoded_personal_revision = encode_value(value.personal_revision);
     if (!encoded_personal_revision) return std::move(encoded_personal_revision).error();
     object.emplace("personal_revision", std::move(encoded_personal_revision).value());
+    if (value.pins) {
+        auto encoded = encode_value(*value.pins);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("pins", std::move(encoded).value());
+    }
     if (value.previous_revision) {
         auto encoded = encode_value(*value.previous_revision);
         if (!encoded) return std::move(encoded).error();
@@ -45645,6 +45650,15 @@ Result<PersonalChangedEvent> Codec<PersonalChangedEvent>::decode(const Json& val
         auto decoded = decode_value<std::uint64_t>(*field_personal_revision);
         if (!decoded) return std::move(decoded).error();
         result.personal_revision = std::move(decoded).value();
+    }
+    const Json* field_pins = value.find("pins");
+    if (field_pins) {
+        if (field_pins->is_null()) {
+            return make_error(ErrorCode::decode, "field 'pins' must not be null");
+        }
+        auto decoded = decode_value<JsonValue>(*field_pins);
+        if (!decoded) return std::move(decoded).error();
+        result.pins = std::move(decoded).value();
     }
     const Json* field_previous_revision = value.find("previous_revision");
     if (field_previous_revision) {

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "e79408842b5bd3364e59bd7036262cc2dd9b79185fe9b40c0d48d8e76f561655";
+inline constexpr std::string_view kProtocolIrSha256 = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4841,6 +4841,7 @@ struct PasteImageResult {
 
 struct PersonalChangedEvent {
     std::uint64_t personal_revision{};
+    std::optional<JsonValue> pins{};
     std::optional<std::uint64_t> previous_revision{};
     std::optional<JsonValue> workspaces{};
     friend bool operator==(const PersonalChangedEvent&, const PersonalChangedEvent&) = default;

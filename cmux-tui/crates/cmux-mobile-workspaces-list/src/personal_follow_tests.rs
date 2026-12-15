@@ -174,3 +174,45 @@ fn the_rest_of_the_reply_stays_as_read() {
     assert_eq!(now["id"], "r1");
     assert_eq!(now["data"]["personal_revision"], 2);
 }
+
+fn pins(entries: &[(&str, &str)]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|(workspace, profile)| {
+            json!({"session_id": "s", "workspace_key": workspace, "profile": profile})
+        })
+        .collect()
+}
+
+/// A workspace the Mac app adds is pinned to its window's room too: the event carries the pins'
+/// change set beside the rows', and both go into the reply held.
+#[test]
+fn an_add_with_its_pin_applies_both() {
+    let mut follow = follow(&["a"], 7);
+    let mut event = event(&["a"], 7, &["a", "b"], 9);
+    event["pins"] =
+        cmux_layout_reducer::personal_pins::changes(&[], &pins(&[("b", "work")])).unwrap();
+    let reply = applied(follow.apply(event.to_string().as_bytes()));
+    assert_eq!(reply["data"]["pins"], json!(pins(&[("b", "work")])));
+    assert_eq!(reply["data"]["workspaces"], json!(rows(&["a", "b"])));
+    assert_eq!(reply["data"]["personal_revision"], json!(9));
+    assert_eq!(follow.revision(), 9);
+}
+
+/// A pins' change set that does not fit the pins held is a whole read, and nothing of the event
+/// went in: not its rows either.
+#[test]
+fn pins_that_do_not_fit_are_a_whole_read_and_change_nothing() {
+    let mut follow = follow(&["a"], 7);
+    let before = follow.reply();
+    let mut event = event(&["a"], 7, &["a", "b"], 9);
+    // The sender starts from a pin this reply does not hold.
+    event["pins"] = cmux_layout_reducer::personal_pins::changes(
+        &pins(&[("a", "work")]),
+        &pins(&[("a", "work"), ("b", "work")]),
+    )
+    .unwrap();
+    assert_eq!(follow.apply(event.to_string().as_bytes()), Step::Reread);
+    assert_eq!(follow.reply(), before);
+    assert_eq!(follow.revision(), 7);
+}

@@ -49289,6 +49289,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "avatar", true, "{\"value\":true}")
 	})
+	t.Run("PersonalChangedEvent.Pins", func(t *testing.T) {
+		var missing PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Pins != nil {
+			t.Fatal("Pins did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pins", false, "")
+		var nullValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"pins\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field pins accepted null")
+		}
+		var presentValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"pins\":{\"value\":true}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Pins == nil {
+			t.Fatal("Pins lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pins", true, "{\"value\":true}")
+	})
 	t.Run("PersonalChangedEvent.PreviousRevision", func(t *testing.T) {
 		var missing PersonalChangedEvent
 		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &missing); err != nil {
@@ -71939,10 +71961,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2031
+	generatedFieldShapeCount               = 2032
 	generatedOptionalNullableFieldCount    = 1406
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 444
+	generatedOptionalNonnullableFieldCount = 445
 	generatedRequiredFieldCount            = 1688
 	generatedRequiredNonnullableFieldCount = 1507
 	generatedConstrainedFieldCount         = 149

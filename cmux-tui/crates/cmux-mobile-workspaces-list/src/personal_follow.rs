@@ -14,14 +14,15 @@
 //!   followed (`None`), and the phone reads `list-personal` after each change, as it did before.
 //! - [`PersonalFollow::apply`] takes an event only when it says the revision it starts from and
 //!   that is the revision held, it carries a change set and nothing this build does not know, and
-//!   the rows that result have the count and the order the Mac says they have. Anything else is
+//!   the rows that result have the count and the order the Mac says they have; so for the room
+//!   pins' change set, when the event has one (`cmux_layout_reducer::personal_pins`). Anything else is
 //!   [`Step::Reread`]: the phone reads `list-personal` again. An event at or below the revision
 //!   held changes nothing ([`Step::Held`]): the reply held already has it.
 //!
 //! One follower is one line's: a new line to the Mac (whose daemon may be another registry, with
 //! revisions of its own) reads `list-personal` first and makes a new follower.
 
-use cmux_layout_reducer::personal_rows;
+use cmux_layout_reducer::{personal_pins, personal_rows};
 use serde_json::{Value, json};
 
 /// What an event did to the reply held.
@@ -46,7 +47,8 @@ pub struct PersonalFollow {
 }
 
 /// The parts of a `personal-changed` event this build reads.
-const EVENT_PARTS: [&str; 4] = ["event", "personal_revision", "previous_revision", "workspaces"];
+const EVENT_PARTS: [&str; 5] =
+    ["event", "personal_revision", "previous_revision", "workspaces", "pins"];
 
 impl PersonalFollow {
     /// The follower of `reply` (a whole `list-personal` reply), or `None` when its rows are not
@@ -111,7 +113,22 @@ impl PersonalFollow {
             return Step::Reread;
         };
         let Some(next) = personal_rows::apply(rows, changes) else { return Step::Reread };
+        // The pins' change set comes with the rows' (a workspace the Mac app adds is pinned to
+        // its window's room first): both go in, or neither does.
+        let pins = match parts.get("pins") {
+            None => None,
+            Some(changes) => {
+                let held = data.get("pins").and_then(Value::as_array);
+                let Some(next) = held.and_then(|held| personal_pins::apply(held, changes)) else {
+                    return Step::Reread;
+                };
+                Some(next)
+            }
+        };
         data.insert("workspaces".to_string(), Value::Array(next));
+        if let Some(pins) = pins {
+            data.insert("pins".to_string(), Value::Array(pins));
+        }
         data.insert("personal_revision".to_string(), json!(revision));
         self.revision = revision;
         Step::Applied(self.reply())
