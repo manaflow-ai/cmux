@@ -548,6 +548,48 @@ class RcPreparation(unittest.TestCase):
                 self.assertIn("github.sha", step["with"]["name"])
                 self.assertIn("github.run_attempt", step["with"]["name"])
 
+    def test_preparation_cannot_request_a_tree_publication(self):
+        jobs, _, _, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
+        name = "build-nightly-app"
+        evaluate = Evaluator(lookup(name)).evaluate
+        steps = jobs[name]["steps"]
+        for title in ("Prefetch the cmux-tui client while the tree publishes", "Mint dispatch token"):
+            step = next(s for s in steps if s.get("name") == title)
+            self.assertIs(truthy(evaluate(strip_expr(step["if"]))), False, title)
+        bundle = next(s for s in steps if s.get("id") == "install_client")
+        self.assertIsNot(truthy(evaluate(strip_expr(bundle["if"]))), False)
+        self.assertEqual(evaluate(strip_expr(bundle["env"]["RC_PIN"])), self.PIN)
+
+    def test_bundle_keeps_exact_reads_and_local_builds_but_fails_on_missing_inputs(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build-nightly-app"]["steps"]
+        bundle = next(s for s in steps if s.get("id") == "install_client")
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
+            script.parent.mkdir(parents=True)
+            script.write_text("""
+echo "$CMUX_TUI_CLIENT_COMMIT $TREE_PENDING $CMUX_TUI_TREE_CLIENT_FALLBACK $CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS \
+$CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS $CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS $CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS"
+exit "$RESULT"
+""")
+            def run(pin, pending, result):
+                env = dict(PATH=os.environ["PATH"], RC_PIN=pin, TREE_PENDING=pending, RESULT=str(result),
+                           CMUX_TUI_CLIENT_KEY="b" * 40, CMUX_TUI_CLIENT_COMMIT=self.PIN,
+                           CMUX_TUI_TREE_CLIENT_FALLBACK="on", CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS="120")
+                return subprocess.run(["bash", "-e", "-c", bundle["run"]], cwd=root, env=env,
+                                      text=True, capture_output=True, timeout=5)
+
+            for pending in ("true", "false"):
+                prepared = run(self.PIN, pending, 0)
+                self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                self.assertEqual(prepared.stdout.split(), [self.PIN, pending, "off", "0", "0", "0", "0"])
+            missing = run(self.PIN, "true", 1)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("b" * 40, missing.stderr)
+            self.assertIn(self.PIN, missing.stderr)
+            normal = run("", "true", 7)
+            self.assertEqual(normal.returncode, 7)
+            self.assertEqual(normal.stdout.split(), [self.PIN, "true", "on", "120"])
+
     def test_verifier_retry_downloads_each_signers_original_attempt(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         signer = jobs["build-sign-notarize-nightly"]
