@@ -3932,15 +3932,21 @@ jobs:
           STAGE_DIR: &rstage ${{ runner.temp }}/nightly-next-recovery
         run: bash scripts/ci/nightly-steps/recover-stage-pending.sh
       - name: Upload the staged notarizations
+        id: up-staged
+        continue-on-error: true
         if: *found
         uses: *a-upload
-        with:
+        with: &staged-up
           name: &rstaged nightly-next-recovery-staged
           path: *rstage
           if-no-files-found: error
           compression-level: 0
           overwrite: true
           retention-days: 1  # retention-class: handoff
+      - name: Upload the staged notarizations (retry)
+        if: "!cancelled() && steps.up-staged.outcome == 'failure' && (steps.find.outputs.found == 'true')"
+        uses: *a-upload
+        with: *staged-up
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: *found
         run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
