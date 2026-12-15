@@ -250,24 +250,32 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               const owner = owners.nth(index);
               await owner.scrollIntoViewIfNeeded();
               const row = owner.locator(surface.row).first();
-              const controls = row.locator(surface.controls).filter({ visible: true });
-              const count = await controls.count();
+              const content = await contentBox(page, owner, surface);
+              if (!content) {
+                failures.push(`${surface.name} #${index}: no content box above its row`);
+                continue;
+              }
+              // The row's controls as they are while it is shown under the pointer (some draw only then),
+              // held as elements so every later step measures the same button.
+              const rowBox = await row.boundingBox();
+              if (!rowBox) continue;
+              await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
+              await settle(page);
+              const controls = [];
+              for (const handle of await row.locator(surface.controls).elementHandles()) {
+                const box = await handle.boundingBox();
+                if (box && box.width > 0 && box.height > 0) controls.push(handle);
+              }
+              const count = controls.length;
               if (count === 0) continue;
               const where = `${surface.name} #${index}`;
               // Every control named before any move, so a failure says which one the pointer is on instead.
-              await controls.evaluateAll(
-                (els, where) => els.forEach((el, i) => el.setAttribute("data-hover-probe", `${where}/${i}`)),
-                where,
-              );
-              const content = await contentBox(page, owner, surface);
-              if (!content) {
-                failures.push(`${where}: no content box above its row`);
-                continue;
-              }
+              for (const [i, handle] of controls.entries())
+                await handle.evaluate((el, id) => el.setAttribute("data-hover-probe", id), `${where}/${i}`);
 
               // Path: content -> gap -> each control.
               for (let at = 0; at < count; at++) {
-                const control = controls.nth(at);
+                const control = controls[at]!;
                 for (const from of [
                   { x: content.x + content.width - 12, y: content.y + content.height / 2 },
                   { x: content.x + 12, y: content.y + content.height / 2 },
@@ -297,7 +305,7 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               }
 
               // Grace: shown, a slip just off the region, back within the grace, the click lands.
-              const first = controls.first();
+              const first = controls[0]!;
               const firstId = `${where}/0`;
               await park(page);
               await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2);
@@ -349,12 +357,12 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               await settle(page);
               for (let at = 0; at < count; at++) {
                 const id = `${where}/${at}`;
-                const box = (await controls.nth(at).boundingBox())!;
+                const box = (await controls[at]!.boundingBox())!;
                 const tall = await reach(page, box.x + box.width / 2, box.y + box.height / 2, 0, 1, id);
                 if (tall < MIN_TARGET_PX)
                   failures.push(`${id}: hit box ${tall} px tall through its middle, under ${MIN_TARGET_PX}`);
                 if (at + 1 < count) {
-                  const next = (await controls.nth(at + 1).boundingBox())!;
+                  const next = (await controls[at + 1]!.boundingBox())!;
                   if (next.y === box.y && next.x > box.x) {
                     const y = box.y + box.height / 2;
                     for (let x = Math.ceil(box.x + box.width / 2); x < next.x + next.width / 2; x++) {
