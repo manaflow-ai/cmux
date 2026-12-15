@@ -55,6 +55,21 @@ import UIKit
         #expect(model.composerFocusRequest == before + 1, "the keyboard key raised nothing")
     }
 
+    /// Tap Mode Entry `hideKey`: the keyboard key that puts the keyboard away turns the mode on;
+    /// in the other variants it only hides the keyboard.
+    @Test(.serialized, arguments: [("hideKey", true), ("handKey", false), ("longPress", false)])
+    func hidingTheKeyboardEntersTheModeOnlyInItsVariant(entry: String, enters: Bool) {
+        let defaults = UserDefaults.standard
+        let key = "devswitch.terminal.tapModeEntry"
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.set(entry, forKey: key)
+        let model = model()
+        model.keyboardVisible = true
+        model.toggleKeyboard()
+        #expect(model.tapMode == enters, "\(entry)")
+    }
+
     @Test func theComposeKeyEndsTheModeAndOpensTheField() {
         let model = model()
         model.composerPresented = false
