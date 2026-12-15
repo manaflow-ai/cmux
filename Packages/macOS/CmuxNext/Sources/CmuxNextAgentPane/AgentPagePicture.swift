@@ -14,6 +14,16 @@ public struct AgentPagePicture {
     public var page: CGRect
     /// The content area's size when the picture was taken. A picture is drawn only in an area of this size.
     public var pane: CGSize
+    /// The theme the page drew in (``AgentPaneView/themeKey(in:surface:)``); nil for a picture of no known theme, which
+    /// stands for any. A picture of another theme than its pane's is never drawn: it showed the page in the colors
+    /// of where it was taken, then the page changed under the person (Leo, 2026-12-09: "the same unthemed flicker").
+    public var theme: String?
+
+    /// Whether a picture of `kept` may cover a pane of `asked`: either side unknown, or the same theme.
+    public static func sameTheme(_ kept: String?, _ asked: String?) -> Bool {
+        guard let kept, let asked else { return true }
+        return kept == asked
+    }
 
     public init(image: NSImage, page: CGRect, pane: CGSize) {
         self.image = image

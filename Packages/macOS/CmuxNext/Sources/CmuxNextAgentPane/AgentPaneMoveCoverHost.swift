@@ -21,9 +21,18 @@ extension AgentPaneView {
     /// A parked spare's exact-size frame covers its move until the live page draws at its resting size.
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, mark: @escaping (String) -> Void) {
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-        let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
-        let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, screen: model.newTab)
-        mark(image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))" : own != nil ? "newTab.cover.own" : "newTab.cover")
+        // The theme the page draws in once in `host`, and whether it is another than where it waited (a workspace with
+        // colors of its own, a theme changed while it was parked). No picture of another theme covers it, nor does the
+        // page show before it drew a frame in the new one: with no picture the pane's ground, in the theme's own
+        // colors, stands in (Leo, 2026-12-09: "opening new workspaces it shifts the composer a little bit and flickers
+        // and there's the same unthemed flicker").
+        let theme = Self.themeKey(in: host, surface: surfaceKind)
+        let rethemed = theme != pageThemeKey
+        let own = redraw.takeRememberedFrame(size: size, appearance: appearance, theme: theme)
+        let image = size == .zero || host.launchImageView != nil ? nil
+            : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, screen: model.newTab, theme: theme)
+        mark(image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))\(rethemed ? " rethemed" : "")"
+            : own != nil ? "newTab.cover.own" : "newTab.cover")
         if let image {
             host.showLaunchImage(image, limit: limit)
             host.launchImageInvokesResizeCallback = false
@@ -38,11 +47,12 @@ extension AgentPaneView {
         let owed = owesNewTabFrame
         if owed { mark("newTab.cover.owed") }
         if pageDrawsOverCovers {
-            // Such a page draws over any cover, in its own window: it stays out of the pane until its frame.
-            placeMovedChromiumPage(requiringFrame: owed)
+            // Such a page draws over any cover, in its own window: it stays out of the pane until a frame there, one
+            // drawn in the theme the move pushes it first (rethemed) or the one it owes for the context it took (owed).
+            placeMovedChromiumPage(requiringFrame: rethemed || owed)
             _ = whenMovedPageShows(clear)
         } else {
-            hideMovedPage(overPicture: image != nil, until: clear)
+            hideMovedPage(overPicture: image != nil, rethemed: rethemed, until: clear)
         }
     }
 }

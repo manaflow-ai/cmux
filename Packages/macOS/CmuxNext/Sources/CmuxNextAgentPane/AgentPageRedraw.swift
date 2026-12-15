@@ -129,7 +129,8 @@ public final class AgentPageRedraw {
     public var newTabFrameCaptureChanged: ((Bool) -> Void)?
 
     /// The page as it drew out of sight (a parked New Tab spare), with where it lay in its pane, at its appearance.
-    private var remembered: (picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64)?
+    /// Internal for the tests (NewTabFrameThemeTests).
+    var remembered: (picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64)?
 
     /// The capture source shared by a parked page's remembered cover and the app's New Tab frame.
     func snapshot() async -> NSImage? {
@@ -153,6 +154,7 @@ public final class AgentPageRedraw {
         // checked before and after, as the page can move to or from Chromium while its picture is taken.
         guard page?.snapshotKeepsClearAreas ?? true else { return rememberChromiumFrame(of: pane, model: model, appearance: appearance, completion: completion) }
         let (size, area, place, generation, screen) = (pane.frame.size, pane.pictureArea, pane.superview, AgentPaneNewTabFrame.shared.generation, model.newTab)
+        let theme = pane.pageThemeKey
         // task-owner: one snapshot; dropped when the page moved, resized or took another context meanwhile
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
@@ -160,7 +162,8 @@ public final class AgentPageRedraw {
             guard let image, AgentPagePicture.sameSize(image.size, area.size), page?.snapshotKeepsClearAreas ?? true,
                   let pane, pane.superview === place, pane.frame.size == size, pane.pictureArea == area,
                   AgentPaneNewTab.stillDraws(screen, model.newTab) else { return }
-            let picture = AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size)
+            var picture = AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size)
+            picture.theme = theme
             self?.remembered = (picture, appearance, generation)
             // The app's picture is a New Tab screen's, kept with that screen.
             guard let screen, generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
@@ -177,7 +180,8 @@ public final class AgentPageRedraw {
     private func rememberChromiumFrame(of pane: AgentPaneView, model: AgentPaneModel, appearance: NSAppearance.Name?, completion: @escaping @MainActor () -> Void) {
         let frames = AgentPaneNewTabFrame.shared
         let (size, area, place, generation, screen) = (pane.frame.size, pane.pictureArea, pane.superview, frames.generation, model.newTab)
-        guard let page, let screen, size != .zero, frames.picture(size: size, appearance: appearance, screen: screen) == nil else { return completion() }
+        let theme = pane.pageThemeKey
+        guard let page, let screen, size != .zero, frames.picture(size: size, appearance: appearance, screen: screen, theme: theme) == nil else { return completion() }
         // task-owner: one snapshot; dropped when the page moved, resized or drew other content meanwhile
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
@@ -186,7 +190,9 @@ public final class AgentPageRedraw {
             guard let image, AgentPagePicture.sameSize(image.size, area.size), let pane, pane.superview === place, pane.frame.size == size,
                   pane.pictureArea == area, generation == frames.generation, let model, frames.shows(model).0,
                   model.newTab?.drawsSameScreen(as: screen) == true else { return }
-            frames.store(AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size), appearance: appearance, generation: generation, screen: screen)
+            var picture = AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size)
+            picture.theme = theme
+            frames.store(picture, appearance: appearance, generation: generation, screen: screen)
         }
     }
 
@@ -195,24 +201,25 @@ public final class AgentPageRedraw {
 
     /// The remembered picture, once, when it was drawn in a pane of `size` at `appearance` and its chats and model
     /// are still today's (`AgentPaneNewTabFrame`): the page's own picture, with where the page lay in that pane.
-    public func takeRememberedPicture(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
-        let picture = takeRemembered(size: size, appearance: appearance)
+    public func takeRememberedPicture(size: CGSize, appearance: NSAppearance.Name?, theme: String? = nil) -> AgentPagePicture? {
+        let picture = takeRemembered(size: size, appearance: appearance, theme: theme)
         if picture != nil { AgentPaneNewTabFrame.shared.ownPictureTaken() }
         return picture
     }
 
     /// ``takeRememberedPicture(size:appearance:)`` for a caller that draws at its pane's top-left corner: only a
     /// picture that fills its pane, so one taken under a row is never drawn a row too high.
-    public func takeRememberedFrame(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        let image = takeRemembered(size: size, appearance: appearance).flatMap { $0.fillsItsPane ? $0.image : nil }
+    public func takeRememberedFrame(size: CGSize, appearance: NSAppearance.Name?, theme: String? = nil) -> NSImage? {
+        let image = takeRemembered(size: size, appearance: appearance, theme: theme).flatMap { $0.fillsItsPane ? $0.image : nil }
         if image != nil { AgentPaneNewTabFrame.shared.ownPictureTaken() }
         return image
     }
 
     /// The remembered picture, dropped here. One of the right size that shows an older list is counted as stale.
-    private func takeRemembered(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
+    private func takeRemembered(size: CGSize, appearance: NSAppearance.Name?, theme: String?) -> AgentPagePicture? {
         defer { remembered = nil }
-        guard let remembered, AgentPagePicture.sameSize(remembered.picture.pane, size), remembered.appearance == appearance else { return nil }
+        guard let remembered, AgentPagePicture.sameSize(remembered.picture.pane, size), remembered.appearance == appearance,
+              AgentPagePicture.sameTheme(remembered.picture.theme, theme) else { return nil }
         guard remembered.generation == AgentPaneNewTabFrame.shared.generation else { AgentPaneNewTabFrame.shared.ownPictureWasStale(); return nil }
         return remembered.picture
     }

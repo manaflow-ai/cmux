@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextApps
 import CmuxNextPages
+import CmuxNextSettings
 
 /// The agent page host's pieces that need no view state of their own: making the page and the
 /// events a new page subscriber gets. Kept off ``AgentPaneView``, whose type is at its size limit.
@@ -43,12 +44,17 @@ enum AgentPanePageHost {
         // page renders immediately without a post-mount `newTab.context` round trip. Guarded by
         // `sessionStorage.__cmuxBecameChat` (set only when transitioning to an actual chat session) so
         // reloading an untouched New Tab keeps synchronous injection while reloading a chat never re-injects New Tab state.
-        page?.initialDocumentScript = { [weak chatModel] in
-            guard let model = chatModel, model.sessionId == nil, var newTab = model.newTab else { return nil }
+        page?.initialDocumentScript = { [weak chatModel, weak resources] in
+            // The pane's theme first, for every document, so its first frame draws in it (webviews acpmux/bootTheme.ts).
+            // It came only with the `theme` page event, once pane.js ran and subscribed: under load the composer drew on
+            // the stylesheet's fallbacks for a second (Leo, 2026-12-09: "opening new tab under load i see unthemed empty
+            // compoer for a brief second").
+            let theme = AgentPanePageHost.bootThemeScript(resources?.agentTheme()) ?? ""
+            guard let model = chatModel, model.sessionId == nil, var newTab = model.newTab else { return theme.isEmpty ? nil : theme }
             model.newTabSharedGeneration = nil
             newTab.start = model.startFolders.local(of: model)
-            guard let json = model.newTabScriptValue(newTab, always: true) else { return nil }
-            return "try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
+            guard let json = model.newTabScriptValue(newTab, always: true) else { return theme.isEmpty ? nil : theme }
+            return theme + "try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
         }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }
@@ -56,6 +62,15 @@ enum AgentPanePageHost {
         page?.onLaunchStep = { AgentPaneLaunchTimings.shared.mark($0) }
         page?.whenPainted { AgentPaneLaunchTimings.shared.mark("chat_page.painted") }
         return page
+    }
+
+    /// The document-start script that sets the pane's theme values (the `theme` event's `agent`) as
+    /// `window.__cmuxAgentTheme` (webviews acpmux/bootTheme.ts `BOOT_AGENT_THEME_GLOBAL`); nil without them.
+    static func bootThemeScript(_ agent: JSONValue?) -> String? {
+        guard let agent, case .object = agent else { return nil }
+        var text = "window.__cmuxAgentTheme="
+        agent.appendCompactText(to: &text)
+        return text + ";"
     }
 
     /// What the old host pushed again after each load and handshake: the theme, shortcuts, preview
