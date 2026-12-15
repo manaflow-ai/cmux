@@ -45,7 +45,7 @@ function loadMarkdown() {
   return markdownModule;
 }
 
-const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
+export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   headings,
   activeHeading,
   bodyRef,
