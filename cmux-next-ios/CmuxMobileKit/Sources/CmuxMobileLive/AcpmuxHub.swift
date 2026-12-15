@@ -587,6 +587,8 @@ public final class AcpmuxHub {
 
     /// The Mac's session is gone (another team, the Mac removed): nobody waits on it.
     public func cancelWaiters() {
+        heldSendMailbox = nil
+        for source in liveSources { source.cancelMailboxTask() }
         let waiters = readyWaiters
         readyWaiters = [:]
         for waiter in waiters.values { waiter.resume(returning: false) }
@@ -1677,6 +1679,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         forwardHeldSend()
     }
 
+    fileprivate func cancelMailboxTask() {
+        mailboxTask?.cancel()
+        mailboxTask = nil
+    }
+
     private func forwardHeldSend() {
         guard mailboxTask == nil, !flushingHeld, let hub, !hub.isReady,
               let prompt = heldPrompts.first, prompt.attachments.isEmpty,
@@ -1890,8 +1897,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     func flushHeldPrompts() {
         guard !flushingHeld, !heldPrompts.isEmpty, let hub else { return }
         guard hub.isReady else { forwardHeldSend(); return }
-        mailboxTask?.cancel()
-        mailboxTask = nil
+        cancelMailboxTask()
         // A link back after the app was suspended may come before the expiry timer runs:
         // nothing older than the window is sent.
         guard !expireHeldPrompts() else { return }

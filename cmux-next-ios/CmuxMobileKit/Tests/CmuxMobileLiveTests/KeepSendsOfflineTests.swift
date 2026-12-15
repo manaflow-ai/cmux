@@ -40,6 +40,7 @@ import Testing
     @MainActor final class Mailbox: HeldSendMailbox {
         var posts: [HeldSend] = []
         var result: CheckedContinuation<Bool, Never>?
+        var cancelled = false
 
         func holdsSends(accountID: String, macID: String) -> Bool {
             accountID == "acct-1" && macID == "mac-1"
@@ -47,7 +48,9 @@ import Testing
 
         func holdSend(_ send: HeldSend) async -> Bool {
             posts.append(send)
-            return await withCheckedContinuation { result = $0 }
+            let applied = await withCheckedContinuation { result = $0 }
+            cancelled = Task.isCancelled
+            return applied
         }
 
         func finish(applied: Bool) {
@@ -81,6 +84,27 @@ import Testing
         #expect(mac.prompts.map(\.promptID) == [second])
         #expect(mac.prompts.first?.resend == true)
         #expect(disk.load().isEmpty)
+    }
+
+    @Test func closingTheMacSessionCancelsDeliveryAndIgnoresLateAcknowledgement() async throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (hub, _, source, store) = try await openChat(Mac(), directory: folder)
+        let mailbox = Mailbox()
+        defer { mailbox.finish(applied: false) }
+        hub.heldSendMailbox = mailbox
+        await hub.bind(nil)
+        let first = try #require(store.send(prompt: "one"))
+        let second = try #require(store.send(prompt: "two"))
+        await settle { mailbox.result != nil && source.heldPrompts.count == 2 }
+        hub.cancelWaiters()
+        mailbox.finish(applied: true)
+        await settle { mailbox.cancelled }
+        #expect(mailbox.cancelled)
+        #expect(hub.heldSendMailbox == nil)
+        #expect(mailbox.posts.map(\.promptID) == [first])
+        var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        #expect(disk.load().map(\.promptID) == [first, second])
     }
 
     @Test func reconnectWhileTheRestoredPostIsPendingReusesItsIDAndIgnoresLateAcknowledgement() async throws {

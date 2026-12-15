@@ -35,7 +35,7 @@ extension LiveCoordinator: HeldSendMailbox {
     }
 
     func holdsSends(accountID: String, macID: String) -> Bool {
-        accountID == userID && macListsMailboxSends(macID) && heldSendBox(macID: macID) != nil
+        !stopped && accountID == userID && macListsMailboxSends(macID) && heldSendBox(macID: macID) != nil
     }
 
     func holdSend(_ send: HeldSend) async -> Bool {
@@ -44,7 +44,8 @@ extension LiveCoordinator: HeldSendMailbox {
                               action: .text(send.text, attachments: []), createdAt: send.tappedAt)
         var posted = false
         var delay = 1
-        while !Task.isCancelled, Self.mailboxLifetime(reply, now: Date(), limit: MailboxReply.sendLifetime) != nil {
+        while !Task.isCancelled, !stopped, macListsMailboxSends(send.macID),
+              Self.mailboxLifetime(reply, now: Date(), limit: MailboxReply.sendLifetime) != nil {
             if !posted {
                 do {
                     _ = try await deliverViaMailbox(reply, chatSteer: send.steer)
@@ -57,7 +58,7 @@ extension LiveCoordinator: HeldSendMailbox {
                 } catch { return false }
             }
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, !stopped else { return false }
             if let state = await mailboxState(of: reply) {
                 if let outcome = signedMailboxOutcome(reply, state: state) {
                     let result = outcome.applied ? "applied" : "rejected"
