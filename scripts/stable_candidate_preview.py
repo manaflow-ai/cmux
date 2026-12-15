@@ -46,6 +46,12 @@ def validate_receipts(env, c, read):
           GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/stable-candidate-preview.yml@{REF}",
           GITHUB_WORKFLOW_SHA=env["GITHUB_SHA"])
     require(re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"]), "invalid workflow revision")
+    _, _, jobs = candidate_receipts(c, read)
+    return {name: int(job["id"]) for name, (job, _) in jobs.items()}
+
+
+def candidate_receipts(c, read):
+    """Check the producer independently of the caller's own dispatch policy."""
     for field in ("candidate_run", "candidate_attempt", "build", "artifact_id"):
         require(re.fullmatch("[1-9][0-9]{0,18}", c[field]), f"invalid {field}")
     for field, length in (("candidate_workflow_sha", 40), ("source_sha", 40),
@@ -94,13 +100,13 @@ def validate_receipts(env, c, read):
         require(len(matches) == 1, f"missing or ambiguous {name}")
         job = matches[0]
         check(job, run_id=run, run_attempt=attempt, head_sha=sha, status="completed", conclusion="success")
-        proof[name] = int(job["id"])
-        log = read(f"jobs/{proof[name]}/logs")
+        log = read(f"jobs/{int(job['id'])}/logs")
         lines = re.findall(r"^\d{4}-\d\d-\d\dT[\d:.]+Z (.*)$", log, re.M)
         for prefix, value in fields.items():
             found = {line[len(prefix):] for line in lines if line.startswith(prefix)}
             require(found == {value}, f"{name} missing or conflicting {prefix.strip()} receipt")
-    return proof
+        proof[name] = job, lines
+    return receipt, artifact, proof
 
 
 def sha256(stream):

@@ -1,4 +1,4 @@
-"""Exercise the read-only Stable candidate preview with two independent workflow revisions."""
+"""Exercise Stable preview and publication with separate workflow revisions and fake I/O."""
 import base64
 import contextlib
 import hashlib
@@ -357,7 +357,16 @@ class CandidatePublish(unittest.TestCase):
         self.crashes.return_value = [{"id": 1}]
         with self.assertRaises(ValueError):
             self.promote()
-        self.assertNotIn(self.feed, self.writes)
+        self.assertFalse(self.writes)
+
+        def pull_during_upload(release):
+            self.objects[self.prefix + "pulled.json"] = b'[{"build":"321"}]'
+            return []
+
+        self.crashes.side_effect = pull_during_upload
+        with self.assertRaisesRegex(ValueError, "pulled"):
+            self.promote()
+        self.assertEqual(len(self.writes), 2)
         self.assertEqual(self.objects[self.feed], self.live.encode())
 
 

@@ -83,3 +83,32 @@ and checks the Los Angeles night window before dispatching on `nightly-next`.
 The `release-next` environment permits only `nightly-next`. Before enabling the
 split, isolate signing and publishing permissions. A read-only workflow on
 `main` neither changes that policy nor makes signing credentials available.
+
+## Test publication without a deployment
+
+Run `python3 -IB tests/test_stable_candidate_preview.py CandidatePublish`.
+It calls `scripts/stable_candidate_publish.py` with a synthetic object store.
+The helper accepts only the nine pins in `stable-candidate-preview.yml`.
+It verifies the producer, both launch results, and the NEXT Sparkle signature
+on the pinned DMG. It checks the crash baseline against the current feed,
+checks both rollback ledgers and the canary, and asks for the current Sentry
+verdict. A lost feed compare-and-swap ends the attempt. Retry with the same
+pins. Matching objects are reused and conflicting ones stop the retry.
+
+Only the ARM64 `stable-next-signed` handoff has these receipts. The version
+RC is `com.cmuxterm.app.rc` and its prepare mode omits the signed appcast.
+NEXT Stable needs `com.cmuxterm.app.nightly.cmux-next-stable` and a signed
+`appcast-arm64.xml`. An Intel or universal release needs a corresponding
+Stable producer, slice verification, launch evidence and approved feed route.
+Never relabel an RC or substitute another lane's source or digest.
+
+There is no live dispatch in this change. To deploy, register a manual
+`stable-candidate-publish.yml` and deliver its reviewed code to protected
+`nightly-next`, the only branch allowed by `release-next`. Keep the preview
+on `main` read-only. Use the existing owned Linux publish runner and concurrency
+group. Bind the helper to repository GETs with Actions and contents read access,
+the reviewed `stable_next.merge_feed`, the existing Sentry policy and the
+conditional R2 writer. Supply only the existing publish credentials in the
+protected job. Object creation must be write-once, feed replacement must match
+the original SHA-256, and only a confirmed missing object may return `None`.
+Verify the public feed after the origin readback. No signing key is needed.
