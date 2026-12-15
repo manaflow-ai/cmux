@@ -43,6 +43,8 @@ enum Shown {
 fn shown(state: &ProbeState, models: &[String]) -> Shown {
     let (reason, _settled, checking) = state.view(HARNESS);
     if checking {
+        // The daemon publishes no reason while a retry is pending: Unavailable never shows then.
+        assert!(reason.is_none(), "a reason is published while Checking: {reason:?}");
         return Shown::Checking;
     }
     match reason {

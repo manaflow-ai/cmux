@@ -186,6 +186,16 @@ fn a_non_2xx_without_an_error_is_a_provider_error_and_an_expired_code_says_so() 
 }
 
 #[test]
+fn the_code_lapses_by_this_machines_clock_even_when_the_provider_says_more_time_is_left() {
+    let poll = Poll::new(INTERVAL, true);
+    // A wait that reaches the deadline expires there instead of sending once more.
+    assert_eq!(poll.next_wait(INTERVAL, 600), Wait::ThenExpire(INTERVAL));
+    assert_eq!(poll.next_wait(INTERVAL * 2, 600), Wait::ThenSend(INTERVAL));
+    // The provider's own expiry shortens the wait.
+    assert_eq!(poll.next_wait(EXPIRES, 3), Wait::ThenSend(Duration::from_secs(3)));
+}
+
+#[test]
 fn every_answer_ends_by_the_codes_expiry() {
     for (case, answer) in every_case(token(), "access_denied") {
         let run = connect(true, &mut FakeTransport::new([answer]));
