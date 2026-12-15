@@ -219,11 +219,14 @@ test("a stalled permission refresh probes the local daemon on the chat-open dead
   try {
     client.permissions.configure(true);
     client.permissions.select("gemini-chat");
-    void client.permissions.refresh();
+    void client.permissions.refresh().catch(() => {});
     await flush();
     expect(readAt).toBeDefined();
-    // Advance past both thresholds so a regression reports the actual probe time.
-    jest.advanceTimersByTime(15_100);
+    // Cross the chat-open progress mark, then let the probe reply settle before its
+    // answer deadline. Advancing past that deadline without flushing the queued fake
+    // socket reply would make an answered probe look dead under fake timers.
+    jest.advanceTimersByTime(10_001);
+    await flush();
     expect(probes).toHaveLength(1);
     expect(probes[0]).toBeGreaterThanOrEqual(10_000);
     expect(probes[0]).toBeLessThanOrEqual(10_001);
