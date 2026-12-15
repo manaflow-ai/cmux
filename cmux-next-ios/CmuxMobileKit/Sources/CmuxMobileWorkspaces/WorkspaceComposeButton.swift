@@ -640,6 +640,8 @@ private struct ComposeOptionLabel: View {
     @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
     /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
     @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
+    /// Developer > Switches > Agent Glyph (`DevSwitch.composeAgentGlyph`).
+    @AppStorage("devswitch.compose.agentGlyph") private var agentSwitch = ""
 
     /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
     private var style: ComposeIconStyle {
@@ -680,7 +682,8 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), column: tile)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch),
+                          agent: ComposeAgentGlyph(agentSwitch), column: tile)
     }
 
     private var words: some View {
@@ -732,6 +735,7 @@ struct ComposeOptionIcon: View {
     let symbol: String
     let style: ComposeIconStyle
     var family: ComposeGlyphFamily = .symbols
+    var agent: ComposeAgentGlyph = .symbols
     let column: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -739,9 +743,16 @@ struct ComposeOptionIcon: View {
         icon.accessibilityHidden(true)
     }
 
-    /// The row's mark: the family's custom glyph, or the SF Symbol in `font` when the family has none.
+    /// The custom glyph for this row: Agent Glyph's on the agent rows, else the family's; empty for none.
+    private var parts: [ComposeGlyphPart] {
+        guard let role = ComposeGlyphRole(symbol: symbol) else { return [] }
+        if role == .agentChat || role == .agent, !agent.parts.isEmpty { return agent.parts }
+        return family.parts(role)
+    }
+
+    /// The row's mark: its custom glyph, or the SF Symbol in `font` when it has none.
     @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
-        if let role = ComposeGlyphRole(symbol: symbol), case let parts = family.parts(role), !parts.isEmpty {
+        if !parts.isEmpty {
             // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
             ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
         } else {

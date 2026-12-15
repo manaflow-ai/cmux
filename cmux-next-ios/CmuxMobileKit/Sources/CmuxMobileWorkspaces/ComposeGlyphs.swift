@@ -44,6 +44,8 @@ enum ComposeGlyphRole {
 enum ComposeGlyphPart {
     case stroke(String, Double)
     case fill(String, Double)
+    /// A fill whose inner subpaths are holes (even-odd), like the eyes cut out of a block.
+    case cutout(String, Double)
     case text(String, Double)
 }
 
@@ -70,6 +72,8 @@ struct ComposeGlyphView: View {
                 .opacity(opacity)
         case let .fill(d, opacity):
             ComposeGlyphShape(d: d).opacity(opacity)
+        case let .cutout(d, opacity):
+            ComposeGlyphShape(d: d).fill(style: FillStyle(eoFill: true)).opacity(opacity)
         case let .text(mark, opacity):
             Text(verbatim: mark)
                 .font(.system(size: (mark.count <= 2 ? 15 : 11.5) * scale, weight: .semibold, design: .monospaced))
