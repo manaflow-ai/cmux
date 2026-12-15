@@ -198,8 +198,8 @@ final class NewTabSparePool {
         guard let pane = targetPane, pane.daemon.isLocal else { return NewTabPage.sparePage(services) }
         return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
     }
-    var preparedFor: [AnyHashable]?
-    var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
+    var preparedFor: NewTabSpareTarget?
+    var targetIdentity: NewTabSpareTarget? { targetPane.map { NewTabSpareTarget(pane: ObjectIdentifier($0), tab: $0.selectedTab?.id, choicesRevision: services.newTabChoices.revision) } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
     func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
