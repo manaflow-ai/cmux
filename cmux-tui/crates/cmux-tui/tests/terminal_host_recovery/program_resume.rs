@@ -874,6 +874,63 @@ fn an_agent_resumed_by_its_hooks_is_not_resumed_again_by_its_report() {
     assert!(!prefills.iter().any(|kind| kind == "program"), "resumed twice: {prefills:?}");
 }
 
+/// 10b. The real start hook, run the way Claude Code runs it: in a new
+///      session, with no controlling terminal (`/dev/tty` cannot be opened).
+///      The agent starts through cmux's `claude` wrapper, which names the
+///      pane's terminal for its hooks; the report still reaches the pane and
+///      becomes the agent's record.
+#[test]
+fn a_start_hook_without_a_terminal_still_reports_for_its_agent() {
+    let _exclusive = exclusive_process_test();
+    if !Command::new("python3").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("skipped: this test needs python3 on PATH (the stand-in agent)");
+        return;
+    }
+    let harness = resume_harness("osc7577-detached-hook", None, None);
+    let pane = new_pane(&harness, "detached");
+    // The stand-in Claude (a process that is not a shell, as the hook's
+    // agent lookup wants) starts its hook with setsid(2), then keeps running.
+    let agent_bin = harness.dir.join("agent-bin");
+    fs::create_dir_all(&agent_bin).unwrap();
+    write_tool(
+        &agent_bin,
+        "claude",
+        &format!(
+            "#!/usr/bin/env python3\n\
+             import subprocess, time\n\
+             hook = subprocess.Popen([{hook:?}, '__agent-hook', 'claude', 'SessionStart'],\n\
+             \x20   stdin=subprocess.PIPE, start_new_session=True)\n\
+             hook.communicate(b'{{\"session_id\":\"detached-1\"}}\\n')\n\
+             print('hook', 'exit', hook.returncode, flush=True)\n\
+             time.sleep(600)\n",
+            hook = bin(),
+        ),
+    );
+    send_line(
+        &harness.socket,
+        pane.surface,
+        &format!(
+            "PATH='{}':\"$PATH\" CMUX_SESSIONS_DIR='{}' '{}' agent claude-wrapper",
+            agent_bin.display(),
+            harness.dir.join("ledger").display(),
+            bin()
+        ),
+    );
+    wait_for_screen(&harness.socket, pane.surface, "hook exit 0");
+    let held = wait_records(
+        &harness,
+        &pane.terminal_id,
+        "the detached hook's report was not kept",
+        |held| held.len() == 1,
+    );
+    let argv = argv_of(&held[0]);
+    assert_eq!(
+        argv.iter().take(3).map(String::as_str).collect::<Vec<_>>(),
+        ["claude", "--resume", "detached-1"],
+        "{argv:?}"
+    );
+}
+
 /// 11. Neovim, with cmux's plugin (found through the integrated shell's
 ///     `XDG_DATA_DIRS`): it reports `nvim -S <session>` for its own pid with
 ///     its directory, keeps the session current, comes back after a crash

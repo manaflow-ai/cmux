@@ -364,7 +364,10 @@ has its program name as `harness` and no `session`.
 - **OSC 7577 from the hooks.** When `OSC7577_TOKEN` is set, the start hook
   reports the session's resume command for the CLI's pid (the hook's parent
   chain, the first ancestor that is not a shell) with `cwd`, writing the
-  report to `/dev/tty`. The end hook sends `clear` only when the CLI says the
+  report to `/dev/tty`, or, when the hook has no controlling terminal
+  (Claude Code runs hooks in a new session), to the terminal cmux's `claude`
+  or `codex` wrapper started the CLI on (`CMUX_TUI_AGENT_TTY`, set only in a
+  pane with a token; opened `O_NOCTTY` and used only if it is a terminal). The end hook sends `clear` only when the CLI says the
   person ended it (`prompt_input_exit`, `logout`; Codex/Gemini/Cursor
   equivalents); never on `clear`, `other`, a signal or a lost terminal. A
   `/clear` in Claude starts a new session id, and the new start report

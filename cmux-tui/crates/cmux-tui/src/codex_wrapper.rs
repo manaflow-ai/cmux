@@ -55,6 +55,9 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             command.env_remove(key);
         }
     });
+    if let Some(tty) = crate::agent_terminal_identity::agent_tty() {
+        command.env(crate::agent_terminal_identity::AGENT_TTY_ENV, tty);
+    }
     // The arguments as given, before the hooks are added (see claude_wrapper).
     command
         .env(crate::claude_wrapper::AGENT_ARGS_ENV, crate::claude_wrapper::agent_args_json(args));

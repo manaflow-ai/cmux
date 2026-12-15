@@ -90,6 +90,9 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             command.env_remove(key);
         }
     });
+    if let Some(tty) = crate::agent_terminal_identity::agent_tty() {
+        command.env(crate::agent_terminal_identity::AGENT_TTY_ENV, tty);
+    }
     // The autocompact the person's agent chats start with, over a launcher's draw (`sr2 claude`);
     // the person's own choice wins (`acpmux::terminal_autocompact`).
     let args = &with_chat_autocompact(args);

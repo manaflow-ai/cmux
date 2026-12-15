@@ -337,7 +337,7 @@ fn record_classified(
         "at_ms": now_ms(),
         "pid": pid,
         "cwd": cwd,
-        "tty": tty_name(),
+        "tty": tty_name().or_else(|| agent_tty().map(|path| path.to_string_lossy().into_owned())),
         "machine": machine(),
         "cmux": terminal.map(|terminal| json!({"terminal": terminal})),
         "source": "hook",
@@ -403,11 +403,40 @@ pub(crate) fn signed_report(body: &str, token: &str) -> Option<Vec<u8>> {
     Some(format!("\u{1b}]7577;{body}:mac={mac}\u{1b}\\").into_bytes())
 }
 
-/// Write `bytes` to the controlling terminal, in one write; nothing when
-/// there is none.
+/// The agent's terminal as its cmux wrapper saw it (`CMUX_TUI_AGENT_TTY`,
+/// agent_terminal_identity.rs): Claude Code runs its hooks in a new session,
+/// with no controlling terminal, so `/dev/tty` cannot be opened there.
+fn agent_tty() -> Option<std::ffi::OsString> {
+    std::env::var_os("CMUX_TUI_AGENT_TTY").filter(|path| !path.is_empty())
+}
+
+/// Write `bytes` to the terminal, in one write: this helper's controlling
+/// terminal, else the agent's (`agent_tty`), opened without becoming its
+/// controlling terminal and used only when it is a terminal. Nothing when
+/// there is neither.
 fn write_tty(bytes: &[u8]) {
     use std::io::Write as _;
-    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
+    let tty = std::fs::OpenOptions::new().write(true).open("/dev/tty").or_else(|_| {
+        let path = agent_tty().ok_or(std::io::ErrorKind::NotFound)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            libc::O_NOCTTY | libc::O_NONBLOCK,
+        );
+        let file = options.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd as _;
+            // SAFETY: isatty only reads the open fd's state.
+            if unsafe { libc::isatty(file.as_raw_fd()) } != 1 {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Ok(file)
+    });
+    if let Ok(mut tty) = tty {
         let _ = tty.write_all(bytes);
     }
 }
