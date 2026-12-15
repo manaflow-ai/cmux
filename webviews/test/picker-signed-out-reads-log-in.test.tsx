@@ -272,6 +272,6 @@ test("a signed-in harness whose probe timed out stays Unavailable with Refresh m
   const { popup } = await openOn([claude, omp], "Omp", false, undefined, {
     omp: "signedIn",
   });
-  expect(popup.textContent).toContain("Unavailable");
+  expect(popup!.textContent).toContain("Unavailable");
   expect(action(popup!, /^Log In$/)).toBeUndefined();
 });
