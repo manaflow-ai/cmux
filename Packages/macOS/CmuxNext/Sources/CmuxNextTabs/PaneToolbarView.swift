@@ -763,6 +763,7 @@ public final class PaneToolbarView: NSView {
 
     @objc private func press(_ sender: TitlebarBandButton) {
         guard items.indices.contains(sender.tag) else { return }
+        closeOpenPagePopup()
         onPerform?(items[sender.tag].id)
     }
 
@@ -772,6 +773,7 @@ public final class PaneToolbarView: NSView {
             sender.performPressMenu()
             return
         }
+        closeOpenPagePopup()
         onNativeTool?(nativeItems[sender.tag].id, nil)
     }
 }
