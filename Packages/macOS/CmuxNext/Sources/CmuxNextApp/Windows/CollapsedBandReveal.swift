@@ -74,9 +74,9 @@ final class CollapsedBandReveal {
         self.width = width
     }
 
-    /// The open share on screen: 0 closed, 1 open, in between while it animates.
+    /// The open share on screen: 0 closed, 1 open, in between while it animates. Measured against whole points: Auto Layout puts the driver on the pixel grid (80 for an 80.25 ink width), so an open band shows at 1.
     var presence: CGFloat {
-        min(1, max(0, driver.frame.width / max(1, fullWidth())))
+        min(1, max(0, driver.frame.width / max(1, fullWidth().rounded(.down))))
     }
 
     func setEngaged(_ value: Bool) {
