@@ -14,6 +14,7 @@ fn cmux_next_frontend_browser_history_is_kept_out_of_the_tree() {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     let browser = mux.new_frontend_browser_tab(Some(pane), record, None).unwrap().id;
     assert_eq!(mux.frontend_browser_history(browser).unwrap(), None);

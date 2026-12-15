@@ -109,6 +109,7 @@ fn keyed_retry_after_a_crash_before_the_tab_commit_creates_the_recorded_tab() {
         favicon_url: None,
         profile_id: None,
         owner: Some("install-a".into()),
+        machine: None,
     };
     let browser = BrowserPublicId::random().unwrap();
     let fingerprint = json!({"pane": pane_id, "record": &record});
