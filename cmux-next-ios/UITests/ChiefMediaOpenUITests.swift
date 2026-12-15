@@ -251,7 +251,11 @@ final class ChiefMediaOpenUITests: XCTestCase {
                 let trace = looks.filter { $0.png != nil }.map { "\($0.index): \($0.marks)" }
                 note("\(name)-page", "\(looks.count) looks, \(returning.count) of the return itself (spread: how unevenly the transcript shows; gray: black turned gray; veil: how much the page still covers): \(trace.joined(separator: " | "))")
                 XCTAssertGreaterThan(looks.count, 5, "the return was looked at (\(way), \(dark ? "dark" : "light"))")
-                XCTAssertFalse(returning.isEmpty, "a look caught the return itself (\(way), \(dark ? "dark" : "light"): \(looks.count) looks)")
+                // A drag is on its way for half a second and more, so a look always falls in it; Close's
+                // return is over in less (one or two looks measured), so there it is not required.
+                if way == "drag" {
+                    XCTAssertFalse(returning.isEmpty, "a look caught the return itself (\(way), \(dark ? "dark" : "light"): \(looks.count) looks)")
+                }
                 if let look = looks.first {
                     XCTAssertGreaterThan(look.marks.lit, 400, "enough of the transcript outside the picture's path to read (\(look.marks))")
                     if dark { XCTAssertGreaterThan(look.marks.black, 400, "enough black outside the picture's path to read (\(look.marks))") }
@@ -259,7 +263,10 @@ final class ChiefMediaOpenUITests: XCTestCase {
                 let worstSpread = looks.map(\.marks.spread).max() ?? 0
                 let worstGray = looks.map(\.marks.gray).max() ?? 0
                 XCTAssertLessThan(worstSpread, 0.35, "the page fades evenly over the transcript, it does not cover a part of it (\(way), \(dark ? "dark" : "light"): \(trace))")
-                XCTAssertLessThan(worstGray, 0.10, "nothing black turns gray around the returning picture (\(way), \(dark ? "dark" : "light"): \(trace))")
+                // Over a light transcript too little is black at rest to read.
+                if dark {
+                    XCTAssertLessThan(worstGray, 0.10, "nothing black turns gray around the returning picture (\(way), dark: \(trace))")
+                }
             }
             app.terminate()
         }
