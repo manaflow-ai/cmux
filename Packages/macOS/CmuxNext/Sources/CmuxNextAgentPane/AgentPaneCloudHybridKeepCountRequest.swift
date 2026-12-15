@@ -3,7 +3,7 @@ public import Foundation
 
 /// The keep-running count for Session Info (`cloud.hybrid.keepCount`). Rust owns the plan rules;
 /// this request only validates the page's facts and converts the typed FFI answer to page JSON.
-public nonisolated enum AgentPaneCloudHybridKeepCountRequest: Equatable, Sendable {
+public nonisolated struct AgentPaneCloudHybridKeepCountRequest: Equatable, Sendable {
     public static let methods: Set<String> = ["cloud.hybrid.keepCount"]
 
     private let plan: String?
