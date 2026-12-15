@@ -914,6 +914,30 @@ jobs:
           # a local-path binaryTarget, so it must exist before package resolve.
           ./scripts/ensure-ghosttykit.sh
 
+      - name: Seed this Mac's SwiftPM binary artifacts
+        # xcodebuild downloads the iOS graph's binary targets (sentry-cocoa's
+        # xcframework zips) itself, into ~/Library/Caches/org.swift.swiftpm,
+        # with no stall bound, so one slow download can time the job out.
+        # The prefetcher keeps each artifact in this Mac's checksum-keyed store
+        # (one download per Mac, the way ci-ios-ghosttykit keeps GhosttyKit),
+        # changes route when a download stalls, and links the file in at
+        # SwiftPM's cache name, so xcodebuild only reads it. The remote pins
+        # are the workspace's Package.resolved, which no package directory
+        # holds: a manifest-only root carries it. Fails soft (xcodebuild
+        # downloads what the seed missed).
+        if: ${{ runner.os == 'macOS' }}
+        continue-on-error: true
+        env:
+          # Why: 2026-11-26-mac-github-403.md
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pins="$PWD/.ci-ios-pin-root"
+          mkdir -p "$pins"
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CmuxIOSPins")' > "$pins/Package.swift"
+          cp ios/cmux.xcworkspace/xcshareddata/swiftpm/Package.resolved "$pins/Package.resolved"
+          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path "$pins" --package-path ios/CmuxiOS
+
       - name: Pick build simulator
         env:
           DEVICE_FAMILY: ${{ github.event_name == 'workflow_dispatch' && inputs.device_family == 'ipad' && 'ipad' || 'iphone' }}
