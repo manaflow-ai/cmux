@@ -10,7 +10,8 @@ the launch has no such mark). Prints LR-PROFILE lines:
   total     the main thread's sampled ms in that span, and the span
   phase     sampled ms per span between the launch's marks (process start, main_start, main.run,
             did_finish_launching_start, dfl.home_history, launch_snapshot_shown, first_window_flushed, the window on
-            screen, first_window_frame_committed)
+            screen and the first frame's display, flush, run-loop passes and commit)
+  interval  the full gap between consecutive first-frame marks when another mark splits it into several phases
   span      per span of 5 ms or more, its heaviest leaf frames (`self`) and frames with what they call (`incl`)
   busy      the stretch of back-to-back main-thread samples that ends nearest the first frame: where it starts and
             ends and which spans it covers (a main thread with no gap from a mark to the frame is one stretch)
@@ -37,13 +38,18 @@ import gzip
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+FRAME_MARKS = (
+    "window.ordered_front", "window.display_done", "window.flush_done",
+    "frame.loop_1", "frame.loop_2", "frame.loop_3", "frame.loop_4", "first_window_frame_committed",
+)
 PHASE_MARKS = ("main_start", "main.run", "did_finish_launching_start", "dfl.home_history", "launch_snapshot_shown",
-               "first_window_flushed")
+               "first_window_flushed") + FRAME_MARKS[:-1]  # edges_of adds the commit separately
 # Two samples further apart than this are a gap in the main thread's work (the profiler samples every 1 ms).
 BUSY_GAP_NS = 3_000_000
 
@@ -56,35 +62,76 @@ def resolve(byid, e):
     return byid.get(ref, e) if ref is not None else e
 
 
-def parse(xml, pid):
+def sample_pid(byid, process, thread):
+    """Resolve the row and thread PIDs, falling back to the thread label when both are absent."""
+    nested = resolve(byid, thread.find("process")) if thread is not None else None
+    pids = set()
+    for owner in (process, nested):
+        field = resolve(byid, owner.find("pid")) if owner is not None else None
+        if field is not None:
+            value = (field.text or "").strip()
+            if not value.isdecimal():
+                return None
+            pids.add(int(value))
+    # A label can corroborate an explicit PID or supply a missing one, never override a conflict.
+    label = thread.get("fmt", "") if thread is not None else ""
+    suffix = re.search(r"\bpid:\s*([0-9]+)\)\s*$", label)
+    if suffix:
+        pids.add(int(suffix.group(1)))
+    return pids.pop() if len(pids) == 1 else None
+
+
+def sample_backtrace(byid, row):
+    """The first populated stack, resolving both the column and the backtrace it wraps."""
+    for tag in ("backtrace", "tagged-backtrace", "kperf-bt"):
+        column = resolve(byid, row.find(tag))
+        if column is None:
+            continue
+        stack = column if tag == "backtrace" else resolve(byid, column.find("backtrace"))
+        if stack is not None and stack.find("frame") is not None:
+            return stack
+    return None
+
+
+def parse(xml, pid, counts=None):
     """The pid's main-thread samples, every other process's samples, and the images the samples' frames name.
 
     Returns (samples, others, images): samples as (ns, weight, [(frame, binary, address), leaf first]) sorted by time,
-    others as (ns, weight, process), images as {binary: {"load": address, "uuid": UUID}}. A row's stack is a
-    `<backtrace>`, or a `<tagged-backtrace>` holding one: the xctrace on the fleet Macs writes the second form, and
-    reading only the first left every launch with no main-thread samples.
+    others as (ns, weight, process), images as {binary: {"load": address, "uuid": UUID}}.
+    Stack columns follow the same export formats as scripts/cmux-next/launch_time_profile.py.
     """
     root = ET.fromstring(xml)
     byid = {e.get("id"): e for e in root.iter() if e.get("id") is not None}
     samples, others, images = [], [], {}
+    rows = pid_rows = main_rows = timed_main_rows = 0
+    missing_columns = collections.Counter()
     for row in root.iter("row"):
+        rows += 1
         thread = resolve(byid, row.find("thread"))
+        process = resolve(byid, row.find("process"))
+        owner = sample_pid(byid, process, thread)
+        matches = owner is not None and owner == pid
         fmt = thread.get("fmt", "") if thread is not None else ""
+        main = matches and (fmt == "Main Thread" or fmt.startswith("Main Thread "))
+        if matches:
+            pid_rows += 1
+        if main:
+            main_rows += 1
         time = resolve(byid, row.find("sample-time"))
         if time is None or not (time.text or "").isdigit():
             continue
         weight = resolve(byid, row.find("weight"))
         w = int(weight.text) if weight is not None and (weight.text or "").isdigit() else 1_000_000
-        if "Main Thread" not in fmt or f"pid: {pid})" not in fmt:
-            process = resolve(byid, row.find("process"))
-            if process is not None and f"({pid})" not in process.get("fmt", ""):
+        if not main:
+            if not matches and process is not None and f"({pid})" not in process.get("fmt", ""):
                 others.append((int(time.text), w, process.get("fmt", "?")))
             continue
-        backtrace = resolve(byid, row.find("backtrace"))
+        timed_main_rows += 1
+        backtrace = sample_backtrace(byid, row)
         if backtrace is None:
-            tagged = resolve(byid, row.find("tagged-backtrace"))
-            backtrace = resolve(byid, tagged.find("backtrace")) if tagged is not None else None
-        if backtrace is None:
+            # The report omits the all-process trace. Retain column names only, never row values.
+            if counts is not None:
+                missing_columns.update(child.tag for child in row)
             continue
         frames = []
         for frame in backtrace.findall("frame"):
@@ -96,6 +143,11 @@ def parse(xml, pid):
             frames.append((frame.get("name", "?"), name, frame.get("addr", "")))
         if frames:
             samples.append((int(time.text), w, frames))
+    if counts is not None:
+        counts.update(rows=rows, pid_rows=pid_rows, main_rows=main_rows, timed_main_rows=timed_main_rows,
+                      stacks=len(samples))
+        if not samples and missing_columns:
+            counts["columns"] = ",".join(f"{tag}:{n}" for tag, n in missing_columns.most_common(16))
     samples.sort(key=lambda s: s[0])
     return samples, others, images
 
@@ -273,8 +325,22 @@ def report(side, samples, t0, marks, on_screen, committed, others=()):
     print(f"LR-PROFILE {side} total {total / 1e6:.1f} ms sampled on the main thread, 0..{window:.0f} ms")
     for (a, start), (b, end) in spans:
         print(f"LR-PROFILE {side} phase {a}..{b} {phase[f'{a}..{b}'] / 1e6:.1f} ms of {end - start:.0f} ms wall")
-    for (a, _), (b, _) in spans:
+    # first_window_flushed follows window.flush_done, and the external window observation can land anywhere.
+    # Combine the split phases for the frame breakdown without counting their samples again in the totals.
+    positions = {name: i for i, (name, _) in enumerate(edges)}
+    for a, b in zip(FRAME_MARKS, FRAME_MARKS[1:]):
+        if a not in positions or b not in positions or positions[b] <= positions[a] + 1:
+            continue
+        start, end = positions[a], positions[b]
         key = f"{a}..{b}"
+        for (left, _), (right, _) in spans[start:end]:
+            part = f"{left}..{right}"
+            phase[key] += phase[part]
+            span_self[key].update(span_self[part])
+            span_incl[key].update(span_incl[part])
+        wall = edges[end][1] - edges[start][1]
+        print(f"LR-PROFILE {side} interval {key} {phase[key] / 1e6:.1f} ms of {wall:.0f} ms wall")
+    for key in phase:
         if phase[key] < 5_000_000:
             continue
         for name, w in span_self[key].most_common(15):
@@ -362,9 +428,11 @@ def main():
     xml = subprocess.run(["xcrun", "xctrace", "export", "--input", trace, "--xpath",
                           '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'],
                          capture_output=True, check=True, timeout=600).stdout
-    samples, others, images = parse(xml, pid)
+    counts = {}
+    samples, others, images = parse(xml, pid, counts)
     if not samples:
-        print(f"LR-PROFILE {side} no main-thread samples for pid {pid}")
+        detail = " ".join(f"{key}={value}" for key, value in counts.items())
+        print(f"LR-PROFILE {side} no main-thread samples for pid {pid} {detail}")
         sys.exit(0)
     t0, aligned = samples[0][0], "first main-thread sample"
     # The process start on the trace's clock: the trace's start date (the TOC) against the probe's sysctl start. A

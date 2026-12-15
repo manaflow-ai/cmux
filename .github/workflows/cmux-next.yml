@@ -4689,7 +4689,7 @@ jobs:
           build() { bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics$1" -- swift build "${@:2}"; }
           # The folded generated-files checks read every test target; the suites alone need only their own products.
           if [[ "$CMUX_NEXT_FOLD_GENERATED" == true ]]; then
-            bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
+            bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests || exit
           else
             for product in $CMUX_NEXT_DAEMON_TEST_PRODUCTS; do build "/$product" --product "$product" || exit; done
           fi

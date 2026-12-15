@@ -1271,6 +1271,9 @@ impl Hub {
         v.set("gitHead", json!(m.git_head));
         // What the session's turns cost together (`turn_usage.rs`).
         v.set("totals", json!(m.totals));
+        // What this chat keeps in acpmux's store, as the last store pass measured it
+        // (`session_store.rs`): a quiet status for Session Info, never a notice in the chat.
+        v.set("store", crate::session_store::session_json(&session.id));
         // The sub-session limits in force and where each comes from (`subsessions.rs`).
         v.set("subsessionLimits", self.subsession_limits_value(&m));
         let mut pending = session.permissions.lock().unwrap().pending_records();
