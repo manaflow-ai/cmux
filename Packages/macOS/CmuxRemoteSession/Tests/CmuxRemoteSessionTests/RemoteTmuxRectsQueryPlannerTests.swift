@@ -178,6 +178,7 @@ import Testing
         var planner = RemoteTmuxRectsQueryPlanner(sessionQueryMinimumWindows: 3)
         stageAll(1...3, in: &planner)
         planner.recordSessionQuerySent(true)
+        planner.recordSessionQueryResolved()
         planner.recordWindowQuerySent()
         planner.reset()
         #expect(!planner.isSessionQueryInFlight)
@@ -186,6 +187,25 @@ import Testing
         #expect(planner.stagedLayout(windowId: 1) == nil)
         stageAll(1...3, in: &planner)
         #expect(plan(&planner) == .session([1, 2, 3]))
+    }
+
+    /// A session reply larger than the parser accepts ends the stream. Asking the same thing on the
+    /// next stream would end that one too, and the connection would never settle.
+    @Test func aStreamThatEndsDuringASessionQueryIsFollowedByWindowQueries() {
+        var planner = RemoteTmuxRectsQueryPlanner()
+        stageAll(1...9, in: &planner)
+        #expect(plan(&planner) == .session(Array(1...9)))
+        planner.recordSessionQuerySent(true)
+
+        planner.reset()
+        #expect(!planner.isSessionQueryInFlight)
+        stageAll(1...9, in: &planner)
+        #expect(plan(&planner) == .windows(Array(1...9)))
+
+        // That stream ended with no session query out, so the one after it may share a query again.
+        planner.reset()
+        stageAll(1...9, in: &planner)
+        #expect(plan(&planner) == .session(Array(1...9)))
     }
 
     @Test func theDefaultThresholdIsEightWindows() {
