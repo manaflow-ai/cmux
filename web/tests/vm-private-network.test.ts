@@ -46,6 +46,10 @@ import {
 const CLIENT_KEY = Buffer.alloc(32, 1).toString("base64");
 const OTHER_KEY = Buffer.alloc(32, 2).toString("base64");
 
+function ipv4ToInt(address: string): number {
+  return address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0);
+}
+
 const NETWORK: ProviderNetwork = {
   id: "vpc-test-1",
   slug: "cmux-net-abc",

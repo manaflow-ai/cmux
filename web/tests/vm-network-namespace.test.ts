@@ -175,7 +175,8 @@ describe("first network provisioning", () => {
         billingTeamId: "team-1",
         teamDirectory: { listMemberIds: async () => ["user-1", "user-2"] },
       }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, gateway)))));
-      expect(requests).toEqual([{ slug: networkSlugForTeam("team-1", DEV) }]);
+      expect(requests).toEqual([expect.objectContaining({ slug: networkSlugForTeam("team-1", DEV) })]);
+      expect(requests[0]!.cidr).toBeUndefined();
       expect(reservations).toBe(0);
       expect(network.scope).toBe("team");
     } finally {
