@@ -265,8 +265,9 @@ class WindowServerTest(unittest.TestCase):
             root = Path(tmp)
             app, output = root / "existing app.app", root / "output"
             app.mkdir()
-            (root / "scripts/ci").mkdir(parents=True)
-            (root / "scripts/ci/git_fetch_retry.py").write_bytes((BENCH_DIR.parent / "ci/git_fetch_retry.py").read_bytes())
+            (root / "scripts").mkdir()
+            # The retry helper imports sibling modules in CI. Keep its import path intact.
+            (root / "scripts/ci").symlink_to(BENCH_DIR.parent / "ci", target_is_directory=True)
             for name, source in {
                 "git": '''#!/bin/sh
 while [ "$1" = -c ]; do shift 2; done
@@ -301,7 +302,7 @@ echo "  $app"
 ''',
                 "python3": '''#!/bin/sh
 case "$1" in
-    *git_fetch_retry.py) retry="$1"; shift; exec "$REAL_PYTHON" "$retry" --backoff 0 "$@" ;;
+    *git_fetch_retry.py) retry="$1"; shift; exec "$REAL_PYTHON" -B "$retry" --backoff 0 "$@" ;;
 esac
 printf "%s\\n" "$@" > "$FAKE_ROOT/args"
 printf "{}" > "$FAKE_ROOT/output/report.json"
@@ -330,6 +331,7 @@ printf "{}" > "$FAKE_ROOT/output/report.json"
                 with self.subTest(failure=failure):
                     failed = subprocess.run(build, env={**env, "FAILURE": failure}, capture_output=True, text=True)
                     self.assertNotEqual(failed.returncode, 0)
+                    self.assertTrue(attempts.is_file(), failed.stderr)
                     self.assertEqual(attempts.read_text().splitlines(), ["ghostty"] + ["ghostty-next"] * tries)
                     self.assertFalse((root / "cmux DEV windowserver887.app").exists())
                     attempts.write_text("")
