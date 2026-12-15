@@ -63,7 +63,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .light }
         let look = appearance == .dark ? "dark" : "light"
         let app = XCUIApplication()
-        app.launchArguments += ["-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "18"]
+        app.launchArguments += ["-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "30"]
             + Self.busyAgent
         app.launch()
         defer { app.terminate() }

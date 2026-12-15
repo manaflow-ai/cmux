@@ -113,6 +113,10 @@ public final class TerminalScrollProbe {
     private var misplacedLog: [String] = []
     private var blankLog: [String] = []
     private var hitchLog: [String] = []
+    /// The frames before and after a blank one, as the screen described them (`Sample.note`).
+    private var recent: [String] = []
+    private var traceLog: [String] = []
+    private var traceAfter = 0
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
