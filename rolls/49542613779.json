@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49542613779",
+  "recorded_at": "2026-12-15T12:54:59Z",
+  "reason": "cmux-tui 6e80603bab54 changes the image's cmux-tui (pinned 198dddda93d3)",
+  "dry_run": false,
+  "cmux_tui": "6e80603bab541d3e2a041815e2ca5b5495d8c07f",
+  "fixes": [
+    {
+      "sha": "503566a3e530047e064d36ddc87fe6599fe8af48",
+      "mergedAt": "2026-12-15T12:15:10Z",
+      "subject": "Keep delayed handoff stops from shutting down the replacement daemon (#84211)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T12:54:59Z",
+    "snapshot_id": "sh-50b8062c2527471d98143e013209cfc4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49542613779): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f326648c1d55e960f7a082c4f222bbc5683876b7",
+    "image": "cloud-native-auto-6e80603b-49542613779-1",
+    "revision": "ci-49542613779-1",
+    "at": "2026-12-15T12:54:59Z"
+  },
+  "rolled_back": false
+}
