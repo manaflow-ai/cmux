@@ -20,13 +20,21 @@ fn durable_harness_journal_is_a_bundle_file() {
 /// refused (the guard is unchanged), and no required file is optional.
 #[test]
 fn optional_bundle_files_are_the_guards_bundle_files() {
-    use crate::capabilities::{TRANSFER_COMPOSERS, TRANSFER_IMAGES, optional_bundle_file};
+    use crate::capabilities::{
+        TRANSFER_COMPOSERS, TRANSFER_IMAGES, TRANSFER_UPLOADS, optional_bundle_file,
+    };
     let image = format!("{}/{}", super::super::prompt_images::BUNDLE_DIR, "ab".repeat(32));
     let composers = super::super::composers::BUNDLE_FILE;
+    let upload = format!(
+        "{}/018f0000-0000-7000-8000-000000000000/report.txt",
+        super::super::transfer::transfer_uploads::BUNDLE_DIR
+    );
     assert_eq!(optional_bundle_file(composers), Some(TRANSFER_COMPOSERS));
     assert_eq!(optional_bundle_file(&image), Some(TRANSFER_IMAGES));
+    assert_eq!(optional_bundle_file(&upload), Some(TRANSFER_UPLOADS));
     assert_eq!(bundle_path_kind(composers), Some(false));
     assert_eq!(bundle_path_kind(&image), Some(false));
+    assert_eq!(bundle_path_kind(&upload), Some(false));
     for required in ["session.json", "manifest.json", "events/000001.ndjson"] {
         assert_eq!(optional_bundle_file(required), None, "{required}");
     }
