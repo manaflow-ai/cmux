@@ -805,6 +805,6 @@ pub(crate) fn row_of(mux: &str, summary: &Value, old: bool) -> Option<(Row, u64)
     Some(((mux.to_owned(), created, from), last))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restore_tests.rs"]
 mod tests;
