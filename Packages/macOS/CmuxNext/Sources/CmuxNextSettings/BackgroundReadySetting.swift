@@ -5,6 +5,11 @@
 /// reads the string the person picked, and an unset or unknown value reads as `off`.
 public nonisolated struct BackgroundReadySetting {
     public nonisolated init() {}
+
+    /// Per-app receipt for a main-app login item registered by After Quit and at Login.
+    /// Onboarding can register that same item independently.
+    package static let ownsLoginItemKey = "cmuxNext.backgroundReady.ownsLoginItem"
+
     /// `app.backgroundReady` in `root`, one of ``values``; a missing or unknown value is ``fallback``.
     public static func value(in root: JSONValue) -> String {
         guard let value = root.value(at: configPath)?.stringValue, values.contains(value) else { return fallback }

@@ -198,12 +198,11 @@ public final class BackgroundReadyController: BackgroundStay {
     // MARK: Launch
 
     /// What this launch does under `snapshot`'s setting, `launchedAsLoginItem` read from the launch's open-application
-    /// Apple event (``BackgroundReadyLoginItem/launchedAsLoginItem(_:)``). A login start: no window, no launch window, no Chromium
-    /// warm-up, background mode at once, and the first show restores. A login start the setting no longer
-    /// wants unregisters the login item and quits completely: it throws, so the launch goes no further.
+    /// Apple event (``BackgroundReadyLoginItem/launchedAsLoginItem(_:)``). A hidden login start defers restore
+    /// and Chromium warm-up until first show. A separate Open at Login choice still opens normally.
     public func launch(_ snapshot: CmuxConfigSnapshot, launchedAsLoginItem: Bool) throws {
         let mode = BackgroundReadyRules.mode(BackgroundReadySetting.value(in: snapshot.root))
-        switch BackgroundReadyRules.atLaunch(mode, launchedAsLoginItem: launchedAsLoginItem) {
+        switch BackgroundReadyLoginItem.launchAction(mode, launchedAsLoginItem: launchedAsLoginItem) {
         case .normal:
             return
         case .startHidden:

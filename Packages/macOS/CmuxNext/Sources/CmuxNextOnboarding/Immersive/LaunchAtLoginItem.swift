@@ -1,3 +1,5 @@
+import CmuxNextSettings
+import Foundation
 import ServiceManagement
 
 /// The app's login item, for the walk's "open at login" row.
@@ -20,6 +22,8 @@ enum LaunchAtLoginItem {
             } else {
                 try SMAppService.mainApp.unregister()
             }
+            // An explicit choice here supersedes any registration made by Stay Ready.
+            UserDefaults.standard.removeObject(forKey: BackgroundReadySetting.ownsLoginItemKey)
         } catch {
             // Unsigned dev builds may refuse SMAppService registration; the walk still reflects the toggle.
         }

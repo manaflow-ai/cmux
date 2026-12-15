@@ -1,4 +1,6 @@
 @testable import CmuxNextQuit
+import CmuxNextSettings
+import Foundation
 import ServiceManagement
 import Testing
 
@@ -33,7 +35,10 @@ struct BackgroundReadyPrereadAgentTests {
 
     @Test func warmAtLoginRegistersOnceAndThenLeavesItAlone() {
         let fake = Fake(.notRegistered)
-        #expect(Self.agent(fake).apply(registers: true) == .registered)
+        let mode = BackgroundReadyRules.mode("warmAtLogin")
+        #expect(mode == .warmAtLogin)
+        #expect(!BackgroundReadyRules.registersLoginItem(mode))
+        #expect(Self.agent(fake).apply(registers: BackgroundReadyRules.registersPrereadAgent(mode)) == .registered)
         #expect(Self.agent(fake).apply(registers: true) == .unchanged)
         #expect(fake.registers == 1)
     }
@@ -60,5 +65,58 @@ struct BackgroundReadyPrereadAgentTests {
         // The next launch, still waiting for approval: no second System Settings window.
         #expect(Self.agent(fake).apply(registers: true) == .requiresApproval)
         #expect(fake.opened == 1 && fake.registers == 1)
+    }
+
+    private static func mainApp(_ fake: Fake) -> BackgroundReadyLoginItem.Service {
+        .init(status: { fake.status },
+              register: { fake.registers += 1; fake.status = fake.statusAfterRegister },
+              unregister: { fake.unregisters += 1; fake.status = .notRegistered })
+    }
+
+    @Test(arguments: [SMAppService.Status.enabled, .requiresApproval])
+    func existingOpenAtLoginSurvivesModeChanges(_ status: SMAppService.Status) throws {
+        let suite = "BackgroundReadyLoginItemTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fake = Fake(status)
+        let service = Self.mainApp(fake)
+        for mode in [BackgroundReadyRules.Mode.off, .afterQuitAndLogin, .warmAtLogin, .afterQuit, .off] {
+            BackgroundReadyLoginItem.apply(registers: BackgroundReadyRules.registersLoginItem(mode),
+                                           defaults: defaults, service: service)
+            let action = BackgroundReadyLoginItem.launchAction(mode, launchedAsLoginItem: true, defaults: defaults)
+            #expect(action == (mode == .afterQuitAndLogin ? .startHidden : .normal))
+        }
+        #expect(fake.registers == 0 && fake.unregisters == 0)
+        #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+    }
+
+    @Test func onlyOurOwnLoginItemIsRemovedAndFailuresCanRetry() throws {
+        let suite = "BackgroundReadyLoginItemTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fake = Fake(.notRegistered)
+        let service = Self.mainApp(fake)
+        var failing = service
+        failing.register = { throw CancellationError() }
+        failing.unregister = { throw CancellationError() }
+        var off = service
+        off.status = {
+            Issue.record("Off queried the main app without a registration")
+            return .notRegistered
+        }
+        BackgroundReadyLoginItem.apply(registers: false, defaults: defaults, service: off)
+        BackgroundReadyLoginItem.apply(registers: true, defaults: defaults, service: failing)
+        #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+        BackgroundReadyLoginItem.apply(registers: true, defaults: defaults, service: service)
+        BackgroundReadyLoginItem.apply(registers: true, defaults: defaults, service: service)
+        #expect(fake.registers == 1)
+        #expect(BackgroundReadyLoginItem.launchAction(.off, launchedAsLoginItem: false, defaults: defaults) == .normal)
+        #expect(BackgroundReadyLoginItem.launchAction(.off, launchedAsLoginItem: true, defaults: defaults) == .exitAndUnregister)
+        BackgroundReadyLoginItem.apply(registers: false, defaults: defaults, service: failing)
+        #expect(defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+        BackgroundReadyLoginItem.apply(registers: false, defaults: defaults, service: service)
+        BackgroundReadyLoginItem.apply(registers: false, defaults: defaults, service: service)
+        #expect(fake.unregisters == 1)
+        #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
     }
 }
