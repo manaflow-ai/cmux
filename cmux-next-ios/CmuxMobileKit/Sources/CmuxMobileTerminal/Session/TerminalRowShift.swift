@@ -23,7 +23,8 @@ import Foundation
 ///   remote screen, which are history on the Mac but screen rows here;
 /// - `DECSTBM` (`r`) with explicit margins gains `offset`, except the full
 ///   remote screen, which stays a full-screen region so lines that scroll off
-///   the top still reach the scrollback.
+///   the top still reach the scrollback. It homes the cursor, so each one is
+///   followed by a move to the Mac's home (the mirror's row `offset + 1`).
 /// - A region whose top is the remote screen's first row (`1;B`) keeps the
 ///   mirror's first row as its top (`1;B+offset`). On the Mac, a line that
 ///   scrolls out of a region starting at the top of the screen goes to the
@@ -194,12 +195,17 @@ public struct TerminalRowShift: Sendable {
             // which `3J` keeps; erase them too, cursor kept, so the phone clears as the Mac does.
             return sequence + Self.saved(Self.csi("\(offset);9999", UInt8(ascii: "H")) + Self.csi("1", UInt8(ascii: "J")))
         case UInt8(ascii: "r"):
-            guard !text.isEmpty else { return sequence }
+            // DECSTBM homes the cursor: to the Mac's first row there, which is the mirror's
+            // row `offset + 1`. Left at the mirror's first row, the cursor stood in the rows
+            // above the Mac's screen until the program moved it, and the document's top
+            // followed it there (a page of empty rows above the first one written).
+            let home = Self.csi("\(offset + 1);1", UInt8(ascii: "H"))
+            guard !text.isEmpty else { return sequence + home }
             let top = row(0)
             let bottom = params.count > 1 ? (params[1] ?? remoteRows) : remoteRows
-            if top == 1, bottom >= remoteRows { return Self.csi("", final) }
-            if top == 1 { return Self.csi("1;\(bottom + offset)", final) }
-            return Self.csi("\(top + offset);\(bottom + offset)", final)
+            if top == 1, bottom >= remoteRows { return Self.csi("", final) + home }
+            if top == 1 { return Self.csi("1;\(bottom + offset)", final) + home }
+            return Self.csi("\(top + offset);\(bottom + offset)", final) + home
         default:
             return sequence
         }

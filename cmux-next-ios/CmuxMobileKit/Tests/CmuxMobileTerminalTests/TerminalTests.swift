@@ -174,9 +174,11 @@ import Testing
     @Test func aRegionFromTheTopKeepsTheMirrorsTop() {
         var shift = TerminalRowShift()
         let out = String(decoding: shift.filter(Data("\u{1B}[1;30r".utf8), offset: 109, remoteRows: 42), as: UTF8.self)
-        #expect(out == "\u{1B}[1;139r")
+        // (Each is followed by a move to the Mac's home: a region homes the cursor, and the
+        // mirror's first row is 109 rows above the Mac's.)
+        #expect(out == "\u{1B}[1;139r\u{1B}[110;1H")
         // A region below the top is still shifted whole.
-        #expect(String(decoding: shift.filter(Data("\u{1B}[31;42r".utf8), offset: 109, remoteRows: 42), as: UTF8.self) == "\u{1B}[140;151r")
+        #expect(String(decoding: shift.filter(Data("\u{1B}[31;42r".utf8), offset: 109, remoteRows: 42), as: UTF8.self) == "\u{1B}[140;151r\u{1B}[110;1H")
     }
 
     private func run(_ chunks: [String], offset: Int = 109, rows: Int = 42) -> String {
@@ -270,9 +272,9 @@ import Testing
     }
 
     @Test func fullScreenRegionKeepsTheScrollback() {
-        #expect(run(["\u{1B}[1;42r"]) == "\u{1B}[r")
-        #expect(run(["\u{1B}[r"]) == "\u{1B}[r")
-        #expect(run(["\u{1B}[2;10r"]) == "\u{1B}[111;119r")
+        #expect(run(["\u{1B}[1;42r"]) == "\u{1B}[r\u{1B}[110;1H")
+        #expect(run(["\u{1B}[r"]) == "\u{1B}[r\u{1B}[110;1H")
+        #expect(run(["\u{1B}[2;10r"]) == "\u{1B}[111;119r\u{1B}[110;1H")
     }
 
     @Test func stringsPassThrough() {
