@@ -2,8 +2,8 @@
 """The warm nightly-next builder's checkout gives the whole tree, whatever the job before it left.
 
 On the one-mini nightly (vars.CI_NIGHTLY_MINI) one runner has the builder label and the signing
-label, so build-nightly-app, the signer and the deltas jobs share one kept workspace. The signer
-and the deltas jobs check out sparse with actions/checkout. The step "Checkout build ref (warm
+label, so build-nightly-app, the signer and the deltas jobs share one kept workspace. The signer once checked out sparse,
+as the deltas jobs did with actions/checkout. The step "Checkout build ref (warm
 nightly-next builder)" then ran `checkout --force`, `clean` and `reset --hard` and never turned the
 sparse checkout off, so the build tree had only the files the last sparse job kept.
 
@@ -150,10 +150,9 @@ class WarmCheckoutTest(unittest.TestCase):
         self.git(self.ws, "checkout", "--force", sha)
 
     def after_the_signer(self) -> None:
-        options = step("build-sign-notarize-nightly", "Checkout build ref")["with"]
-        # The lean patterns, then the /scripts/ci/ every non-cone nightly checkout carries for the steps it runs (#79972).
-        self.assertEqual(options["sparse-checkout"].split(), [*LEAN_PATTERNS, "/scripts/ci/"])
-        self.actions_checkout(options, self.old)
+        # Reproduce the historical non-cone checkout even though the signer now takes an artifact.
+        self.actions_checkout({"sparse-checkout": "\n".join([*LEAN_PATTERNS, "/scripts/ci/"]),
+                               "sparse-checkout-cone-mode": False}, self.old)
 
     def after_the_deltas_job(self) -> None:
         self.actions_checkout(step("republish-nightly-deltas", "Checkout build ref")["with"], self.old)

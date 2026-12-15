@@ -1,6 +1,6 @@
 {
   "workflow": "nightly.yml",
   "job": "build-sign-notarize-nightly",
-  "step": "Initialize cmux-next notices submodule",
+  "step": "Admit this run's signing scripts by their digest",
   "plumbing": true
 }
