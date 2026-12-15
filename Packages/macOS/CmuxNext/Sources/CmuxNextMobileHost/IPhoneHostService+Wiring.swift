@@ -38,6 +38,7 @@ extension IPhoneHostService {
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
                      newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
+                     chiefConnection: (@MainActor @Sendable () -> ObjectIdentifier?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
                      siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil,
@@ -86,6 +87,7 @@ extension IPhoneHostService {
         }
         defer {
             followDaemonColdStart()
+            if let chiefConnection { chiefFollow.follow(chiefConnection) { [weak self] in if let self { await chiefFollow.send(dependencies?.chief, to: supervisor) } } }
             followWorkspaceFolders()
             followBrowserWorkspaceSource()
             followNewChatPicks()
