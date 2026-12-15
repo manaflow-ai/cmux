@@ -12,10 +12,16 @@ extension TerminalSizeState {
     /// saying), when this view sets every dimension that differs from its own, or when nobody sets
     /// it (outside `fixed`). Under `smallest` a view can set the rows while a phone sets the
     /// columns (both are owners): the phone still narrows this pane, so the chip names it.
+    ///
+    /// Nil too while this view has no size yet (`viewport` nil: attached, its first grid report not
+    /// sent). Nothing is padded or cropped in a view whose size nobody knows, and the claim it sends
+    /// next decides who sizes the grid. Counting it as differing hatched a re-attached terminal
+    /// with "Sized for" after every app restart until its first report (Leo, 2026-12-14: "often on
+    /// restart to update, there's thsi diagonal black and white thing").
     public func notice(for me: String?) -> TerminalSizeNotice? {
-        guard let me, let mine = participants.first(where: { $0.id == me }) else { return nil }
-        let colsDiffer = mine.viewport.map { $0.cols != cols } ?? true
-        let rowsDiffer = mine.viewport.map { $0.rows != rows } ?? true
+        guard let me, let mine = participants.first(where: { $0.id == me }), let viewport = mine.viewport else { return nil }
+        let colsDiffer = viewport.cols != cols
+        let rowsDiffer = viewport.rows != rows
         if !colsDiffer, !rowsDiffer { return nil }
         let others = owners.filter { $0 != me }.compactMap { id in participants.first { $0.id == id } }
         // The owner of a dimension this view does not get: its viewport has the grid's value there.
