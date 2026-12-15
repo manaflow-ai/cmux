@@ -171,14 +171,19 @@ def provenance(app: str, source_sha: str | None, *, vdisplay: bool = False) -> d
                 value.update(block)
         return value.hexdigest()
 
-    result = {"declared_app_source_sha": source_sha, "app": str(Path(app).resolve()),
-              "harness_sha256": {name: digest(_SCRIPT_DIR / name) for name in (
-                  "windowserver-bench.py", "browser-idle-cost-live.py", "typing-frame-bench.py",
-                  "windowserver_gpu.py", "windowserver_metrics.py", "perf-stress-session.py")}}
+    result = {"declared_app_source_sha": source_sha, "app": str(Path(app).resolve()), "harness_sha256": {}}
+    sources = [_SCRIPT_DIR / name for name in (
+        "windowserver-bench.py", "browser-idle-cost-live.py", "typing-frame-bench.py",
+        "windowserver_gpu.py", "windowserver_metrics.py", "perf-stress-session.py")]
     if vdisplay:
         helper = _SCRIPT_DIR.parent / "ci/frame-pacing"
-        for name in ("vdisplay.m", "VDisplay-Info.plist"):
-            result["harness_sha256"][name] = digest(helper / name)
+        sources.extend(helper / name for name in ("vdisplay.m", "VDisplay-Info.plist"))
+    # A missing helper may itself be the reason startup failed. Keep the failure report.
+    for source in sources:
+        try:
+            result["harness_sha256"][source.name] = digest(source)
+        except OSError as error:
+            result.setdefault("harness_provenance_error", str(error))
     try:
         info_path = Path(app) / "Contents/Info.plist"
         info = plistlib.loads(info_path.read_bytes())
@@ -255,13 +260,16 @@ def main() -> int:
                     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                         failures.append({"scenario": scenario, "round": str(number), "error": str(error)})
                         print(f"WINDOWSERVER-FAIL {error}", file=sys.stderr, flush=True)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+    except (ImportError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         failures.append({"scenario": "display", "error": str(error)})
         print(f"WINDOWSERVER-FAIL display: {error}", file=sys.stderr, flush=True)
+    fingerprints = provenance(opts.app, opts.app_source_sha, vdisplay=bool(opts.vdisplay))
+    if "harness_provenance_error" in fingerprints:
+        failures.append({"scenario": "provenance", "error": fingerprints["harness_provenance_error"]})
     failed = bool(failures or not rows)
     result = {"verdict": "failed" if failed else "passed", "harness_exit_code": int(failed),
               "schema": SCHEMA, "app": os.path.abspath(opts.app), "host": os.uname().nodename,
-              "provenance": provenance(opts.app, opts.app_source_sha, vdisplay=bool(opts.vdisplay)),
+              "provenance": fingerprints,
               "display": display,
               "scenarios": scenarios, "rounds": opts.rounds, "runs": rows, "failures": failures,
               "attribution": {"window_server_cpu": "process CPU delta from the WindowServer process",

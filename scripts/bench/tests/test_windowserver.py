@@ -504,6 +504,30 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 else:
                     self.assertEqual(report["failures"][0]["scenario"], "display")
 
+    def test_missing_display_source_keeps_failed_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            argv = ["bench", "--app", "/fake.app", "--out", tmp, "--json", str(path),
+                    "--vdisplay", "120", "--transport-envelope"]
+            stress = Mock()
+            stress.start_vdisplay.side_effect = RuntimeError("display helper did not compile")
+            read = Path.open
+
+            def without_display_source(source, *args, **kwargs):
+                if source.name == "vdisplay.m":
+                    raise FileNotFoundError(str(source))
+                return read(source, *args, **kwargs)
+
+            with patch.dict(sys.modules, {"perf-stress-session": stress}), patch.object(sys, "argv", argv), \
+                    patch.object(Path, "open", without_display_source):
+                self.assertEqual(_harness.main(), 0)
+            report = json.loads(path.read_text())
+            self.assertEqual(report["verdict"], "failed")
+            self.assertEqual(report["harness_exit_code"], 1)
+            self.assertEqual(report["failures"][0]["scenario"], "display")
+            self.assertIn("vdisplay.m", report["provenance"]["harness_provenance_error"])
+            self.assertIn("windowserver-bench.py", report["provenance"]["harness_sha256"])
+
     def test_partial_failure_transports_report_but_fails_ingestion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report_path = Path(tmp) / "report.json"
