@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49457861059",
+  "recorded_at": "2026-12-15T04:03:40Z",
+  "reason": "cmux-tui 43a6271432df changes the image's cmux-tui (pinned 20ed05a30004)",
+  "dry_run": false,
+  "cmux_tui": "43a6271432dfa820fdfe3a55aff13a623da73a08",
+  "fixes": [
+    {
+      "sha": "4c8f89e4ba1cae01993358c1ab7aa696ba93755a",
+      "mergedAt": "2026-12-15T02:31:45+00:00",
+      "subject": "fix(acpmux): prevent UTF-8 slicing panics in streaming output and short IDs (#83942)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T04:03:40Z",
+    "snapshot_id": "sh-a472fa27f44b47f0ae12c492dc3d3e91",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49457861059): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64eb3df8c4b1cff32e1b70a9b8ff0e8a55f91e87",
+    "image": "cloud-native-auto-43a62714-49457861059-1",
+    "revision": "ci-49457861059-1",
+    "at": "2026-12-15T04:03:40Z"
+  },
+  "rolled_back": false
+}
