@@ -199,3 +199,60 @@ class PublishLanguagePacksTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LanguagePacksParallelSplitTest(unittest.TestCase):
+    def test_parallel_and_serial_split_are_byte_identical(self) -> None:
+        import os, sys
+        langs = ["de", "es", "fr", "it", "ja", "ko", "ru", "tr"]
+        script = Path(__file__).resolve().parents[1] / "scripts" / "cmux-next" / "language-packs.py"
+
+        def make_app(root: Path) -> Path:
+            app = root / "cmux NIGHTLY.app"
+            (app / "Contents").mkdir(parents=True)
+            import plistlib
+            (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en", *langs]}))
+            bundle = app / "Contents" / "Resources" / "CmuxNext_Demo.bundle"
+            (bundle / "Contents").mkdir(parents=True)
+            (bundle / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+            (bundle / "Contents" / "Resources" / "en.lproj").mkdir(parents=True)
+            (bundle / "Contents" / "Resources" / "en.lproj" / "Localizable.strings").write_text(
+                '"hello" = "hello";\n', encoding="utf-8"
+            )
+            chrom = app / "Contents" / "Resources" / "ChromiumLocales"
+            for lang in langs:
+                lproj = bundle / "Contents" / "Resources" / f"{lang}.lproj"
+                lproj.mkdir(parents=True)
+                (lproj / "Localizable.strings").write_text(
+                    f'"hello" = "hello-{lang}";\n' * 300, encoding="utf-8"
+                )
+                cpak = chrom / f"{lang}.lproj"
+                cpak.mkdir(parents=True)
+                (cpak / "locale.pak").write_bytes((f"pak-{lang}-" * 500).encode("utf-8"))
+            return app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            app1, out1 = make_app(t / "serial"), t / "serial-out"
+            app2, out2 = make_app(t / "parallel"), t / "parallel-out"
+            subprocess.run(
+                [sys.executable, str(script), "split", str(app1), str(out1), "--base-url", "https://example.com/packs"],
+                env=dict(os.environ, CMUX_LANGUAGE_PACKS_JOBS="1"),
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                [sys.executable, str(script), "split", str(app2), str(out2), "--base-url", "https://example.com/packs"],
+                env=dict(os.environ, CMUX_LANGUAGE_PACKS_JOBS="4"),
+                check=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                (out1 / "language-packs.json").read_text(encoding="utf-8"),
+                (out2 / "language-packs.json").read_text(encoding="utf-8"),
+            )
+            for lang in langs:
+                self.assertEqual(
+                    (out1 / f"{lang}.tar.zst").read_bytes(),
+                    (out2 / f"{lang}.tar.zst").read_bytes(),
+                )
