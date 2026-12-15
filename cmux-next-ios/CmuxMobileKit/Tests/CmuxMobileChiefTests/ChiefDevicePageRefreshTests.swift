@@ -129,7 +129,7 @@ import Testing
         /// Store changes between the newest page and the end of the sync.
         var changesWhileSyncing: [String]
         var questionChangesWhileSyncing: Int
-        var holdsWhileSyncing: [Double]
+        var mainMsWhileSyncing: Double
         var syncedMessages: Int
     }
 
@@ -163,19 +163,18 @@ import Testing
         }
         watchQuestions(session, counts)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief", keptBytes: kept, keptScope: scope)
-        let probe = MainHoldProbe()
         session.use(backend)
         let key = try #require(session.chiefTarget)
         try await waitUntil("the newest page") { session.store.hasLoadedNewest }
         counts.changes = []
         counts.questions = 0
-        probe.start()
+        let mainBefore = mainThreadMs()
         if !sync.isSyncing(key), sync.reports[key] == nil { session.syncHistory() }
         try await waitUntil("the history to be synced to the phone") { sync.reports[key] != nil }
-        let holds = probe.stop()
+        let mainMs = mainThreadMs() - mainBefore
         let stored = await transcripts.storedCount(key)
         return Phone(session: session, backend: backend, sync: sync, key: key, changesWhileSyncing: counts.changes,
-                     questionChangesWhileSyncing: counts.questions, holdsWhileSyncing: holds, syncedMessages: stored)
+                     questionChangesWhileSyncing: counts.questions, mainMsWhileSyncing: mainMs, syncedMessages: stored)
     }
 
     /// Nothing more is asked of the Mac and nothing more changes in the store.
@@ -218,7 +217,8 @@ import Testing
         var liveChanges: Int
         var changedMessages: Int
         var differingFields: [String]
-        var holdsMs: [Double]
+        /// The main thread's own running time from asking for the page until the Mac's copy settled.
+        var mainThreadMs: Double
         var postersShown: Int
         var photosShown: Int
     }
@@ -234,17 +234,15 @@ import Testing
             let onDevice = try #require(await transcripts.olderStored(phone.key, beforeSeq: oldest, limit: 50), "the phone holds the page above \(oldest)")
             let asked = mac.daemon.count(of: "conversation-history")
             let before = store.messages.count
-            let probe = MainHoldProbe()
-            probe.start()
+            counts.lives = 0
+            let mainBefore = Self.mainThreadMs()
             store.loadOlder()
             try await waitUntil("the page above \(oldest) to land") { store.messages.count == before + onDevice.messages.count }
-            #expect(mac.daemon.count(of: "conversation-history") == asked || store.messages.count > before,
-                    "the page landed from the phone's history")
-            let landed = Dictionary(uniqueKeysWithValues: store.messages.prefix(onDevice.messages.count).map { ($0.id, $0) })
-            counts.lives = 0
+            // What the phone's history gave, before the Mac's copy: the page read back from it.
+            let landed = Dictionary(uniqueKeysWithValues: onDevice.messages.map { ($0.id, $0) })
             try await waitUntil("the Mac's copy of the page to be asked for") { mac.daemon.count(of: "conversation-history") > asked }
             try await settle(mac, counts)
-            let holds = probe.stop()
+            let mainMs = Self.mainThreadMs() - mainBefore
             var changed = 0
             var fields: [String] = []
             for (id, was) in landed {
@@ -256,7 +254,7 @@ import Testing
             results.append(PageResult(
                 oldest: page.first?.seq ?? 0, messages: page.count,
                 attachments: page.reduce(0) { $0 + (seeded.attachments[$1.seq ?? 0] ?? 0) },
-                liveChanges: counts.lives, changedMessages: changed, differingFields: fields, holdsMs: holds,
+                liveChanges: counts.lives, changedMessages: changed, differingFields: fields, mainThreadMs: mainMs,
                 postersShown: page.count { $0.attachments.first?.video?.poster != nil },
                 photosShown: page.count { $0.attachments.first?.kind == .image && $0.attachments.first?.localData != nil }
             ))
@@ -301,9 +299,12 @@ import Testing
         for page in pages {
             #expect(page.messages == 50)
             #expect(page.changedMessages == 0, "the Mac's copy of an unchanged page changed \(page.changedMessages) messages: \(page.differingFields)")
-            #expect(page.liveChanges == 0, "the Mac's copy of an unchanged page notified the transcript \(page.liveChanges) times")
-            // Five photos a page, each drawn from the phone's disk with its row.
+            // Five photos a page, each drawn from the phone's disk with its row. A video's poster
+            // comes with the Mac's copy (the phone's history keeps none): the five of a page show
+            // in one change of the transcript, and nothing else changes it.
             #expect(page.photosShown == 5)
+            #expect(page.postersShown == 5, "the posters this phone holds show once the Mac's copy names them")
+            #expect(page.liveChanges <= 1, "the Mac's copy of an unchanged page changed the transcript \(page.liveChanges) times")
         }
     }
 
@@ -329,10 +330,11 @@ import Testing
             var messages: Int
             var storeChanges: [String]
             var questionChanges: Int
-            var holdsMs: [Double]
+            /// The main thread's own running time while 530 messages were read into the phone.
+            var mainThreadMs: Double
         }
         Self.record("sync", Sync(messages: phone.syncedMessages, storeChanges: phone.changesWhileSyncing,
-                                 questionChanges: phone.questionChangesWhileSyncing, holdsMs: phone.holdsWhileSyncing))
+                                 questionChanges: phone.questionChangesWhileSyncing, mainThreadMs: phone.mainMsWhileSyncing))
         // The sync reads pages nobody draws: it tells the transcript nothing.
         #expect(phone.changesWhileSyncing.filter { $0.hasPrefix("prepended") || $0.hasPrefix("reset") }.isEmpty)
         try await Self.settle(mac, counts)
@@ -352,7 +354,8 @@ import Testing
         struct Decode: Encodable {
             var historyRoundTripMs: [Double]
             var wireDecode50Ms: [Double]
-            var decodedOnMainActor: Bool
+            /// The main thread's own running time while the backend read and decoded 20 pages.
+            var mainThreadMsFor20Pages: Double
         }
         let clock = ContinuousClock()
         var trips: [Double] = []
@@ -372,46 +375,21 @@ import Testing
             for object in objects { _ = wire.message(object, peerReadSeq: 530) }
             decodes.append(Self.ms(clock.now - start))
         }
-        let probe = MainHoldProbe()
-        probe.start()
+        let mainBefore = Self.mainThreadMs()
         for _ in 0..<20 { _ = try await phone.backend.history(beforeSeq: 331, limit: 50) }
-        let held = probe.stop()
-        Self.record("decode", Decode(historyRoundTripMs: trips, wireDecode50Ms: decodes, decodedOnMainActor: !held.isEmpty))
-        // Twenty pages decoded while the main thread only waits: it is never held by them.
-        #expect(held.allSatisfy { $0 < 8 }, "decoding the Mac's pages held the main thread: \(held)")
+        let mainMs = Self.mainThreadMs() - mainBefore
+        Self.record("decode", Decode(historyRoundTripMs: trips, wireDecode50Ms: decodes, mainThreadMsFor20Pages: mainMs))
+        // The pages are decoded off the main thread: twenty of them cost it less than one costs
+        // to decode (its own share is 20 resumptions of this test).
+        #expect(mainMs < (decodes.min() ?? 0), "decoding the Mac's pages ran on the main thread: \(mainMs) ms for 20 pages, \(decodes) ms to decode one")
+    }
+
+    /// The main thread's own running time so far, in ms (called on it).
+    static func mainThreadMs() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000
     }
 
     static func ms(_ duration: Duration) -> Double {
         (Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15 * 10).rounded() / 10
-    }
-}
-
-/// How long the main thread kept a waiting block waiting, asked every half millisecond from
-/// another thread: the holds of 2 ms and over, in ms.
-final class MainHoldProbe: @unchecked Sendable {
-    private let lock = NSLock()
-    private var holds: [Double] = []
-    private var running = false
-
-    func start() {
-        lock.withLock { running = true }
-        Thread.detachNewThread { [self] in
-            while lock.withLock({ running }) {
-                let asked = DispatchTime.now().uptimeNanoseconds
-                let answered = DispatchSemaphore(value: 0)
-                DispatchQueue.main.async { answered.signal() }
-                answered.wait()
-                let ms = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000
-                if ms >= 2 { lock.withLock { holds.append((ms * 10).rounded() / 10) } }
-                usleep(500)
-            }
-        }
-    }
-
-    func stop() -> [Double] {
-        lock.withLock {
-            running = false
-            return holds
-        }
     }
 }

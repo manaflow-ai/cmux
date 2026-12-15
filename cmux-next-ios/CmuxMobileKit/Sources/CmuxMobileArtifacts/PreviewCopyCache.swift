@@ -90,7 +90,8 @@ final class PreviewCopyCache: @unchecked Sendable {
         keep(scope: scope, path: path, size: Int64(data.count), tag: tag) { try data.write(to: $0) }
     }
 
-    private func keep(scope: String, path: String, size: Int64, tag: String, write: (URL) throws -> Void) {
+    /// Internal for tests, which hold a write to see who waits for it.
+    func keep(scope: String, path: String, size: Int64, tag: String, write: (URL) throws -> Void) {
         guard !tag.isEmpty, size > 0, size <= largestBytes else { return }
         lock.withLock {
             let folder = folder(scope: scope, path: path)
@@ -110,7 +111,11 @@ final class PreviewCopyCache: @unchecked Sendable {
     }
 
     /// Removes the least recently opened copies while the whole is over `limitBytes`.
+    /// Runs as a trim begins (tests hold one to see who waits for it).
+    var willTrim: (@Sendable () -> Void)?
+
     private func trim() {
+        willTrim?()
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) else { return }
         var copies: [(folder: URL, opened: Date, bytes: Int64)] = folders.map { folder in
