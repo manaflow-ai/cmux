@@ -100,6 +100,15 @@ GIT_HTTP_LOW_SPEED_TIME = "120"
 # the stall floor alone, so a link that is slow but working still finishes.
 DOWNLOAD_FLOOR_BYTES = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_BYTES") or str(1 << 20)
 DOWNLOAD_FLOOR_SECONDS = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_SECONDS") or "30"
+# Every try ends well inside the job that runs it, so a retry and the next route still run. The golden compile's
+# job has 1800 s (run 49372187640); the stall-bound last try and the release-proxy try each allowed 1800 s (curl
+# --max-time and the process timeout), so one crawl above the 1 KB/s stall floor used up the job and nothing else
+# ran. All routes of one artifact share DOWNLOAD_BUDGET_SECONDS (half the job), and no one curl call runs past
+# TRY_MAX_SECONDS: its --max-time, --retry-max-time and process timeout (bounded_try). The lint in
+# tests/test_nightly_next_network_bounds.py (over_the_job) refuses a try bound at or over its job here.
+JOB_TIMEOUT_SECONDS = 1800
+DOWNLOAD_BUDGET_SECONDS = int(os.environ.get("CMUX_SWIFTPM_DOWNLOAD_BUDGET_SECONDS") or JOB_TIMEOUT_SECONDS // 2)
+TRY_MAX_SECONDS = 300
 # A git fetch ends only on no byte at all: while GitHub builds a pack it sends only keepalives, and a 1 KB/s floor
 # kills a fetch that is working (hq#29032).
 GIT_HTTP_LOW_SPEED_LIMIT = "1"
@@ -513,20 +522,35 @@ def release_proxy_url(url: str, environ=os.environ) -> str | None:
 
 
 CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "4",
-             "--retry-all-errors", "--connect-timeout", "30", "--max-time", "1800",
+             "--retry-all-errors", "--connect-timeout", "30", "--max-time", str(TRY_MAX_SECONDS),
              "--speed-limit", DOWNLOAD_LOW_SPEED_BYTES, "--speed-time", GIT_HTTP_LOW_SPEED_TIME]
 FLOOR_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
-                   "--retry-all-errors", "--connect-timeout", "15", "--max-time", "600",
+                   "--retry-all-errors", "--connect-timeout", "15", "--max-time", str(TRY_MAX_SECONDS),
                    "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", DOWNLOAD_FLOOR_SECONDS]
-FLOOR_TIMEOUT_SECONDS = 1900  # three tries of at most 600 s each
 
 
-def floor_try(run, source: str, destination: Path, config: str | None = None, proxy: str | None = None) -> bool:
+def bounded_try(args: list[str], deadline: float) -> tuple[list[str], float]:
+    """`args` bounded for one try, and its process timeout: the lesser of TRY_MAX_SECONDS and what is left of the
+    artifact's budget, as curl's --max-time (each attempt) and --retry-max-time (no retry starts past it), with the
+    process killed at it. TimeoutExpired, without running anything, when the budget is spent."""
+    left = deadline - time.monotonic()
+    if left < 1:
+        raise subprocess.TimeoutExpired(args, 0)
+    bound = int(min(TRY_MAX_SECONDS, left))
+    out = list(args)
+    at = out.index("--max-time")
+    out[at + 1:at + 2] = [str(bound), "--retry-max-time", str(bound)]
+    return out, min(bound + 5, left)
+
+
+def floor_try(run, source: str, destination: Path, config: str | None = None, proxy: str | None = None,
+              deadline: float | None = None) -> bool:
     """One route under the throughput floor: True when it downloaded, False on any failure, crawl or timeout."""
     args = FLOOR_CURL_ARGS + (["--proxy", proxy] if proxy else []) + (["--config", "-"] if config else []) \
         + ["--output", str(destination), source]
     try:
-        done = run(args, **({"input": config, "text": True} if config else {}), timeout=FLOOR_TIMEOUT_SECONDS)
+        args, timeout = bounded_try(args, time.monotonic() + DOWNLOAD_BUDGET_SECONDS if deadline is None else deadline)
+        done = run(args, **({"input": config, "text": True} if config else {}), timeout=timeout)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return False
     return done.returncode == 0
@@ -573,10 +597,14 @@ def github_release_asset_url(url: str, token: str, run=subprocess.run) -> str | 
     return None
 
 
-def github_download(url: str, destination: Path, environ=os.environ, run=subprocess.run) -> None:
+def github_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
+                    deadline: float | None = None) -> None:
     """Download `url`. A github.com release asset is fetched through the API with the job's token
     (GH_TOKEN or GITHUB_TOKEN) first; curl drops the Authorization header on the redirect to GitHub's asset
-    host. Anything else, or an authenticated try that fails, is the anonymous download it always was."""
+    host. Anything else, or an authenticated try that fails, is the anonymous download it always was. Every
+    try ends by `deadline` (the artifact's DOWNLOAD_BUDGET_SECONDS from now when None)."""
+    if deadline is None:
+        deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
     token = (environ.get("GH_TOKEN") or environ.get("GITHUB_TOKEN") or "").strip()
     try:
         asset = github_release_asset_url(url, token, run)
@@ -587,20 +615,23 @@ def github_download(url: str, destination: Path, environ=os.environ, run=subproc
     for proxy in [None] + egress_fronts(environ):
         via = f" through {proxy}" if proxy else ""
         if asset:
-            if floor_try(run, asset, destination, auth, proxy):
+            if floor_try(run, asset, destination, auth, proxy, deadline):
                 return
             warn(f"authenticated download of {url}{via} failed or ran under {DOWNLOAD_FLOOR_BYTES} B/s for "
                  f"{DOWNLOAD_FLOOR_SECONDS} s; trying it anonymously")
-        if floor_try(run, url, destination, None, proxy):
+        if floor_try(run, url, destination, None, proxy, deadline):
             return
         warn(f"anonymous download of {url}{via} failed or ran under the floor")
     warn(f"every route to {url} failed or crawled; last try with the stall bound alone")
     if asset:
-        done = run(CURL_ARGS + ["--config", "-", "--output", str(destination), asset], input=auth, text=True,
-                   timeout=1800)
-        if done.returncode == 0:
-            return
-    run(CURL_ARGS + ["--output", str(destination), url], check=True, timeout=1800)
+        try:
+            args, timeout = bounded_try(CURL_ARGS + ["--config", "-", "--output", str(destination), asset], deadline)
+            if run(args, input=auth, text=True, timeout=timeout).returncode == 0:
+                return
+        except (subprocess.TimeoutExpired, OSError) as error:
+            warn(f"authenticated last try of {url} ended: {error}")
+    args, timeout = bounded_try(CURL_ARGS + ["--output", str(destination), url], deadline)
+    run(args, check=True, timeout=timeout)
 
 
 def curl_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
@@ -608,6 +639,7 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
     """Download `url`, through the controller's release proxy first when the worker names one; then GitHub
     (the job's token through the API when it has one, else anonymously)."""
     started = time.monotonic()
+    deadline = started + DOWNLOAD_BUDGET_SECONDS
     try:
         proxied = release_proxy_url(url, environ)
         if proxied:
@@ -615,12 +647,12 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
                 # Two retries, not four: GitHub is the fallback.
                 proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
                               for i, arg in enumerate(CURL_ARGS)]
-                run(proxy_args + ["--output", str(destination), proxied],
-                    check=True, timeout=1800)
+                args, timeout = bounded_try(proxy_args + ["--output", str(destination), proxied], deadline)
+                run(args, check=True, timeout=timeout)
                 return
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
                 warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
-        fetch(url, destination, environ, run)
+        fetch(url, destination, environ, run, deadline)
     finally:
         # Record transport and retries when this worker finishes, before the checksum and cache install.
         report_timing("archive_download", started)

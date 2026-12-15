@@ -9,11 +9,17 @@ two through the host's egress front when it answers, and a last try with the sta
 from __future__ import annotations
 
 import contextlib
+import http.server
+import shutil
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -80,6 +86,71 @@ class ACrawlingRouteFallsBack(unittest.TestCase):
             with tempfile.TemporaryDirectory() as scratch, self.assertRaises(Exception):
                 PREFETCH.prepare_app_ffi(ROOT / "Packages/macOS/CmuxNext", Path(scratch), Path(scratch))
         self.assertEqual(seen, [PREFETCH.curl_download])
+
+
+class Trickle(http.server.BaseHTTPRequestHandler):
+    """A release host that crawls at about 8 KB/s: above curl's 1 KB/s stall floor, so only a time bound ends it."""
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(200)
+        self.send_header("Content-Length", str(1 << 30))
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            while True:
+                self.wfile.write(b"x" * 4096)
+                self.wfile.flush()
+                time.sleep(0.5)
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+@unittest.skipUnless(shutil.which("curl"), "needs curl")
+class ARealCrawlEndsInsideItsBudget(unittest.TestCase):
+    """The last try and the release-proxy try allowed 1800 s each inside the golden compile's 1800 s job, so one
+    crawl used up the job and no retry ran. Real curl against a local trickle: every route ends in the budget."""
+
+    BUDGET = 8
+
+    def setUp(self) -> None:
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Trickle)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def assert_ends_in_budget(self, download) -> None:
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(PREFETCH, "DOWNLOAD_BUDGET_SECONDS", self.BUDGET):
+            started = time.monotonic()
+            with self.assertRaises((subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+                download(Path(scratch) / "a.zip")
+            elapsed = time.monotonic() - started
+        self.assertGreater(elapsed, self.BUDGET - 3)  # it did download, slowly, until its bound
+        self.assertLess(elapsed, self.BUDGET + 20)  # slack for a loaded runner
+
+    def test_the_release_proxy_try_ends_at_the_budget(self) -> None:
+        environ = {"CMUX_CI_GITHUB_RELEASE_PROXY": self.base, "CMUX_CI_EGRESS_FRONT": "off"}
+        self.assert_ends_in_budget(lambda destination: PREFETCH.curl_download(
+            URL, destination, environ, fetch=lambda url, dest, env, run, deadline: PREFETCH.github_download(
+                f"{self.base}/direct.zip", dest, env, run, deadline)))
+
+    def test_the_floor_routes_and_the_last_try_end_at_the_budget(self) -> None:
+        floor = ["2" if PREFETCH.FLOOR_CURL_ARGS[i - 1] == "--speed-time" else arg
+                 for i, arg in enumerate(PREFETCH.FLOOR_CURL_ARGS)]
+        with mock.patch.object(PREFETCH, "FLOOR_CURL_ARGS", floor):
+            self.assert_ends_in_budget(lambda destination: PREFETCH.github_download(
+                f"{self.base}/direct.zip", destination, {"CMUX_CI_EGRESS_FRONT": "off"}))
+
+    def test_no_try_is_given_more_than_the_budget_or_its_cap(self) -> None:
+        self.assertLessEqual(PREFETCH.DOWNLOAD_BUDGET_SECONDS, PREFETCH.JOB_TIMEOUT_SECONDS // 2)
+        args, timeout = PREFETCH.bounded_try(PREFETCH.CURL_ARGS + [URL], time.monotonic() + 10_000)
+        self.assertEqual(args[args.index("--max-time") + 1], str(PREFETCH.TRY_MAX_SECONDS))
+        self.assertEqual(args[args.index("--retry-max-time") + 1], str(PREFETCH.TRY_MAX_SECONDS))
+        self.assertLessEqual(timeout, PREFETCH.TRY_MAX_SECONDS + 5)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            PREFETCH.bounded_try(PREFETCH.CURL_ARGS + [URL], time.monotonic())
 
 
 if __name__ == "__main__":
