@@ -251,6 +251,11 @@ export function deviceFailure(provider: ModelDeviceProvider, state: Extract<Chat
     case "network":
       if (provider !== "chatgpt") return t("settingsWindow.models.device.network", providerNames[provider]);
       break;
+    case "no_url": {
+      // The CLI ran but printed no link this app knows (a new CLI's sign-in page, say).
+      const name = provider === "grok" ? "Grok" : providerNames[provider];
+      return t("settingsWindow.models.device.noLink", name, name);
+    }
     case "unsupported":
       // The daemon does not start this sign-in (a GitHub Copilot device code), which is no network failure.
       return t("settingsWindow.models.device.unsupported", providerNames[provider]);
