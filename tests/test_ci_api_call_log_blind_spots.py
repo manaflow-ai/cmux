@@ -446,7 +446,20 @@ READ_POOL_VALUE = " ".join(f"${{{{ secrets.CI_READ_POOL_TOKEN_{i} }}}}" for i in
 JOB_TOKEN = re.compile(r"\b(?:github\s*\.\s*token|secrets\s*\.\s*github_token)\b", re.IGNORECASE)
 
 
-def read_pool_jobs(document: dict) -> set[str]:
+# These jobs isolate credentials from app launches, historical guard execution,
+# or steps whose declared credential scope is narrower than the read pool.
+READ_POOL_EXCLUDED_JOBS = {
+    "auto-resume-nightly-notarization.yml": {"wait-and-staple", "staple-outer", "staple-stapled"},
+    "ci-guard-attribution.yml": {"analyze"},
+    "cloud-journey-prod.yml": {"journey"},
+    "cmux-next-cua-helper-publish.yml": {"publish"},
+    "dogfood-artifact-publish.yml": {"publish"},
+    "release.yml": {"build-sign-notarize"},
+    "resume-nightly-notarization.yml": {"resume"},
+}
+
+
+def read_pool_jobs(document: dict, workflow_name: str) -> set[str]:
     import yaml
     from test_ci_fork_runner_routing import SECRET_MARKER
 
@@ -456,9 +469,10 @@ def read_pool_jobs(document: dict) -> set[str]:
         return set()
 
     shared_env = document.get("env", {})
+    excluded = READ_POOL_EXCLUDED_JOBS.get(workflow_name, set())
     jobs = set()
     for name, job in document.get("jobs", {}).items():
-        if "runs-on" not in job:
+        if name in excluded or "runs-on" not in job:
             continue
         job_env = job.get("env", {}).copy()
         job_env.pop(READ_POOL_ENV, None)
@@ -477,7 +491,7 @@ class ReadSpillWiring(unittest.TestCase):
         for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
             document = yaml.load(text, Loader=yaml.BaseLoader) or {}
-            eligible = read_pool_jobs(document)
+            eligible = read_pool_jobs(document, path.name)
             placed = 0
             for name in sorted(eligible):
                 job = document["jobs"][name]
