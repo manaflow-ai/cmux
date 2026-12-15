@@ -37,6 +37,8 @@ public struct ChiefHome: View {
     let openSetUp: (() -> Void)?
     /// Opens a conversation over Chief (another Chief, an agent chat) or comes back to it.
     let open: (HomeConversationRoute) -> Void
+    /// The bar's tabs button (``ChiefRootChrome/showTabs``); nil hides it.
+    let showTabs: (@MainActor () -> Void)?
     @State private var macText = MacFilterMemo()
     /// The New Chief name prompt is up (New Message's New Chief, where the account can make one).
     @State private var namingChief = false
@@ -46,7 +48,7 @@ public struct ChiefHome: View {
                 reconnect: ((String) async -> Void)? = nil, selectMac: ((String) -> Void)? = nil,
                 inviteToTeam: ((String) -> Void)? = nil, linkNotice: @escaping @MainActor () -> PageNotice? = { nil },
                 openTeams: @escaping () -> Void, openSetUp: (() -> Void)? = nil,
-                open: @escaping (HomeConversationRoute) -> Void) {
+                open: @escaping (HomeConversationRoute) -> Void, showTabs: (@MainActor () -> Void)? = nil) {
         self.store = store
         self.sources = sources
         self.feed = feed
@@ -58,6 +60,7 @@ public struct ChiefHome: View {
         self.openTeams = openTeams
         self.openSetUp = openSetUp
         self.open = open
+        self.showTabs = showTabs
     }
 
     /// The main Chief.
@@ -84,7 +87,7 @@ public struct ChiefHome: View {
         #endif
         let session = session
         ChiefConversationScreen(session: session, compose: composer(session),
-                                root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))
+                                root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }, showTabs: showTabs))
             // The screen names the tab for VoiceOver and the back menu of what is pushed over it.
             .navigationTitle(String(localized: "Chief"))
             .navigationDestination(for: ChiefRoute.self) { route in

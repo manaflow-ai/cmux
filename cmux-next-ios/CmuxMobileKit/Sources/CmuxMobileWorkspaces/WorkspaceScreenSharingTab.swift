@@ -54,6 +54,7 @@ extension WorkspaceTabsSource {
     func isListed(_ id: String?) -> Bool {
         guard let id else { return false }
         if id == Self.screenSharingTabID { return isScreenSharingTabListed }
+        if id == WorkspaceChiefTab.id { return isChiefTabListed }
         return workspaceTab(id) != nil
     }
 

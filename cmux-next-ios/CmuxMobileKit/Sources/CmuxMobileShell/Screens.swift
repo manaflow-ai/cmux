@@ -55,14 +55,15 @@ struct ChiefScreen: View {
                       linkNotice: { shell.banner.map { PageNotice($0, action: shell.bannerHasAction ? { shell.bannerAction() } : nil) } },
                       openTeams: { shell.sidebar.open() },
                       openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
-                      open: { shell.openInChief($0) })
+                      open: { shell.openInChief($0) },
+                      showTabs: panes.showTabs)
                 .agentChatDestinations()
-                .toolbar { ChiefTabsButton(context: panes) }
                 .chiefTabsDestination(shell)
         }
         .task(id: panes.area?.id) {
-            guard ChiefPanesContext.opensAtLaunch, panes.hasTabs, shell.chiefPath.isEmpty else { return }
-            try? await Task.sleep(for: .seconds(1))
+            guard ChiefPanesContext.opensAtLaunch, panes.area != nil, shell.chiefPath.isEmpty else { return }
+            // After the Chief screen's first frames, so Chief's card is the screen.
+            try? await Task.sleep(for: .seconds(2))
             panes.open()
         }
     }

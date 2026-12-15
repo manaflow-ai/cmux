@@ -1239,6 +1239,21 @@
         }
       }
     },
+    "mobile.chief.tab.showTabs": {
+      "comment": "Accessibility label of the Chief tab root's tabs button (two squares), which shows the tabs Chief has open on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Show Chief's Tabs"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إظهار علامات تبويب Chief"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tabs von Chief anzeigen"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mostrar pestañas de Chief"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Afficher les onglets de Chief"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chiefのタブを表示"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 탭 보기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示 Chief 的标签页"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示 Chief 的標籤頁"}}
+      }
+    },
     "mobile.chief.tab.teams": {
       "comment": "Accessibility label of the Chief tab root header leading button, which opens the team drawer.",
       "extractionState": "manual",

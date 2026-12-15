@@ -105,7 +105,7 @@ public struct WorkspaceScreen: View {
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil, warmUp: Bool = false) {
+                splitDetail: WorkspaceSplitDetail? = nil, warmUp: Bool = false, chiefTab: WorkspaceChiefTab? = nil) {
         makeSource = {
             // `warmUp` (`WorkspaceOpenWarm.screen`, built off screen and never shown): chats of
             // its own, in no shared directory, and no usage counted for it.
@@ -114,6 +114,13 @@ public struct WorkspaceScreen: View {
             source.isWarmUp = warmUp
             source.offersScreenSharing = screenSharing != nil
             source.screenSharing = screenSharing
+            if let chiefTab {
+                // Chief's own tabs (pushed on the Chief stack, on its grid): Chief is the first card and
+                // the selected one, and the grid closing on it hands back to the Chief screen.
+                source.chiefTab = chiefTab
+                source.selectedTabID = WorkspaceChiefTab.id
+                source.refreshTabs(preparingCards: false)
+            }
             return source
         }
         _showsGrid = State(initialValue: startsInGrid)

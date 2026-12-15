@@ -167,6 +167,18 @@ extension ChiefConversationScreen {
             ChiefBarTrailing(link: link)
                 .frame(width: ChiefBarTrailing.width, height: 44)
         }
+        if let showTabs = root?.showTabs {
+            // Its own glass, right of the "…" (tabs is the more used of the two; Aziz, 2026-12-15:
+            // not one glass group with the "…", and the "…" to its left).
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: showTabs) {
+                    Label(String(localized: "mobile.chief.tab.showTabs", defaultValue: "Show Chief's Tabs", bundle: .module),
+                          systemImage: "square.on.square")
+                }
+                .accessibilityIdentifier("chief.tabs")
+            }
+        }
     }
 }
 
@@ -242,12 +254,16 @@ public struct ChiefRootChrome {
     public var menu: @MainActor () -> [UIMenuElement]
     /// The top toast now (read in a view body, so a change redraws it).
     public var notice: @MainActor () -> PageNotice?
+    /// The tabs button (a workspace's `square.on.square`): Chief's tabs, Chief's own card first
+    /// (Aziz, 2026-12-15). Nil while the focused Mac lists no Chief area: no button.
+    public var showTabs: (@MainActor () -> Void)?
 
     public init(openTeams: @escaping () -> Void, menu: @escaping @MainActor () -> [UIMenuElement],
-                notice: @escaping @MainActor () -> PageNotice?) {
+                notice: @escaping @MainActor () -> PageNotice?, showTabs: (@MainActor () -> Void)? = nil) {
         self.openTeams = openTeams
         self.menu = menu
         self.notice = notice
+        self.showTabs = showTabs
     }
 
     /// Every tab root's leading button (`SidebarToolbarItem`), in the conversation header's circle.

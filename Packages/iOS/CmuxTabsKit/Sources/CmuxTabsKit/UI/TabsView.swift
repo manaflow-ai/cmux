@@ -732,6 +732,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     transition: zoomState.motion)
         }
             .equatable()
+            .overlay {
+                // Nothing open and nothing on its way: say so, as Safari's empty Private grid does,
+                // never a blank card standing in for a tab (Aziz, 2026-12-15).
+                if tabs.isEmpty, pendingNewTab == nil, zoomState.phase == .overview {
+                    ContentUnavailableView("No Tabs", systemImage: "square.on.square",
+                                           description: Text("Tabs opened on the Mac show up here."))
+                        .accessibilityIdentifier("tabs.overview.empty")
+                }
+            }
             .opacity(overviewVisible ? 1 : 0)
             .allowsHitTesting(overviewVisible)
             .accessibilityHidden(!zoomState.gridInteractive)
@@ -884,7 +893,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Not on a settled page: it is invisible there (opacity 0) and
             // its `accessibilityHidden` did not keep it out of the page's
             // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID {
+            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID,
+               activeTab?.features.contains(.permanent) != true {
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }

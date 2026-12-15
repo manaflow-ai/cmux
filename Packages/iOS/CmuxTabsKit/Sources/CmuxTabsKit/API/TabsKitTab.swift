@@ -136,6 +136,9 @@ public struct TabsKitTabFeatures: OptionSet, Hashable, Sendable {
     /// With the paged strip in the top bar, the source's accessory row draws the page's ‹ ›
     /// (a browser's bottom row: `[‹ ›] [address] [keyboard]`), so the kit draws no Thumb Dock.
     public static let accessoryHistory = TabsKitTabFeatures(rawValue: 1 << 4)
+    /// The tab can't be closed (a host's own page, such as the phone's Chief card): its card draws
+    /// no close button and its menu offers no Close Tab.
+    public static let permanent = TabsKitTabFeatures(rawValue: 1 << 5)
 
     /// Everything a web page has.
     public static let web: TabsKitTabFeatures = [.history, .reload, .addressEditing, .pageMenu]

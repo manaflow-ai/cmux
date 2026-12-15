@@ -71,6 +71,11 @@ extension WorkspaceTabsSource {
             }
         }
         guard !strip.isEmpty else { return listed }
+        // Chief (its own workspace's phone tab) leads the strip, as it leads the grid.
+        if var chief = byID[WorkspaceChiefTab.id], seen.insert(chief.id).inserted {
+            chief.stripGroup = "chief"
+            strip.insert(chief, at: 0)
+        }
         for tab in listed where seen.insert(tab.id).inserted { strip.append(tab) }
         if !seen.contains(id), let tab = byID[id] { strip.append(tab) }
         return strip

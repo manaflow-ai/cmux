@@ -480,7 +480,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
-                radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting, closeOpacity: chrome.closeOpacity,
+                radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting && !tab.features.contains(.permanent), closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
                 contentHidden: tab.id == hiddenTabId, onOpen: { onSelect(tab.id) },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
@@ -589,7 +589,9 @@ struct TabOverview<Source: TabsDataSource>: View {
             main.insert(pin, at: min(1, main.count))
         }
         main.append(CardMenuEntry(title: "Select Tabs", symbol: "checkmark.circle") { beginSelecting(tab.id) })
-        main.append(CardMenuEntry(title: "Close Tab", symbol: "xmark", destructive: true) { Task { _ = await closeTapped(tab.id) } })
+        if !tab.features.contains(.permanent) {
+            main.append(CardMenuEntry(title: "Close Tab", symbol: "xmark", destructive: true) { Task { _ = await closeTapped(tab.id) } })
+        }
         var sections = [main]
         if !pinned, source.tabs.count > 1 {
             let others = source.tabs.map(\.id).filter { $0 != tab.id && !source.pinnedTabIDs.contains($0) }
