@@ -2704,7 +2704,7 @@ async fn a_notice_waits_for_its_automatic_continuation() {
     assert!(inbox.written.is_empty());
     assert!(inbox.carrying.is_empty());
     assert_eq!(
-        inbox.items[0].answered.as_ref().unwrap().as_ref().unwrap()["stopReason"],
+        inbox.items[0].answered.as_ref().unwrap().as_ref().as_ref().unwrap()["stopReason"],
         "end_turn"
     );
 }
