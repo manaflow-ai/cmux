@@ -39,6 +39,12 @@ public struct AgentWidgetPreview: View {
             .frame(width: size.width, height: size.height)
             .background { background }
             .clipShape(RoundedRectangle(cornerRadius: family.isAccessory ? (family == .circular ? size.width / 2 : 12) : 22, style: .continuous))
+            .overlay {
+                // A hairline edge, so a widget on the system background stays a shape on a grouped row.
+                if !family.isAccessory {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+                }
+            }
             .environment(\.agentWidgetFamily, family)
             .environment(\.widgetInteraction, interaction)
             .task(id: key) {

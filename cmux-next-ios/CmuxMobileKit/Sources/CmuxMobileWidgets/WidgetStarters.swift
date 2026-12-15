@@ -218,7 +218,7 @@ function render(ctx) {
   }
   var limit = { small: 2, medium: 2, large: 5 }[ctx.family];
   return ui.root({ spacing: 8 }, [
-    ui.hstack({ spacing: 6 }, [ui.symbol("bell.badge.fill", { color: "orange", size: 13 }), ui.text("Needs you", { style: "headline" }), ui.spacer(), ui.badge(String(waiting.length), { color: "orange", filled: true })]),
+    ui.hstack({ spacing: 6 }, [ui.symbol("bell.badge.fill", { color: "orange", size: 13 }), ui.text("Needs you", { style: ctx.family === "small" ? "subheadline" : "headline", weight: "semibold", lines: 1, minScale: 0.7 }), ui.spacer(), ui.badge(String(waiting.length), { color: "orange", filled: true })]),
     waiting.slice(0, limit).map(function (n) {
       var body = ui.hstack({ spacing: 8, align: "top" }, [
         ui.symbol(icon[n.kind] || "bell.fill", { color: "orange", size: 14 }),

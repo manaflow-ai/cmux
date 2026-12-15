@@ -447,8 +447,10 @@ private struct StudioLine: View {
                 Text(text)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .foregroundStyle(.white)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    // The app's accent is monochrome (white in dark mode), so the bubble inverts the
+                    // label colors instead of putting white text on the accent.
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         case .agent(_, let name, let text):
             VStack(alignment: .leading, spacing: 4) {
