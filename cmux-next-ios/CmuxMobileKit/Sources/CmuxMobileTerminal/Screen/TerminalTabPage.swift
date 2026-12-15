@@ -162,10 +162,17 @@ public struct TerminalTabCard: View {
     let prefersFrame: Bool
     /// The grid card's height over its width (TabsKit's `tabsKitCardAspect`): how much of the page it shows.
     let cardAspect: CGFloat
+    /// TabsKit moves the card to its anchor (`tabsKitCardAnchored`, by `anchorOffset`): the frame is
+    /// drawn from the page's top, as the page shows it, and the kit brings the newest rows to the
+    /// card's bottom edge, moving with the zoom. Drawn at the anchor by the card itself, the page
+    /// shrank onto its card showing its top rows and cut to the newest ones when the zoom landed
+    /// (2026-12-14), and cut back as it left.
+    let kitAnchored: Bool
 
     public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false,
-                cardAspect: CGFloat = TerminalCardCrop.cardAspect) {
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect, kitAnchored: Bool = false) {
         self.cardAspect = cardAspect
+        self.kitAnchored = kitAnchored
         self.model = model
         self.insets = insets
         self.prefersFrame = prefersFrame
@@ -175,6 +182,38 @@ public struct TerminalTabCard: View {
         // A picture of the page: TabsKit labels the card; nothing inside it
         // is a control (R4-3).
         cardContent.accessibilityHidden(true)
+    }
+
+    /// The still's place on a card `width` wide that shows `width x aspect` points of the page.
+    private static func crop(model: TerminalModel, image: UIImage, insets: EdgeInsets, width: CGFloat, aspect: CGFloat) -> TerminalCardCrop {
+        let scale = width / max(1, image.size.width)
+        // A still holds the rows only (qa11): the card ends just under the
+        // last row, which rests on the dock's top (the key row) at rest.
+        let composer = TerminalDockMetrics().restingStackHeight(
+            lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
+            visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
+        return TerminalCardCrop(width: width, imageHeight: image.size.height * scale,
+                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: aspect)
+    }
+
+    /// TabsKit's `cardContentOffset` for this terminal: how far (page points) the page, and its
+    /// card drawn `kitAnchored`, move up so a card that shows the top `visibleHeight` points ends
+    /// just under the newest rows. 0 when the card shows no frame of the page (the Mac's screen
+    /// as text, connecting, the placeholder), which is laid out from the card's top. Read in view
+    /// updates: it makes nothing.
+    @MainActor
+    public static func anchorOffset(model: TerminalModel, insets: EdgeInsets, pageWidth: CGFloat, visibleHeight: CGFloat) -> CGFloat {
+        guard pageWidth > 0, visibleHeight > 0, let image = model.snapshot else { return 0 }
+        let started = model.controller?.started == true
+        switch TerminalCardContent.choose(sessionStarted: started,
+                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
+                                          hasSnapshot: true, screenText: model.cardScreenText,
+                                          screenTextIsNewer: model.cardScreenTextIsNewer) {
+        case .snapshot, .savedFrame:
+            return crop(model: model, image: image, insets: insets, width: pageWidth, aspect: visibleHeight / pageWidth).anchorOffset
+        default:
+            return 0
+        }
     }
 
     private var cardContent: some View {
@@ -198,14 +237,7 @@ public struct TerminalTabCard: View {
                                            cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
-                    let scale = geo.size.width / max(1, image.size.width)
-                    // A still holds the rows only (qa11): the card ends just under the
-                    // last row, which rests on the dock's top (the key row) at rest.
-                    let composer = TerminalDockMetrics().restingStackHeight(
-                        lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
-                        visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
-                    let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
-                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: cardAspect)
+                    let crop = Self.crop(model: model, image: image, insets: insets, width: geo.size.width, aspect: cardAspect)
                     // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
                     // preview is the page as the page shows it: the frame's top on the card's top. Cut
                     // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
@@ -214,7 +246,7 @@ public struct TerminalTabCard: View {
                         .resizable()
                         .interpolation(.medium)
                         .frame(width: geo.size.width, height: crop.imageHeight)
-                        .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame))
+                        .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame || kitAnchored))
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                         // A frame from an earlier launch stands in, dimmed like a page

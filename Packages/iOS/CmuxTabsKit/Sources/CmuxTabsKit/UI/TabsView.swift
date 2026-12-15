@@ -828,7 +828,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // was just created draws nothing for about 300 ms).
                     if landing || (!landingPage.keepsUnseen(tab.id, active: activeID)
                                    && (!source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page))) {
-                        ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
+                        ScaledContent(pageSize: size) {
+                            source.card(for: tab).environment(\.tabsKitCardAnchored, true).offset(y: -contentOffset)
+                                .environment(\.tabsKitCardPageSize, size)
+                        }
                             .allowsHitTesting(false)
                             // Safari's new start page sharpens as it grows.
                             .blur(radius: newTabZoomID == tab.id && newTabZoom.blurs && phase != .page

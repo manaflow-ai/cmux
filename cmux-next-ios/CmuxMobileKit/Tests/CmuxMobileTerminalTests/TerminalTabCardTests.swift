@@ -161,6 +161,23 @@ import UIKit
         #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).imageTop == 0)
     }
 
+    /// 2026-12-14: the page shrank onto its card showing its top rows, and the card cut to the
+    /// newest rows in the frame the zoom landed (and cut back as it left): the card placed its
+    /// frame itself and the page knew nothing of it. TabsKit moves both now: the frame is drawn
+    /// from the page's top and the kit's offset is exactly the card's crop, so the settled card is
+    /// where it always was and the zoom gets there with its scale.
+    @Test func theKitsOffsetIsTheCardsOwnCrop() {
+        let crop = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: 82)
+        #expect(crop.anchorOffset > 100)
+        // Drawn from the top and moved by the kit: the same place as the card's own crop.
+        #expect(TerminalCardCrop.top(crop, asPage: true) - crop.anchorOffset == crop.imageTop)
+        // Halfway to the card the page has moved half of it (TabsKit's `cardAnchorFraction`).
+        #expect(abs(0.5 * crop.anchorOffset - (874 - 82 - crop.visibleHeight) / 2) < 0.01)
+        // A frame the card shows whole, and a card of the page's own shape, are not moved.
+        #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).anchorOffset == 0)
+        #expect(TerminalCardCrop(width: 590, imageHeight: 669, aspect: 669.0 / 590).anchorOffset == 0)
+    }
+
     /// I22 (Aziz, 2026-12-03, a real phone: the dock's cards were empty): a frozen preview is laid
     /// out at the page's size and shows the frame where the page shows it, its top on the card's
     /// top, so a fresh shell's prompt on the page's first rows is on the card. The grid's card keeps

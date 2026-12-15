@@ -74,6 +74,11 @@ public protocol TerminalTabContent: AnyObject {
     /// place of its live page, so the active card shows the page's bottom
     /// like the others (VERIFY-round5 V5-6). True only with a snapshot.
     func showsStaticCard(for tab: WorkspaceTab) -> Bool
+    /// TabsKit's `cardContentOffset` for `tab`: how far its page moves up on a card that shows
+    /// the page's top `visibleHeight` points, so the card ends just under the newest rows; the
+    /// zoom moves the page there as it shrinks. 0 for a tab with no host or no frame. Read
+    /// during view updates: must not create a tab's host.
+    func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat
     /// The grid became visible (true) or was covered by a page (false).
     /// While visible, cards follow their terminals (full verify D6,
     /// T-TABS-01); `tabs` reads the workspace's terminal tabs as they are now.
@@ -135,6 +140,7 @@ extension TerminalTabContent {
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
+    public func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat { 0 }
     public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}

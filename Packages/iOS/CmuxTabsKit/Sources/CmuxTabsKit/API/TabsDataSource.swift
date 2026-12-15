@@ -291,6 +291,11 @@ extension EnvironmentValues {
     /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
     /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
     @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
+    /// The kit is moving this card by `TabsDataSource.cardContentOffset(for:visibleHeight:)` (the
+    /// grid's cards, a card's long-press preview, the card that stands in for a page in the
+    /// zoom): the card draws its page from the page's top and leaves the anchoring to the kit,
+    /// which moves it with the zoom's scale. False everywhere else a card is drawn.
+    @Entry public var tabsKitCardAnchored: Bool = false
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
     @Entry public var tabsKitFrozenPreview: Bool = false

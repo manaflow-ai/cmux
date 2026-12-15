@@ -930,6 +930,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return model.snapshot != nil
     }
 
+    func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat {
+        guard let model = hosts[tab.id]?.model else { return 0 }
+        return TerminalTabCard.anchorOffset(model: model, insets: insets, pageWidth: pageWidth, visibleHeight: visibleHeight)
+    }
+
     func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] {
         let model = host(for: tab, in: workspace).model
         // The keyboard toggle and ^C live on the key bar, and Back leaves
@@ -1044,9 +1049,11 @@ struct TerminalTabSlotCard: View {
     @Environment(\.workspaceTabCardInsets) private var pageInsets
     @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
     @Environment(\.tabsKitCardAspect) private var cardAspect
+    @Environment(\.tabsKitCardAnchored) private var kitAnchored
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame, cardAspect: cardAspect)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame, cardAspect: cardAspect,
+                        kitAnchored: kitAnchored)
             .id(ObjectIdentifier(slot.host))
     }
 }
