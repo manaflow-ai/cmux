@@ -19,6 +19,54 @@ SPEC.loader.exec_module(MODULE)
 
 
 class CacheRestoreReceiptTests(unittest.TestCase):
+    def test_swiftpm_restore_bounds_a_stall_without_publishing_partial_contents(self):
+        action = yaml.safe_load((ROOT / ".github/actions/cache-restore/action.yml").read_text())
+        restore = next(step["run"] for step in action["runs"]["steps"] if step.get("id") == "r2")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            action_dir = root / ".github/actions/cache-restore"
+            action_dir.mkdir(parents=True)
+            scripts = root / "scripts/ci"
+            scripts.mkdir(parents=True)
+            for name in ("run_with_timeout.py", "ci_process_tree.py"):
+                shutil.copy(ROOT / "scripts/ci" / name, scripts)
+            backend = scripts / "r2-cache.sh"
+            backend.write_text("""#!/bin/bash
+set -eu
+[[ "$1" == restore && "$4" == spm- ]]
+mkdir -p "$2"
+echo fetched > "$2/package"
+echo cache-hit=true >> "$GITHUB_OUTPUT"
+if [[ "$MODE" == stall ]]; then exec sleep 20; fi
+if [[ "$MODE" == error ]]; then exit 17; fi
+""")
+            backend.chmod(0o755)
+            target = root / ".ci-source-packages"
+            target.mkdir()
+            (target / "sentinel").write_text("kept")
+            output = root / "output"
+            env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_ACTION_PATH": str(action_dir),
+                   "CACHE_PATH": str(target), "CACHE_RESTORE_KEYS": "spm-\n",
+                   "CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS": "2"}
+            for mode, key, code in (("stall", "spm-current", 0), ("error", "spm-current", 17),
+                                    ("hit", "swiftpm-manifests-v1-current", 0)):
+                with self.subTest(mode=mode):
+                    output.write_text("")
+                    result = subprocess.run(["bash", "-e", "-c", restore], timeout=12, capture_output=True,
+                                            env={**env, "MODE": mode, "CACHE_KEY": key})
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if mode == "hit":
+                        self.assertEqual(output.read_text(), "cache-hit=true\n")
+                        self.assertEqual((target / "package").read_text(), "fetched\n")
+                        self.assertFalse((target / "sentinel").exists())
+                    else:
+                        self.assertFalse((target / "package").exists())
+                        self.assertEqual((target / "sentinel").read_text(), "kept")
+                        self.assertNotIn("cache-hit=true", output.read_text())
+                    if mode == "stall":
+                        self.assertEqual(output.read_text(), "cache-hit=false\n")
+                    self.assertFalse(list(root.glob(".ci-source-packages.r2-*")))
+
     def test_contract_runs_when_its_inspected_files_change(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-cache-receipts.yml").read_text())
         events = workflow.get("on", workflow.get(True))
