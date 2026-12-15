@@ -620,6 +620,9 @@ function ThreadMinimapView({
   /// or two late (React schedules a scroll's render), so the lit band reads it here and follows on
   /// the scroll's own frame. Another session's transcript starts from its own offset.
   const domTop = useRef<{ sessionId?: string; top: number } | undefined>(undefined);
+  /// The offset read at a scroll event, placed by that frame's callback without reading layout again.
+  /// A placement by the transcript in between (`placed` below) is newer and replaces it.
+  const scrollSeenTop = useRef<number | undefined>(undefined);
   /// The band's first turn as of the last commit (kept by the older-turns effect below).
   const anchor = useRef<Anchor | undefined>(undefined);
   /// When a commit adds turns above the anchored one, offsets move by how far its prompt did, and
@@ -804,12 +807,11 @@ function ThreadMinimapView({
   useEffect(() => {
     const node = scroller.current;
     if (!node) return;
-    let capturedTop: number | undefined;
     const place = () => {
       frame = undefined;
       const { turns: all, tops, total, viewportHeight: height, onScreen: drawn, sessionId: session } = live.current;
-      const top = capturedTop !== undefined ? capturedTop : layoutScrollTop(node);
-      capturedTop = undefined;
+      const top = scrollSeenTop.current ?? layoutScrollTop(node);
+      scrollSeenTop.current = undefined;
       domTop.current = { sessionId: session, top };
       restoring.current = undefined;
       if (!live.current.shown) return;
@@ -833,13 +835,13 @@ function ThreadMinimapView({
     let frame: number | undefined;
     const scrolled = () => {
       if (frame === undefined) {
-        capturedTop = layoutScrollTop(node);
+        scrollSeenTop.current = layoutScrollTop(node);
         frame = requestAnimationFrame(place);
       }
     };
     const moved = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
-      capturedTop = undefined;
+      scrollSeenTop.current = undefined;
       place();
     };
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
@@ -900,6 +902,9 @@ function ThreadMinimapView({
       const node = scroller.current;
       if (!node) return;
       const top = settled ?? layoutScrollTop(node);
+      // This placement is newer than the offset a scroll event saved for the coming frame: that frame
+      // places from it, still with no layout read (the transcript calls this on each of its scroll events).
+      scrollSeenTop.current = top;
       // The chat's height as this commit laid it out; a token the rail did not render for changed it.
       const layoutNow = sourceNow.current.current?.layout;
       if (layoutNow) live.current.total = layoutNow.totalHeight;
