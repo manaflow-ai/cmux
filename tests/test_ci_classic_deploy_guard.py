@@ -41,8 +41,19 @@ def pr(number: int = 1, user: dict = LANE, labels: tuple[str, ...] = (), sha: st
             "merge_commit_sha": sha, "base": {"ref": base}}
 
 
-def judge(files: list[str], pulls: list[dict]) -> tuple[list[str], list[str]]:
-    return guard.judge(CFG, [SHA], lambda _sha: files, lambda _sha: pulls)
+GOBLIN = {"login": "yap-goblin-9001[bot]", "id": 250000001, "type": "Bot"}
+
+
+def label_event(actor: dict = LANE, event: str = "labeled", name: str = "classic-migration", app: str = "") -> dict:
+    return {"event": event, "actor": actor, "label": {"name": name},
+            "performed_via_github_app": {"slug": app} if app else None}
+
+
+LEO_LABELED = [label_event()]
+
+
+def judge(files: list[str], pulls: list[dict], events: list[dict] = LEO_LABELED) -> tuple[list[str], list[str]]:
+    return guard.judge(CFG, [SHA], lambda _sha: files, lambda _sha: pulls, events_of=lambda _n: events)
 
 
 class JudgeTests(unittest.TestCase):
@@ -105,9 +116,69 @@ class JudgeTests(unittest.TestCase):
         other = "b" * 40
         files = {SHA: ["web/proxy.ts"], other: ["web/app/api/vm/route.ts"]}
         pulls = {SHA: [pr(1, labels=("classic-migration",))], other: [pr(2, sha=other)]}
-        refusals, _ = guard.judge(CFG, [SHA, other], files.__getitem__, pulls.__getitem__)
+        refusals, _ = guard.judge(CFG, [SHA, other], files.__getitem__, pulls.__getitem__,
+                                  events_of=lambda _n: LEO_LABELED)
         self.assertEqual(len(refusals), 1)
         self.assertIn("#2", refusals[0])
+
+
+class LabelAdderTests(unittest.TestCase):
+    """2026-12-13: an agent's GitHub App (yap-goblin-9001[bot]) added `classic-migration` to #60711 sixteen minutes
+    after its merge, and the guard took the label for Leo's OK. The label counts only when a person added it."""
+
+    FILES = ["web/public/tui/install-static.sh", "web/app/api/vm/route.ts"]
+
+    def test_a_label_a_bot_added_is_refused(self) -> None:
+        refusals, _ = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(GOBLIN)])
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("yap-goblin-9001[bot]", refusals[0])
+
+    def test_a_label_added_through_an_app_as_leo_is_refused(self) -> None:
+        refusals, _ = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(app="yap-goblin-9001")])
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("GitHub App", refusals[0])
+
+    def test_a_user_who_is_not_an_approver_is_refused(self) -> None:
+        stranger = {"login": "someone", "id": 7, "type": "User"}
+        for actor in (stranger, {**LANE, "id": 1}):  # a login alone is not enough: the id must match
+            self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(actor)])[0]), 1)
+
+    def test_leo_or_a_teammate_adding_it_approves(self) -> None:
+        for actor in (LANE, MATE):
+            refusals, notices = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(actor)])
+            self.assertEqual(refusals, [], actor)
+            self.assertIn(actor["login"], notices[0])
+
+    def test_the_last_labeled_event_decides(self) -> None:
+        # Leo added it, someone took it off, a bot put it back: the bot's label is the one on the pull request.
+        events = [label_event(), label_event(LANE, "unlabeled"), label_event(GOBLIN),
+                  label_event(GOBLIN, name="merged-unverified")]
+        self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], events)[0]), 1)
+        self.assertEqual(judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(GOBLIN), label_event()])[0],
+                         [])
+
+    def test_no_label_event_or_an_unread_one_is_refused(self) -> None:
+        self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], [])[0]), 1)
+
+        def boom(_n: int) -> list:
+            raise guard.Unreadable("HTTP 502")
+
+        refusals, _ = guard.judge(CFG, [SHA], lambda _s: self.FILES, lambda _s: [pr(labels=("classic-migration",))],
+                                  events_of=boom)
+        self.assertIn("could not be read", refusals[0])
+        refusals, _ = guard.judge(CFG, [SHA], lambda _s: self.FILES, lambda _s: [pr(labels=("classic-migration",))])
+        self.assertEqual(len(refusals), 1)
+
+    def test_check_cli_refuses_the_60711_label(self) -> None:
+        # The push run reads the label's adder from the pull request's issue events.
+        for events, code in (([label_event(GOBLIN)], 1), ([label_event()], 0)):
+            api = FakeApi({rf"commits/{SHA}\?": {"files": [{"filename": "web/public/tui/install-static.sh"}]},
+                           rf"commits/{SHA}/pulls": [pr(60711, labels=("merged-unverified", "classic-migration"))],
+                           r"issues/60711/events": events, "actions/workflows/": NO_RUNS})
+            got, out = run_check(api, "--before", "", "--after", SHA, "--baseline", "before")
+            self.assertEqual(got, code, out)
+            if code:
+                self.assertIn("yap-goblin-9001[bot]", out)
 
 
 class FakeApi:
@@ -173,7 +244,8 @@ class GitHubReaderTests(unittest.TestCase):
     def test_check_cli_exit_codes(self) -> None:
         for labels, code in (((), 1), (("classic-migration",), 0)):
             api = FakeApi({rf"commits/{SHA}\?": {"files": [{"filename": "web/app/api/vm/route.ts"}]},
-                           rf"commits/{SHA}/pulls": [pr(labels=labels)], "actions/workflows/": NO_RUNS})
+                           rf"commits/{SHA}/pulls": [pr(labels=labels)], r"issues/1/events": LEO_LABELED,
+                           "actions/workflows/": NO_RUNS})
             got, out = run_check(api, "--before", "", "--after", SHA, "--baseline", "before")
             self.assertEqual(got, code, out)
 
@@ -214,6 +286,7 @@ def push_api(baseline: str | None, compare: dict, files: dict[str, list[str]], p
         "actions/workflows/classic-deploy-guard.yml/runs\\?branch=main&event=push&status=success":
             {"workflow_runs": [{"head_sha": baseline}] if baseline else []},
         "compare/": lambda url: {**compare, "_url": url},
+        r"issues/\d+/events": LEO_LABELED,
     }
     for sha, paths in files.items():
         routes[rf"commits/{sha}\?"] = {"files": [{"filename": p} for p in paths]}
@@ -913,14 +986,15 @@ class RequestErrors(unittest.TestCase):
         self.assertEqual(got, {"ok": 1})
         self.assertEqual(slept, [30.0])
 
-    def test_a_long_rate_limit_still_refuses_and_says_so(self) -> None:
+    def test_a_long_rate_limit_is_waited_out_within_the_shared_budget(self) -> None:
         import time
 
         body = json.dumps({"message": "API rate limit exceeded for installation"}).encode()
         reset = str(int(time.time()) + 1800)
-        with self.assertRaises(guard.Unreadable) as caught:
-            self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body)])
-        self.assertIn("rate limit exceeded", str(caught.exception))
+        got, slept = self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body),
+                                  {"ok": 3}])
+        self.assertEqual(got, {"ok": 3})
+        self.assertGreater(slept[0], 120.0)
 
     def test_retry_after_zero_cannot_spin(self) -> None:
         body = json.dumps({"message": "secondary rate limit"}).encode()
