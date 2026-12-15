@@ -32,7 +32,7 @@ struct LaunchSnapshotWindow {
         manager.state(for: front).adopt(record)
         manager.launchFocus = LaunchFocusChoice(shownAtLaunch: manager.state(for: front).workspaceID)
         manager.registry.provisional[front] = window.workspaceIDs
-        // Unregistered (no workspaces), so it is presented at once.
+        // Unregistered (no workspaces), so it is presented unless launch restore is deferred.
         manager.makeController(for: WindowRegistry.Window(id: front, frame: window.frame, display: window.display))
         DebugTimings.markLaunch("launch_snapshot_shown")
         return true

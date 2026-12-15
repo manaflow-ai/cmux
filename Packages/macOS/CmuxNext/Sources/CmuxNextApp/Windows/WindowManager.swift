@@ -93,6 +93,17 @@ final class WindowManager {
     var closedLaunchWindowID: String? { restoreClosed.launchWindowID }
     var previousLaunch: PreviousLaunch? // windows open at previous quit (nil before restore or when empty)
     var launchWindowID: String? // unregistered launch window until it receives workspaces or closes
+    /// When stage 0 could not open, hold the provisional launch window until the saved registry is authoritative.
+    private let deferredLaunch = DeferredPresentationGate()
+    private var deferredLaunchFallback: Task<Void, Never>?
+    var deferredLaunchPresentationFallbackDelay: Duration = .seconds(5)
+    var deferLaunchPresentation: Bool {
+        get { deferredLaunch.isDeferred }
+        set {
+            deferredLaunch.isDeferred = newValue
+            if !newValue { cancelDeferredLaunchFallback() }
+        }
+    }
     var launchFocus: LaunchFocusChoice? // what the launch window showed from the saved state: the restore keeps a pick made since
     private var placedWindows = 0 // cascade ordinal for `TestWindowPlacement`
     private(set) var isTerminating = false
@@ -225,7 +236,7 @@ final class WindowManager {
         if let stale, launchWindowID == stale.id, !WindowRules().launchKeepsDrawn(shown: stale.state.workspaceID, page: stale.state.page?.rawValue, front: saved.flatMap { saved in
             WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
-        guard let document = saved else { transitionRestore(.restoring(.givingUp)); services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
+        guard let document = saved else { transitionRestore(.restoring(.givingUp)); services.onboarding.chief.begin(freshInstall: false); reconcileMembership(); presentDeferredLaunchWindowIfNeeded(); return }
         // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
         // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
@@ -276,17 +287,13 @@ final class WindowManager {
         // Registered now (it received workspaces): an ordinary window. If
         // it has none (the daemon failed to create one), it keeps showing
         // the startup state and is registered when workspaces arrive.
-        if let launch = launchWindowID, registry.value.window(launch) != nil { launchWindowID = nil }
+        if let launch = launchWindowID, registry.value.window(launch) != nil { presentDeferredLaunchWindowIfNeeded(allowDuringRestore: true); launchWindowID = nil }
         // Other windows took every workspace: the unregistered launch window
         // has nothing to show and closes.
-        if !opensFresh, let launch = launchWindowID, !registry.value.windows.isEmpty, let controller = controller(for: launch) {
-            launchWindowID = nil
-            states[launch] = nil
-            closeProgrammatically(controller)
-        }
-        // The adopted window is the frontmost saved one; keep it in front. It was presented at
-        // launch already: raise it, never present it again, which under no-activate orders a
-        // window behind the others and would save it last in the window order.
+        if !opensFresh, let launch = launchWindowID, !registry.value.windows.isEmpty, let controller = controller(for: launch) { deferLaunchPresentation = false; launchWindowID = nil; states[launch] = nil; closeProgrammatically(controller) } else { presentDeferredLaunchWindowIfNeeded(allowDuringRestore: true) }
+        // The adopted window is the frontmost saved one. When it came from the launch
+        // snapshot, it was already presented: raise it, never present it again, which under
+        // no-activate orders a window behind the others and would save it last in the order.
         if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window, stageZeroActive?() != true { WindowActivation.show(window, .raise) }
         WindowActivation.finishRelaunchToFront(window: (adopted ?? active ?? controllers.first)?.window, ordersWindowsIn: ordersWindowsIn, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
         observeMembership()
@@ -416,13 +423,36 @@ final class WindowManager {
         // A window none of whose workspaces is mirrored yet stays off screen
         // until `contentDidAppear` (never an empty frame). The launch window
         // (no workspaces) shows the connecting state at once.
-        if controller.content != nil || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty {
-            present(controller)
-        } else {
-            awaitingContent[window.id] = false
-        }
+        if isLaunch && !restored && deferLaunchPresentation {
+            deferredLaunch.hold(controller)
+            scheduleDeferredLaunchFallback()
+        } else if controller.content != nil || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty { present(controller) } else { awaitingContent[window.id] = false }
         if controllers.count == 1 { onFirstWindow?(controller) }
         return controller
+    }
+
+    /// Presents the provisional launch window only after the saved registry has been applied.
+    func presentDeferredLaunchWindowIfNeeded(allowDuringRestore: Bool = false) {
+        guard allowDuringRestore || !restoring else { return }
+        cancelDeferredLaunchFallback()
+        guard let controller = deferredLaunch.take() as? WindowController, controllers.contains(where: { $0 === controller }) else { return }
+        controller.showWorkspace(requested: controller.state.workspaceID)
+        present(controller)
+    }
+
+    private func scheduleDeferredLaunchFallback() {
+        cancelDeferredLaunchFallback()
+        let delay = deferredLaunchPresentationFallbackDelay
+        deferredLaunchFallback = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return } // wakeup-allow: one bounded, cancellable launch fallback; Task.sleep suspends without blocking the main thread.
+            guard let self, !self.isTerminating else { return }
+            self.presentDeferredLaunchWindowIfNeeded()
+        }
+    }
+
+    private func cancelDeferredLaunchFallback() {
+        deferredLaunchFallback?.cancel()
+        deferredLaunchFallback = nil
     }
 
     /// True when a machine reports at least one of `window`'s workspaces.
@@ -459,7 +489,9 @@ final class WindowManager {
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
+        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true {
+            onPresent?(controller); return enterRestoredFullScreens()
+        }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
@@ -489,7 +521,8 @@ final class WindowManager {
         let id = controller.state.id
         controllers.removeAll { $0 === controller }
         if lastActive === controller { lastActive = nil } // S22: a closed window is never active, even if retained.
-        awaitingContent[id] = nil
+        awaitingContent[id] = nil; deferredLaunch.clear(controller)
+        if !deferredLaunch.isDeferred { cancelDeferredLaunchFallback() }
         contentWaiters[id] = nil
         restacking.remove(id)
         controller.teardown()
@@ -523,6 +556,7 @@ final class WindowManager {
     /// passed its quit-step limit and still runs (`QuitSaveSteps`).
     func stopSavingForTermination() {
         recordSaver.geometryTimer.cancel()
+        cancelDeferredLaunchFallback()
         isTerminating = true
         membershipObservation?.cancel()
     }
