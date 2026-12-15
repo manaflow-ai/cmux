@@ -42,7 +42,7 @@
     "cmux-tui-spec.yml:remote-web-wasm": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-tui-spec.yml:remote-web-interop": {"class": "linux-rust", "warm": ["actions-cache"]},
     "fuzz-pr.yml:fuzz-smoke": {"class": "linux-rust", "warm": ["actions-cache"]},
-    "fuzz-sanitizer-daily.yml:fast-check": {"class": "webview", "warm": ["actions-cache"]},
+    "fuzz-sanitizer-daily.yml:fast-check": {"class": "webview", "warm": [], "exempt": "bun install from the lockfile, then bun test of the *.property.test.ts files; nothing compiled to keep"},
     "fuzz-sanitizer-daily.yml:fuzz": {"class": "linux-rust", "warm": ["actions-cache"]},
     "fuzz-sanitizer-daily.yml:miri": {"class": "linux-rust", "warm": ["actions-cache"]},
     "fuzz-sanitizer-daily.yml:proptest": {"class": "linux-rust", "warm": ["actions-cache"]},
