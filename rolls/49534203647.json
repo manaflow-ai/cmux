@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49534203647",
+  "recorded_at": "2026-12-15T12:07:41Z",
+  "reason": "cmux-tui 50dc9c97c0ac changes the image's cmux-tui (pinned b4c24ba86650)",
+  "dry_run": false,
+  "cmux_tui": "50dc9c97c0ac6ae69331f667f8260d83d845ec80",
+  "fixes": [
+    {
+      "sha": "d9931b9a8c65c7477422067e8627860f3d709560",
+      "mergedAt": "2026-12-15T11:27:58Z",
+      "subject": "perf(acpmux): zero-alloc TitleRanker signature verification and candidate pass in chats/window (#84271)"
+    },
+    {
+      "sha": "2e6f66273958b02de88dca958046d2058253d05d",
+      "mergedAt": "2026-12-15T11:26:16Z",
+      "subject": "Computer Use: window leases name holder and expiry, wait on an event, and show in status (#84445)"
+    },
+    {
+      "sha": "e333281c3d0a17d86c3e22c05937562b1ec2cafe",
+      "mergedAt": "2026-12-15T11:22:45Z",
+      "subject": "fix(cmux-git): numstat counts take a leading + again, as str::parse did (#84486)"
+    },
+    {
+      "sha": "e81c3b90cbf3ec1c6633c649e4170099b8ebbc5a",
+      "mergedAt": "2026-12-15T11:21:14Z",
+      "subject": "fix(chat-markdown): an escaped backtick that splits a run no longer hides its code span (#84482)"
+    },
+    {
+      "sha": "4e633ca0c7c0e6e4cfed82c1d7373b68f0049ca5",
+      "mergedAt": "2026-12-15T11:20:06Z",
+      "subject": "launch_snapshot tests: wait for the writer, not a stopwatch (#82844)"
+    },
+    {
+      "sha": "53a9ea22b8b85d9bd6d72a6cb56b08ae85de008a",
+      "mergedAt": "2026-12-15T11:19:33Z",
+      "subject": "Machine providers: name the side to update when hello selects an unsupported version (#84217)"
+    },
+    {
+      "sha": "2e02700883fdfffbf92827331a1bd24f9b4c11c5",
+      "mergedAt": "2026-12-15T11:11:11Z",
+      "subject": "Harness pickers show Log In when the agent CLI has no account (DeepSeek, Prime, Gemini, Muse) (#84348)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T12:07:41Z",
+    "snapshot_id": "sh-4741c3ca17b145549883ae5cd9d255f5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49534203647): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5ce36cc54aa5ae7e7b26c6dc3172b9520282bfec",
+    "image": "cloud-native-auto-50dc9c97-49534203647-1",
+    "revision": "ci-49534203647-1",
+    "at": "2026-12-15T12:07:41Z"
+  },
+  "rolled_back": false
+}
