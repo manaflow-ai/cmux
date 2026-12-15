@@ -1,6 +1,7 @@
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextBridge
+import CmuxNextDaemon
 import Foundation
 import Observation
 import Testing
