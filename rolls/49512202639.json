@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49512202639",
+  "recorded_at": "2026-12-15T10:04:17Z",
+  "reason": "cmux-tui d55d88529f39 changes the image's cmux-tui (pinned 6e76bb910bb0)",
+  "dry_run": false,
+  "cmux_tui": "d55d88529f395363e61a3770cad94147f2249001",
+  "fixes": [
+    {
+      "sha": "b52950b2a4a3f0067b4f525d7b99cf80781b4083",
+      "mergedAt": "2026-12-15T09:11:08Z",
+      "subject": "fix(acpmux): grant sandboxed Claude sessions read-only access to upload folders (#84224)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T10:04:17Z",
+    "snapshot_id": "sh-a49c71fb713a4fc79d64132feec38185",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49512202639): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "42fb655f0d882ed8a6f0f3753f38d5725d9b41d4",
+    "image": "cloud-native-auto-d55d8852-49512202639-1",
+    "revision": "ci-49512202639-1",
+    "at": "2026-12-15T10:04:17Z"
+  },
+  "rolled_back": false
+}
