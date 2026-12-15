@@ -99,8 +99,8 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// stands alone, and its right-click menu still holds the same chooser.
     public var showNewWorkspaceChooser = false
     /// `sidebar.workspacesAsTabs` shows one line per workspace and makes Cmd-Shift-[ / ]
-    /// step through workspaces. Turn it off in Settings > Sidebar > Sidebar Layout to restore
-    /// row details and cycle the focused pane's tabs instead.
+    /// step through workspaces. Turn off Compact Workspace List in the command palette
+    /// to restore row details and cycle the focused pane's tabs instead.
     public var workspacesAsTabs = true
     /// `sidebar.chromeGroups`, a group's chip joined to a thicker rail with a clipped join and a rounded end;
     public var chromeGroups = false
