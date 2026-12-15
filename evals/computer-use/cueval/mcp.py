@@ -12,6 +12,9 @@ import time
 from typing import Any
 
 
+CLOSE_TIMEOUT = 5.0
+
+
 class McpError(RuntimeError):
     pass
 
@@ -21,10 +24,15 @@ class McpClient:
                  stderr_path: str | None = None):
         self.command = command
         self._stderr = open(stderr_path, "ab") if stderr_path else subprocess.DEVNULL
-        self.proc = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
-            env={**os.environ, **(env or {})}, cwd=cwd,
-        )
+        try:
+            self.proc = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
+                env={**os.environ, **(env or {})}, cwd=cwd,
+            )
+        except Exception:
+            if hasattr(self._stderr, "close"):
+                self._stderr.close()
+            raise
         self._next_id = 1
         self._terminal_error: str | None = None
         self._responses: "queue.Queue[dict[str, Any]]" = queue.Queue()
@@ -78,7 +86,9 @@ class McpClient:
                 else:
                     self._terminal_error = f"server exited (code {self.proc.poll()})"
                 raise McpError(f"{method}: {self._terminal_error}")
-            if msg.get("id") != rid:
+            response_id = msg.get("id")
+            # JSON booleans are not request IDs, even though True == 1 in Python.
+            if isinstance(response_id, bool) or response_id != rid:
                 continue
             if "error" in msg:
                 raise McpError(f"{method}: {msg['error']}")
@@ -121,13 +131,27 @@ class McpClient:
 
     def close(self) -> None:
         try:
-            if self.proc.stdin:
-                self.proc.stdin.close()
-            self.proc.wait(timeout=5)
-        except Exception:
-            self.proc.kill()
-        if hasattr(self._stderr, "close"):
-            self._stderr.close()
+            if self.proc.stdin and not self.proc.stdin.closed:
+                try:
+                    self.proc.stdin.close()
+                except BrokenPipeError:
+                    pass  # the child has already closed its input
+            try:
+                self.proc.wait(timeout=CLOSE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=CLOSE_TIMEOUT)
+            # Join before closing stdout: the reader owns its blocking read.
+            # A child descendant retaining the pipe must fail cleanup rather
+            # than hang the harness or signal an unrelated process.
+            self._reader.join(timeout=CLOSE_TIMEOUT)
+            if self._reader.is_alive():
+                raise McpError("server response reader did not exit")
+            if self.proc.stdout:
+                self.proc.stdout.close()
+        finally:
+            if hasattr(self._stderr, "close"):
+                self._stderr.close()
 
 
 class ToolResult:

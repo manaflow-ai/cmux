@@ -62,7 +62,10 @@ framework="$frameworks/Chromium Embedded Framework.framework"
 
 flags=(--force --sign "$identity")
 # Every signature goes through codesign-retry.sh: Apple's timestamp service fails for a moment now and then.
-sign_tool="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/codesign-retry.sh"
+scripts_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sign_tool="$scripts_root/codesign-retry.sh"
+# shellcheck source=../codesign-parallel.sh
+source "$scripts_root/codesign-parallel.sh"
 if [[ "$identity" != "-" ]]; then
   flags+=(--options runtime)
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then
@@ -74,7 +77,7 @@ fi
 
 jit="$(mktemp "${TMPDIR:-/tmp}/cmux-cef-helper-jit.XXXXXX")"
 cdm="$(mktemp "${TMPDIR:-/tmp}/cmux-cef-helper-cdm.XXXXXX")"
-trap 'rm -f "$jit" "$cdm"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$jit" "$cdm"' EXIT
 cat > "$jit" <<'ENT'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -144,20 +147,27 @@ if [[ "${CMUX_CEF_SKIP_FRAMEWORK_SIGN:-0}" == "1" && "$identity" == "-" && -z "$
   skip_framework_sign=1
 fi
 
+sign_cef_library() {
+  local lib="$1" earlier why
+  "$sign_tool" "${flags[@]}" "$lib"
+  # The framework seals each library's whole file, signature included, so a
+  # library's fresh time stamp alone would change the framework's CDHash (two
+  # nightly-next builds with one engine pin, 2026-11-17). Same code, same
+  # signer: the earlier build's signed library, byte for byte.
+  if [[ -n "$reuse" ]]; then
+    earlier="$reuse/Versions/A/Libraries/${lib##*/}"
+    why="$(not_reusable "$lib" "$earlier" "$(fingerprint "$lib")" "$(fingerprint "$earlier" 2>/dev/null || true)")"
+    if [[ -z "$why" ]]; then cp -p "$earlier" "$lib"; fi
+  fi
+}
+
 if (( ! skip_framework_sign )); then
+  cmux_codesign_parallel_init
   for lib in "$framework/Versions/A/Libraries/"*.dylib; do
     [[ -f "$lib" ]] || continue
-    "$sign_tool" "${flags[@]}" "$lib"
-    # The framework seals each library's whole file, signature included, so a
-    # library's fresh time stamp alone would change the framework's CDHash (two
-    # nightly-next builds with one engine pin, 2026-11-17). Same code, same
-    # signer: the earlier build's signed library, byte for byte.
-    if [[ -n "$reuse" ]]; then
-      earlier="$reuse/Versions/A/Libraries/${lib##*/}"
-      why="$(not_reusable "$lib" "$earlier" "$(fingerprint "$lib")" "$(fingerprint "$earlier" 2>/dev/null || true)")"
-      if [[ -z "$why" ]]; then cp -p "$earlier" "$lib"; fi
-    fi
+    cmux_codesign_parallel_run "${lib##*/}" sign_cef_library "$lib"
   done
+  cmux_codesign_parallel_wait
   "$sign_tool" "${flags[@]}" "$framework"
 
   if [[ -n "$reuse" ]]; then
@@ -184,18 +194,19 @@ if (( framework_only )); then
   exit 0
 fi
 
+cmux_codesign_parallel_init
 if [[ -f "$frameworks/libcmux_cef_shim.dylib" ]]; then
-  "$sign_tool" "${flags[@]}" "$frameworks/libcmux_cef_shim.dylib"
+  cmux_codesign_parallel_run "libcmux_cef_shim.dylib"     "$sign_tool" "${flags[@]}" "$frameworks/libcmux_cef_shim.dylib"
 fi
 for helper in "$frameworks"/*" Helper.app" "$frameworks"/*" Helper ("*").app"; do
   [[ -d "$helper" ]] || continue
   case "$helper" in
     *" Helper.app")
-      "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" ;;
     *" Helper (GPU).app"|*" Helper (Renderer).app")
-      "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" ;;
     *)
-      "$sign_tool" "${flags[@]}" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" "$helper" ;;
   esac
 done
 # The Chromium host app (embed-cef.sh, Debug builds): Chromium's browser
@@ -204,5 +215,8 @@ done
 # that miss from becoming the script's exit status (a bare `[[ ]] &&` as the
 # loop's last command made sign-cef.sh exit 1 and failed Embed CEF).
 for host_app in "$frameworks"/*" Chromium Host.app"; do
-  if [[ -d "$host_app" ]]; then "$sign_tool" "${flags[@]}" "$host_app"; fi
+  if [[ -d "$host_app" ]]; then
+    cmux_codesign_parallel_run "${host_app##*/}" "$sign_tool" "${flags[@]}" "$host_app"
+  fi
 done
+cmux_codesign_parallel_wait
