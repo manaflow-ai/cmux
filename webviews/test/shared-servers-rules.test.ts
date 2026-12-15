@@ -69,6 +69,19 @@ describe("shared servers", () => {
     expect(await (standIn.listen as () => Promise<unknown>)()).toBe(standIn);
     expect((standIn.httpServer as { address: () => { port: number } }).address().port).toBe(4321);
     expect(() => standIn.moduleGraph).toThrow(/cmux-web-test-own-vite/);
+    // close() gives the server back to its pool, once.
+    let given = 0;
+    const lent = viteStandIn(
+      { address: "127.0.0.1", family: "IPv4", port: 4321 },
+      { configFile: "/w/c.mjs" },
+      0,
+      async () => {
+        given++;
+      },
+    );
+    await (lent.close as () => Promise<void>)();
+    await (lent.close as () => Promise<void>)();
+    expect(given).toBe(1);
   });
 
   test("the broker answers and stops with its runner", async () => {
@@ -87,8 +100,8 @@ describe("shared servers", () => {
       }
       const url = sharedServersUrl({ CMUX_WEB_TEST_SHARED_SERVERS: out.trim().split("=")[1] });
       expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-      const stats = (await (await fetch(`${url}/stats`)).json()) as { browser: boolean; vite: string[] };
-      expect(stats).toMatchObject({ browser: false, vite: [] });
+      const stats = (await (await fetch(`${url}/stats`)).json()) as { chromium: { started: number }; lent: number };
+      expect(stats).toMatchObject({ chromium: { asks: 0, started: 0 }, lent: 0 });
     } finally {
       broker.kill("SIGTERM");
       expect(await broker.exited).toBe(0);

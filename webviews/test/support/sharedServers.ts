@@ -1,23 +1,23 @@
-// One Vite dev server per config and one Chromium per run, shared by every browser test file of a
-// run-webviews-tests.sh run (scripts/ci/run-webviews-tests.sh starts sharedServers.serve.ts and names it in
-// CMUX_WEB_TEST_SHARED_SERVERS).
+// Warm Chromiums and Vite dev servers, lent to the browser test files of a run-webviews-tests.sh run one file at a
+// time (scripts/ci/run-webviews-tests.sh starts sharedServers.serve.ts and names it in CMUX_WEB_TEST_SHARED_SERVERS).
 //
-// Each test file runs in its own `bun test` process (state leaks from file to file otherwise), and about
-// 950 of them launched their own Chromium and about 750 started their own Vite dev server, which then
-// transformed the page's whole module graph again (warmDevServer.ts) before the first test. Under the
-// runner, test/preload.ts routes those to the run's shared ones instead:
+// Each test file runs in its own `bun test` process (state leaks from file to file otherwise), and about 950 of
+// them launched a Chromium of their own and about 750 started a Vite dev server of their own, which then
+// transformed the page's whole module graph again (warmDevServer.ts, galleryFrame.ts) before the first test.
+// Under the runner, test/preload.ts borrows them from the run's pools instead, and gives them back when the file
+// closes them or its process ends:
 //
-// - `chromium.launch()` with nothing but `headless` and `timeout` connects to the run's browser server.
-//   Each file still gets fresh browser contexts of its own: a connected client's contexts are its own, and
-//   they close when it disconnects (`browser.close()`, or the file's process ending). A launch with any
-//   other option (BeginFrame flags in frames120.ts, `ignoreDefaultArgs`, `args`, a channel) launches as
-//   before, as does a file whose source uses what a remote browser lacks (`page.video().path()`, CDP
-//   sessions, local upload paths) or declares `// cmux-web-test-own-browser`.
-// - Vite's `createServer` with only `configFile`, `root`, `mode`, `logLevel` and the usual `server`
-//   options (port 0, a loopback host) returns a stand-in for the run's server of that config: `listen()`
-//   and `close()` do nothing, `httpServer.address()` is the shared server's. A config with its own
-//   `define`, `plugins`, `cacheDir` or anything else starts its own server, as before, as does a file that
-//   declares `// cmux-web-test-own-vite`.
+// - `chromium.launch()` with nothing but `headless` and `timeout` connects to a pooled browser server. The file
+//   has it to itself; its contexts are its own, and they close when it disconnects (`browser.close()`, or the
+//   process ending), so the next file starts on an empty browser. A launch with any other option (BeginFrame
+//   flags in frames120.ts, `ignoreDefaultArgs`, `args`, a channel) launches as before, as does a file whose source
+//   uses what a connected browser lacks (`page.video().path()`, CDP sessions, local upload paths) or declares
+//   `// cmux-web-test-own-browser`.
+// - Vite's `createServer` with only `configFile`, `root`, `mode`, `logLevel` and the usual `server` options
+//   (port 0, a loopback host) returns a stand-in for a pooled server of that config: `listen()` does nothing,
+//   `close()` gives it back, `httpServer.address()` is the pooled server's. A config with its own `define`,
+//   `plugins`, `cacheDir` or anything else starts its own server, as before, as does a file that declares
+//   `// cmux-web-test-own-vite`.
 //
 // Without CMUX_WEB_TEST_SHARED_SERVERS (a single file run by hand, `bun test FILE`) nothing changes, and
 // CMUX_WEB_TEST_SHARED_SERVERS=0 for the runner turns the sharing off. test/shared-servers.test.ts covers it.
@@ -96,11 +96,11 @@ export function sharesFromSource(source: string): { browser: boolean; vite: bool
   return { browser: !OWN_BROWSER_SOURCE.test(source), vite: !OWN_VITE_SOURCE.test(source) };
 }
 
-async function ask<T>(url: string, route: string, body?: unknown): Promise<T> {
+async function ask<T>(url: string, route: string, body: Record<string, unknown>): Promise<T> {
   const response = await fetch(`${url}${route}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pid: process.pid, ...body }),
     // The first ask for a config waits for its server to start; a browser ask for its launch.
     signal: AbortSignal.timeout(180_000),
   });
@@ -109,16 +109,24 @@ async function ask<T>(url: string, route: string, body?: unknown): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-/** The ws endpoint of the run's shared Chromium (launched on the first ask). */
-export function sharedBrowserEndpoint(url: string): Promise<string> {
-  return ask<{ wsEndpoint: string }>(url, "/chromium").then((reply) => reply.wsEndpoint);
+/** A pooled Chromium this process holds until it gives the lease back (`release`) or exits. */
+export function sharedBrowserEndpoint(url: string): Promise<{ wsEndpoint: string; lease: string }> {
+  return ask<{ wsEndpoint: string; lease: string }>(url, "/chromium", {});
+}
+
+/** Gives a lease back to its pool; the broker also takes it back once this process exits. */
+export function release(url: string, lease: string): Promise<void> {
+  return ask(url, "/release", { lease }).then(
+    () => {},
+    () => {},
+  );
 }
 
 export type SharedAddress = { address: string; family: string; port: number };
 
-/** The address of the run's shared Vite server for `key` (started on the first ask). */
-export function sharedViteAddress(url: string, key: ViteKey): Promise<SharedAddress> {
-  return ask<SharedAddress>(url, "/vite", key);
+/** A pooled Vite server of `key`'s config this process holds until it gives the lease back or exits. */
+export function sharedViteAddress(url: string, key: ViteKey): Promise<SharedAddress & { lease: string }> {
+  return ask<SharedAddress & { lease: string }>(url, "/vite", key);
 }
 
 /** The shared server's control routes (sharedServers.vite.ts), under its own origin. */
@@ -130,12 +138,13 @@ export const SHARED_CONTROL = "/__cmux_shared";
  * server for its requests and dependency optimizer to settle, and every full-page reload the shared server
  * sent since this stand-in was made goes through `hot.send`, where the warm-up counts reloads.
  */
-export function viteStandIn(address: SharedAddress, key: ViteKey, reloadsAtStart = 0) {
+export function viteStandIn(address: SharedAddress, key: ViteKey, reloadsAtStart = 0, giveBack = async () => {}) {
   const { port } = address;
   const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
   const local = `http://${key.host === "localhost" || key.host === undefined ? "localhost" : host}:${port}/`;
   const control = `http://${host}:${port}${SHARED_CONTROL}`;
   let reloadsSeen = reloadsAtStart;
+  let closed = false;
   const hot = { send: (..._payload: unknown[]) => {} };
   const client = {
     hot,
@@ -150,7 +159,11 @@ export function viteStandIn(address: SharedAddress, key: ViteKey, reloadsAtStart
   const known: Record<string | symbol, unknown> = {
     shared: true,
     listen: async () => proxy,
-    close: async () => {},
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      await giveBack();
+    },
     printUrls: () => {},
     httpServer: { address: () => address, listening: true, on: () => {}, once: () => {}, off: () => {} },
     resolvedUrls: { local: [local], network: [] },
@@ -184,15 +197,21 @@ export function shareBrowserLaunches(browserType: LaunchingType, url: string, lo
   const launch = browserType.launch.bind(browserType);
   browserType.launch = async (options?: unknown) => {
     if (!shareableLaunch(options)) return launch(options);
-    let endpoint: string;
+    let lent: { wsEndpoint: string; lease: string };
     try {
-      endpoint = await sharedBrowserEndpoint(url);
+      lent = await sharedBrowserEndpoint(url);
     } catch (error) {
       log(`shared browser unavailable, launching this file's own: ${String(error)}`);
       return launch(options);
     }
     const timeout = (options as { timeout?: number } | undefined)?.timeout;
-    return browserType.connect(endpoint, timeout === undefined ? {} : { timeout });
+    const browser = (await browserType.connect(lent.wsEndpoint, timeout === undefined ? {} : { timeout })) as {
+      on: (event: "disconnected", listener: () => void) => void;
+    };
+    // Disconnecting (browser.close(), or the connection dropping) closes this file's contexts on the server;
+    // the browser then goes back to the pool for the next file.
+    browser.on("disconnected", () => void release(url, lent.lease));
+    return browser;
   };
 }
 
@@ -201,13 +220,13 @@ export function sharedCreateServer<F extends (options?: never) => Promise<unknow
   return (async (options?: unknown) => {
     const key = shareableVite(options);
     if (!key) return createServer(options as never);
-    const address = await sharedViteAddress(url, key);
+    const { lease, ...address } = await sharedViteAddress(url, key);
     const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
     const reloads = await fetch(`http://${host}:${address.port}${SHARED_CONTROL}/reloads`)
       .then((response) => response.json() as Promise<{ reloads: number }>)
       .then((reply) => reply.reloads)
       .catch(() => 0);
-    return viteStandIn(address, key, reloads);
+    return viteStandIn(address, key, reloads, () => release(url, lease));
   }) as F;
 }
 

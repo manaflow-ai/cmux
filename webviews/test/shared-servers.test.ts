@@ -1,11 +1,11 @@
-// Under scripts/ci/run-webviews-tests.sh every browser file shares the run's one Chromium and one Vite dev server
-// per config (support/sharedServers.ts): about 950 files each launched a Chromium of their own and 750 each
-// started and warmed a dev server of their own. Leo, 2026-12-15: "make sure you have lots of virtual clock
-// and optimized fast meaningful ci when you add them/when you see opportunities to improve them".
+// Under scripts/ci/run-webviews-tests.sh the browser files borrow warm Chromiums and Vite dev servers from the
+// run's pools, one file at a time (support/sharedServers.ts): about 950 files each launched a Chromium of their
+// own and 750 each started and warmed a dev server of their own. Leo, 2026-12-15: "make sure you have lots of
+// virtual clock and optimized fast meaningful ci when you add them/when you see opportunities to improve them".
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane). Run it as the
 // runner runs it: CMUX_BROWSER_TESTS=1 ../scripts/ci/run-webviews-tests.sh test/shared-servers.test.ts
-// (a bare `bun test` of this file has no shared servers, so its one test skips).
+// (a bare `bun test` of this file has no pools, so its one test skips).
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { chromium } from "playwright";
@@ -13,6 +13,8 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 
 /** run-webviews-tests.sh exports CMUX_WEB_TEST_TIMEOUT_MS to every file it runs. */
 const underRunner = process.env.CMUX_WEB_TEST_TIMEOUT_MS !== undefined;
+
+type Stats = { chromium: { asks: number; started: number }; lent: number };
 
 await requireBrowserLane("shared-servers.test.ts", async () => {
   const webviews = path.resolve(import.meta.dir, "..");
@@ -24,62 +26,70 @@ await requireBrowserLane("shared-servers.test.ts", async () => {
   const portOf = (server: { httpServer: unknown }) =>
     (server.httpServer as { address: () => { port: number } }).address().port;
 
-  describe("one browser and one dev server per config for the run", () => {
+  describe("warm browsers and dev servers lent one file at a time", () => {
     test.if(underRunner)(
-      "files get the run's Chromium and Vite server, each with browser contexts of its own",
+      "a file borrows a warm Chromium and Vite server, has them to itself, and the next file gets them clean",
       async () => {
         const url = process.env.CMUX_WEB_TEST_SHARED_SERVERS;
         expect(url, "run-webviews-tests.sh named no shared servers (CMUX_WEB_TEST_SHARED_SERVERS)").toMatch(
           /^http:\/\/127\.0\.0\.1:\d+$/,
         );
-        const stats = async () =>
-          (await (await fetch(`${url}/stats`)).json()) as { asks: { chromium: number; vite: Record<string, number> } };
+        const stats = async () => (await (await fetch(`${url}/stats`)).json()) as Stats;
+        const returned = async () => {
+          // The broker takes a lease back once the file's close or disconnect reaches it.
+          for (let tries = 0; (await stats()).lent > 0 && tries < 50; tries++) await Bun.sleep(100);
+          return stats();
+        };
 
-        // Two servers of one config, as two files start them: one shared server.
+        // A dev server one file closes is the next file's, warm; two held at once are two servers.
         const { createServer } = await import("vite");
         const first = await createServer(options);
-        const second = await createServer(options);
         await first.listen();
-        await second.listen();
-        expect(portOf(second)).toBe(portOf(first));
         const page = await fetch(`http://127.0.0.1:${portOf(first)}/`);
         expect(page.status).toBe(200);
         expect(await page.text()).toContain("<script");
-        // What a gallery warm-up reads off its server (galleryFrame.ts) waits in the shared one.
-        const client = (second as unknown as { environments: { client: { waitForRequestsIdle: () => Promise<void> } } })
+        // What a gallery warm-up reads off its server (galleryFrame.ts) waits in the pooled one.
+        const client = (first as unknown as { environments: { client: { waitForRequestsIdle: () => Promise<void> } } })
           .environments.client;
         await client.waitForRequestsIdle();
-        // Closing one file's server leaves it to the next file.
+        const held = await createServer(options);
+        expect(portOf(held)).not.toBe(portOf(first));
         await first.close();
-        expect((await fetch(`http://127.0.0.1:${portOf(second)}/`)).status).toBe(200);
+        await returned();
+        const next = await createServer(options);
+        expect([portOf(first), portOf(held)]).toContain(portOf(next));
+        const port = portOf(next);
 
-        // Two launches, as two files launch: both the run's browser, asked for twice.
-        const asked = (await stats()).asks.chromium;
+        // A browser held by one file is its own: another file at the same time gets another.
         const one = await chromium.launch({ headless: true });
-        const other = await chromium.launch({ headless: true });
-        expect((await stats()).asks.chromium).toBe(asked + 2);
         const mine = await one.newContext();
-        const theirs = await other.newContext();
-        // Each sees only its own contexts: one file's pages, cookies and storage are not another's.
-        expect(one.contexts()).toEqual([mine]);
-        expect(other.contexts()).toEqual([theirs]);
         const tab = await mine.newPage();
-        await tab.goto(`http://127.0.0.1:${portOf(second)}/`, { waitUntil: "commit" });
+        await tab.goto(`http://127.0.0.1:${port}/`, { waitUntil: "commit" });
         await tab.evaluate(() => localStorage.setItem("shared-servers", "mine"));
-        const theirTab = await theirs.newPage();
-        await theirTab.goto(`http://127.0.0.1:${portOf(second)}/`, { waitUntil: "commit" });
-        expect(await theirTab.evaluate(() => localStorage.getItem("shared-servers"))).toBeNull();
-        // One file closing its browser leaves the run's browser to the others.
-        await one.close();
-        expect(other.isConnected()).toBe(true);
-        expect(await theirTab.evaluate(() => 1 + 1)).toBe(2);
+        const other = await chromium.launch({ headless: true });
+        expect(other.contexts()).toEqual([]);
         await other.close();
+        await one.close();
+        // One that file closed is the next file's, started once, with none of its contexts or storage left.
+        const lent = await returned();
+        const after = await chromium.launch({ headless: true });
+        expect((await stats()).chromium.started, "a returned browser was started again, not lent").toBe(
+          lent.chromium.started,
+        );
+        expect(after.contexts()).toEqual([]);
+        const theirs = await after.newContext();
+        const theirTab = await theirs.newPage();
+        await theirTab.goto(`http://127.0.0.1:${port}/`, { waitUntil: "commit" });
+        expect(await theirTab.evaluate(() => localStorage.getItem("shared-servers"))).toBeNull();
+        await after.close();
 
         // A launch with flags of its own (BeginFrame control) still gets a browser of its own.
+        const asked = (await stats()).chromium.asks;
         const own = await chromium.launch({ headless: true, args: ["--renderer-process-limit=1"] });
-        expect((await stats()).asks.chromium).toBe(asked + 2);
+        expect((await stats()).chromium.asks).toBe(asked);
         await own.close();
-        await second.close();
+        await next.close();
+        await held.close();
       },
       120_000,
     );
