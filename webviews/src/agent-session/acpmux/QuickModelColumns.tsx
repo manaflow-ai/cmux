@@ -1591,12 +1591,28 @@ function Columns({
     ownerTargetAuth === "expired" ||
     ownerTargetAuth === "routeAuthNeeded";
   const authBlockedOwner = authAppliesToOwner && !!auth && authBlocksSend(auth.verdict);
+  const ownerEmptyUnproven =
+    !!owner &&
+    !owner.starred &&
+    !owner.notInstalled &&
+    !owner.setUp &&
+    !owner.note &&
+    owner.models.length === 0 &&
+    !owner.more?.length &&
+    ownerHealthAuth !== "signedIn" &&
+    !planAccount &&
+    !rawActiveAccount &&
+    !ownerHasActiveRoute &&
+    !signIn &&
+    !hasOtherRoutes &&
+    terminalLoginFor([], [], owner.id) !== undefined;
   const notConnected =
     signedOut ||
     authBlockedOwner ||
     !!owner?.notInstalled ||
     !!owner?.setUp ||
     !!owner?.locked ||
+    ownerEmptyUnproven ||
     (healthDisconnected && !planAccount && !rawActiveAccount && !ownerHasActiveRoute && !signIn && !hasOtherRoutes);
   useLayoutEffect(() => {
     if (!open) return;

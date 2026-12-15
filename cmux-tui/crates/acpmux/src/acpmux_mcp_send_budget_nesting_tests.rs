@@ -75,13 +75,10 @@ async fn recipient_resolution_is_capped_by_the_remaining_call_budget() {
 #[tokio::test(start_paused = true)]
 async fn preparation_times_out_with_the_phase_and_skips_expired_work() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    let error = prepare_before(
-        deadline,
-        "tag expansion",
-        std::future::pending::<Result<(), String>>(),
-    )
-    .await
-    .unwrap_err();
+    let error =
+        prepare_before(deadline, "tag expansion", std::future::pending::<Result<(), String>>())
+            .await
+            .unwrap_err();
     assert_eq!(error, "send budget expired during tag expansion");
     let polled = std::cell::Cell::new(false);
     let error = prepare_before(deadline, "message preparation", async {

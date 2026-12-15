@@ -66,7 +66,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     # The scheme-debug read waits up to 10 min for the head's app; the fetch is then about a minute.
-    timeout-minutes: 20
+    timeout-minutes: 37
     outputs:
       job: ${{ steps.app.outputs.job }}
       sha: ${{ steps.app.outputs.sha }}
