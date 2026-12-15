@@ -32,6 +32,7 @@ import argparse, json, os, socket, subprocess, sys, time, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_until, wait_stable
+from passkey_sample import main_stack
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
@@ -431,22 +432,15 @@ def launch_check():
     quiet = chromium and wait(idle, max(0, 35 - elapsed()), 1)
     finished = elapsed()
     sampled = sampler.wait(timeout=45) == 0
-    main = []
+    main, blocked = None, False
     if sampled:
         with open(sample, errors="replace") as stream:
-            for line in stream:
-                if "Thread_" in line:
-                    if main:
-                        break
-                    if "main-thread" not in line and "DispatchQueue_1 " not in line:
-                        continue
-                if main or "Thread_" in line:
-                    main.append(line)
-    blocked = any("isDeviceConfiguredForPasskeys" in line for line in main)
+            main, blocked = main_stack(stream)
     ok = quiet and finished < 35 and main and not blocked
     row("launch", "PASS" if ok else "FAIL",
         dict(identify_s=identified if ready else None, chromium_s=evaluated if chromium else None,
-             idle_s=finished if quiet else None, sampled_main=bool(main), main_passkey_frame=blocked))
+             idle_s=finished if quiet else None, sampled_main=bool(main), main_header=main,
+             main_passkey_frame=blocked))
     return 0 if ok else 1
 
 
