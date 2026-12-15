@@ -1353,7 +1353,7 @@ img.cv-user__image {
   content: "";
   position: absolute;
   inset-inline: 0;
-  inset-block: min(0px, calc((100% - var(--cv-reveal-target, 28px)) / 2));
+  inset-block: min(0px, calc((100% - var(--cv-reveal-target, var(--ds-control-row))) / 2));
 }
 /* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
    pointer elsewhere, as Read aloud keeps a reply's: the spinner and then its time stay in view, in

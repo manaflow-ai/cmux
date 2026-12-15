@@ -28,42 +28,42 @@ import { chromium, webkit, type BrowserType, type ElementHandle, type Locator, t
 import { papercutPane, type PapercutStep } from "./support/papercutChat";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
-/// How long the pointer stays off the region before it comes back: a hand's overshoot.
-const GRACE_PROBE_MS = 120;
-/// By then a row the pointer left is hidden again.
-const HIDE_BY_MS = 700;
-/// The least height a control's hit box has through its middle.
-const MIN_TARGET_PX = 28;
-
-type Surface = {
-  name: string;
-  /// The element whose hover the stylesheet reveals the row on.
-  owner: string;
-  /// The revealed row, inside `owner`.
-  row: string;
-  /// The row's clickable controls.
-  controls: string;
-};
-
-const SURFACES: Surface[] = [
-  {
-    name: "prompt row",
-    owner: ".cv-user",
-    row: ".cv-user__actions",
-    controls: ".cv-iconbtn:not([aria-disabled='true'])",
-  },
-  { name: "reply row", owner: ".acpmux-assistant", row: ".cv-reply-actions", controls: "button:not([disabled])" },
-  {
-    name: "turn footer",
-    owner: ".acpmux-turnSummary",
-    row: ".cv-turn-actions:not(.cv-reply-actions)",
-    controls: "button:not([disabled])",
-  },
-  { name: "shell card", owner: ".cv-shell", row: ".cv-shell__actions", controls: "button:not([disabled])" },
-  { name: "code card", owner: ".cv-codeblock", row: ".cv-codeblock__actions", controls: "button:not([disabled])" },
-];
-
 await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () => {
+  /// How long the pointer stays off the region before it comes back: a hand's overshoot.
+  const GRACE_PROBE_MS = 120; // motion-allow: a probe point inside the 200 ms grace, not a motion step
+  /// By then a row the pointer left is hidden again.
+  const HIDE_BY_MS = 700;
+  /// The least height a control's hit box has through its middle.
+  const MIN_TARGET_PX = 28;
+
+  type Surface = {
+    name: string;
+    /// The element whose hover the stylesheet reveals the row on.
+    owner: string;
+    /// The revealed row, inside `owner`.
+    row: string;
+    /// The row's clickable controls.
+    controls: string;
+  };
+
+  const SURFACES: Surface[] = [
+    {
+      name: "prompt row",
+      owner: ".cv-user",
+      row: ".cv-user__actions",
+      controls: ".cv-iconbtn:not([aria-disabled='true'])",
+    },
+    { name: "reply row", owner: ".acpmux-assistant", row: ".cv-reply-actions", controls: "button:not([disabled])" },
+    {
+      name: "turn footer",
+      owner: ".acpmux-turnSummary",
+      row: ".cv-turn-actions:not(.cv-reply-actions)",
+      controls: "button:not([disabled])",
+    },
+    { name: "shell card", owner: ".cv-shell", row: ".cv-shell__actions", controls: "button:not([disabled])" },
+    { name: "code card", owner: ".cv-codeblock", row: ".cv-codeblock__actions", controls: "button:not([disabled])" },
+  ];
+
   const FILE = "hover-reveal-reach-grace.browser.test.ts";
   const chunk = (text: string) => ({
     method: "session/update",
@@ -184,8 +184,10 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
           const copy = row.locator(surface.controls).filter({ visible: true }).first();
           const content = (await contentBox(page, owner, surface))!;
           await page.mouse.move(2, 2, { steps: 10 });
+          // fixed-wait: the demo clip is recorded in real time; the pause is what the viewer sees
           await page.waitForTimeout(500);
           await page.mouse.move(content.x + content.width - 30, content.y + content.height / 2, { steps: 25 });
+          // fixed-wait: the demo clip is recorded in real time; the pause is what the viewer sees
           await page.waitForTimeout(600);
           const rowBox = (await row.boundingBox())!;
           const ownerBox = (await owner.boundingBox())!;
@@ -194,12 +196,15 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
             y: rowBox.y + rowBox.height / 2,
           };
           await page.mouse.move(slip.x, slip.y, { steps: 20 });
+          // fixed-wait: the demo clip is recorded in real time; the pause is what the viewer sees
           await page.waitForTimeout(GRACE_PROBE_MS);
           const box = (await copy.boundingBox())!;
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 30 });
+          // fixed-wait: the demo clip is recorded in real time; the pause is what the viewer sees
           await page.waitForTimeout(250);
           await page.mouse.down();
           await page.mouse.up();
+          // fixed-wait: the demo clip is recorded in real time; the pause is what the viewer sees
           await page.waitForTimeout(900);
         }
       } finally {
@@ -403,146 +408,150 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
           await browser.close();
         }
       }, 420_000);
-});
 
-type Box = { x: number; y: number; width: number; height: number };
+  type Box = { x: number; y: number; width: number; height: number };
 
-function inside(box: Box, x: number, y: number, slack: number): boolean {
-  return x >= box.x - slack && x <= box.x + box.width + slack && y >= box.y - slack && y <= box.y + box.height + slack;
-}
-
-async function park(page: Page) {
-  await page.mouse.move(2, 2);
-  await advance(page, HIDE_BY_MS);
-}
-
-/// The frame after a move (WebKit updates hover with the frame; the page's own rAF is on the virtual
-/// clock, so this waits in real time), every transition run to the end the stylesheet now wants.
-async function settle(page: Page) {
-  await page.waitForTimeout(34);
-  await page.evaluate(() => {
-    for (const animation of document.getAnimations()) {
-      if (animation.playState === "finished" || !(animation instanceof CSSTransition)) continue;
-      animation.finish();
-    }
-  });
-}
-
-/// `ms` on the page's virtual clock since the last move: its timers by Playwright's clock, CSS
-/// transitions by holding each at `ms` from its start, so a grace in either is read at exactly `ms`.
-async function advance(page: Page, ms: number) {
-  await page.waitForTimeout(34);
-  await page.evaluate(() => {
-    for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.pause();
-  });
-  await page.clock.runFor(ms);
-  await page.evaluate((ms) => {
-    for (const animation of document.getAnimations()) {
-      if (!(animation instanceof CSSTransition)) continue;
-      animation.currentTime = ms;
-    }
-  }, ms);
-}
-
-async function probe(page: Page, row: Locator, x: number, y: number) {
-  return row.evaluate(
-    (row, [x, y]) => {
-      const hit = document.elementFromPoint(x, y);
-      const style = getComputedStyle(row);
-      return {
-        shown: Number(style.opacity) > 0.99 && style.visibility !== "hidden" && style.display !== "none",
-        under:
-          hit && row.contains(hit)
-            ? (hit.closest("[data-hover-probe]")?.getAttribute("data-hover-probe") ?? "row")
-            : "",
-        stack: document
-          .elementsFromPoint(x, y)
-          .slice(0, 6)
-          .map((el) => {
-            const r = el.getBoundingClientRect();
-            return `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}[${el.getAttribute("data-hover-probe") ?? ""}@${r.x.toFixed(0)}+${r.width.toFixed(0)}x${r.y.toFixed(0)}+${r.height.toFixed(0)}]`;
-          }),
-      };
-    },
-    [x, y] as const,
-  );
-}
-
-/// A row shown at rest (the chat's last reply keeps its buttons, Lucas 2026-11-26): not a grace that stuck.
-async function alwaysShown(page: Page, row: Locator): Promise<boolean> {
-  await park(page);
-  await settle(page);
-  return (await probe(page, row, 2, 2)).shown;
-}
-
-/// What the person reads above the row: the owner's largest part that is not the row, or, for an
-/// owner that is only its row (a turn's footer), the element above it.
-async function contentBox(page: Page, owner: Locator, surface: Surface): Promise<Box | null> {
-  return owner.evaluate((owner, rowSelector) => {
-    const row = owner.querySelector(rowSelector)!;
-    const parts = [...owner.querySelectorAll<HTMLElement>("*")].filter(
-      (el) =>
-        !el.contains(row) &&
-        !row.contains(el) &&
-        el.getBoundingClientRect().bottom <= row.getBoundingClientRect().top + 1,
+  function inside(box: Box, x: number, y: number, slack: number): boolean {
+    return (
+      x >= box.x - slack && x <= box.x + box.width + slack && y >= box.y - slack && y <= box.y + box.height + slack
     );
-    let best: DOMRect | null = null;
-    for (const el of parts) {
-      const r = el.getBoundingClientRect();
-      if (r.width < 8 || r.height < 8) continue;
-      if (!best || r.width * r.height > best.width * best.height) best = r;
-    }
-    if (!best) {
-      const above = owner.previousElementSibling?.getBoundingClientRect();
-      if (above && above.height >= 8) best = above;
-    }
-    return best ? { x: best.x, y: best.y, width: best.width, height: best.height } : null;
-  }, surface.row);
-}
+  }
 
-/// A point just off the owner's hover region and off every other owner of the same kind: a few px
-/// below the row, left of it, or right of the owner, whichever lands first in the viewport.
-async function slipPoint(page: Page, owner: Locator, surface: Surface): Promise<{ x: number; y: number } | null> {
-  return owner.evaluate(
-    (owner, [ownerSelector, rowSelector]) => {
-      const row = owner.querySelector(rowSelector)!.getBoundingClientRect();
-      const box = owner.getBoundingClientRect();
-      const free = (x: number, y: number) => {
-        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
-        const hit = document.elementFromPoint(x, y);
-        if (!hit || hit.closest(ownerSelector)) return false;
-        // Into another transcript row is a move to that row (one action row at a time), not a slip.
-        const other = hit.closest(".acpmux-row");
-        return !other || other === owner.closest(".acpmux-row");
-      };
-      const tries: [number, number][] = [];
-      for (let k = 4; k <= 24; k += 4) {
-        tries.push([Math.max(row.right, box.right) + k, row.y + row.height / 2]);
-        tries.push([Math.min(row.x, box.x) - k, row.y + row.height / 2]);
-        tries.push([row.x + row.width / 2, Math.max(row.bottom, box.bottom) + k]);
+  async function park(page: Page) {
+    await page.mouse.move(2, 2);
+    await advance(page, HIDE_BY_MS);
+  }
+
+  /// The frame after a move (WebKit updates hover with the frame; the page's own rAF is on the virtual
+  /// clock, so this waits in real time), every transition run to the end the stylesheet now wants.
+  async function settle(page: Page) {
+    // fixed-wait: one real rendered frame (WebKit updates hover with the frame); the page's rAF is on the virtual clock, so no page condition can stand in for it
+    await page.waitForTimeout(34);
+    await page.evaluate(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation.playState === "finished" || !(animation instanceof CSSTransition)) continue;
+        animation.finish();
       }
-      for (const [x, y] of tries) if (free(x, y)) return { x, y };
-      return null;
-    },
-    [surface.owner, surface.row] as const,
-  );
-}
+    });
+  }
 
-/// How far the control `id` reaches through (x, y) along (dx, dy), both ways, in px.
-async function reach(page: Page, x: number, y: number, dx: number, dy: number, id: string): Promise<number> {
-  return page.evaluate(
-    ([x, y, dx, dy, id]) => {
-      const hits = (k: number) =>
-        document
-          .elementFromPoint(x + dx * k, y + dy * k)
-          ?.closest("[data-hover-probe]")
-          ?.getAttribute("data-hover-probe") === id;
-      let lo = 0;
-      while (lo < 40 && hits(-(lo + 1))) lo++;
-      let hi = 0;
-      while (hi < 40 && hits(hi + 1)) hi++;
-      return lo + hi + 1;
-    },
-    [x, y, dx, dy, id] as const,
-  );
-}
+  /// `ms` on the page's virtual clock since the last move: its timers by Playwright's clock, CSS
+  /// transitions by holding each at `ms` from its start, so a grace in either is read at exactly `ms`.
+  async function advance(page: Page, ms: number) {
+    // fixed-wait: one real rendered frame (WebKit updates hover with the frame); the page's rAF is on the virtual clock, so no page condition can stand in for it
+    await page.waitForTimeout(34);
+    await page.evaluate(() => {
+      for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.pause();
+    });
+    await page.clock.runFor(ms);
+    await page.evaluate((ms) => {
+      for (const animation of document.getAnimations()) {
+        if (!(animation instanceof CSSTransition)) continue;
+        animation.currentTime = ms;
+      }
+    }, ms);
+  }
+
+  async function probe(page: Page, row: Locator, x: number, y: number) {
+    return row.evaluate(
+      (row, [x, y]) => {
+        const hit = document.elementFromPoint(x, y);
+        const style = getComputedStyle(row);
+        return {
+          shown: Number(style.opacity) > 0.99 && style.visibility !== "hidden" && style.display !== "none",
+          under:
+            hit && row.contains(hit)
+              ? (hit.closest("[data-hover-probe]")?.getAttribute("data-hover-probe") ?? "row")
+              : "",
+          stack: document
+            .elementsFromPoint(x, y)
+            .slice(0, 6)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}[${el.getAttribute("data-hover-probe") ?? ""}@${r.x.toFixed(0)}+${r.width.toFixed(0)}x${r.y.toFixed(0)}+${r.height.toFixed(0)}]`;
+            }),
+        };
+      },
+      [x, y] as const,
+    );
+  }
+
+  /// A row shown at rest (the chat's last reply keeps its buttons, Lucas 2026-11-26): not a grace that stuck.
+  async function alwaysShown(page: Page, row: Locator): Promise<boolean> {
+    await park(page);
+    await settle(page);
+    return (await probe(page, row, 2, 2)).shown;
+  }
+
+  /// What the person reads above the row: the owner's largest part that is not the row, or, for an
+  /// owner that is only its row (a turn's footer), the element above it.
+  async function contentBox(page: Page, owner: Locator, surface: Surface): Promise<Box | null> {
+    return owner.evaluate((owner, rowSelector) => {
+      const row = owner.querySelector(rowSelector)!;
+      const parts = [...owner.querySelectorAll<HTMLElement>("*")].filter(
+        (el) =>
+          !el.contains(row) &&
+          !row.contains(el) &&
+          el.getBoundingClientRect().bottom <= row.getBoundingClientRect().top + 1,
+      );
+      let best: DOMRect | null = null;
+      for (const el of parts) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) continue;
+        if (!best || r.width * r.height > best.width * best.height) best = r;
+      }
+      if (!best) {
+        const above = owner.previousElementSibling?.getBoundingClientRect();
+        if (above && above.height >= 8) best = above;
+      }
+      return best ? { x: best.x, y: best.y, width: best.width, height: best.height } : null;
+    }, surface.row);
+  }
+
+  /// A point just off the owner's hover region and off every other owner of the same kind: a few px
+  /// below the row, left of it, or right of the owner, whichever lands first in the viewport.
+  async function slipPoint(page: Page, owner: Locator, surface: Surface): Promise<{ x: number; y: number } | null> {
+    return owner.evaluate(
+      (owner, [ownerSelector, rowSelector]) => {
+        const row = owner.querySelector(rowSelector)!.getBoundingClientRect();
+        const box = owner.getBoundingClientRect();
+        const free = (x: number, y: number) => {
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+          const hit = document.elementFromPoint(x, y);
+          if (!hit || hit.closest(ownerSelector)) return false;
+          // Into another transcript row is a move to that row (one action row at a time), not a slip.
+          const other = hit.closest(".acpmux-row");
+          return !other || other === owner.closest(".acpmux-row");
+        };
+        const tries: [number, number][] = [];
+        for (let k = 4; k <= 24; k += 4) {
+          tries.push([Math.max(row.right, box.right) + k, row.y + row.height / 2]);
+          tries.push([Math.min(row.x, box.x) - k, row.y + row.height / 2]);
+          tries.push([row.x + row.width / 2, Math.max(row.bottom, box.bottom) + k]);
+        }
+        for (const [x, y] of tries) if (free(x, y)) return { x, y };
+        return null;
+      },
+      [surface.owner, surface.row] as const,
+    );
+  }
+
+  /// How far the control `id` reaches through (x, y) along (dx, dy), both ways, in px.
+  async function reach(page: Page, x: number, y: number, dx: number, dy: number, id: string): Promise<number> {
+    return page.evaluate(
+      ([x, y, dx, dy, id]) => {
+        const hits = (k: number) =>
+          document
+            .elementFromPoint(x + dx * k, y + dy * k)
+            ?.closest("[data-hover-probe]")
+            ?.getAttribute("data-hover-probe") === id;
+        let lo = 0;
+        while (lo < 40 && hits(-(lo + 1))) lo++;
+        let hi = 0;
+        while (hi < 40 && hits(hi + 1)) hi++;
+        return lo + hi + 1;
+      },
+      [x, y, dx, dy, id] as const,
+    );
+  }
+});
