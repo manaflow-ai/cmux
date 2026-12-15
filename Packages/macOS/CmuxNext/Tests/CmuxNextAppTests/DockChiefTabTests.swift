@@ -12,17 +12,17 @@ struct DockChiefTabTests {
     @Test func openChiefMakesTheChiefsConversationTheEmptyDocksFirstTab() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let daemon = services.daemon
-            #expect(DockChiefTab.opens(conversation: "chief-conversation", on: daemon), "this Mac's daemon shows conversation tabs")
+            #expect(DockChiefTab.opens(conversation: "conv_dockchief", on: daemon), "this Mac's daemon shows conversation tabs")
             #expect(!DockChiefTab.opens(conversation: nil, on: daemon), "no Chief: no Open Chief")
             let key = WorkspaceKey(rawValue: UUID().uuidString.lowercased()) // the daemon takes only lowercase UUID keys
             _ = try await connection.createWorkspaceWaitingForReply(name: "Dock", key: key)
             try await PinnedPageTests.until({ daemon.store.workspace(key: key) != nil })
 
-            let surface = try #require(try await DockChiefTab.open(conversation: "chief-conversation", in: key, on: daemon))
+            let surface = try #require(try await DockChiefTab.open(conversation: "conv_dockchief", in: key, on: daemon))
             try await PinnedPageTests.until({ daemon.store.tab(surface: surface) != nil }, report: { "the Chief's tab never listed" })
             let tab = try #require(daemon.store.tab(surface: surface))
             #expect(tab.kind == .conversation)
-            #expect(tab.snapshot.conversation?.conversation == "chief-conversation")
+            #expect(tab.snapshot.conversation?.conversation == "conv_dockchief")
             let workspace = try #require(daemon.store.workspace(key: key))
             #expect(workspace.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id) == [tab.id], "the Chief is the dock's one tab, in its own pane")
         }
