@@ -430,7 +430,7 @@ seed_state() {
       printf '<!doctype html><title>Page %d</title><h1>Page %d</h1><p>%s</p>\n' "$i" "$i" "$(printf 'local text %.0s' {1..200})" >"$dir/pages/$i.html"
       urls+=("file://$dir/pages/$i.html")
     done
-    launch seed "$APP" "$dir" 20 "${urls[@]}" >"$OUT/seed.json"; gone "$APP"
+    launch seed "$APP" "$dir" 20 ${urls[@]+"${urls[@]}"} >"$OUT/seed.json"; gone "$APP"
     local tabs; tabs="$(ls "$dir/data/Default/Sessions" 2>/dev/null | wc -l | tr -d ' ')"
     echo "LM-SEED {\"kind\": \"chromium\", \"tabs\": $n, \"session_files\": $tabs, \"run\": $(cat "$OUT/seed.json")}"
     [[ "$tabs" -gt 0 ]]
