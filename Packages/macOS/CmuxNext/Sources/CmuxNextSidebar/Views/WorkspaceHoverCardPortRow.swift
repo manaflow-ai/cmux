@@ -34,7 +34,7 @@ final class WorkspaceHoverCardPortRow: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        updateTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.link)
     }
@@ -70,7 +70,7 @@ final class WorkspaceHoverCardPortRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        updateTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -90,13 +90,6 @@ final class WorkspaceHoverCardPortRow: NSView {
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func accessibilityPerformPress() -> Bool { onPress?(); return onPress != nil }
-
-    private func updateTrackingArea() {
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
 
     private func paint() {
         performWithTheme {
