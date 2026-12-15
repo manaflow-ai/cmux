@@ -141,9 +141,10 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
         chips: Chip[];
       }
     | undefined;
+  const emptyTitles: { set: DecorationSet; chips: Chip[] } = { set: DecorationSet.empty, chips: [] };
   const decorate = (state: EditorState): { set: DecorationSet; chips: Chip[] } => {
     const links = deeplinksKey.getState(state);
-    if (!titles || !links) return { set: DecorationSet.empty, chips: [] };
+    if (!titles || !links || links === DecorationSet.empty) return emptyTitles;
     const { version, typed } = key.getState(state) ?? { version: 0, typed: false };
     const { head, anchor, from, to, empty } = state.selection;
     if (
@@ -201,17 +202,32 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
     return cached;
   };
 
+  /// True once any chip DOM element carries `data-selected`, so typing with an empty selection or
+  /// a draft with no chips skips the `querySelectorAll` walk on every keystroke.
+  let hasMarked = false;
+
   /// Marks each chip's title end a selection covers (markdownField.css draws it as selected text).
   const markSelected = (view: EditorView) => {
     const { chips } = decorate(view.state);
+    let selectedEnds: Set<number> | undefined;
+    if (!view.state.selection.empty && chips.length) {
+      for (const chip of chips) {
+        if (!chip.selected) continue;
+        selectedEnds ??= new Set();
+        selectedEnds.add(chip.to);
+      }
+    }
+    if (!selectedEnds && !hasMarked) return;
+    let marked = false;
     for (const end of view.dom.querySelectorAll<HTMLElement>(`.${TITLED_CLASS}`)) {
-      const at = view.posAtDOM(end, 0);
-      const on = chips.some((chip) => chip.to === at && chip.selected);
+      const on = selectedEnds ? selectedEnds.has(view.posAtDOM(end, 0)) : false;
+      if (on) marked = true;
       if (on !== "selected" in end.dataset) {
         if (on) end.dataset.selected = "";
         else delete end.dataset.selected;
       }
     }
+    hasMarked = marked;
   };
 
   /// The chip a pointer is over (its front or its title end), and the boxes it is drawn in.
