@@ -159,6 +159,26 @@ else:
                                                           conclusion="failure")])
             self.replay()
 
+    def test_old_publisher_cannot_publish_a_restored_candidate(self):
+        publish = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["publish"]
+        check, = [s["run"] for s in publish["steps"] if "stable-next-publish.sh" in s.get("run", "")]
+        scripts = self.root / "scripts/ci"
+        scripts.mkdir(parents=True)
+        for restored, signature, guard, ok in [
+            ("true", False, True, False), ("true", True, False, False),
+            ("true", True, True, True), ("", False, False, True),
+        ]:
+            with self.subTest(restored=restored, signature=signature, guard=guard):
+                (scripts / "stable_next.py").write_text(
+                    "import sys\nassert sys.argv[1:] == ['stable-signature', '--help']\n" +
+                    ("pass" if signature else "sys.exit(2)"))
+                (scripts / "stable-next-publish.sh").write_text(
+                    ("echo --publish-build\n" if guard else "") + "echo invoked")
+                command = check.replace("${{ needs.plan.outputs.restored }}", restored)
+                result = subprocess.run(["bash", "-c", command], cwd=self.root, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual(b"invoked" in result.stdout, ok)
+
     def test_live_stable_rollback_check(self):
         publish = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["publish"]
         check, = [s["run"] for s in publish["steps"] if "stable-pulled.json" in s.get("run", "")]

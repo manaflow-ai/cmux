@@ -887,7 +887,17 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: bash scripts/ci/stable-next-publish.sh
+        run: |
+          set -euo pipefail
+          # A cached or checkout fallback may predate immutable retries and the final health check.
+          if [ "${{ needs.plan.outputs.restored }}" = true ]; then
+            python3 -I scripts/ci/stable_next.py stable-signature --help >/dev/null
+            grep -Fq -- '--publish-build' scripts/ci/stable-next-publish.sh || {
+              echo "Stable recovery requires a publisher that rechecks health at the feed write" >&2
+              exit 1
+            }
+          fi
+          bash scripts/ci/stable-next-publish.sh
       - name: Summary
         if: env.PUBLISH == 'true'
         run: |
