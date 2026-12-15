@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49583771900",
+  "recorded_at": "2026-12-15T16:18:42Z",
+  "reason": "cmux-tui 2cf141470fe9 changes the image's cmux-tui (pinned 9a13f7bc1117)",
+  "dry_run": false,
+  "cmux_tui": "2cf141470fe95a5296dc17731cc86899bfaa8c67",
+  "fixes": [
+    {
+      "sha": "2cf141470fe95a5296dc17731cc86899bfaa8c67",
+      "mergedAt": "2026-12-15T15:48:47Z",
+      "subject": "acpmux role ls: list roles held on other machines from the hub book (#84591)"
+    },
+    {
+      "sha": "002e8808db247f9e64a5fe992291b877c23e3ca3",
+      "mergedAt": "2026-12-15T07:40:26-08:00",
+      "subject": "App pane option 3: cmux hands a cooperating app its IOSurfaces; Doom draws straight into them (cmux-app-surface) (#84485)"
+    },
+    {
+      "sha": "3883c6745cd4aa386f47486e06b2523f8eb864a3",
+      "mergedAt": "2026-12-15T15:21:18Z",
+      "subject": "perf(host-frames): 128-byte cache-line-padded lock-free SPSC frame ring (#84628)"
+    },
+    {
+      "sha": "0ba38dc7e83ac4e9f637c2b2508ff1f71a04e40d",
+      "mergedAt": "2026-12-15T15:13:17Z",
+      "subject": "test(terminal-projection): differential proptest + fuzz target for the #84296 row-at-a-time feed (#84461)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T16:18:42Z",
+    "snapshot_id": "sh-8eececb53a844e60ba4ef4b71acd2f7c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49583771900): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c305280d43444271ac2f61d5cd875fb1718fc4a0",
+    "image": "cloud-native-auto-2cf14147-49583771900-1",
+    "revision": "ci-49583771900-1",
+    "at": "2026-12-15T16:18:42Z"
+  },
+  "rolled_back": false
+}
