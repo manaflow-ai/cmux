@@ -581,6 +581,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         return frame.width >= view.bounds.width - 1 && frame.maxY >= view.bounds.maxY - 1
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        #if DEBUG
+        // The bench's `open` pass measures the chat from its first frame on screen.
+        if ChatScrollBench.isRequested { ChatScrollBench.appearing(benchPort()) }
+        #endif
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // The push has landed: warm the rows' first draws now, not under the push animation.
@@ -2652,7 +2660,19 @@ extension ChatTranscriptController {
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
             },
-            topHolding: { [weak self] in self?.topWait != nil })
+            topHolding: { [weak self] in self?.topWait != nil },
+            foldables: { [weak self] in
+                guard let self else { return [] }
+                return self.list.visibleRowIDs.filter { self.list.row($0).map(ChatScrollBench.isLongBody) ?? false }
+            },
+            foldOpen: { [weak self] id in self?.surface.disclosures.isOpen(ChatScrollBench.foldKey(id)) ?? false },
+            toggleFold: { [weak self] id in
+                guard let self else { return }
+                let key = ChatScrollBench.foldKey(id), disclosures = self.surface.disclosures
+                let open = disclosures.isOpen(key) ?? false
+                toggleDisclosure(self.list.context.foldHold, key: key, in: disclosures) { disclosures.set(key, !open) }
+            },
+            keyboard: { [weak self] up in self?.surface.composerFocused = up })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

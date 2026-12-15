@@ -650,10 +650,19 @@ public actor StressCodexMac {
             let turn = fixed ? finished[pick.below(finished.count)] : finished[rng.below(finished.count)]
             let turnID = fixed ? Self.fixedTurnID(chat: chat, group: 0x8000, index: index) : UUID().uuidString.lowercased()
             let tag = fixed ? "h\(index)" : "t\(turnCount)"
-            let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
-            append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            var text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
+            // `CMUX_MOBILE_STRESS_PROFILE=acpmux`: acpmux's notices, other agents' long messages and giant
+            // answers and tool runs between the recorded turns (``StressAcpmuxProfile``).
+            let profile = index > 0 && StressAcpmuxProfile.isOn ? StressAcpmuxProfile.slot(index) : nil
+            if let profile, let prompt = StressAcpmuxProfile.prompt(profile, turnID: turnID, index: index) {
+                text = prompt["text"]?.stringValue ?? text
+                append(sessionID, "mux", "user_message", prompt, at: at, notify: false)
+            } else {
+                if let profile { text = StressAcpmuxProfile.personPrompt(profile) }
+                append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            }
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            for record in profile.map({ StressAcpmuxProfile.records($0, tag: tag) }) ?? turn.records {
                 at += 400
                 append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
             }
