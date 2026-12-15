@@ -149,7 +149,9 @@ struct CommonModifiers: ViewModifier {
                 }
             }
             .opacity(node.number("opacity") ?? 1)
-            .layoutPriority(node.number("priority") ?? 0)
+            // Text first by default: a Text that may shrink (minimumScaleFactor) is as flexible as a
+            // Spacer beside it, so without this a stack splits the room and the label truncates.
+            .layoutPriority(node.number("priority") ?? (node.type == "text" ? 1 : 0))
     }
 }
 
