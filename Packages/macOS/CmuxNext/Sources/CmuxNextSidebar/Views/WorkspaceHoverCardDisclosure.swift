@@ -82,7 +82,7 @@ final class WorkspaceHoverCardDisclosure: NSView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         applySizes()
-        updateTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }

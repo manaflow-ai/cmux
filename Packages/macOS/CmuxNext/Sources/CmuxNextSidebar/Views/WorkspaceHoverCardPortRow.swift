@@ -34,7 +34,7 @@ final class WorkspaceHoverCardPortRow: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        updateTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.link)
     }
