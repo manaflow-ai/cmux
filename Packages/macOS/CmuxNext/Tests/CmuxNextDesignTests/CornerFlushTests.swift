@@ -129,7 +129,10 @@ import Testing
             strip.selectsLeadingTab = leading
             #expect(CornerFlushChrome.stripDidChange(strip))
             #expect(wedges.path == nil, "the shade alone draws the corners: one shade, no wedge over it")
-            #expect(shaded(left) == !leading, "leading \(leading): the card's top-leading corner")
+            // This strip reports no folder tab (`selectedFolderGeometry` nil), and the shade squares the card's corner only
+            // around a folder tab (`CornerFlushChrome.islandPath`): the card's rounded corner keeps its shade either way,
+            // and the content's clip (below) is what squares under the selected first tab.
+            #expect(shaded(left), "leading \(leading): the card's rounded top-leading corner")
             #expect(shaded(right), "leading \(leading): the card's rounded top-trailing corner")
             #expect(shaded(CGPoint(x: content.frame.minX - 2, y: top - 0.5)), "leading \(leading): the frame beside the card")
             #expect(!shaded(CGPoint(x: content.frame.midX, y: top - 0.5)), "leading \(leading): the card's own top")
