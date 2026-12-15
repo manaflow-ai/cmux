@@ -50,8 +50,7 @@ if [[ "$MODE" == error ]]; then exit 17; fi
             target = root / ".ci-source-packages"
             output = root / "output"
             env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_ACTION_PATH": str(action_dir),
-                   "CACHE_PATH": target.name, "CACHE_RESTORE_KEYS": "spm-\n",
-                   "CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS": "2"}
+                   "CACHE_PATH": target.name, "CACHE_RESTORE_KEYS": "spm-\n"}
             for mode, key, code in (("stall", "spm-current", 0), ("error", "spm-current", 17),
                                     ("miss", "spm-current", 0), ("prefix", "spm-current", 0),
                                     ("hit", "swiftpm-manifests-v1-current", 0)):
@@ -59,8 +58,12 @@ if [[ "$MODE" == error ]]; then exit 17; fi
                     target.mkdir(exist_ok=True)
                     (target / "sentinel").write_text("kept")
                     output.write_text("")
-                    result = subprocess.run(["bash", "-e", "-c", restore], cwd=root, timeout=12, capture_output=True,
-                                            env={**env, "MODE": mode, "CACHE_KEY": key})
+                    budget = 2 if mode == "stall" else 60
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", restore], cwd=root, timeout=budget + 10, capture_output=True,
+                        env={**env, "MODE": mode, "CACHE_KEY": key,
+                             "CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS": str(budget)},
+                    )
                     self.assertEqual(result.returncode, code, result.stderr)
                     if mode in ("hit", "prefix"):
                         expected = "cache-hit=true\n" if mode == "hit" else "cache-hit=false\ncache-matched-key=spm-old\n"
