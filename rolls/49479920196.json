@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49479920196",
+  "recorded_at": "2026-12-15T07:08:46Z",
+  "reason": "cmux-tui a32edb978068 changes the image's cmux-tui (pinned 64eb3df8c4b1)",
+  "dry_run": false,
+  "cmux_tui": "a32edb9780689f4fc8520706ea4529579cef153b",
+  "fixes": [
+    {
+      "sha": "254d974396969d78a2eb49b881ddd07f040cdcac",
+      "mergedAt": "2026-12-15T05:53:31Z",
+      "subject": "Port Claude transcript retention to current hub (#81174)"
+    },
+    {
+      "sha": "5794d05b491b590e35c3c9c1751df342ffde9ee9",
+      "mergedAt": "2026-12-15T05:33:27Z",
+      "subject": "fix(browser): the page host's target can go as low as the phone's media lane (#83536)"
+    },
+    {
+      "sha": "03dce58b457f69ec41ce6391ca546769ba77962e",
+      "mergedAt": "2026-12-14T21:30:03-08:00",
+      "subject": "fix(acpmux): clear 3 clippy warnings blocking acpmux PRs on feat-cmux-next (#84073)"
+    },
+    {
+      "sha": "f5ffa5eeeea06bf23dfd61241677c4073b8ee8fa",
+      "mergedAt": "2026-12-14T21:25:28-08:00",
+      "subject": "fix(acpmux): widen EndGroupOnDrop visibility to pub(in crate::hub) for model_probe re-export (#84195)"
+    },
+    {
+      "sha": "db6a42d0c27f7391c4cc1e9d28890edb01ca9bea",
+      "mergedAt": "2026-12-15T04:58:42Z",
+      "subject": "perf(terminal-find): SIMD literal fast path and lazy span reuse in scrollback find (#84068)"
+    },
+    {
+      "sha": "050933ee20fcd1cdf5c9f5b685f47b032d6130db",
+      "mergedAt": "2026-12-14T20:58:36-08:00",
+      "subject": "test(acpmux): pass Memory store to Hub::new in Cursor probe test (#84145)"
+    },
+    {
+      "sha": "156643b55b26ed3a875e52e84555229d297087bb",
+      "mergedAt": "2026-12-14T20:30:11-08:00",
+      "subject": "fix(acpmux): inject active Models OpenRouter route key during model probe (#84138)"
+    },
+    {
+      "sha": "72dc2ad4193d39a8192b1c5c679f7a9bc9d2a0b5",
+      "mergedAt": "2026-12-14T20:17:02-08:00",
+      "subject": "DeepSeek ACP: walk all models during probe so every model reports reasoning levels (#84134)"
+    },
+    {
+      "sha": "9f98452b045672e47e3ebab5ec8e6da1d1c6a576",
+      "mergedAt": "2026-12-15T04:14:10Z",
+      "subject": "fix(computer-use): initialize worker with current launch-time policy (#83496)"
+    },
+    {
+      "sha": "9eaa53de8910b427a3d9b5a311cb5bc0eb239e58",
+      "mergedAt": "2026-12-14T20:10:41-08:00",
+      "subject": "ios chats: a chat that is gone from the Mac makes no tab, and a tab of one stops loading and closes (#82437)"
+    },
+    {
+      "sha": "bc8eeac44e15d6457ef2bad235c65217647d612b",
+      "mergedAt": "2026-12-15T04:10:03Z",
+      "subject": "fix(cmux-tui): prevent UTF-8 slicing panics in repro and cloud-journey capsule output (#84010)"
+    },
+    {
+      "sha": "e982076699cb0e487107bd46a705fcd4e279effb",
+      "mergedAt": "2026-12-14T20:09:23-08:00",
+      "subject": "fix(picker): immediate post-login re-probe, DeepSeek .credentials.yaml & --port 0, omp/Kiro probes (#84112)"
+    },
+    {
+      "sha": "dc129ab139ac6108115f75c39bb3fb473057340c",
+      "mergedAt": "2026-12-14T20:09:13-08:00",
+      "subject": "Cursor ACP: enable parameterizedModelPicker for per-model reasoning and Fast options (#84125)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T07:08:46Z",
+    "snapshot_id": "sh-2d3761d7f1b840a0ae8eee5bbe1ccc8d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49479920196): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f0b9dac601118d117a3c89d09cace0f228c46847",
+    "image": "cloud-native-auto-a32edb97-49479920196-1",
+    "revision": "ci-49479920196-1",
+    "at": "2026-12-15T07:08:46Z"
+  },
+  "rolled_back": false
+}
