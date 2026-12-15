@@ -128,13 +128,13 @@ extension StoreIndex {
                         let agentSession = tab.agentSession?.session
                         let tabMem = Self.membership(tab, paneHandle)
                         tabMembership ^= tabMem
-                        entries[tabObjID] = Entry(
+                        entries.updateValue(Entry(
                             record: tab,
                             keys: .tab(surface: surface, id: tabID, terminal: terminal, resource: resource,
                                        terminalResource: terminalResource, agentSession: agentSession),
                             parent: paneObjID,
                             membership: tabMem
-                        )
+                        ), forKey: tabObjID)
                         if hasTabWaits {
                             noteTabLookups(surface: surface, id: tabID, terminal: terminal, resource: resource,
                                            terminalResource: terminalResource)
@@ -152,30 +152,30 @@ extension StoreIndex {
                         if Self.isOverlayTab(id: tabID, surface: surface) { provisionalTabCount += 1 }
                     }
 
-                    entries[paneObjID] = Entry(
+                    entries.updateValue(Entry(
                         record: pane,
                         keys: .pane(handle: paneHandle, resource: pane.resourceID, groups: pane.tabGroups),
                         parent: screenObjID,
                         children: paneChildren,
                         membership: paneMem,
                         paneMembership: paneLocMem
-                    )
+                    ), forKey: paneObjID)
                 }
 
-                entries[screenObjID] = Entry(
+                entries.updateValue(Entry(
                     record: screen,
                     keys: .screen(handle: screen.handle, id: screen.id, resource: screen.resourceID),
                     parent: wsObjID,
                     children: screenChildren
-                )
+                ), forKey: screenObjID)
             }
 
-            entries[wsObjID] = Entry(
+            entries.updateValue(Entry(
                 record: workspace,
                 keys: .workspace(handle: workspace.handle, key: workspace.key, id: wsID, resource: workspace.resourceID),
                 parent: nil,
                 children: wsChildren
-            )
+            ), forKey: wsObjID)
         }
         indexedRecords &+= workspaceCount + screenCount + paneCount + tabCount
     }
