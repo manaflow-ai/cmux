@@ -35,10 +35,10 @@ public struct SettingsHostSection: Sendable {
             // task-owner: the page's host-changed subscription; event-driven (Observation), cancelled by its
             // PageSubscription. Inherits the main actor: each evaluation runs as an ObservationStream task.
             Task {
-                let (first, later) = ObservationStream.current { section.read() }
-                state.baseline(index, first)
-                for await value in later {
-                    state.changed(index, value)
+                let (first, later) = ObservationStream.current { ObservationTrigger(section.read()) }
+                state.baseline(index, first.value)
+                for await trigger in later {
+                    state.changed(index, trigger.value)
                 }
             }
         }
