@@ -43,7 +43,20 @@ run them on a Testbox or in CI. Never run `xcodebuild test` locally.
 
 ## Python socket tests
 
-`tests_v2/` connects to a running cmux instance socket. Locally, point it at a tagged build with `CMUX_SOCKET_PATH=/tmp/cmux-debug-<tag>.sock`. Never target an untagged `cmux DEV.app`; it conflicts with the user's running debug instance.
+`tests_v2/` connects to a running cmux instance socket. For an authorized local
+NEXT build with the tag `my-feature`, first confirm the intended instance:
+
+```sh
+CMUX_TAG=my-feature scripts/cmux-debug-cli.sh app identify
+test -S "$HOME/.local/state/cmux/cmux-debug-my-feature.sock"
+```
+
+After both checks succeed, set
+`CMUX_SOCKET_PATH="$HOME/.local/state/cmux/cmux-debug-my-feature.sock"` for the
+selected Python socket test. The [tagged CLI and socket guide](../../cmux-dev-workflow/references/tagged-builds.md#tagged-cli-and-socket)
+explains the tag normalization and older builds' socket location. If the intended
+socket is absent, stop and verify the tagged build; do not use automatic socket
+discovery or the user's running app.
 
 For CLI dogfood use `CMUX_TAG=<tag> scripts/cmux-debug-cli.sh ...`, not the global
 `/tmp/cmux-cli` symlink. Confirm the tested artifact is the one you launched.

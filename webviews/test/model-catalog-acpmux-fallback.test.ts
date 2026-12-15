@@ -12,7 +12,8 @@ import {
   resetModelCatalogForTests,
   reloadModelCatalog,
 } from "../src/agent-session/acpmux/modelCatalogHost";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 
 const scope = globalThis as { window?: unknown };
 /** A stand-in window: the page's i18n follows the window's language events. */
@@ -275,10 +276,9 @@ test("a stalled native catalog refresh releases the next read", async () => {
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout;
   try {
-    await expect(Promise.race([
-      loadModelCatalog(true),
-      new Promise((resolve) => realSetTimeout(() => resolve("stuck"), 100)),
-    ])).rejects.toThrow(/no model catalog/);
+    await expect(
+      Promise.race([loadModelCatalog(true), new Promise((resolve) => realSetTimeout(() => resolve("stuck"), 100))]),
+    ).rejects.toThrow(/no model catalog/);
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }

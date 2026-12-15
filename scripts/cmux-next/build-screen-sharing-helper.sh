@@ -30,7 +30,9 @@ USAGE
 
 # A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
 no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
+# CMUX_NEXT_SCREEN_HELPER_BUILD=1: a warm slot's build (scripts/cmux-next/loop.py build_env) of a change to the helper's
+# own crates, so the DEV app carries the change's own helper, not the installed NIGHTLY's. Only this script reads it.
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}${CMUX_NEXT_SCREEN_HELPER_BUILD:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 print_key=0

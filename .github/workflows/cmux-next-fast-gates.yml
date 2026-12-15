@@ -1169,6 +1169,9 @@ jobs:
   compile-swift:
     name: compile (Swift app, build fleet)
     needs: [compile-route, resolve]
+    # verdict=none: the dispatch read no fleet verdict and failed for that, not on a compile (post reads it as stopped).
+    outputs:
+      verdict: ${{ steps.read.outputs.verdict }}
     # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1205,6 +1208,7 @@ jobs:
         with:
           path: scripts/ci
       - name: The build fleet's Debug compile of the app at the head
+        id: read
         timeout-minutes: 22
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.resolve.outputs.head_sha }}
@@ -1236,6 +1240,7 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo "verdict=none" >> "${GITHUB_OUTPUT:-/dev/null}"  # judged nothing: post posts stopped (cmux#82939)
                 if [[ "$word" == down ]]; then
                   # infra, not a compile red: the controller never answered (base-red-watch and land-judge read the
                   # "infra: build fleet down" text as a flake, never a deterministic compile red); still no pass.
@@ -1265,6 +1270,9 @@ jobs:
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
     needs: [compile-route, resolve]
+    # verdict=none: the dispatch read no fleet verdict and failed for that, not on a compile (post reads it as stopped).
+    outputs:
+      verdict: ${{ steps.read.outputs.verdict }}
     # A pull request asks the build fleet (Linux, owned servers) to compile its Swift test targets again and hands the
     # wait to the controller (--handoff below), so it holds no Mac and a runner only for the submit. #72470 (2026-12-01)
     # skipped it on a pull request with the iPhone build and the package tests; after that, test files that no longer
@@ -1378,6 +1386,7 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns, as before.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo "verdict=none" >> "${GITHUB_OUTPUT:-/dev/null}"  # judged nothing: post posts stopped (cmux#82939)
                 if [[ "$word" == down ]]; then
                   echo "::error title=Swift test compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
                   echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
@@ -2307,6 +2316,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -2455,6 +2465,8 @@ jobs:
           # The build fleet's Debug compile of the app at the head (compile-swift): skipped when the change touches no
           # macOS package Swift; on a dispatch, a red compile and no verdict both fail it (cmux#69330).
           SWIFT_APP: ${{ needs.compile-swift.result }}
+          SWIFT_APP_VERDICT: ${{ needs.compile-swift.outputs.verdict }}
+          SWIFT_TESTS_VERDICT: ${{ needs.compile-swift-tests.outputs.verdict }}
           # The merged tree's TypeScript typecheck of the routed workspaces (compile-ts): skipped when the change
           # reaches none of them.
           TS: ${{ needs.compile-ts.result }}
@@ -2478,6 +2490,13 @@ jobs:
             echo "- gates skipped: the change touches none of their inputs (scripts/ci/fast-check-inputs.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
           state=failure
+          # A dispatch whose Swift compile read no fleet verdict (verdict=none: the controller or its results
+          # service did not answer, an HTTP 502 on cmux#82939) failed for that, not on the PR's code: it judged
+          # nothing, so it posts stopped like a cancelled job and next-autoland dispatches again. A red beside it stays red.
+          if [[ "${TS:-skipped}" != failure && "${IOS_RUST:-skipped}" != failure ]]; then
+            if [[ "${SWIFT_APP:-}" == failure && "${SWIFT_APP_VERDICT:-}" == none ]]; then SWIFT_APP=no_verdict; fi
+            if [[ "${SWIFT_TESTS:-}" == failure && "${SWIFT_TESTS_VERDICT:-}" == none ]]; then SWIFT_TESTS=no_verdict; fi
+          fi
           if [[ "${COMPILE:-}" == failure ]]; then
             echo "::error title=Rust compile::the pull request merged with $BASE does not compile, or has a clippy lint on a line it adds (compile-rust's log names the first error or each lint)"
           fi
@@ -2550,8 +2569,20 @@ jobs:
           fi
           if [[ "$stopped" == true ]]; then
             state=pending
-            description="base $BASE; stopped (gates ${GATES:-none}, ratchet ${RATCHET:-none}, compile ${COMPILE:-none}, locks ${LOCKS:-none}, swift tests ${SWIFT_TESTS:-none}, app ${SWIFT_APP:-none}), no verdict"
-            description=${description:0:140}  # GitHub refuses a status description over 140 characters
+            # Name only the jobs that did not pass or skip, and cut that list, never the tail: GitHub refuses a status
+            # description over 140 characters, and the whole list cut at 140 lost "), no verdict", the words land-judge's
+            # STOPPED_PENDING reads (cmux#83108: "base <sha>; stopped (gates success, ... swift tests skipped,").
+            parts=""
+            for kv in "gates:${GATES:-none}" "ratchet:${RATCHET:-none}" "compile:${COMPILE:-none}" "locks:${LOCKS:-none}" \
+                      "swift tests:${SWIFT_TESTS:-none}" "app:${SWIFT_APP:-none}"; do
+              v=${kv##*:}
+              [[ "$v" == success || "$v" == skipped ]] && continue
+              parts+="${parts:+, }${kv%%:*} $v"
+            done
+            parts=${parts:-gates ${GATES:-none}}
+            lead="base $BASE; stopped ("
+            tail="), no verdict"
+            description="$lead${parts:0:$((140 - ${#lead} - ${#tail}))}$tail"
           fi
           # A receipt audit (scripts/ci/ci_receipt.py): the gates disagree with a receipt that already posted success.
           if [[ "${RECEIPT_AUDIT:-}" == true && "$state" == failure ]]; then

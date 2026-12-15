@@ -26,6 +26,12 @@ if hv is None:
     spec.loader.exec_module(hv)
 
 HEAD = "c" * 40
+CEF_SOURCES = [
+    "Packages/macOS/CmuxNext/CEFShim/src/artifact_page.h",
+    "Packages/macOS/CmuxNext/CEFShim/src/cmux_page_path.h",
+    "Packages/macOS/CmuxNext/CEFShim/src/shim_page_scheme.mm",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+]
 
 
 def plan(build: dict) -> dict:
@@ -33,6 +39,23 @@ def plan(build: dict) -> dict:
 
 
 class CanBuild(unittest.TestCase):
+    def test_cef_sources_need_a_complete_app(self):
+        for path in CEF_SOURCES:
+            with self.subTest(path=path):
+                self.assertTrue(hv.can_build_swift_app(plan({"Swift, resources or manifests": [path]})))
+        self.assertTrue(hv.can_build_swift_app(plan({"Swift": ["Sources/A.swift"],
+                                                  "Swift, resources or manifests": CEF_SOURCES})))
+
+    def test_cef_admission_excludes_other_native_inputs(self):
+        for path in ("Packages/macOS/CmuxNext/CEFShim/config.json",
+                     "Packages/macOS/CmuxNext/CEFShim/src/build.sh",
+                     "Packages/macOS/CmuxNext/CEFShim/src/nested/uncompiled.mm",
+                     "Packages/macOS/CmuxNext/CEFShim/src/../other.mm",
+                     "Packages/macOS/CmuxNext/Other/src/shim.mm",
+                     "scripts/cmux-next/build-cef-shim.sh"):
+            with self.subTest(path=path):
+                self.assertFalse(hv.can_build_swift_app(plan({"Swift, resources or manifests": [path]})))
+
     def test_swift_alone_builds(self):
         self.assertTrue(hv.can_build_swift_app(plan({"Swift": ["Sources/A.swift"]})))
 
@@ -69,6 +92,12 @@ class CanBuild(unittest.TestCase):
 
 
 class SwapCarries(unittest.TestCase):
+    def test_cef_sources_cannot_ride_a_swift_swap(self):
+        for path in CEF_SOURCES:
+            with self.subTest(path=path):
+                self.assertFalse(hv.swap_carries(plan({"Swift": ["Sources/A.swift"],
+                                                      "Swift, resources or manifests": [path]})))
+
     # 2026-11-28: a Swift PR's look on a fleet Mac (scripts/measure/ui-proof-look.sh) swaps the head's Swift into
     # NIGHTLY's copy (look --head-app): it carries Swift, manifests, resources and strings, and nothing a helper or the
     # FFI needs; the rust and web layers go in after it.
