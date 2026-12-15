@@ -2663,6 +2663,7 @@ class WebviewsChecksGate(unittest.TestCase):
 
     def test_a_hung_check_times_out_and_kills_its_process_group(self):
         child_pid = self.tmp / "hung-child.pid"
+        (self.repo / "webviews").mkdir()
         (self.bin / "bun").write_text(f"#!/bin/sh\nsleep 0.4 &\necho $! > {child_pid}\nwait\n")
         (self.bin / "bun").chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}", "WEBVIEWS_CHECKS_NICE": "0",
