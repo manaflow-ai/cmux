@@ -16,12 +16,18 @@ const journeyCode = journey.replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, '""');
 /** The names a module exports, read from its source (declarations and export lists). */
 function exportedNames(source: string): Set<string> {
   const names = new Set<string>();
-  for (const match of source.matchAll(/export\s+(?:declare\s+)?(?:async\s+)?(?:const|let|var|function\*?|class|enum)\s+([A-Za-z_$][\w$]*)/g)) {
+  for (const match of source.matchAll(
+    /export\s+(?:declare\s+)?(?:async\s+)?(?:const|let|var|function\*?|class|enum)\s+([A-Za-z_$][\w$]*)/g,
+  )) {
     names.add(match[1]);
   }
   for (const match of source.matchAll(/export\s*\{([^}]*)\}/g)) {
     for (const part of match[1].split(",")) {
-      const name = part.trim().split(/\s+as\s+/).pop()?.trim();
+      const name = part
+        .trim()
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim();
       if (name) names.add(name);
     }
   }
@@ -33,11 +39,18 @@ function journeyImports(): { module: string; members: string[] }[] {
   const found: { module: string; members: string[] }[] = [];
   for (const match of journey.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+import\("(\/src\/[^"]+)"\)/g)) {
     const [, binding, module] = match;
-    const members = [...new Set([...journeyCode.matchAll(new RegExp(`\\b${binding}\\.([A-Za-z_$][\\w$]*)`, "g"))].map((use) => use[1]))];
+    const members = [
+      ...new Set(
+        [...journeyCode.matchAll(new RegExp(`\\b${binding}\\.([A-Za-z_$][\\w$]*)`, "g"))].map((use) => use[1]),
+      ),
+    ];
     found.push({ module, members });
   }
   for (const match of journey.matchAll(/const\s*\{([^}]*)\}\s*=\s*await\s+import\("(\/src\/[^"]+)"\)/g)) {
-    const members = match[1].split(",").map((part) => part.trim().split(/\s*:\s*/)[0]).filter(Boolean);
+    const members = match[1]
+      .split(",")
+      .map((part) => part.trim().split(/\s*:\s*/)[0])
+      .filter(Boolean);
     found.push({ module: match[2], members });
   }
   return found;
