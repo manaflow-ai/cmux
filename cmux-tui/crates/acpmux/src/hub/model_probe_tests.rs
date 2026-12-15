@@ -1362,3 +1362,5 @@ mod sign_in;
 mod signed_out;
 #[path = "probe_omp_kiro_tests.rs"]
 mod omp_kiro;
+#[path = "model_probe_scope_tests.rs"]
+mod scope;
