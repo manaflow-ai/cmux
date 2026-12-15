@@ -1,24 +1,24 @@
-//! Which server the phone reads its sealed session cache from (RFD 0142 R2): the cmux service
-//! (Cloudflare, `mobile-api.cmux.dev`), or one of our own hosts that runs the same cache
-//! (cmux-platform `src/session-cache`) nearer the person.
+//! Which server the phone reads its sealed session cache from (RFD 0142 R2): the default service
+//! endpoint, or an alternate cache endpoint that answers nearer the person.
 //!
-//! Swift times a few unauthenticated pings to each (`GET /v1/relay-cache/ping` on our host,
-//! `GET /v1/health` on the service) and asks [`relay_cache_route`] which to use. Our host wins
+//! Swift times a few unauthenticated pings to each (`GET /v1/relay-cache/ping` on the alternate
+//! endpoint, `GET /v1/health` on the service) and asks [`relay_cache_route`] which to use. The
+//! alternate endpoint wins
 //! only when it answered at least [`MIN_ANSWERS`] pings and its median round trip beats the
 //! service's by [`MARGIN_MS`]; anything else (no answers, a tie, a slower host) keeps the
 //! service, so the override can only make a read faster. The app asks only when the override is
 //! set (`cmuxMobile.settings.relayCacheServer`, empty by default).
 
-/// Pings our host must answer before it can be chosen: one lucky answer is not a route.
+/// Pings the alternate endpoint must answer before it can be chosen: one lucky answer is not a route.
 pub const MIN_ANSWERS: usize = 2;
-/// How much faster our host's median must be: within this the two are a tie, and the
-/// service (which every Mac publishes to by default) is kept.
+/// How much faster the alternate endpoint's median must be: within this the two are a tie, and the
+/// default service is kept.
 pub const MARGIN_MS: f64 = 5.0;
 
 /// Where the cache is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RelayCacheRoute {
-    /// The cmux service (Cloudflare).
+    /// The default cmux service.
     Service,
     /// The override host.
     Own,
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_nearer_host_wins_by_its_median() {
-        // A nearby fleet host can beat the service by a material margin.
+        // A nearby endpoint can beat the service by a material margin.
         assert_eq!(relay_cache_route(vec![34.0, 36.0, 120.0], vec![79.0, 90.0, 349.0]), RelayCacheRoute::Own);
     }
 
