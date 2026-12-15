@@ -1,0 +1,16 @@
+pre-push: registry-wiring: lane/ios-sim-runtime-test-fix (warning; push allowed):
+  the pushed tip 79a61810d035 differs from the work tree: not checked here; in a checkout of it run:
+    python3 tests/test_ci_workflow_guards_are_wired.py --changed <file listing the changed paths>
+{"started_at": "2026-12-15T15:23:46.645816+00:00", "checks": [{"name": "tests/test_ios_sim_runtime.py", "status": "passed", "detail": "source syntax"}], "head": "79a61810d035ca73f3090d574a3caddb0dbbbbb9", "heads": ["79a61810d035ca73f3090d574a3caddb0dbbbbb9"], "ranges": ["79a61810d03 over ca64b95a999: 1 own commit(s)"], "elapsed_ms": 3776.62, "status": "passed"}
+pre-push: linting 79a61810d03 over ca64b95a999: 1 own commit(s)
+pre-push: free memory 5.2 GiB is under 16 GiB; the type check and Oxlint are left to CI.
+prepush-gate: this host is loaded (load average at one runnable process per core or more): the scanners, ast-grep and SwiftLint are left to the pull request's fast-gates CI job, which runs them with the same refusal; every other check runs here.
+prepush-gate: judging 79a61810d03 over ca64b95a999: 1 own commit(s)
+arch-ratchet: no architecture count rises (0.44s)
+prepush-gate: no new violations (4.2s)
+pre-push: hook times: queue 0s, setup 0s, extras 0s, checks-refresh 0s, fast-tier 4s, profanity 0s, web-lint 3s, cmux-next-gate 4s, typecheck 1s, base-merge-warning 0s; total 12s
+pre-push: passed. git now packs and uploads: a failure after this line is git or GitHub, not a check. Retry it as AGENTS.md says ("Retry a failed push": git push -q, at most 3 retries, 30, 60, then 120 s apart).
+To https://github.com/manaflow-ai/cmux.git (through lane-gh push)
+   79a61810d035  HEAD -> lane/ios-sim-runtime-test-fix
+note: lane/ios-sim-runtime-test-fix's first commit was 121 min ago, past pr-in-an-hour's hour, and this push adds 1 code commit. New scope goes in a new PR (wt new cmux lane/NAME); a fix for this PR's own red is fine here (PR_HOUR_SCOPE_NOTE=0 hides this)
+wt push: pushed: origin/lane/ios-sim-runtime-test-fix is now 79a61810d035 (manaflow-ai/cmux)
