@@ -23,6 +23,8 @@ final class ArrangementReadReasons: Sendable {
     private struct State: Sendable {
         var causes: [String: Int] = [:]
         var order: [String] = []
+        /// Coarse events by name since the last read: a cause only when the line reads for them (`coarse_event`).
+        var coarse: [String: Int] = [:]
         var events: [String: Counted] = [:]
         var saidEvents = ContinuousClock.now
         var reads: [Read] = []
@@ -47,14 +49,14 @@ final class ArrangementReadReasons: Sendable {
         }
     }
 
-    /// One line of the Mac's event stream. A coarse one (`DaemonEvent.treeChanged`: the list reads the
-    /// arrangement again) is a cause by its name; every line counts for its name's bytes while the
+    /// One line of the Mac's event stream. A coarse one (`DaemonEvent.treeChanged`) is counted by its
+    /// name, and said with a read it led to; every line counts for its name's bytes while the
     /// timeline is on.
     func line(_ data: Data, coarse: Bool, macID: String?) {
         let timeline = SessionTimeline.shared.isOn
         guard coarse || timeline else { return }
         let name = Self.eventName(data)
-        if coarse { stale("event_" + name) }
+        if coarse { state.withLock { $0.coarse[name, default: 0] += 1 } }
         guard timeline else { return }
         let due = state.withLock { state -> [String: Counted]? in
             state.events[name, default: Counted()].count += 1
@@ -69,7 +71,12 @@ final class ArrangementReadReasons: Sendable {
     /// The arrangement was read: what the read was for, and what it cost.
     func read(macID: String?, personalBytes: Int?, unchanged: Bool, documentRead: Bool) {
         let taken = state.withLock { state -> (causes: [(String, Int)], events: [String: Counted]) in
-            let causes = state.order.map { ($0, state.causes[$0] ?? 0) }
+            var causes = state.order.map { ($0, state.causes[$0] ?? 0) }
+            // The coarse events behind `coarse_event`, by name.
+            if state.causes["coarse_event"] != nil {
+                causes += state.coarse.sorted { $0.key < $1.key }.map { ("event_" + $0.key, $0.value) }
+            }
+            state.coarse = [:]
             let events = state.events
             state.causes = [:]
             state.order = []

@@ -1213,7 +1213,11 @@ public final class WorkspaceSync {
                         case .notification(let post):
                             onNotification?(post)
                         case .treeChanged:
-                            arrangementStale = true
+                            // A line that follows both replies is told each change of them: nothing to read.
+                            if reads.coarseEventReads {
+                                arrangementStale = true
+                                readReasons.stale("coarse_event")
+                            }
                         case .sidebarDocument(let line):
                             try await mergeDocument(line, from: client, into: projection)
                             guard self.client === client, !Task.isCancelled else { return }

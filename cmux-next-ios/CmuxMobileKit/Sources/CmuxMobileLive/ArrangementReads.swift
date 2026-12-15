@@ -68,6 +68,19 @@ struct ArrangementReads {
     /// The next arrangement read asks the document whole whatever the follower holds.
     var documentStale = true
 
+    /// Whether a coarse event (`tree-changed`, `layout-changed`, a delta with no entity) asks for
+    /// the arrangement again. Not while this line follows both replies: the Mac sends every change
+    /// of the personal rows (`personal-changed`, chained by revision) and of the document
+    /// (`sidebar-doc-changed`) to it, and an event that does not follow what is held asks by itself.
+    ///
+    /// It did ask, and that was two whole `list-personal` reads for each workspace the Mac app
+    /// added (a fleet pair, 2026-12-15: 56 for 28 adds): the app's add is two personal events with
+    /// a `tree-changed` between them, so the read found the Mac one revision past the reply held
+    /// (not `unchanged`), and the second event did not follow the reply that read brought.
+    var coarseEventReads: Bool {
+        personalFollower == nil || follower == nil || documentStale
+    }
+
     /// The line goes: the next one reads the document again. The personal reply stays for a line
     /// to the same Mac (its `known` gets `unchanged` when nothing moved).
     mutating func lineEnded(sameMac: Bool) {
