@@ -558,37 +558,29 @@ class RcPreparation(unittest.TestCase):
             self.assertIs(truthy(evaluate(strip_expr(step["if"]))), False, title)
         bundle = next(s for s in steps if s.get("id") == "install_client")
         self.assertIsNot(truthy(evaluate(strip_expr(bundle["if"]))), False)
-        self.assertEqual(evaluate(strip_expr(bundle["env"]["RC_PIN"])), self.PIN)
 
     def test_bundle_keeps_exact_reads_and_local_builds_but_fails_on_missing_inputs(self):
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build-nightly-app"]["steps"]
-        bundle = next(s for s in steps if s.get("id") == "install_client")
-        with tempfile.TemporaryDirectory() as root:
-            script = Path(root) / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
-            script.parent.mkdir(parents=True)
-            script.write_text("""
-echo "$CMUX_TUI_CLIENT_COMMIT $TREE_PENDING $CMUX_TUI_TREE_CLIENT_FALLBACK $CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS \
-$CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS $CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS $CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS"
-exit "$RESULT"
-""")
-            def run(pin, pending, result):
-                env = dict(PATH=os.environ["PATH"], RC_PIN=pin, TREE_PENDING=pending, RESULT=str(result),
-                           CMUX_TUI_CLIENT_KEY="b" * 40, CMUX_TUI_CLIENT_COMMIT=self.PIN,
-                           CMUX_TUI_TREE_CLIENT_FALLBACK="on", CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS="120")
-                return subprocess.run(["bash", "-e", "-c", bundle["run"]], cwd=root, env=env,
-                                      text=True, capture_output=True, timeout=5)
-
-            for pending in ("true", "false"):
-                prepared = run(self.PIN, pending, 0)
-                self.assertEqual(prepared.returncode, 0, prepared.stderr)
-                self.assertEqual(prepared.stdout.split(), [self.PIN, pending, "off", "0", "0", "0", "0"])
-            missing = run(self.PIN, "true", 1)
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("b" * 40, missing.stderr)
-            self.assertIn(self.PIN, missing.stderr)
-            normal = run("", "true", 7)
-            self.assertEqual(normal.returncode, 7)
-            self.assertEqual(normal.stdout.split(), [self.PIN, "true", "on", "120"])
+        for pin in (self.PIN, ""):
+            jobs, _, _, lookup = analyse(self.REF, "prepare:" + pin if pin else "", "all")
+            name = "build-nightly-app"
+            steps = jobs[name]["steps"]
+            bundle = next(s for s in steps if s.get("id") == "install_client")
+            evaluate = Evaluator(lambda path: "off" if path == "env.NIGHTLY_TREE_MATCH" else lookup(name)(path)).evaluate
+            env = bundle["env"]
+            self.assertIn("app-bundle-cmux-tui-client.sh", bundle["run"])
+            self.assertFalse(bundle.get("continue-on-error", False))
+            for key, default in (("SELF_REQUEST_WAIT_SECONDS", ""), ("BUNDLE_WAIT_BUDGET_SECONDS", ""),
+                                 ("LIVE_PRODUCER_BUDGET_SECONDS", ""), ("BUNDLE_FALLBACK_SEARCH_SECONDS", "120"),
+                                 ("CLIENT_FALLBACK", "on")):
+                expected = ("off" if key == "CLIENT_FALLBACK" else "0") if pin else default
+                self.assertEqual(evaluate(strip_expr(env["CMUX_TUI_TREE_" + key])), expected, key)
+        report = next(s for s in steps if s.get("name") == "Report missing RC preparation tree")
+        self.assertIn("steps.install_client.outcome == 'failure'", report["if"])
+        error = subprocess.run(["bash", "-e", "-c", report["run"]], env={"RC_PIN": self.PIN, "TREE_KEY": "b" * 40},
+                               text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(error.returncode, 0)
+        self.assertIn("b" * 40, error.stderr)
+        self.assertIn(self.PIN, error.stderr)
 
     def test_verifier_retry_downloads_each_signers_original_attempt(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]

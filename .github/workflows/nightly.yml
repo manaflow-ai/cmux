@@ -1748,7 +1748,7 @@ jobs:
         run: python3 scripts/ci/ci_pool_tokens.py
       - &x20
         name: Prefetch the cmux-tui client while the tree publishes
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
+        if: needs.decide.outputs.rc_prepare == '' && (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
           CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
@@ -2113,7 +2113,7 @@ jobs:
       - &x46-mint
         name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
+        if: needs.decide.outputs.rc_prepare == '' && vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -2138,11 +2138,23 @@ jobs:
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
           TRACK: *same-decide-track-4
-          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
+          # Prepare can read an exact tree or build it locally. Zero keeps one bounded probe per lookup.
+          CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS: &prepare-no-wait ${{ needs.decide.outputs.rc_prepare && '0' || '' }}
+          CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ needs.decide.outputs.rc_prepare == '' && env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
           CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
-          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
+          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: ${{ needs.decide.outputs.rc_prepare && '0' || '120' }}
           CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
+      - name: Report missing RC preparation tree
+        if: failure() && needs.decide.outputs.rc_prepare != '' && steps.install_client.outcome == 'failure'
+        env:
+          RC_PIN: ${{ needs.decide.outputs.rc_prepare }}
+          TREE_KEY: *same-cmux-tui-tree-key-8
+        run: |
+          echo "::error::Cannot bundle cmux-tui tree $TREE_KEY for pinned RC $RC_PIN. Check the exact tree and local client build above, then retry preparation. No publisher was requested." >&2
+          exit 1
       - &x47
         name: Report the embedded Chromium engine
         if: *same-if-3
