@@ -756,6 +756,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         twoFingerTap.numberOfTouchesRequired = 2
         twoFingerTap.cancelsTouchesInView = false
         view.addGestureRecognizer(twoFingerTap)
+        // The rows, for UI tests that touch them as an element (a two-finger tap needs one).
+        scrollView.accessibilityIdentifier = "terminal.rows"
+        tuiClip.accessibilityIdentifier = "terminal.tuiRows"
         // The model may already have a closed or hidden composer (a page rebuilt for it).
         dockChanged()
         installSelection()

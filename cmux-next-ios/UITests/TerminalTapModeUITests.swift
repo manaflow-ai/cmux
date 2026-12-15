@@ -40,11 +40,14 @@ final class TerminalTapModeUITests: XCTestCase {
         XCTAssertEqual(hand.exists, entry == "handKey", "the hand key shows only in its own variant")
         shot(app, "entry-\(entry)-0-off")
         let rows = app.windows.firstMatch
+        // A two-finger tap goes to the rows as an element (the window has no point XCUITest can compute).
+        let tui = app.descendants(matching: .any)["terminal.tuiRows"].firstMatch
+        let surface = tui.exists && tui.isHittable ? tui : app.descendants(matching: .any)["terminal.rows"].firstMatch
         switch entry {
         case "handKey":
             hand.tap()
         case "twoFingers":
-            rows.twoFingerTap()
+            surface.twoFingerTap()
         default: // hideKey: the keyboard comes up from a tap on the rows, then its key hides it.
             rows.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
             waitForKeyboard(app, up: true)
@@ -72,7 +75,7 @@ final class TerminalTapModeUITests: XCTestCase {
             XCTAssertEqual(hand.value as? String, "Off")
             XCTAssertEqual(app.keyboards.count, 0, "turning Tap Mode off with the hand key raised the keyboard")
         case "twoFingers":
-            rows.twoFingerTap()
+            surface.twoFingerTap()
             pause(0.6)
             XCTAssertNotEqual(key.label, "Tap Mode")
         default:
