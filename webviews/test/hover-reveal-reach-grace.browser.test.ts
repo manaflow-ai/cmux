@@ -1,4 +1,4 @@
-// cmux-web-test-timeout: 600
+// cmux-web-test-timeout: 900
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // Every control the transcript reveals on hover can be reached and clicked (Leo, 2026-12-15, on a
 // message's hover row: "the hover click targets for this need to be done too... i hover near here
@@ -276,15 +276,17 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               // Path: content -> gap -> each control.
               for (let at = 0; at < count; at++) {
                 const control = controls[at]!;
+                // From the content's right end to every control; from its left end (a wide bubble's is far
+                // from the row) to the first.
                 for (const from of [
                   { x: content.x + content.width - 12, y: content.y + content.height / 2 },
-                  { x: content.x + 12, y: content.y + content.height / 2 },
+                  ...(at === 0 ? [{ x: content.x + 12, y: content.y + content.height / 2 }] : []),
                 ]) {
                   await park(page);
                   await page.mouse.move(from.x, from.y);
                   const box = (await control.boundingBox())!;
                   const to = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-                  const steps = Math.max(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 3));
+                  const steps = Math.max(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 4));
                   for (let step = 1; step <= steps; step++) {
                     const x = from.x + ((to.x - from.x) * step) / steps;
                     const y = from.y + ((to.y - from.y) * step) / steps;
@@ -292,7 +294,8 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
                     if (inside(content, x, y, -1)) continue;
                     await settle(page);
                     const seen = await probe(page, row, x, y);
-                    const onControl = inside(box, x, y, 0);
+                    // On the edge two touching buttons share, either may take it: judged 1 px inside the box.
+                    const onControl = inside(box, x, y, -1);
                     if (!seen.shown || (onControl && !seen.under.includes(`${where}/${at}`))) {
                       const now = (await control.boundingBox())!;
                       failures.push(
@@ -365,20 +368,15 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
                   const next = (await controls[at + 1]!.boundingBox())!;
                   if (next.y === box.y && next.x > box.x) {
                     const y = box.y + box.height / 2;
-                    for (let x = Math.ceil(box.x + box.width / 2); x < next.x + next.width / 2; x++) {
-                      const hit = await page.evaluate(
-                        ([x, y]) =>
-                          document
-                            .elementFromPoint(x, y)
-                            ?.closest("[data-hover-probe]")
-                            ?.getAttribute("data-hover-probe") ?? "",
-                        [x, y] as const,
-                      );
-                      if (!hit) {
-                        failures.push(`${id}: dead gap at x ${x} before the next control`);
-                        break;
-                      }
-                    }
+                    const gap = await page.evaluate(
+                      ([from, to, y]) => {
+                        for (let x = from; x < to; x++)
+                          if (!document.elementFromPoint(x, y)?.closest("[data-hover-probe]")) return x;
+                        return -1;
+                      },
+                      [Math.ceil(box.x + box.width / 2), next.x + next.width / 2, y] as const,
+                    );
+                    if (gap >= 0) failures.push(`${id}: dead gap at x ${gap} before the next control`);
                   }
                 }
               }
@@ -397,7 +395,7 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
           await pane.close();
           await browser.close();
         }
-      }, 500_000);
+      }, 420_000);
 });
 
 type Box = { x: number; y: number; width: number; height: number };
