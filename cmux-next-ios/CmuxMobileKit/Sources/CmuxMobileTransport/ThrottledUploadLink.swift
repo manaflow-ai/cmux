@@ -8,12 +8,14 @@ import Foundation
 /// does on a slow network, from the bytes the link took (no Mac, no timer standing in for one).
 ///
 /// A file whose name contains one of `failing` is refused by the "Mac" after 40% of it arrived,
-/// as a link that drops past the resume's patience is.
+/// as a link that drops past the resume's patience is: its first try only, so Retry sends it.
 public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
     public let transport: TransportKind = .webRTC
     public let states: AsyncStream<LinkState>
     private let bytesPerSecond: Int
     private let failing: Set<String>
+    private let lock = NSLock()
+    private var failed: Set<String> = []
 
     public init(bytesPerSecond: Int, failing: Set<String> = []) {
         self.bytesPerSecond = max(1, bytesPerSecond)
@@ -35,7 +37,7 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         guard service == "upload" else { throw LinkError(code: "unknown_service", message: service) }
         let name = args["name"] ?? "file"
         let size = Int(args["size"] ?? "") ?? 0
-        let fails = failing.contains { name.contains($0) }
+        let fails = failing.contains { name.contains($0) } && lock.withLock { failed.insert(name).inserted }
         return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil)
     }
 

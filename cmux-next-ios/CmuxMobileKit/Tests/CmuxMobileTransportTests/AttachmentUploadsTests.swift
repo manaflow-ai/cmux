@@ -226,5 +226,7 @@ import Testing
         await #expect(throws: LinkUpload.Failure.self) {
             _ = try await LinkUpload.upload(.data(Data(count: 1 << 20)), name: "bad.log", cwd: nil, over: link)
         }
+        let again = try await LinkUpload.upload(.data(Data(count: 1 << 20)), name: "bad.log", cwd: nil, over: link)
+        #expect(again.hasSuffix("/bad.log"), "its retry goes")
     }
 }

@@ -800,6 +800,7 @@ struct ChatComposer: View {
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
+        .accessibilityIdentifier("agentChat.composer.send")
         .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
                                                  : Text("An attachment didn't upload")) : Text(""))
     }

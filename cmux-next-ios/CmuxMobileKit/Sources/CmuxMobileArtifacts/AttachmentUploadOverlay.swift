@@ -92,7 +92,7 @@ public struct AttachmentUploadModifier: ViewModifier {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Retry upload"))
-            .accessibilityHint(phase.flatMap { if case .failed(let message) = $0 { Text(message) } else { nil } } ?? Text(""))
+            .accessibilityHint(Self.failureMessage(phase).map { Text($0) } ?? Text(""))
             .accessibilityIdentifier("attachment.upload.retry")
             .transition(.opacity)
         case .done?:
@@ -143,6 +143,11 @@ public struct AttachmentUploadModifier: ViewModifier {
         default:
             settle = .none
         }
+    }
+
+    static func failureMessage(_ phase: AttachmentUploadPhase?) -> String? {
+        guard case .failed(let message)? = phase else { return nil }
+        return message
     }
 
     static func accessibilityValue(_ phase: AttachmentUploadPhase?) -> Text {
@@ -214,15 +219,15 @@ public enum AttachmentUploadText {
         let style = ByteCountFormatStyle(style: .file)
         switch phase {
         case .uploading(let sent, let total)?:
-            return String(localized: "\(sent.formatted(style)) of \(total.formatted(style))")
+            return String(localized: "\(Int64(sent).formatted(style)) of \(Int64(total).formatted(style))")
         case .waiting?:
-            return byteCount.map { String(localized: "Waiting… \($0.formatted(style))") } ?? String(localized: "Waiting…")
+            return byteCount.map { String(localized: "Waiting… \(Int64($0).formatted(style))") } ?? String(localized: "Waiting…")
         case .failed?:
             return String(localized: "Upload failed")
         case .cancelled?:
             return String(localized: "Cancelled")
         case .done?, nil:
-            return byteCount.map { $0.formatted(style) }
+            return byteCount.map { Int64($0).formatted(style) }
         }
     }
 }

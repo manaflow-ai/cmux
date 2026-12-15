@@ -481,6 +481,7 @@ struct AttachmentStrip: View {
             .padding(.horizontal, 10)
             .frame(height: 56)
             .glassSurface(in: .rect(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .contain)
         }
     }
 }
