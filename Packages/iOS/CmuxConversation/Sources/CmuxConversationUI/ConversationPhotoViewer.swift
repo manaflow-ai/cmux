@@ -15,12 +15,13 @@ import UIKit
 /// veil; letting go flies it back into its bubble.
 ///
 /// iOS 27 (a real iPhone): the chrome is a close button and Share at the ends
-/// of the top bar. The photo flies and drags as on iOS 26, alone: UIKit's
-/// zoom transition carried the whole viewer page out of the bubble and back,
-/// and on the way back the page showed as a gray rounded rectangle around the
-/// photo, over the messages beside it (Aziz, 2026-12-15, from a recording of
-/// an iPhone: "there's a gray rect background when the video / image returns
-/// to position briefly").
+/// of the top bar. The photo flies and drags on iOS 26's springs, alone and
+/// opaque: UIKit's zoom transition carried the whole viewer page out of the
+/// bubble and back, and on the way back the page showed as a gray rounded
+/// rectangle around the photo, over the messages beside it (Aziz, 2026-12-15,
+/// from a recording of an iPhone: "there's a gray rect background when the
+/// video / image returns to position briefly"). The picture itself stayed
+/// visible all the way in that zoom, and it still does.
 /// Pinch and double-tap zoom on both.
 ///
 /// A video opens the same way, out of its bubble's poster, and plays as it
@@ -106,6 +107,31 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
 
     /// The photo's on-screen view, the zoom flight's end point.
     var photoView: UIImageView { imageView }
+
+    /// The video's own surface, lent to an opaque flight back: the frame on
+    /// screen flies and gives way to the bubble's poster, it does not jump to it.
+    func lendVideoSurface() -> UIView? {
+        guard isVideo else { return nil }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // As the poster under it: filling the flight's frame.
+        videoSurface.playerLayer?.videoGravity = .resizeAspectFill
+        CATransaction.commit()
+        videoSurface.autoresizingMask = []
+        return videoSurface
+    }
+
+    func takeBackVideoSurface() {
+        guard isVideo else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoSurface.playerLayer?.videoGravity = .resizeAspect
+        CATransaction.commit()
+        videoSurface.alpha = 1
+        videoSurface.frame = imageView.bounds
+        videoSurface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.addSubview(videoSurface)
+    }
 
     /// 0...1: how much of the viewer (background and chrome) shows, for the
     /// zoom flight and the drag to dismiss.
@@ -534,6 +560,11 @@ struct ConversationPhotoSource {
 /// center springs back with the finger's velocity and its size lands with a
 /// little bounce. Its outline morphs continuously between the bubble
 /// (continuous corners and tail) and the square full-screen picture.
+///
+/// That fading is iOS 26's. On iOS 27 the picture is opaque both ways, on
+/// the same springs: a video's play button fades out as it leaves and in as
+/// it returns, and the frame that was playing flies back and gives way to
+/// the poster.
 @MainActor
 final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitioningDelegate, UIViewControllerAnimatedTransitioning {
     let source: ConversationPhotoSource
@@ -589,10 +620,14 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
         let bubbleFrame = sourceView.convert(sourceView.bounds, to: container)
         let photoFrame = viewer.photoView.convert(viewer.photoView.bounds, to: container)
         let presenting = presenting
+        let style = viewer.style
+        let fades = ConversationPhotoViewerLayout.flightFades(style)
         // A video flies back as its bubble shows it: the poster under its play button.
+        // An opaque flight carries the play button out too, and the playing frame back.
         let flight = ConversationPhotoFlightView(
             image: viewer.photoView.image, side: source.side, tailed: source.tailed,
-            playButtonWidth: !presenting && source.isVideo ? bubbleFrame.width : nil)
+            playButtonWidth: (!presenting || !fades) && source.isVideo ? bubbleFrame.width : nil,
+            live: !presenting && !fades ? viewer.lendVideoSurface() : nil)
         container.addSubview(flight)
         let startProgress = presenting ? 0 : viewer.presentationProgress
         // Alpha, not isHidden: a row reconfigured mid-flight (a new message
@@ -611,14 +646,15 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
             let p = ConversationPhotoFlight.progress(at: t, omega: omega)
             if presenting {
                 flight.place(frame: ConversationPhotoFlight.interpolate(bubble, photoFrame, p), radius: radius * (1 - p))
-                flight.alpha = ConversationPhotoFlight.openOpacity(progress: p)
+                flight.alpha = ConversationPhotoFlight.openOpacity(progress: p, style: style)
                 viewer.presentationProgress = p
             } else {
                 let veil = startProgress * (1 - p)
                 flight.place(frame: ConversationPhotoFlight.closeFrame(from: photoFrame, to: bubble, velocity: velocity, at: t), radius: radius * p)
-                flight.alpha = ConversationPhotoFlight.closeOpacity(veil: veil)
+                flight.alpha = ConversationPhotoFlight.closeOpacity(veil: veil, style: style)
                 viewer.presentationProgress = veil
             }
+            if !fades { flight.bubbleContent = ConversationPhotoFlight.bubbleContentOpacity(progress: p, opening: presenting) }
             sourceView?.alpha = 0
         }
         // A released drag is already on its way back in the first frame
@@ -631,6 +667,7 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
         let driver = ConversationPhotoFlightDriver(duration: flightDuration, lift: lift, step: apply) { [weak sourceView] in
             sourceView?.alpha = sourceAlpha
             viewer.photoView.isHidden = false
+            if flight.carriesLiveVideo { viewer.takeBackVideoSurface() }
             flight.removeFromSuperview()
             context.completeTransition(!context.transitionWasCancelled)
         }
@@ -664,6 +701,17 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
 /// its way back carries its bubble's play button, sized with the flight.
 final class ConversationPhotoFlightView: UIView {
     private let imageView = UIImageView()
+    /// A video's own surface over its poster (an opaque flight back).
+    private let live: UIView?
+    var carriesLiveVideo: Bool { live != nil }
+    /// 0...1: how much of the bubble's own content shows, the play button and
+    /// the poster over the live frame. 1 unless an opaque flight sets it.
+    var bubbleContent: CGFloat = 1 {
+        didSet {
+            playButton?.alpha = bubbleContent
+            live?.alpha = 1 - bubbleContent
+        }
+    }
     private let outline = CAShapeLayer()
     private let side: ConversationBubbleGeometry.Side
     private let tailed: Bool
@@ -671,10 +719,11 @@ final class ConversationPhotoFlightView: UIView {
     /// The bubble's width, where the play button has its own size.
     private let playButtonWidth: CGFloat
 
-    init(image: UIImage?, side: BubbleShape.Side, tailed: Bool, playButtonWidth: CGFloat? = nil) {
+    init(image: UIImage?, side: BubbleShape.Side, tailed: Bool, playButtonWidth: CGFloat? = nil, live: UIView? = nil) {
         self.side = side == .leading ? .leading : .trailing
         self.tailed = tailed
         self.playButtonWidth = max(1, playButtonWidth ?? 1)
+        self.live = live
         playButton = playButtonWidth == nil ? nil : ConversationVideoOverlay()
         super.init(frame: .zero)
         isUserInteractionEnabled = false
@@ -682,6 +731,10 @@ final class ConversationPhotoFlightView: UIView {
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         addSubview(imageView)
+        if let live {
+            live.alpha = 0
+            addSubview(live)
+        }
         if let playButton {
             playButton.poster = image
             addSubview(playButton)
@@ -697,6 +750,7 @@ final class ConversationPhotoFlightView: UIView {
         CATransaction.setDisableActions(true)
         self.frame = frame
         imageView.frame = bounds
+        live?.frame = bounds
         outline.frame = bounds
         outline.path = ConversationPhotoFlight.outline(in: bounds, radius: radius, side: side, tailed: tailed)
         if let playButton {

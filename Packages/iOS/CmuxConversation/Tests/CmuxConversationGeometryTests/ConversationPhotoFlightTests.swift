@@ -247,4 +247,38 @@ import Testing
         #expect(ConversationPhotoFlight.closeOpacity(veil: 1) == 0)
         #expect(ConversationPhotoFlight.closeOpacity(veil: 0) == 1)
     }
+
+    /// iOS 27 flies the picture opaque both ways (Aziz's recording of 2026-12-15 shows it visible
+    /// all the way back; only the page around it was wrong). Faded as on iOS 26, Close blanked the
+    /// screen for its first frames, where the veil is whole, and the picture only showed again at
+    /// its bubble. iOS 26 keeps Quick Look's fades.
+    @Test func thePictureIsOpaqueTheWholeWayOnIOS27() {
+        #expect(!ConversationPhotoViewerLayout.flightFades(.topBar27))
+        #expect(ConversationPhotoViewerLayout.flightFades(.quickLook26))
+        for step in 0...10 {
+            let share = CGFloat(step) / 10
+            #expect(ConversationPhotoFlight.closeOpacity(veil: share, style: .topBar27) == 1, "veil \(share)")
+            #expect(ConversationPhotoFlight.openOpacity(progress: share, style: .topBar27) == 1, "progress \(share)")
+            #expect(ConversationPhotoFlight.closeOpacity(veil: share, style: .quickLook26) == ConversationPhotoFlight.closeOpacity(veil: share))
+            #expect(ConversationPhotoFlight.openOpacity(progress: share, style: .quickLook26) == ConversationPhotoFlight.openOpacity(progress: share))
+        }
+        // Close from rest: the veil is whole on the first frame. iOS 26 shows nothing of the bubble's
+        // content yet; iOS 27 shows the whole picture.
+        #expect(ConversationPhotoFlight.closeOpacity(veil: 1, style: .quickLook26) == 0)
+        #expect(ConversationPhotoFlight.closeOpacity(veil: 1, style: .topBar27) == 1)
+    }
+
+    /// An opaque flight shows a video's play button and poster only as much as it is at the bubble:
+    /// none of them full screen (the playing frame is there), all of them at the bubble.
+    @Test func aVideosBubbleContentComesAndGoesWithTheFlight() {
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 0, opening: false) == 0)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1, opening: false) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 0, opening: true) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1, opening: true) == 0)
+        #expect(abs(ConversationPhotoFlight.bubbleContentOpacity(progress: 0.25, opening: false) - 0.25) < 0.0001)
+        #expect(abs(ConversationPhotoFlight.bubbleContentOpacity(progress: 0.25, opening: true) - 0.75) < 0.0001)
+        // The size spring passes its end; the share never leaves 0...1.
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1.09, opening: false) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: -0.1, opening: true) == 1)
+    }
 }
