@@ -85,6 +85,10 @@ impl Hub {
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
         // Each row with its one verdict, which the picker, Settings and onboarding read.
+        // A check can predate the model probe: a sign-in refusal the probe met since is the
+        // evidence (Cursor read ready and unknown while its probe said "Authentication required").
+        let rows =
+            crate::harness_health::verdict::with_probe_refusals(rows, &self.probe_failures_raw());
         Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
