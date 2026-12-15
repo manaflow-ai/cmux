@@ -111,10 +111,15 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// The body has math: only the web renderer draws it as the Mac does.
     public var needsWeb: Bool
 
-    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles) -> NativeMarkdownLayout {
+    /// `lineSpacing`: text lines the font's own height plus this apart, as SwiftUI's `.lineSpacing` sets
+    /// them (the chat's `InlineText`, 5 pt), instead of markdown.css's 1.6 line height (the Feed's). The
+    /// chat's long agent message drew 7.45% taller than its SwiftUI card with the Feed's (verifier 007).
+    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
         let document = MarkdownDocument(parsing: markdown)
         if document.needsWebRenderer { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
         var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
         for block in document.blocks { builder.add(block.kind) }
         return builder.finish()
     }
@@ -142,6 +147,8 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         /// Text blocks waiting to be merged into one label: paragraphs, headings, lists.
         var run = NSMutableAttributedString()
         var runTop: CGFloat = 0
+        /// `make`'s `lineSpacing`: nil keeps markdown.css's line height.
+        var lineSpacing: CGFloat?
 
         init(width: CGFloat, styles: NativeTextStyles) {
             self.width = width
@@ -149,7 +156,12 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         var body: UIFont { styles.font(.body) }
-        var lineHeight: CGFloat { (body.pointSize * 1.6).rounded() }
+        var lineHeight: CGFloat { lineHeight(of: body) }
+        /// A text line's pitch in `font`: markdown.css's 1.6, or the font's height plus `lineSpacing`.
+        func lineHeight(of font: UIFont) -> CGFloat {
+            guard let lineSpacing else { return (font.pointSize * 1.6).rounded() }
+            return pixelCeil(font.lineHeight + lineSpacing)
+        }
         /// CSS puts half a line's extra height above its glyphs; TextKit puts all of a fixed line's
         /// extra (less the leading it adds under the line) above them. A block moved by this
         /// lands where the web renderer drew it (measured on the iOS 26.5 simulator).
@@ -163,14 +175,17 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         mutating func add(_ kind: MarkdownBlock.Kind) {
-            let margin = Margin.of(kind)
+            var margin = Margin.of(kind)
+            // A fixed line's spacing also sits under the block's last line, where SwiftUI's `.lineSpacing`
+            // puts none: the gap after the block gives it back.
+            if let lineSpacing { margin.bottom = max(0, margin.bottom - lineSpacing) }
             switch kind {
             case .paragraph(let text):
                 appendText(inline(text.replacingOccurrences(of: "\n", with: " "), font: body, lineHeight: lineHeight), margin: margin)
             case .heading(let level, let text):
                 let font: UIFont = level == 1 ? styles.font(.title3, weight: .bold) : level == 2 ? styles.font(.headline)
                     : styles.font(.subheadline, weight: .bold)
-                appendText(inline(text, font: font, lineHeight: (font.pointSize * 1.6).rounded()), margin: margin)
+                appendText(inline(text, font: font, lineHeight: lineHeight(of: font)), margin: margin)
             case .list(let list):
                 appendText(listText(list), margin: margin)
             case .quote(let text):

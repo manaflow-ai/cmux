@@ -27,8 +27,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         let draws = MarkdownDocument(parsing: text).blocks.allSatisfy { block in
             switch block.kind {
             case .code, .table, .math: false
-            case .paragraph(let text): !MarkdownInlineMath.contains(text)
-            default: true
+            default: !block.kind.needsWebRenderer
             }
         }
         if supported.count > 64 { supported.removeAll() }
@@ -42,7 +41,8 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     @MainActor static func layout(_ text: String, width: CGFloat, category: UIContentSizeCategory) -> NativeMarkdownLayout {
         let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue)
         if let layout = layouts[key] { return layout }
-        let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: NativeTextStyles(category: category))
+        // Lines 5 pt apart, as the chat's SwiftUI `InlineText` sets them (not the Feed's 1.6 line height).
+        let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: NativeTextStyles(category: category), lineSpacing: 5)
         if layouts.count > 48 { layouts.removeAll() }
         layouts[key] = layout
         return layout
