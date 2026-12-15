@@ -522,6 +522,22 @@ async fn subscription_device_methods_require_person_proof() {
     }
 }
 
+/// Settings > Models > GitHub Copilot > Connect asked for a device code the daemon refuses.
+/// The refusal had no reason, so the app read it as no answer: "Couldn't reach GitHub
+/// Copilot. Check your connection." It names itself now.
+#[tokio::test]
+async fn a_subscription_the_daemon_does_not_start_is_refused_with_a_reason() {
+    let hub = hub();
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    for provider in ["copilot", "grok", "no-such-provider"] {
+        let reply = rpc
+            .call(method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN, json!({"provider": provider}))
+            .await;
+        assert_eq!(reply["error"]["code"], -32602, "{provider}: {reply}");
+        assert_eq!(reply["error"]["data"]["reason"], "subscription.unsupported", "{provider}: {reply}");
+    }
+}
+
 /// A ChatGPT connection that needs signing in again fails every credential read the same way.
 /// Each failure announced the connections, each note made the app's key sync read the credential
 /// again, and the two looped at the round trip (about 540 app requests a minute on Leo's Mac).

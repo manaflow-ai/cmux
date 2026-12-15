@@ -116,6 +116,7 @@ if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=2 not rebooted: kern.boottime is
   die "not rebooted: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "not rebooted: launched anyway"
+grep -q '^LB-REBOOT-LOG reboot=2 asked=' < <(printf '%s\n' "$out") || die "not rebooted: lost the shutdown log: $out"
 
 # The shutdown's shell: from /, with only PATH in its environment, its outcome in ROOT/reboot.log.
 grep -q '^asked=.* delay_s=0$' "$LB_ROOT/reboot.log" || die "reboot.log: no asked= line: $(cat "$LB_ROOT/reboot.log")"
@@ -135,6 +136,18 @@ if [[ $rc != 3 ]] || ! grep -qE '^LB-FAIL reboot=2 booted too long ago: 70[0-4] 
   die "old boot: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "old boot: launched anyway"
+grep -q '^LB-REBOOT-LOG reboot=2 asked=' < <(printf '%s\n' "$out") || die "old boot: lost the shutdown log: $out"
+
+# Only a later boot in the past is a first launch. Invalid dates must never reach the probe.
+now=$(date +%s)
+echo "$((now - 60))" >"$LB_ROOT/before.boot"
+for boot in invalid "$((now - 61))" "$((now + 60))"; do
+  : >"$calls"
+  set +e; out="$(FAKE_BOOT="$boot" bash "$script" phase=after arm=noread reboot=2)"; rc=$?; set -e
+  [[ $rc == 3 && "$out" == *"LB-FAIL reboot=2 "* ]] || die "invalid boot $boot: $out"
+  grep -q '^probe open' "$calls" && die "invalid boot $boot: launched anyway"
+done
+echo "$FAKE_BOOT" >"$LB_ROOT/before.boot"
 
 # After, arm=read, no loginwindow: s_since_login from kern.boottime (120 s ago).
 : >"$calls"; rm -f "$tmp/ps-n"
