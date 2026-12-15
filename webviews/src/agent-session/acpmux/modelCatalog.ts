@@ -53,7 +53,11 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
     );
   }
   const withReason = (harness: Catalog[number]): Catalog[number] => {
-    if (harness.unavailable) return harness;
+    if (harness.unavailable) {
+      return !harness.signInRefusal && harness.probeFailed && signIn.has(harness.id)
+        ? { ...harness, signInRefusal: true as const }
+        : harness;
+    }
     const reason = refused.get(harness.id);
     if (reason)
       return {
@@ -63,6 +67,10 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
         ...(confirmed.has(harness.id) ? { refusalConfirmed: true as const } : {}),
         ...(signIn.has(harness.id) ? { signInRefusal: true as const } : {}),
       };
+    if (signIn.has(harness.id)) {
+      const { checking: _checking, ...rest } = harness;
+      return { ...rest, signInRefusal: true as const };
+    }
     if (checking.has(harness.id)) return { ...harness, checking: true };
     if (harness.checking && byHarness.get(harness.id)?.some((model) => !isDefaultChoice(model))) {
       const { checking: _checking, ...ready } = harness;
@@ -75,7 +83,9 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
       ...harness,
       models: harness.models.some((model) => !isDefaultChoice(model))
         ? harness.models
-        : (byHarness.get(harness.id)?.length ? byHarness.get(harness.id)! : harness.models),
+        : byHarness.get(harness.id)?.length
+          ? byHarness.get(harness.id)!
+          : harness.models,
       ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
     }),
   );

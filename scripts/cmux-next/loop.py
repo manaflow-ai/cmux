@@ -1633,7 +1633,54 @@ def health(p, slot: str) -> dict:
     return {"ok": ok, "detail": (detail[-1] if detail else "")[:200], "seconds": round(time.monotonic() - t, 2)}
 
 
+# A git killed mid-write (an ssh drop, a lease's timeout) leaves .git/index.lock behind, and every later checkout in
+# the slot then fails "Unable to create '.../index.lock': File exists" until a person removes it (2026-12-15, a fleet
+# Mac: a 0-byte lock with no git process failed the next lease). git holds its lock file open while it writes, so a
+# lock nobody has open and older than DEAD_LOCK_AGE_S is dead: it is moved aside (kept, never deleted) before git runs.
+DEAD_LOCK_AGE_S = 30
+
+
+def git_dir(checkout: Path) -> Path:
+    dot = checkout / ".git"
+    if dot.is_file():  # a worktree or submodule: "gitdir: PATH"
+        text = dot.read_text(errors="replace").strip()
+        if text.startswith("gitdir:"):
+            target = Path(text[len("gitdir:"):].strip())
+            return target if target.is_absolute() else (checkout / target).resolve()
+    return dot
+
+
+def lock_open(path: Path) -> bool:
+    """Whether any process has PATH open (lsof); True when lsof cannot say, so an unknown lock is left alone."""
+    try:
+        done = subprocess.run(["lsof", "-t", "--", str(path)], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if done.stdout.strip():
+        return True
+    return done.returncode not in (0, 1)  # lsof exits 1 when nothing has it open
+
+
+def clear_dead_index_lock(checkout: Path, now: float | None = None, is_open=lock_open) -> Path | None:
+    """Move a dead index.lock aside; the new path, or None when there was none or it may be live."""
+    lock = git_dir(checkout) / "index.lock"
+    try:
+        age = (time.time() if now is None else now) - lock.stat().st_mtime
+    except OSError:
+        return None
+    if age < DEAD_LOCK_AGE_S or is_open(lock):
+        return None
+    aside = lock.with_name(f"index.lock.dead-{int(lock.stat().st_mtime)}")
+    try:
+        lock.rename(aside)
+    except OSError:
+        return None
+    log(f"moved a dead {lock} ({int(age)} s old, no process has it open) to {aside.name}")
+    return aside
+
+
 def git(p, *args, check=True) -> str:
+    clear_dead_index_lock(Path(p["checkout"]))
     return run(["git", "-C", str(p["checkout"]), *args], check=check).stdout.strip()
 
 
@@ -2196,7 +2243,65 @@ def cas_counts(log: Path) -> dict:
     return {"hits": hits, "misses": misses}
 
 
+LAST_GOOD_DIR = "app-last-good"
+
+
+def last_good_path(p, app: Path) -> Path:
+    return p["cache"] / LAST_GOOD_DIR / app.name
+
+
+def keep_last_good_app(p, state) -> None:
+    """Before a rebuild: the slot's built app set aside as a copy-on-write clone (instant, no new blocks), and an
+    app a killed build already lost put back. scripts/reload.sh removes the tagged app when its build fails ("a
+    stale one must not survive a failed build"), so every failed keep-warm rebuild (disk admission, a compile
+    error, a timeout: 72 on one Mac in a day) left a ready slot with no app, which status reads `unhealthy`
+    ("built app is gone") until a rebuild finally passed, 10 to 30 min. Leo, 2026-12-14: "wtf? fix this asap"."""
+    if not state.get("app"):
+        return
+    app = Path(str(state["app"]))
+    keep = last_good_path(p, app)
+    if not app.is_dir():
+        restore_last_good_app(p, state)
+        return
+    shutil.rmtree(keep.parent, ignore_errors=True)
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run(["cp", "-cR", str(app), str(keep)], capture_output=True, text=True)  # APFS clone
+    if done.returncode != 0:
+        try:
+            shutil.copytree(app, keep, symlinks=True)  # no clone support: a plain copy
+        except (OSError, shutil.Error):
+            shutil.rmtree(keep.parent, ignore_errors=True)  # no copy, no promise: the build runs as it did
+
+
+def restore_last_good_app(p, state) -> bool:
+    """The app a failed rebuild lost, renamed back from the copy keep_last_good_app set aside."""
+    if not state.get("app"):
+        return False
+    app = Path(str(state["app"]))
+    keep = last_good_path(p, app)
+    if app.exists() or not keep.is_dir():
+        return False
+    try:
+        os.rename(keep, app)
+    except OSError:
+        return False
+    log(f"restore: {app}: the rebuild failed, the last good app is back")
+    return True
+
+
 def live_build(p, state) -> str:
+    """The slot's live code build; a build that fails leaves the slot's last good app where it was."""
+    keep_last_good_app(p, state)
+    try:
+        app = live_build_run(p, state)
+    except BaseException:
+        restore_last_good_app(p, state)
+        raise
+    shutil.rmtree(p["cache"] / LAST_GOOD_DIR, ignore_errors=True)
+    return app
+
+
+def live_build_run(p, state) -> str:
     env = build_env(p, state)
     res, state["_marks"] = run_marked(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]),
                                                     f"warm-{state['slot']}"], state),
@@ -4860,6 +4965,29 @@ APP_MAIN = re.compile(r"^(/.*?\.app)/Contents/MacOS/[^/]+$")
 LSTART = "%a %b %d %H:%M:%S %Y"
 
 
+def ios_live_lease(bundle: str, now: float | None = None) -> dict | None:
+    """The live lease of the iOS live pair or slot whose Mac app BUNDLE is (scripts/ios-live/host.sh `lease`:
+    <pair or slot>/lease/owner.json, {"owner", "since", "until"}), as a dev_apps lease ({"id", "holder", "until"}),
+    or None when no live one holds it. The pair's own lease is the only lease such an app has: without it a leased
+    pair app was listed as unleased."""
+    parts = Path(bundle).parts
+    if "ios-live" not in parts:
+        return None
+    top = parts.index("ios-live")
+    now = time.time() if now is None else now
+    for end in range(len(parts) - 1, top, -1):
+        owner = Path(*parts[:end]) / "lease" / "owner.json"
+        try:
+            cur = json.loads(owner.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(cur, dict) or not cur.get("owner") or float(cur.get("until") or 0) <= now:
+            return None
+        return {"id": "ios-live:" + "/".join(parts[top + 1:end]), "holder": str(cur["owner"]),
+                "until": cur.get("until")}
+    return None
+
+
 def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
     """Every DEV app running as this user here: a main executable of a cmux bundle that is a DEV build (its name says
     DEV, or it lives under the warm slots or the side-instance copies). Each with the slot or copy it is, its lease
@@ -4909,7 +5037,7 @@ def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
         kind = (known or {}).get("kind") or ("side-copy" if under else "linux-slot" if "/linux-slot/" in bundle else
                                              "ios-live" if "/ios-live/" in bundle else
                                              "dev-build-try" if "try" in base.lower() else "other")
-        lease = (known or {}).get("lease")
+        lease = (known or {}).get("lease") or (ios_live_lease(bundle) if kind == "ios-live" else None)
         out.append({"pid": int(parts[0]), "app": bundle, "name": (known or {}).get("name") or base,
                     "kind": kind, "slot": (known or {}).get("slot"), "started_at": started,
                     "lease_id": (lease or {}).get("id"), "holder": (lease or {}).get("holder"),
