@@ -25,8 +25,24 @@ compose_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compose_module)
 
 
-def appcast(dmg: str, version: str = "109", signature: str = "c2ln") -> str:
-    # The shape scripts/sparkle_generate_appcast.sh emits (dry run 38110472793).
+def appcast(
+    dmg: str,
+    version: str = "109",
+    signature: str = "c2ln",
+    deltas: tuple[tuple[str, str, str], ...] = (),
+) -> str:
+    # The shape scripts/sparkle_generate_appcast.sh emits (dry run 38110472793),
+    # optionally including <sparkle:deltas> enclosures from stable delta generation.
+    deltas_xml = ""
+    if deltas:
+        entries = "\n".join(
+            f'                <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v0.66.0/{name}" '
+            f'sparkle:deltaFrom="{delta_from}" length="42" type="application/octet-stream"'
+            + (f' sparkle:edSignature="{delta_sig}"' if delta_sig else "")
+            + "/>"
+            for name, delta_from, delta_sig in deltas
+        )
+        deltas_xml = f"\n            <sparkle:deltas>\n{entries}\n            </sparkle:deltas>"
     return f"""<?xml version="1.0" standalone="yes"?>
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
@@ -36,7 +52,7 @@ def appcast(dmg: str, version: str = "109", signature: str = "c2ln") -> str:
             <sparkle:version>{version}</sparkle:version>
             <sparkle:shortVersionString>0.66.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v0.66.0/{dmg}" length="1" type="application/octet-stream" sparkle:edSignature="{signature}"/>
+            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v0.66.0/{dmg}" length="1" type="application/octet-stream" sparkle:edSignature="{signature}"/>{deltas_xml}
         </item>
     </channel>
 </rss>"""
@@ -151,6 +167,52 @@ class ComposeStableAppcastTest(unittest.TestCase):
             )
             self.assertEqual(len(list(ET.fromstring((path / "appcast.xml").read_text()).iter("item"))), 2)
             self.assertIn("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", (path / "a.xml").read_text())
+
+
+    def test_preserves_signed_sparkle_deltas_in_composed_and_arm64_feeds(self):
+        u_deltas = (("cmux-macos-109-108.delta", "108", "dXNpZw=="),)
+        a_deltas = (
+            ("cmux-macos-arm64-109-108.delta", "108", "YXNpZzE="),
+            ("cmux-macos-arm64-109-107.delta", "107", "YXNpZzI="),
+        )
+        x_deltas = (("cmux-macos-x86_64-109-108.delta", "108", "eHNpZw=="),)
+        legacy, arm64_feed = compose_module.compose(
+            appcast("cmux-macos.dmg", deltas=u_deltas),
+            appcast("cmux-macos-arm64.dmg", deltas=a_deltas),
+            appcast("cmux-macos-x86_64.dmg", deltas=x_deltas),
+        )
+        self.assertEqual(sparkle_pick(legacy, sparkle_29=True, native_intel=False), "cmux-macos-arm64.dmg")
+        self.assertEqual(sparkle_pick(legacy, sparkle_29=True, native_intel=True), "cmux-macos-x86_64.dmg")
+        self.assertEqual(sparkle_pick(legacy, sparkle_29=False, native_intel=True), "cmux-macos.dmg")
+        items = list(ET.fromstring(legacy).iter("item"))
+        self.assertEqual(len(items), 3)
+        delta_counts = [len(item.findall(f"{SPARKLE}deltas/enclosure")) for item in items]
+        self.assertEqual(delta_counts, [1, 2, 1])
+        arm64_item = next(ET.fromstring(arm64_feed).iter("item"))
+        arm64_delta_urls = [e.get("url").rsplit("/", 1)[1] for e in arm64_item.findall(f"{SPARKLE}deltas/enclosure")]
+        self.assertEqual(arm64_delta_urls, ["cmux-macos-arm64-109-108.delta", "cmux-macos-arm64-109-107.delta"])
+        self.assertEqual(arm64_item.findtext(f"{SPARKLE}hardwareRequirements"), "arm64")
+
+    def test_split_only_compose_preserves_sparkle_deltas(self):
+        legacy, arm64_feed = compose_module.compose(
+            None,
+            appcast("cmux-macos-arm64.dmg", deltas=(("cmux-macos-arm64-109-108.delta", "108", "YXNpZw=="),)),
+            appcast("cmux-macos-x86_64.dmg", deltas=(("cmux-macos-x86_64-109-108.delta", "108", "eHNpZw=="),)),
+        )
+        items = list(ET.fromstring(legacy).iter("item"))
+        self.assertEqual([len(item.findall(f"{SPARKLE}deltas/enclosure")) for item in items], [1, 1])
+        self.assertEqual(len(list(ET.fromstring(arm64_feed).iter("item"))[0].findall(f"{SPARKLE}deltas/enclosure")), 1)
+
+    def test_rejects_unsigned_delta_or_unsigned_main_enclosure_with_signed_delta(self):
+        unsigned_delta = appcast("cmux-macos-arm64.dmg", deltas=(("cmux-macos-arm64-109-108.delta", "108", ""),))
+        with self.assertRaisesRegex(compose_module.AppcastError, "delta enclosure.*edSignature"):
+            compose_module.compose(None, unsigned_delta, appcast("cmux-macos-x86_64.dmg"))
+        unsigned_main_signed_delta = appcast(
+            "cmux-macos-arm64.dmg",
+            deltas=(("cmux-macos-arm64-109-108.delta", "108", "YXNpZw=="),),
+        ).replace(' sparkle:edSignature="c2ln"', "")
+        with self.assertRaisesRegex(compose_module.AppcastError, "item has no sparkle:edSignature"):
+            compose_module.compose(None, unsigned_main_signed_delta, appcast("cmux-macos-x86_64.dmg"))
 
 
 if __name__ == "__main__":

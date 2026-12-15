@@ -36,11 +36,25 @@ UNIVERSAL_MINIMUM_UPDATE_VERSION = "999999999"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ITEM = re.compile(r"(?P<indent>[ \t]*)<item>(?P<body>.*?)</item>", re.S)
 VERSION = re.compile(r"<sparkle:version>([^<]+)</sparkle:version>")
+DELTAS_BLOCK = re.compile(r"<sparkle:deltas\b[^>]*>.*?</sparkle:deltas>", re.S)
+ENCLOSURE_TAG = re.compile(r"<enclosure\b[^>]*/>")
 ENCLOSURE_URL = re.compile(r'<enclosure[^>]*\burl="([^"]+)"')
+ED_SIGNATURE = re.compile(r'\bsparkle:edSignature="([^"]+)"')
+DELTA_FROM = re.compile(r'\bsparkle:deltaFrom="([^"]+)"')
 
 
 class AppcastError(Exception):
     pass
+
+
+def _main_enclosure_pos(body: str) -> int:
+    """Returns the index of the top-level `<enclosure` outside `<sparkle:deltas>`."""
+    delta_spans = [m.span() for m in DELTAS_BLOCK.finditer(body)]
+    for match in ENCLOSURE_TAG.finditer(body):
+        pos = match.start()
+        if not any(start <= pos < end for start, end in delta_spans):
+            return pos
+    raise AppcastError("appcast item has no top-level enclosure")
 
 
 def single_item(xml: str, expected_dmg: str, label: str) -> re.Match[str]:
@@ -48,22 +62,39 @@ def single_item(xml: str, expected_dmg: str, label: str) -> re.Match[str]:
     if len(items) != 1:
         raise AppcastError(f"{label} appcast must hold exactly one item, found {len(items)}")
     body = items[0].group("body")
-    if "sparkle:edSignature=" not in body:
-        raise AppcastError(f"{label} appcast item has no sparkle:edSignature")
-    urls = ENCLOSURE_URL.findall(body)
-    if len(urls) != 1 or not urls[0].endswith("/" + expected_dmg):
+    deltas_blocks = DELTAS_BLOCK.findall(body)
+    if len(deltas_blocks) > 1:
+        raise AppcastError(f"{label} appcast item must hold at most one sparkle:deltas block, found {len(deltas_blocks)}")
+    body_without_deltas = DELTAS_BLOCK.sub("", body)
+    main_enclosures = ENCLOSURE_TAG.findall(body_without_deltas)
+    urls = ENCLOSURE_URL.findall(body_without_deltas)
+    if len(main_enclosures) != 1 or len(urls) != 1 or not urls[0].endswith("/" + expected_dmg):
         raise AppcastError(f"{label} appcast must enclose {expected_dmg}, found {urls}")
+    if not ED_SIGNATURE.search(main_enclosures[0]):
+        raise AppcastError(f"{label} appcast item has no sparkle:edSignature")
+    if deltas_blocks:
+        delta_enclosures = ENCLOSURE_TAG.findall(deltas_blocks[0])
+        if not delta_enclosures:
+            raise AppcastError(f"{label} appcast sparkle:deltas block has no enclosures")
+        for delta_tag in delta_enclosures:
+            delta_urls = ENCLOSURE_URL.findall(delta_tag)
+            if len(delta_urls) != 1 or not delta_urls[0].endswith(".delta"):
+                raise AppcastError(f"{label} appcast delta enclosure must reference a .delta asset, found {delta_urls}")
+            if not DELTA_FROM.search(delta_tag):
+                raise AppcastError(f"{label} appcast delta enclosure {delta_urls[0]} has no sparkle:deltaFrom")
+            if not ED_SIGNATURE.search(delta_tag):
+                raise AppcastError(f"{label} appcast delta enclosure {delta_urls[0]} has no sparkle:edSignature")
     if not VERSION.search(body):
         raise AppcastError(f"{label} appcast item has no sparkle:version")
     return items[0]
 
 
 def with_element(item: re.Match[str], element: str) -> str:
-    """Returns the item with `element` added before its enclosure."""
+    """Returns the item with `element` added before its top-level enclosure."""
     indent = item.group("indent")
     body = item.group("body")
     child_indent = indent + "    "
-    position = body.index("<enclosure")
+    position = _main_enclosure_pos(body)
     line_start = body.rfind("\n", 0, position) + 1
     body = body[:line_start] + f"{child_indent}{element}\n" + body[line_start:]
     return f"{indent}<item>{body}</item>"

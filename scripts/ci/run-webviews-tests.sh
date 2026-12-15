@@ -114,17 +114,45 @@ set -euo pipefail
 # in-flight request of a browser test when one lands (fleet pool jobs 264a5e4b and 8c354dfe, warmGalleryFrame); this
 # log lines the failure's time up against the change that caused it, so the pool setup can stop it. Printed at exit.
 netmon_pid="" netmon_log=""
-if command -v ip > /dev/null 2>&1; then
-  netmon_log="$(mktemp)"
-  { ip monitor address route link 2>&1 | while IFS= read -r netmon_line; do
-    printf '%s %s\n' "$(date -u +%FT%T.%3NZ)" "$netmon_line"
-  done > "$netmon_log"; } &
+start_netmon() {
+  [ "${CMUX_WEB_TEST_NETMON:-1}" = 0 ] && return 0
+  command -v ip > /dev/null 2>&1 || return 0
+  netmon_log="$results/netmon.log"
+  # Redirect all standard fds so the background monitor never holds a caller's capture pipe open,
+  # and let Python own the `ip monitor` child so SIGTERM cleanly stops `ip` without a reparenting race.
+  python3 -c '
+import datetime, signal, subprocess, sys
+log_path = sys.argv[1]
+proc = subprocess.Popen(
+    ["ip", "monitor", "address", "route", "link"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+)
+def stop(*_):
+    if proc.poll() is None:
+        proc.terminate()
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+try:
+    with open(log_path, "w", encoding="utf-8", buffering=1) as out:
+        for line in proc.stdout:
+            ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            out.write(f"{ts} {line}")
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+' "$netmon_log" < /dev/null > /dev/null 2>&1 &
   netmon_pid=$!
-fi
+}
 netmon_done() {
   [ -n "$netmon_pid" ] || return 0
-  kill "$netmon_pid" 2> /dev/null || true
-  pkill -P "$netmon_pid" 2> /dev/null || true
+  local pid="$netmon_pid"
+  netmon_pid=""
+  kill "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
   if [ -s "$netmon_log" ]; then
     echo "::group::network interface, address and route changes during this run (ip monitor)"
     cat "$netmon_log"
@@ -569,6 +597,8 @@ if ! command -v bun > /dev/null 2>&1; then
   echo "::error::run-webviews-tests.sh: no bun on PATH (did Setup Bun fail on this runner?); ran none of the $count files and recorded no verdicts"
   exit 3
 fi
+# Only monitor network changes for the parent test-execution run (never inside --one workers or LIST_* queries).
+start_netmon
 xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/serial" || true
 serial="$(tr -cd '\0' < "$results/serial" | wc -c | tr -d ' ')"
 xargs -0 grep -LE --null -- "$dev_servers" < "$results/files" > "$results/parallel" || true

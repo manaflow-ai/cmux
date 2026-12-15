@@ -723,6 +723,48 @@ class PerFileRunner(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(out.exists())
 
+    def test_netmon_does_not_leak_fds_or_pollute_list_outputs(self):
+        """ip monitor starts only for real test runs, closes caller pipes, and stops cleanly on exit (#7863 regression)."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake_bin = temp / "ip-bin"
+        fake_bin.mkdir()
+        ip_log = temp / "ip-started"
+        (fake_bin / "ip").write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo $$ >> {str(ip_log)!r}\n"
+            "sleep 60\n",
+            encoding="utf-8",
+        )
+        (fake_bin / "ip").chmod(0o755)
+        env = {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+
+        # LIST_ONLY and LIST_ALL_SHARDS must neither start ip monitor nor pollute stdout.
+        listed, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ONLY": "1"},
+        )
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), ["test/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        all_shards, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1", "CMUX_WEB_TEST_SHARD_COUNT": "2"},
+        )
+        self.assertEqual(all_shards.returncode, 0, all_shards.stdout + all_shards.stderr)
+        self.assertEqual(all_shards.stdout.splitlines(), ["1\ttest/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        # A real test run starts ip monitor once (not per --one worker), finishes promptly without hanging on
+        # capture_output=True, and terminates the child ip process on exit.
+        result, elapsed, calls = self.run_runner(["test/a.test.ts", "test/b.test.ts"], extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["./test/a.test.ts", "./test/b.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertEqual(len(ip_log.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_held_base_reds_are_left_to_the_batch_runs(self):
         """A pull request's shard drops the files red on the base for a day (CMUX_WEB_TEST_HELD_REDS) and runs the rest."""
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
