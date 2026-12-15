@@ -978,7 +978,10 @@ jobs:
             -derivedDataPath "$IOS_DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$IOS_SPM_CACHE" \
             ${offline[@]+"${offline[@]}"} \
-            -resolvePackageDependencies
+            -resolvePackageDependencies \
+            2>&1 | tee "$IOS_DERIVED_DATA/logs/resolve.log"
+          # The producer-log upload keeps resolve.log, so a failed resolve
+          # (exit 74) names the artifact URL and host it could not fetch.
           if [ -n "${IOS_OWNED_STORE:-}" ]; then
             printf '%s\n' "$resolved_sha" > "$stamp"
             echo "IOS_PACKAGES_RESOLVED=1" >> "$GITHUB_ENV"
