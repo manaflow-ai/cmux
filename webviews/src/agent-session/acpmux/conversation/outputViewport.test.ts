@@ -19,11 +19,11 @@ test("the bottom fade exists only while more output lies below the scroll positi
   try {
     expect(node.hasAttribute("data-scrolls")).toBe(true);
     expect(node.hasAttribute("data-more-below")).toBe(true);
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
     reads = 0;
     node.scrollTop = 440;
     node.dispatchEvent(new window.Event("scroll"));
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
     expect(node.hasAttribute("data-more-below")).toBe(false);
     // Scrolled to its end it still scrolls: it keeps its overscroll contained.
     expect(node.hasAttribute("data-scrolls")).toBe(true);

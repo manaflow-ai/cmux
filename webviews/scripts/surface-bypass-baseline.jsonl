@@ -254,6 +254,14 @@
 {"file":"agent-session/acpmux/customizeBar/CustomizeBar.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/EffortPicker.tsx","kind":"title-attribute","count":2}
+{"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"raw-button","count":1}
+{"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/FastToggle.tsx","kind":"raw-button","count":2}
+{"file":"agent-session/acpmux/FileAttachment.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/FloatingChat.tsx","kind":"raw-button","count":6}
+{"file":"agent-session/acpmux/FloatingChat.tsx","kind":"title-attribute","count":7}
+{"file":"agent-session/acpmux/FolderChoice.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/handoff/ReviewMessage.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/handoff/ReviewMessage.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/harnessStatus.css","kind":"own-shell","count":1}

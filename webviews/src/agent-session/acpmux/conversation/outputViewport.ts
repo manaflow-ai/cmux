@@ -1,42 +1,197 @@
-// A tool output's vertical edges (moreBelow.ts `SCROLLS` and `MORE_BELOW`). Observe only this body;
-// streaming a sibling call never walks this output's lines. Changes coalesce into one measurement
-// per frame, and scrolling updates the fade immediately without a React render.
-import { markScrollEdges } from "./moreBelow";
+// A tool output's vertical edge. Observe only this body; streaming a sibling call never walks
+// this output's lines. Resize notifications share one ResizeObserver per window, scroll and
+// mutation updates coalesce to one read per animation frame, and expanded streaming outputs
+// reuse their observed compact cap height instead of flipping `data-preview` back and forth
+// every frame.
 
-export function watchOutputViewport(node: HTMLElement): () => void {
+type SharedResize = {
+  observer: ResizeObserver;
+  callbacks: WeakMap<Element, Set<() => void>>;
+};
+
+const sharedResizes = new WeakMap<Window & typeof globalThis, SharedResize>();
+
+function sharedResizeObserver(view: Window & typeof globalThis): SharedResize | undefined {
+  const existing = sharedResizes.get(view);
+  if (existing) return existing;
+  const Observer = view.ResizeObserver;
+  if (!Observer) return undefined;
+  const callbacks = new WeakMap<Element, Set<() => void>>();
+  const observer = new Observer((entries) => {
+    const fired = new Set<() => void>();
+    for (const entry of entries) {
+      const listeners = callbacks.get(entry.target);
+      if (!listeners) continue;
+      for (const fn of listeners) fired.add(fn);
+    }
+    for (const fn of fired) fn();
+  });
+  const shared: SharedResize = { observer, callbacks };
+  sharedResizes.set(view, shared);
+  return shared;
+}
+
+function observeSharedResize(shared: SharedResize, target: Element, cb: () => void): () => void {
+  let set = shared.callbacks.get(target);
+  if (!set) {
+    set = new Set();
+    shared.callbacks.set(target, set);
+    shared.observer.observe(target);
+  }
+  set.add(cb);
+  return () => {
+    const cur = shared.callbacks.get(target);
+    if (!cur) return;
+    cur.delete(cb);
+    if (cur.size === 0) {
+      shared.callbacks.delete(target);
+      shared.observer.unobserve(target);
+    }
+  };
+}
+
+export function watchOutputViewport(
+  node: HTMLElement,
+  onOverflow: (overflow: boolean) => void = () => {},
+): () => void {
   const view = node.ownerDocument.defaultView;
   let frame: number | undefined;
+  let edgeFrame: number | undefined;
   let alive = true;
-  const measure = () => {
-    if (alive) markScrollEdges(node);
+  let lastMoreBelow: boolean | undefined;
+  let lastOverflow: boolean | undefined;
+  // Compact (`data-preview="cut"`) clientHeight captured while overflowing, so an expanded
+  // (`data-preview="all"`) streaming output can verify it still exceeds the compact cap with a
+  // single geometry read instead of toggling `data-preview` and forcing two reflows per frame.
+  let cutCapHeight: number | undefined;
+
+  const setMoreBelow = (next: boolean) => {
+    if (lastMoreBelow === next) return;
+    lastMoreBelow = next;
+    node.toggleAttribute("data-more-below", next);
   };
+
+  const applyEdge = (height: number, client: number, scrollTop = node.scrollTop) => {
+    const overflow = height > client + 1;
+    node.toggleAttribute("data-scrolls", overflow);
+    setMoreBelow(overflow && scrollTop + client < height - 1);
+  };
+
+  const edge = () => {
+    if (!alive) return;
+    const height = node.scrollHeight;
+    const client = node.clientHeight;
+    applyEdge(height, client);
+  };
+
+  const scheduleEdge = () => {
+    if (!alive) return;
+    if (view?.requestAnimationFrame) {
+      if (edgeFrame !== undefined) return;
+      edgeFrame = view.requestAnimationFrame(() => {
+        edgeFrame = undefined;
+        edge();
+      });
+    } else {
+      edge();
+    }
+  };
+
+  const emitOverflow = (overflow: boolean) => {
+    if (lastOverflow === overflow) return;
+    lastOverflow = overflow;
+    onOverflow(overflow);
+  };
+
+  const measure = () => {
+    if (!alive) return;
+    const expanded = node.dataset.preview === "all";
+    if (!expanded) {
+      const height = node.scrollHeight;
+      const client = node.clientHeight;
+      const overflow = height > client + 1;
+      if (overflow && client > 0) cutCapHeight = client;
+      emitOverflow(overflow);
+      applyEdge(height, client);
+      return;
+    }
+    if (cutCapHeight !== undefined) {
+      const height = node.scrollHeight;
+      const client = node.clientHeight;
+      if (height > cutCapHeight + 1) {
+        emitOverflow(true);
+        applyEdge(height, client);
+        return;
+      }
+    }
+    // Measure the compact cap even while expanded: its own content or width may have shrunk.
+    // Restore the attribute before paint, and discard only these synchronous observer records.
+    const scrollTop = node.scrollTop;
+    node.dataset.preview = "cut";
+    const cutHeight = node.scrollHeight;
+    const cutClient = node.clientHeight;
+    const overflow = cutHeight > cutClient + 1;
+    if (overflow && cutClient > 0) cutCapHeight = cutClient;
+    node.dataset.preview = "all";
+    node.scrollTop = scrollTop;
+    observer?.takeRecords();
+    emitOverflow(overflow);
+    edge();
+  };
+
   const schedule = () => {
     if (frame !== undefined) return;
-    if (view?.requestAnimationFrame)
+    if (view?.requestAnimationFrame) {
       frame = view.requestAnimationFrame(() => {
         frame = undefined;
         measure();
       });
-    else measure();
+    } else {
+      measure();
+    }
   };
-  const observer = view && new view.MutationObserver(schedule);
+
+  const invalidateAndSchedule = () => {
+    cutCapHeight = undefined;
+    schedule();
+  };
+
+  const observer =
+    view &&
+    new view.MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "attributes" && record.attributeName === "data-wrap") {
+          cutCapHeight = undefined;
+          break;
+        }
+      }
+      schedule();
+    });
   observer?.observe(node, {
     childList: true,
     characterData: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["data-wrap"],
+    attributeFilter: ["data-preview", "data-wrap"],
   });
-  const sized = view?.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
-  sized?.observe(node);
-  if (node.firstElementChild) sized?.observe(node.firstElementChild);
-  node.addEventListener("scroll", measure, { passive: true });
+
+  const unobserveResize: (() => void)[] = [];
+  const shared = view ? sharedResizeObserver(view) : undefined;
+  if (shared) {
+    unobserveResize.push(observeSharedResize(shared, node, invalidateAndSchedule));
+    if (node.firstElementChild) {
+      unobserveResize.push(observeSharedResize(shared, node.firstElementChild, invalidateAndSchedule));
+    }
+  }
+
+  node.addEventListener("scroll", scheduleEdge, { passive: true });
   measure();
   return () => {
     alive = false;
     if (frame !== undefined) view?.cancelAnimationFrame(frame);
+    if (edgeFrame !== undefined) view?.cancelAnimationFrame(edgeFrame);
     observer?.disconnect();
-    sized?.disconnect();
-    node.removeEventListener("scroll", measure);
+    for (const stop of unobserveResize) stop();
+    node.removeEventListener("scroll", scheduleEdge);
   };
 }
