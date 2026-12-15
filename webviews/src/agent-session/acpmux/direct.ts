@@ -15,6 +15,7 @@ import {
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
+import { ScrollStormGate } from "./direct/scrollStormGate";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
@@ -7807,6 +7808,7 @@ export class AcpmuxDirectClient {
     }
     // While any renderer chat scrolls (scrollQuiet.ts), other chats' changes wait for rest and draw in
     // one snapshot, so wheel frames stay the scrolled chat's. A New Tab page too.
+    if (!rebuilt && !this.following && this.scrollStorm.holdIfScrolling(false, "session changed", false)) return;
     if (!rebuilt && session.sessionId !== this.selectedSessionId && this.holdForScroll()) return;
     // A shown chat draws others' changes at most every OTHER_CHATS_DRAW_MS, never mid-scroll
     // (`drawOtherChats`). Chats it started or offers (App.tsx `spawnedSessions`), the one to reopen, a
@@ -7853,6 +7855,9 @@ export class AcpmuxDirectClient {
 
   /// The pending hold of other chats' changes during a scroll; one at a time.
   private scrollHold?: () => void;
+  private readonly scrollStorm = new ScrollStormGate(pageScrollQuiet, (reason) => {
+    if (!this.closed) this.emitInFrame(reason);
+  });
   private holdForScroll(): boolean {
     if (this.scrollHold) return true;
     const quiet = pageScrollQuiet();
@@ -8084,6 +8089,7 @@ export class AcpmuxDirectClient {
   /// The pane's transcript follows its latest row, or the reader scrolled away (VirtualTranscript `following`).
   setFollowing(following: boolean): void {
     this.following = following;
+    if (following) this.scrollStorm.flushNow();
     // Scrolled up in a chat with drawn rows: records after the last followed one are new
     // (`placeScrolledSince`). A chat still opening has no place.
     const sessionId = this.selectedSessionId;
@@ -9282,6 +9288,7 @@ export class AcpmuxDirectClient {
 
   /// Snapshots once per display frame.
   private emitInFrame(connection: string, streamGrew = false): void {
+    if (this.scrollStorm.holdIfScrolling(this.following, connection, streamGrew)) return;
     const schedule = AcpmuxDirectClient.scheduleFrame;
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
@@ -12383,6 +12390,7 @@ export class AcpmuxDirectClient {
       if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
       if (this.drewKeptTail) drawn.tail = true;
     }
+    this.scrollStorm.release();
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
   }
@@ -15062,10 +15070,15 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
-  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
-  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
-  /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account or
+  /// Antigravity's Google sign-in on this Mac (`name`: a new Claude/ChatGPT account's typed name;
+  /// the daemon lists it only once signed in). Returns the page and any one-time code, shown on
+  /// its card only.
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
@@ -19613,6 +19626,7 @@ export class AcpmuxDirectClient {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
     this.scrollHold?.();
     this.scrollHold = undefined;
+    this.scrollStorm.release();
     this.stopAttention?.();
     this.stopAttention = undefined;
     if (typeof window !== "undefined") {

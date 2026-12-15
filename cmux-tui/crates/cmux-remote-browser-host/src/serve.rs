@@ -431,8 +431,7 @@ impl Slot {
                 return;
             }
         };
-        let cfg =
-            EngineConfig { width, height, max_fps: FPS, max_datagram, ..EngineConfig::default() };
+        let cfg = EngineConfig::page(width, height, FPS, max_datagram);
         let now = self.now();
         self.viewer = Some(Viewer {
             conn,

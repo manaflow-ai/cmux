@@ -2203,6 +2203,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
 fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
+fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
@@ -2559,7 +2565,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
           "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
         echo "==> live code: linked again in place"
       else
-        echo "==> live code: the link alone failed; building again"
+        ( trap '' PIPE; echo "==> live code: the link alone failed; building again" ) || true
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
         # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside

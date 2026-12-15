@@ -91,10 +91,9 @@ package final class AgentPaneStagedUploads<Target> {
     /// of batch `batchToken` uses that batch; a lone first file with a `manifest` of more than one
     /// starts one. The stage's token and its batch's, or nil when the batch does not take it.
     package func begin(name: String, size: Int, batchToken: String?, manifest: [AgentPaneUploadBatchEntry]?,
-                       target: Target, work: BackgroundWork,
+                       target: Target, work: BackgroundWork, token: String = UUID().uuidString.lowercased(),
                        make: (_ token: String) -> (file: URL, removing: URL)?) -> (token: String, batchToken: String?)? {
         if let batchToken, batchTarget(batchToken, name: name, size: size) == nil { return nil }
-        let token = UUID().uuidString.lowercased()
         guard let made = make(token) else { return nil }
         var batchID = batchToken
         if batchID == nil, let manifest, manifest.count > 1 {
@@ -141,7 +140,8 @@ package final class AgentPaneStagedUploads<Target> {
         guard let stage = stages[token], stage.idle, owns(stage.staged.target), stage.received == stage.size else { return nil }
         let staged = stage.staged
         // task-owner: the stage's one transfer; cancel() stops it, and the stage is removed only after it returns.
-        let task = Task { @MainActor [self] () -> Answer in
+        let task = Task { @MainActor [self, writer] () -> Answer in
+            await writer.close(staged.file, work: work)
             let answer = await transfer(staged)
             if let undo = undo(answer) {
                 delivered[token] = Delivered(target: staged.target, undo: undo, expires: Date().addingTimeInterval(Self.lifetime))
