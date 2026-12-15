@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49579242643",
+  "recorded_at": "2026-12-15T15:52:57Z",
+  "reason": "cmux-tui d1ca34e4cc45 changes the image's cmux-tui (pinned 1f1d2190a615)",
+  "dry_run": false,
+  "cmux_tui": "d1ca34e4cc453981a4a9b93257a15938c71d971e",
+  "fixes": [
+    {
+      "sha": "5fa585ee213f3b5b934e3a24a844777fa3ae148f",
+      "mergedAt": "2026-12-15T15:09:19Z",
+      "subject": "acpmux: retry untried idle chats after a held eviction batch (#84642)"
+    },
+    {
+      "sha": "c236bfc51f09ea9e00b83d20d78114b5db43cf41",
+      "mergedAt": "2026-12-15T15:03:32Z",
+      "subject": "acpmux: picker load-state contract test (cmux#84290) (#84558)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T15:52:57Z",
+    "snapshot_id": "sh-b798051177e24d2d84f9fbcc3d1d1516",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49579242643): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6fb6e6490ac7f2e49f443a18844ef3b64b05bf23",
+    "image": "cloud-native-auto-d1ca34e4-49579242643-1",
+    "revision": "ci-49579242643-1",
+    "at": "2026-12-15T15:52:57Z"
+  },
+  "rolled_back": false
+}
