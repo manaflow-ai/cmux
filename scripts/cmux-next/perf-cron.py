@@ -376,7 +376,7 @@ PARTS = [
     # read no value while the tip kept the Mac for its 24 other Mac parts.
     {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
-     "goal_rows": r"memory\.app_agents\.(ratio_vs_empty|breakdown\.idle_gpu_disk_settled_windows)@",
+     "goal_rows": r"memory\.app_agents\.(ratio_vs_empty|idle_(gpu_device_pct|disk_write_mb_per_h)|breakdown\.idle_gpu_disk_settled_windows)@",
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
