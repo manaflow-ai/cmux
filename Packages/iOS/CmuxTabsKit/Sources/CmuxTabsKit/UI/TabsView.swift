@@ -172,12 +172,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var newTabZoom = NewTabZoom.plus
     /// A card tapped while the zoom headed to the grid: opened once it settles.
     @State private var queuedOpen: String?
-    /// The tab whose card was opened from the grid while its live page was not mounted (any card
-    /// but the active tab's): its frozen card is what zooms, as Safari grows a tab's snapshot, and
-    /// its live page is built once the zoom has landed (`LandingPage`). Building it in the frame
-    /// the zoom starts held the tap for as long as the page took to build before anything moved
-    /// (a chat, a terminal and a web page: 160 to 730 ms in the simulator, 2026-12-14).
-    @State private var landingTabID: String?
+    /// A card opened from the grid whose live page was not mounted (any card but the active
+    /// tab's): its frozen card is what zooms, as Safari grows a tab's snapshot, and the live pages
+    /// swap once the zoom has landed (`LandingPage`).
+    @State private var landingPage = LandingPage()
     /// The active tab changed on the settled grid (its tab was closed): its
     /// grid card stands for it until the grid is left, so the live page
     /// never appears in the closed card's slot next to that card.
@@ -565,7 +563,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if opensAddress { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
-            if let landing = landingTabID, landing != new { landingTabID = nil }
+            landingPage.activeChanged(to: new)
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
             staticCardID = source.showStaticCard(for: new) ? new : nil
@@ -583,7 +581,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     zoomTabId = nil
                     queuedOpen = nil
                     // The zoom has landed: the tab's live page takes its card's place.
-                    landingTabID = nil
+                    landingPage.landed()
                     // Already expanded when the zoom turned to the page
                     // (`onHeadingToPage`); this covers a pinch from the page
                     // that springs back.
@@ -795,12 +793,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The active tab's page, and with the paged strip the live pages beside it
             // (`livePageTabs`), each at its own place in the row: one view per tab, kept as the
             // active tab changes, so landing on a page moves nothing in it.
-            ForEach(livePageTabs, id: \.viewID) { tab in
+            ForEach(pageLayerTabs, id: \.viewID) { tab in
                 let isActive = tab.id == activeID
                 ZStack(alignment: .topLeading) {
-                    if LandingPage.cardStandsIn(tab: tab.id, landing: landingTabID) {
+                    if landingPage.cardStandsIn(for: tab.id) {
                         // A card opened from the grid: its frozen card is the page until the
-                        // zoom lands (`landingTabID`); the live page is not built in the flight.
+                        // zoom lands (`LandingPage`); the live page is not built in the flight.
                         ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
                             .allowsHitTesting(false)
                     } else {
@@ -817,7 +815,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // Until the content is ready, and while a new tab grows from
                     // the screen's centre, its card stands in (a web view that
                     // was just created draws nothing for about 300 ms).
-                    if !LandingPage.cardStandsIn(tab: tab.id, landing: landingTabID),
+                    if !landingPage.cardStandsIn(for: tab.id), isActive || !landingPage.keepsUnseen(tab.id, active: activeID),
                        !source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page) {
                         ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
                             .allowsHitTesting(false)
@@ -828,6 +826,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .offset(x: livePageX(tab.id))
+                // The page kept until the zoom lands (`LandingPage.departing`) is not drawn.
+                .opacity(landingPage.keepsUnseen(tab.id, active: activeID) ? 0 : 1)
                 .allowsHitTesting(isActive)
                 .accessibilityHidden(!isActive)
             }
@@ -1142,8 +1142,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 }
                 return
             }
-            landingTabID = LandingPage.landing(opening: tabId, active: activeID, landing: landingTabID,
-                                               reduceMotion: UIAccessibility.isReduceMotionEnabled)
+            landingPage.open(tabId, active: activeID, reduceMotion: UIAccessibility.isReduceMotionEnabled)
             if tabId != activeID { source.activate(tabId) }
             zoomTabId = tabId
         }
@@ -1246,7 +1245,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if sample.scale >= ZoomPinchSession.engageOut {
                 // The page layer shows the active tab: make the pinched card's tab active.
-                landingTabID = LandingPage.landing(opening: id, active: activeID, landing: landingTabID, reduceMotion: false)
+                landingPage.open(id, active: activeID, reduceMotion: false)
                 if id != activeID { source.activate(id) }
                 zoomTabId = id
                 session.startRect = zoomEndpoint()
@@ -1574,6 +1573,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if case .tab(let tab) = entries[i] { tab } else { nil }
         }
         return live.contains { $0.id == active.id } ? live : [active] + live
+    }
+
+    /// The page layer's tabs: the live pages, and the page kept unseen while a card opened from
+    /// the grid zooms in its place (`LandingPage.departing`), so the tap's frame takes no page down.
+    private var pageLayerTabs: [TabsKitTab] {
+        let live = livePageTabs
+        guard let kept = landingPage.departing, !live.contains(where: { $0.id == kept }),
+              let tab = tabs.first(where: { $0.id == kept }) else { return live }
+        return live + [tab]
     }
 
     /// Where a live page sits in the row, from the active page (one page width per entry).
