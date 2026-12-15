@@ -43,9 +43,13 @@ if [[ "${CMUX_LIVE_CODE_SEED:-1}" != 0 ]]; then
     bash scripts/live-code/seed.sh restore "$seed_dd" "${CMUX_LIVE_CODE_SEED_REVISION:-HEAD}" "$tag" "$config" >&2 || true
   fi
 fi
-# The last interposable list of this tag and DerivedData, kept by content (a changed list is a changed link flag), so
-# the next build's first pass links with it and the second pass runs only when the CmuxNext symbols changed: a warm
-# one-file edit then links once, not twice (swift-rebuild-delta 2026-12-09: 185 s + 106 s for one edit).
+# The last interposable list of this tag and DerivedData, so the next build's first pass links with it and the second
+# pass runs only when the CmuxNext symbols changed: a warm one-file edit then links once, not twice
+# (swift-rebuild-delta 2026-12-09: 185 s + 106 s for one edit). A new list takes the other of two fixed names (a/b),
+# so its link flag still changes and Xcode relinks, but the flag has two values, not one per symbol set: the path
+# is in OTHER_LDFLAGS, which every target's configured hash covers, and a name per content gave each target a new
+# key set in XCBuildData/build.db per symbol change. A warm slot Mac, 2026-12-12: build.db at 5.7 GB (191,327 keys,
+# 387 configured hashes for one target) and 31 list files of 32 MB, none ever deleted.
 list_dir="${CMUX_LIVE_CODE_DERIVED_DATA:-${XDG_CACHE_HOME:-$HOME/Library/Caches}/cmux-live-code/$tag-$config}"
 prev_list="$(cat "$list_dir/live-code-interposable.path" 2>/dev/null || true)"
 first_env=()
@@ -80,8 +84,10 @@ fi
 t_carry=$((SECONDS - t)); t=$SECONDS
 live_code_list "$bin" "$out"
 t_list=$((SECONDS - t)); t=$SECONDS
-list="$list_dir/live-code-interposable-$(shasum "$out/interposable.txt" | cut -c1-12).txt"
-if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
+list="$list_dir/live-code-interposable-a.txt"
+[[ "$prev_list" == "$list" ]] && list="$list_dir/live-code-interposable-b.txt"
+if [[ -n "$prev_list" ]] && cmp -s "$out/interposable.txt" "$prev_list"; then
+  list="$prev_list"
   echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
 else
   mkdir -p "$list_dir" && cp "$out/interposable.txt" "$list"
@@ -98,6 +104,10 @@ else
   printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
   t_relink=$((SECONDS - t)); t=$SECONDS
 fi
+# Only the list in use stays: the other name, and the per-content names earlier builds wrote, are superseded.
+for old in "$list_dir"/live-code-interposable-*.txt; do
+  if [[ -f "$old" && "$old" != "$list" ]]; then rm -f "$old"; fi
+done
 # Whether the CmuxNext modules compiled a file at a time, unoptimized and testable, as the live build
 # asks; printed before the check, which a whole-module module can fail.
 # One line for CmuxNextApp, and the other modules named only when one is not as asked.

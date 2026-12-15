@@ -17,6 +17,7 @@ pub mod diff;
 pub mod harness_head;
 pub mod head;
 pub mod home;
+pub mod index;
 #[cfg(unix)]
 pub mod native_hook;
 mod own_work_tree;

@@ -69,7 +69,7 @@ impl Peer {
             } else {
                 0
             };
-            // A peer down for a day or more is parked on an hourly retry (`PeerLink::retry_delay`).
+            // A peer down past `COLD_AFTER_MS` is parked on an hourly retry (`Link::retry_delay`).
             // Scheduled before the notice goes out: the hub saves `next_retry_at` to the peer
             // cache while handling it, so a daemon restart mid-wait keeps the parked deadline.
             let delay = (!restarting).then(|| {
@@ -86,7 +86,12 @@ impl Peer {
                             host_key_refusals,
                             crate::peer_link::jitter(),
                         );
-                        delay = delay.max(least);
+                        // A refused host key is a machine that answered ssh, not one that is
+                        // gone: it keeps its own bounded backoff past `COLD_AFTER_MS` instead
+                        // of the hourly park, which held such a link down about 2 h with ssh
+                        // working again (`a_refused_host_key_is_redialed_within_minutes_not_hours`).
+                        delay =
+                            if l.next_retry_at.take().is_some() { least } else { delay.max(least) };
                     }
                     // Reported only (`nextRetryAt`): the wait below keeps its own delay.
                     let waits = if redial_now { Duration::ZERO } else { delay };
@@ -112,7 +117,10 @@ impl Peer {
                 BackoffWait::Done => {}
                 // The network that failed before the sleep may take a moment to come back: the
                 // next attempts are quick ones again.
-                BackoffWait::Woke => backoff.reset(),
+                BackoffWait::Woke => {
+                    backoff.reset();
+                    self.with_link(|l| l.woke(crate::store::now_ms()));
+                }
                 BackoffWait::Stopped => break,
             }
         }

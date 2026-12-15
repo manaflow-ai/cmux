@@ -8,43 +8,37 @@ public import Foundation
 /// dock. Priority order:
 /// 1. NEXT's `dock.json` beside the settings file (`~/.config/cmux-next/dock.json`)
 /// 2. Classic cmux's `dock.json` (`~/.config/cmux/dock.json`)
-/// 3. Classic cmux's newest saved session Dock (`Application Support/cmux/session-<bundle>.json` `window.dock`)
-/// 4. Nothing: the empty Dock page, with New Chat (the composer) and New Terminal (Austin 2026-12-10: "the screen
+/// 3. Nothing: the empty Dock page, with New Chat (the composer) and New Terminal (Austin 2026-12-10: "the screen
 /// default is nothing there and u can click ... to get a tab"). A broken `dock.json` opens it too (the caller says so
 /// in a toast), so Cmd-Opt-B always opens the Dock.
+///
+/// Classic's saved session Dock is not a seed (cmux#83826): Classic import already brings each classic window's Dock
+/// into that window's right dock, once (`makeClassicDock`). Reading classic's live session file again on every
+/// Cmd-Opt-B copied whatever tab classic's Dock last held (a stray example.org page) into every new dock, in place of
+/// the empty Dock page.
 public struct DockSidebarSeed {
     public init() {}
 
-    /// What seeds the new right dock: `dock.json` controls (panes), a restored classic Dock layout blueprint,
-    /// or empty (the empty Dock page, ``opensEmptyPage``).
+    /// What seeds the new right dock: `dock.json` controls (panes), or empty (the empty Dock page, ``opensEmptyPage``).
     public nonisolated struct Plan: Sendable, Equatable {
         public var panes: [DockConfig.Pane]
-        public var classicLayout: WorkspaceBlueprint.Node?
         public var broken: Bool
 
-        public init(panes: [DockConfig.Pane] = [], classicLayout: WorkspaceBlueprint.Node? = nil, broken: Bool = false) {
+        public init(panes: [DockConfig.Pane] = [], broken: Bool = false) {
             self.panes = panes
-            self.classicLayout = classicLayout
             self.broken = broken
         }
 
-        /// Whether the dock opens empty, on the empty Dock page: nothing (no `dock.json` pane, no classic Dock) seeds it.
-        public var opensEmptyPage: Bool { panes.isEmpty && classicLayout == nil }
+        /// Whether the dock opens empty, on the empty Dock page: no `dock.json` pane seeds it.
+        public var opensEmptyPage: Bool { panes.isEmpty }
 
         /// Whether background daemon work is needed after creating the workspace's first terminal.
         public var needsFill: Bool {
-            if let classicLayout {
-                if case .split = classicLayout { return true }
-                if classicLayout.tabs.count > 1 { return true }
-                if case .browser? = classicLayout.tabs.first { return true }
-                return false
-            }
-            return panes.count > 1 || panes.first.map { if case .browser = $0.kind { true } else { false } } == true
+            panes.count > 1 || panes.first.map { if case .browser = $0.kind { true } else { false } } == true
         }
     }
 
-    /// Reads NEXT's `dock.json`, else classic's `dock.json`, else classic's newest saved session Dock using
-    /// `paths` (``BuildStatePaths``).
+    /// Reads NEXT's `dock.json`, else classic's `dock.json`, using `paths` (``BuildStatePaths``).
     public static func plan(
         paths: BuildStatePaths = .current,
         home: String = NSHomeDirectory(),
@@ -55,7 +49,6 @@ public struct DockSidebarSeed {
         await plan(
             configDirectory: paths.configDirectory,
             classicConfigURL: paths.classicDockConfigFile(),
-            classicSessionsDirectory: paths.classicSessionsDirectory(),
             home: home,
             browsers: browsers,
             work: work,
@@ -63,45 +56,36 @@ public struct DockSidebarSeed {
         )
     }
 
-    /// Reads NEXT's `dock.json`, else classic's `dock.json`, else classic's newest saved session Dock on a blocking
-    /// lane of `work`; the reason a broken `dock.json` does not load goes to `log`.
+    /// Reads NEXT's `dock.json`, else classic's `dock.json`, on a blocking lane of `work`; the reason a broken
+    /// `dock.json` does not load goes to `log`.
     public static func plan(
         configDirectory: URL,
         classicConfigURL: URL? = nil,
-        classicSessionsDirectory: URL? = nil,
         home: String,
         browsers: Bool,
         work: BackgroundWork,
         log: @escaping @MainActor (String) -> Void
     ) async -> Plan {
-        let result: (load: DockConfig.Load, classicLayout: WorkspaceBlueprint.Node?) = (try? await work.run(.userBlocking, mayBlock: .files) {
-            let load = DockConfig.loadWithClassicFallback(configDirectory: configDirectory, classicURL: classicConfigURL)
-            if case .missing = load, let classicSessionsDirectory {
-                return (load, ClassicDockSnapshot.loadNewest(in: classicSessionsDirectory, home: home, browsers: browsers))
-            }
-            return (load, nil)
-        }) ?? (.missing, nil)
-        switch result.load {
+        let load = (try? await work.run(.userBlocking, mayBlock: .files) {
+            DockConfig.loadWithClassicFallback(configDirectory: configDirectory, classicURL: classicConfigURL)
+        }) ?? .missing
+        switch load {
         case .missing:
-            return Plan(panes: [], classicLayout: result.classicLayout, broken: false)
+            return Plan()
         case .broken(let reason):
             log(reason)
-            return Plan(panes: [], classicLayout: nil, broken: true)
+            return Plan(broken: true)
         case .loaded(let config):
             var panes = config.panes(home: home)
             if !browsers { panes.removeAll { if case .browser = $0.kind { true } else { false } } }
-            return Plan(panes: panes, classicLayout: nil, broken: false)
+            return Plan(panes: panes)
         }
     }
 
     /// How the workspace's first terminal starts when the first pane is a terminal: its folder, optional startup
     /// command and environment. Nil: a plain terminal in the caller's default directory.
     public static func firstTerminal(_ plan: Plan) -> (directory: String, command: String?, env: [String: String])? {
-        if let classicLayout = plan.classicLayout {
-            guard case .terminal(let cwd, _)? = classicLayout.tabs.first, let cwd else { return nil }
-            return (cwd, nil, [:])
-        }
-        return firstTerminal(plan.panes).map { ($0.directory, $0.command, $0.env) }
+        firstTerminal(plan.panes).map { ($0.directory, $0.command, $0.env) }
     }
 
     /// How the workspace's first terminal starts when the first pane of `dock.json` is a terminal: its folder,
@@ -113,27 +97,12 @@ public struct DockSidebarSeed {
 
     /// The work that fills workspace `id` (its one pane holds the first terminal) from `plan`, one daemon command
     /// at a time, then sets the split ratios.
-    public static func fill(_ plan: Plan, workspace id: String, daemon: DaemonService, engine: BrowserEngine,
-                            browsers: Bool = true) -> ActionWork {
+    public static func fill(_ plan: Plan, workspace id: String, daemon: DaemonService, engine: BrowserEngine) -> ActionWork {
         let key = WorkspaceKey(rawValue: id)
         return ActionWork { @MainActor in
             do {
                 try await daemon.perform("dock sidebar layout") { connection in
-                    if let classicLayout = plan.classicLayout {
-                        let blueprint = WorkspaceBlueprint(
-                            name: id, color: nil, icon: nil,
-                            screens: [WorkspaceBlueprint.Screen(name: nil, columns: [
-                                WorkspaceBlueprint.Column(width: nil, root: classicLayout),
-                            ])]
-                        )
-                        let builder = WorkspaceBlueprintBuilder(
-                            daemon: daemon, connection: connection, key: key,
-                            browsers: browsers, defaultEngine: engine
-                        )
-                        try await builder.build(blueprint)
-                    } else {
-                        try await build(plan.panes, in: key, daemon: daemon, connection: connection, engine: engine)
-                    }
+                    try await build(plan.panes, in: key, daemon: daemon, connection: connection, engine: engine)
                 }
                 return nil
             } catch {

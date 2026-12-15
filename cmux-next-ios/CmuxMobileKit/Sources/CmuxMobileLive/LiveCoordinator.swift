@@ -13,6 +13,7 @@ import Observation
 import OSLog
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "live")
+private let presenceLog = Logger(subsystem: "dev.cmux.mobile", category: "presence")
 
 /// Wires the signed-in app to real data, from sign-in on (setup included):
 /// registers this phone in the active team (the personal space
@@ -224,6 +225,8 @@ public final class LiveCoordinator {
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
+    /// A link started a dial (``PresenceListener/dialing()``).
+    func linkDialStarted() { presence?.dialing() }
     @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).
@@ -248,6 +251,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
     /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
+    /// Where each open chat's older pages are kept ahead (`ChatPagePrefetcher`); nil keeps none
+    /// (tests, and after sign-out).
+    @ObservationIgnored public var pageCache: AgentChatPageCache? = .standard
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
@@ -927,8 +933,12 @@ public final class LiveCoordinator {
         guard store.activeTeamID == teamID else { return }
         switch update {
         case .connected(let connected):
+            if presenceConnected != connected { presenceLog.info("presence socket connected=\(connected, privacy: .public)") }
             presenceConnected = connected
         case .snapshot(let macs):
+            let online = macs.filter(\.online).count
+            let quiet = macs.filter { $0.awake == false }.count
+            presenceLog.info("presence list macs=\(macs.count, privacy: .public) online=\(online, privacy: .public) quiet=\(quiet, privacy: .public)")
             applyMacs(macs, teamID: teamID, askedAt: removedMacs.mark)
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
@@ -957,12 +967,20 @@ public final class LiveCoordinator {
             // The linked Mac's signaling socket is up (again): its host may
             // have restarted under the live link. Probe it now instead of at
             // the next heartbeat (termfix-r13 D2b), or dial now if waiting.
+            // A frame that says the Mac went quiet probes a live link and dials
+            // nothing (``LinkMachine/presenceEvent(online:awake:)``).
             // Only when retarget() did not just dial (a Mac back from offline):
             // a second dial at once would abandon the first, whose offer the
             // host may already be answering (r13 review).
-            if reading.isOnline, let session, session.link.target?.macID == mac.deviceId, session.link.dialGeneration == generationBefore {
-                session.link.send(.macSignaled)
-            }
+            let linked = session.map { $0.link.target?.macID == mac.deviceId } ?? false
+            let dialed = session.map { $0.link.dialGeneration != generationBefore } ?? false
+            let event = linked && !dialed ? LinkMachine.presenceEvent(online: reading.isOnline, awake: mac.awake) : nil
+            // One row per frame: a dial that starts with no cause in the log is read against these.
+            let awake = mac.awake.map { $0 ? "true" : "false" } ?? "unknown"
+            let reason = reading.offlineReason?.rawValue ?? "none"
+            let sent = event?.logName ?? "none"
+            presenceLog.info("presence frame linked=\(linked, privacy: .public) online=\(reading.isOnline, privacy: .public) awake=\(awake, privacy: .public) ping_age_ms=\(mac.lastPingAgeMs ?? -1, privacy: .public) reason=\(reason, privacy: .public) retarget_dialed=\(dialed, privacy: .public) event=\(sent, privacy: .public)")
+            if let session, let event { session.link.send(event) }
         }
     }
 
@@ -1027,7 +1045,10 @@ public final class LiveCoordinator {
         // The remembered Mac (one this phone picked) is the team's picked Mac: it takes the focus.
         // Every build is listed on its own (``MacRoster``).
         store.setPickedMac(remembered, teamID: team.id)
-        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID)
+        // A Mac this phone is linked to is there, whatever presence says for a moment.
+        let linked = Set(sessions.filter { $0.value.link.phase.isConnected }.keys)
+        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID,
+                                      linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
         setFocus(next?.id)
@@ -1064,6 +1085,21 @@ public final class LiveCoordinator {
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
+    }
+
+    /// The focused Mac's link changed: when it is no longer up and presence calls the Mac offline,
+    /// the focus is chosen again (``LinkMachine/focusFollowsPresenceAgain(_:linkConnected:)``).
+    func refocusIfFocusedLinkLost(_ session: MacSession) {
+        guard session.macID == focusedMacID, let team = store.activeTeam, registeredTeamID == team.id else { return }
+        let macs = listedMacs(team)
+        guard LinkMachine.focusFollowsPresenceAgain(macs.first { $0.id == session.macID },
+                                                    linkConnected: session.link.phase.isConnected,
+                                                    standby: session.link.holdsStandby) else { return }
+        // Only for another Mac that is there: with none, the focus stays where it is (its status
+        // says offline, and a dial of the last known Mac keeps its target).
+        guard macs.contains(where: { $0.id != session.macID && ($0.isOnline || sessions[$0.id]?.link.phase.isConnected == true) }) else { return }
+        log.info("the focused Mac's link is gone and presence says offline: choosing the focus again")
+        retarget()
     }
 
     /// Opens a link to every Mac the policy keeps and closes the others.
@@ -1127,6 +1163,7 @@ public final class LiveCoordinator {
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
+        session.acpmux.pageCache = pageCache
         let macID = mac.id
         // Every whole catalog the Mac answers is kept for the next new chat's picker.
         let account = userID
@@ -1172,7 +1209,10 @@ public final class LiveCoordinator {
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
-        if stopped { session.acpmux.transcriptCache = nil }
+        if stopped {
+            session.acpmux.transcriptCache = nil
+            session.acpmux.pageCache = nil
+        }
         Task {
             await session.workspaces.unbind()
             await session.acpmux.bind(nil)
@@ -1359,6 +1399,7 @@ public final class LiveCoordinator {
         restTask?.cancel()
         restTask = nil
         transcriptCache = nil
+        pageCache = nil
         catalogCache = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()

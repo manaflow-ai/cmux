@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-retry-route",
+  "step": "Route the majors no host checked to their fallback",
+  "plumbing": true,
+  "note": "routes the unchecked macOS majors to the fallback legs; the macOS matrix runs the signed Nightly DMG on every supported macOS host once a day; a pull request has no signed DMG"
+}

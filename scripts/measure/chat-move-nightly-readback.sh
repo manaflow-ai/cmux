@@ -3,8 +3,9 @@
 # NIGHTLY, on a fleet Mac. The NIGHTLY DMG is copied into a side instance (its own bundle id, data, daemon
 # and config folder; the Mac's own apps are untouched), signed in with the step's own agent session
 # (cmux-ci run --sign-in agent; cloud-mvp-nightly-readback.py prepare puts its refresh token in the copy's
-# own token store file, never argv, environment or logs), with experiments.cloudToggle and cloud.autoCloud
-# on in the copy's own settings only. scripts/measure/chat-move-nightly-readback.py then drives the copy's
+# own token store file, never argv, environment or logs), with the Settings > Machines enrollment and placement
+# gates on, plus experiments.cloudToggle for the full journey, in the copy's own settings only. The
+# scripts/measure/chat-move-nightly-readback.py driver then drives the copy's
 # bundled `cmux` CLI: one chat on a small git folder, moved L->C, C->A, A->L, L->A, A->C, C->L with
 # `cmux chat move SESSION --on PLACE --json`, each move timed to the point where the same move answers
 # `already` (the chat's row reads that place), and one move by the chat's own agent (`cmux chat move --on
@@ -48,8 +49,14 @@ echo "CMV host macOS $(sw_vers -productVersion) dmg $dmg"
 # A move to the Cloud needs the account: signed out, the run is the rig's (exit 3), not the product's.
 [[ -n "$local_only" || -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/chat-move-readback.XXXXXX")"
-mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
+work="$(mktemp -d "${TMPDIR:-/tmp}/chat-move-readback.XXXXXX")" || exit 3
+mkdir -p "$work/side" "$work/chat" || exit 3
+CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)" || exit 3
+export CMUX_SIDE_ROOT
+# LaunchServices and the fleet shell can use different homes. Give the copy and its CLI the same state root.
+CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"
+mkdir -m 700 "$CMUX_NEXT_STATE_ROOT" || exit 3
+export CMUX_NEXT_STATE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="chatmove"
 cleanup() {
@@ -68,7 +75,8 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux chat move" --neutral-shell >&2 || exit 3
+"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux chat move" --neutral-shell \
+  --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
 
