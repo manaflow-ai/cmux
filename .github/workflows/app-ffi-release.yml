@@ -751,10 +751,10 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
     # A size label that fits its RAM (2026-12-08, coordinator relaying Leo: "PUT THEM ON LINUX THEN WHY ARE THEY
     # WAITING"). rustc of cmux-app-ffi peaks past 8 GiB: on cmux-linux an owned light slot (MemoryMax 4 GiB)
-    # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-xl is the owned
-    # elastic need label with a 32 GiB floor (owned_elastic_runners LABEL_MEM_FLOOR, the sibling jobs' label); the
-    # overflow route takes only its large size, never the small one.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-need-xl' }}
+    # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-l is the owned
+    # l pool (8 cores, 32 GiB ceiling, RFD 0106), not the release's reserved cmux-need-xl lane, which a compare-only
+    # job must not take (tests/test_app_ffi_release_linux_route.py); the overflow route takes only its large size.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-need-l' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:
