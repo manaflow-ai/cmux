@@ -113,7 +113,8 @@ private final class PictureShown {
 }
 
 /// Policy and size matching for launch images standing in for agent panes while they restore or defer.
-public enum AgentPaneLaunchImagePolicy {
+public struct AgentPaneLaunchImagePolicy {
+    public init() {}
     /// Bounded fallback for a launch image standing in for a deferred or restoring agent pane whose
     /// live view has not attached yet: outlasts daemon/session restart so the cached view never
     /// vanishes at the 3 s post-paint limit, while still clearing if no view ever materializes.
