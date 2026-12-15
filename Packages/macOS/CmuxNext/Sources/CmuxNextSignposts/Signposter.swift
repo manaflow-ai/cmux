@@ -29,7 +29,8 @@ public nonisolated struct Signposter: Sendable {
 
     /// - Parameters:
     ///   - mirror: The MetricKit mirror (tests pass their own, so they never switch the
-    ///     process-wide one that other suites running in parallel read).
+    ///     process-wide one that other suites running in parallel read). Committed ends add to its
+    ///     ``SignpostMetricKitMirror/passes``.
     ///   - tally: The in-process sums ``SignpostTally`` (tests pass their own, likewise).
     init(category: SignpostCategory, mirror: SignpostMetricKitMirror, tally: SignpostTally = .shared) {
         self.category = category
@@ -151,6 +152,7 @@ public nonisolated struct Signposter: Sendable {
 
     /// Ends an interval begun with ``begin(_:_:)`` under the same name.
     public func end(_ name: SignpostName, _ interval: SignpostInterval) {
+        mirror.passes.record(name, beganNanos: interval.beganNanos)
         signposter.endInterval(name.staticName, interval.state)
         if let id = interval.metricKitID { mirror.end(name, id: id) }
         tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
@@ -158,6 +160,7 @@ public nonisolated struct Signposter: Sendable {
 
     /// Ends an interval with a public end message (`rows=<n>`).
     public func end(_ name: SignpostName, _ interval: SignpostInterval, message: String) {
+        mirror.passes.record(name, beganNanos: interval.beganNanos)
         signposter.endInterval(name.staticName, interval.state, "\(message, privacy: .public)")
         if let id = interval.metricKitID { mirror.end(name, id: id) }
         tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
@@ -170,6 +173,7 @@ public nonisolated struct Signposter: Sendable {
     public func end(_ name: SignpostName, _ interval: SignpostInterval, _ outcome: CommitBoundary.Outcome) {
         switch outcome {
         case .committed:
+            mirror.passes.record(name, beganNanos: interval.beganNanos)
             signposter.endInterval(name.staticName, interval.state)
             if let id = interval.metricKitID { mirror.end(name, id: id) }
             tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
@@ -191,6 +195,7 @@ public nonisolated struct Signposter: Sendable {
                     scrollTarget: ScrollFrameTarget) {
         switch outcome {
         case .committed:
+            mirror.passes.record(name, beganNanos: interval.beganNanos)
             signposter.endInterval(name.staticName, interval.state, "target=\(scrollTarget.rawValue, privacy: .public)")
             if let id = interval.metricKitID { mirror.end(name, id: id) }
             tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
