@@ -4,11 +4,16 @@
 // pictures, and Ship, Try, Comment and Not now. The daemon decides every card and runs every action
 // (`_acpmux/review/*`); this page draws them in one of three layouts and sends the person's choice.
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Button } from "../../ui/Button";
+import { KeyHint } from "../../ui/KeyHint";
 import type { Strings } from "../shared/i18n";
 import { type ActState, type MediaState, type ReviewSnapshot, type ReviewStore } from "./store";
 import { LAYOUTS, type ReviewAction, type ReviewCard, type ReviewLayout, type ReviewMediaRef } from "./types";
 
 type Props = { store: ReviewStore; strings: Strings };
+
+/** The daemon's notes shown in the footer (one per unread PR at most; the first few say enough). */
+const MAX_NOTES = 4;
 
 export function ReviewPage({ store, strings }: Props) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -51,21 +56,21 @@ function Header({ snapshot, store, strings }: View) {
       </span>
       <div className="review-layouts" role="radiogroup" aria-label={t("review.layout.label")}>
         {LAYOUTS.map((layout) => (
-          <button
+          <Button
             key={layout}
-            type="button"
             role="radio"
+            size="sm"
+            variant={snapshot.layout === layout ? "subtle" : "ghost"}
             aria-checked={snapshot.layout === layout}
-            className={`review-layout${snapshot.layout === layout ? " is-on" : ""}`}
             onClick={() => store.setLayout(layout)}
           >
             {t(`review.layout.${layout}`)}
-          </button>
+          </Button>
         ))}
       </div>
-      <button type="button" className="review-refresh" onClick={() => void store.start()}>
+      <Button size="sm" variant="ghost" onClick={() => void store.start()}>
         {t("review.page.refresh")}
-      </button>
+      </Button>
     </header>
   );
 }
@@ -113,7 +118,7 @@ const ListRow = memo(function ListRow({
   }, [active]);
   return (
     <li ref={ref} className={`review-row${active ? " is-active" : ""}${act?.ok ? " is-done" : ""}`}>
-      <button type="button" className="review-row-button" aria-current={active} onClick={onSelect}>
+      <Button bare className="review-row-button" aria-current={active} onClick={onSelect}>
         <span className="review-row-line">{card.line}</span>
         <span className="review-row-meta">
           <span className="review-num">#{card.number}</span>
@@ -124,7 +129,7 @@ const ListRow = memo(function ListRow({
           )}
           {act?.ok && <span className="review-chip review-chip-done">{strings.t(`review.done.${act.action}`)}</span>}
         </span>
-      </button>
+      </Button>
     </li>
   );
 });
@@ -139,25 +144,27 @@ function FocusLayout({ snapshot, store, strings }: View) {
   return (
     <section className="review-focus">
       <div className="review-focus-progress review-muted">
-        <button
-          type="button"
-          className="review-step"
+        <Button
+          icon
+          size="sm"
+          variant="ghost"
           disabled={at === 0}
           onClick={() => store.move(-1)}
           aria-label={strings.t("review.focus.previous")}
         >
           ‹
-        </button>
+        </Button>
         <span>{strings.format("review.focus.position", String(at + 1), String(snapshot.cards.length))}</span>
-        <button
-          type="button"
-          className="review-step"
+        <Button
+          icon
+          size="sm"
+          variant="ghost"
           disabled={at === snapshot.cards.length - 1}
           onClick={() => store.move(1)}
           aria-label={strings.t("review.focus.next")}
         >
           ›
-        </button>
+        </Button>
       </div>
       <CardBody card={card} snapshot={snapshot} store={store} strings={strings} hero />
     </section>
@@ -233,12 +240,7 @@ const Tile = memo(function Tile({
   const thumb = media;
   return (
     <li ref={ref} className={`review-tile${active ? " is-active" : ""}${act?.ok ? " is-done" : ""}`}>
-      <button
-        type="button"
-        className="review-tile-button"
-        aria-current={active}
-        onClick={() => store.select(card.number)}
-      >
+      <Button bare className="review-tile-button" aria-current={active} onClick={() => store.select(card.number)}>
         <span className="review-tile-media">
           {thumb?.status === "ready" && first?.kind === "image" ? (
             <img src={thumb.src} alt={first.alt} />
@@ -256,7 +258,7 @@ const Tile = memo(function Tile({
           <ChecksChip card={card} strings={strings} compact />
           {card.held && <span className="review-chip review-chip-held">{strings.t("review.card.held")}</span>}
         </span>
-      </button>
+      </Button>
     </li>
   );
 });
@@ -404,18 +406,18 @@ function Actions({
   return (
     <div className="review-actions-wrap">
       <div className="review-actions">
-        <button type="button" className="review-action is-primary" disabled={busy} onClick={run("ship")}>
-          {t("review.action.ship")} <kbd>S</kbd>
-        </button>
-        <button type="button" className="review-action" disabled={busy} onClick={run("try")}>
-          {t("review.action.try")} <kbd>T</kbd>
-        </button>
-        <button type="button" className="review-action" disabled={busy} onClick={() => store.openComment(card.number)}>
-          {t("review.action.comment")} <kbd>C</kbd>
-        </button>
-        <button type="button" className="review-action" disabled={busy} onClick={run("later")}>
-          {t("review.action.later")} <kbd>L</kbd>
-        </button>
+        <Button variant="solid" disabled={busy} onClick={run("ship")}>
+          {t("review.action.ship")} <KeyHint keys="S" />
+        </Button>
+        <Button variant="subtle" disabled={busy} onClick={run("try")}>
+          {t("review.action.try")} <KeyHint keys="T" />
+        </Button>
+        <Button variant="subtle" disabled={busy} onClick={() => store.openComment(card.number)}>
+          {t("review.action.comment")} <KeyHint keys="C" />
+        </Button>
+        <Button variant="subtle" disabled={busy} onClick={run("later")}>
+          {t("review.action.later")} <KeyHint keys="L" />
+        </Button>
       </div>
       {commenting && (
         <form
@@ -437,12 +439,12 @@ function Actions({
             }}
           />
           <div className="review-actions">
-            <button type="submit" className="review-action is-primary" disabled={busy || !text.trim()}>
+            <Button type="submit" variant="solid" disabled={busy || !text.trim()}>
               {t("review.comment.send")}
-            </button>
-            <button type="button" className="review-action" onClick={() => store.closeComment()}>
+            </Button>
+            <Button variant="ghost" onClick={() => store.closeComment()}>
               {t("review.comment.cancel")}
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -471,13 +473,13 @@ function Footer({ snapshot, strings }: { snapshot: ReviewSnapshot; strings: Stri
   ].filter(Boolean);
   return (
     <footer className="review-footer review-muted">
-      <span title={[...h.fixes, ...h.proof].map((n) => `#${n}`).join(" ")}>
-        {strings.format("review.footer.hidden", String(h.fixes.length), String(h.proof.length))}
-      </span>
+      <span>{strings.format("review.footer.hidden", String(h.fixes.length), String(h.proof.length))}</span>
+      {/* visible-only-ok: the hidden numbers of one inbox read (at most the PRs it named). */}
+      <span className="selectable">{[...h.fixes, ...h.proof].map((n) => `#${n}`).join(" ")}</span>
       {more.map((line) => (
         <span key={line}>{line}</span>
       ))}
-      {snapshot.notes.map((note) => (
+      {snapshot.notes.slice(0, MAX_NOTES).map((note) => (
         <span key={note} className="review-note">
           {note}
         </span>

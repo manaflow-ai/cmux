@@ -28,29 +28,11 @@ html[data-cmux-page="review"] body { overflow: hidden; }
 
 .review-layouts {
   display: inline-flex;
-  padding: 2px;
+  padding: var(--grid-half-step);
   border-radius: var(--ds-radius-control);
   background: var(--page-hover);
 }
 
-.review-layout,
-.review-refresh,
-.review-action,
-.review-step {
-  font: inherit;
-  font-size: var(--text-detail);
-  color: inherit;
-  border: 0;
-  border-radius: var(--ds-radius-control);
-  background: transparent;
-  padding: var(--ds-space-1) var(--ds-space-2);
-  cursor: default;
-}
-
-.review-layout.is-on { background: var(--page-selection); }
-.review-refresh:hover,
-.review-step:hover:not(:disabled),
-.review-layout:hover:not(.is-on) { background: var(--page-hover); }
 
 /* (A) list and detail */
 .review-split {
@@ -111,7 +93,6 @@ html[data-cmux-page="review"] body { overflow: hidden; }
   font-size: var(--text-caption);
 }
 
-.review-step:disabled { opacity: 0.4; }
 
 /* (C) grid */
 .review-gridwrap { overflow: auto; min-height: 0; }
@@ -208,7 +189,7 @@ html[data-cmux-page="review"] body { overflow: hidden; }
 
 .review-media-slot {
   margin: 0;
-  min-height: 120px;
+  aspect-ratio: 16 / 9;
   border-radius: var(--ds-radius-control);
   background: var(--page-hover);
   font-size: var(--text-caption);
@@ -218,21 +199,11 @@ html[data-cmux-page="review"] body { overflow: hidden; }
 .review-actions-wrap { display: flex; flex-direction: column; gap: var(--ds-space-2); margin-top: var(--ds-space-2); }
 .review-actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 
-.review-action {
-  min-height: var(--ds-control-row);
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border: var(--cmux-hairline) solid var(--page-separator);
-}
-
-.review-action:hover:not(:disabled) { background: var(--page-hover); }
-.review-action:disabled { opacity: 0.5; }
-.review-action.is-primary { background: var(--page-selection); font-weight: 600; }
-.review-action kbd { font: inherit; font-size: var(--text-caption); color: var(--page-text-3); }
 
 .review-comment { display: flex; flex-direction: column; gap: var(--ds-space-2); }
 
 .review-comment-text {
-  min-height: 84px;
+  min-height: calc(var(--ds-control-row) * 3);
   padding: var(--ds-space-2);
   font: inherit;
   font-size: var(--text-detail);

@@ -76,7 +76,8 @@ const HIDDEN = { fixes: [83403, 83776, 83115], proof: [83750], closed: [83873], 
 
 /** A small picture per URL: a coloured panel with its name, so before and after read apart. */
 function picture(name: string): ReviewMedia {
-  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  let hue = 7;
+  for (let i = 0; i < name.length; i += 1) hue = (hue * 31 + name.charCodeAt(i)) % 360;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="hsl(${hue} 40% 30%)"/><text x="32" y="210" font-family="system-ui" font-size="36" fill="white">${name}</text></svg>`;
   return { contentType: "image/svg+xml", size: svg.length, data: btoa(svg) };
 }
