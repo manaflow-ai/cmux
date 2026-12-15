@@ -149,7 +149,7 @@
     "scripts/measure/ext-rows-nightly.sh": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "web/services/vms/workUser.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "cloud-ts/server/image/build.ts": {"count": 1, "reason": "safe: the smoke probe's `kill -0` signals nothing and only tests the PID the guest's launcher wrote to its pid file; the pgrep on that line only checks the warm harness runs, inside the smoke clone VM the build just made, and its PIDs feed no kill"},
-    "cmux-tui/crates/cmux-tui/tests/holder_terminals/reboot_scrollback.rs": {"count": 2, "reason": "safe: killall is the name of a test scenario (the shell's label and its printed lines), not a command; the test kills the daemon, holder and shell it started, by their PIDs"},
+    "cmux-tui/crates/cmux-tui/tests/holder_terminals/reboot_scrollback.rs": {"count": 2, "reason": "safe: killall is the name of a test scenario (the shell's label and its printed lines), not a command; the test kills the daemon, holder and shell it started, by their PIDs"}
   },
   "big-red": {
     "tests/fixtures/fleet_rule_lints_red_51480.log": {"count": 4, "reason": "safe: a recorded CI log of a past fleet-rule-lints red, the fixture tests/test_base_red_excuse_own_file.py reads; nothing depends on that machine"},
