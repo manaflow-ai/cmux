@@ -27,7 +27,7 @@ type Frame = {
   folding: boolean;
   animations: number;
 };
-type Run = { frames: Frame[]; relayoutAt: number; ms: number; holds: number[] };
+type Run = { frames: Frame[]; relayoutAt: number; ms: number; holds: number[]; heldAtStart: boolean };
 type Stage = {
   /** Where the kept row was drawn when the turn ended, and its place after the swap. */
   keptWas: number;
@@ -125,6 +125,11 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
           const ms = Number.parseFloat(getComputedStyle(thread).getPropertyValue("--cmux-motion-settle")) || 180;
           const fold = playTurnEnd(thread, capture, "chat", thread);
           if (!fold) throw new Error("playTurnEnd played nothing");
+          // A pending play can advance one row before the fold's first frame. Check the real
+          // animations here, before the frame callback can overwrite their start times.
+          const heldAtStart = [...fold.animations].every(
+            (animation: Animation) => animation.playState === "paused" && animation.currentTime === 0,
+          );
           const holds = () =>
             reply
               .getAnimations()
@@ -167,7 +172,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
             requestAnimationFrame(step);
           });
           settleTurnEnd(thread, fold);
-          return { frames, relayoutAt, ms, holds: seen };
+          return { frames, relayoutAt, ms, holds: seen, heldAtStart };
         },
         { stage, fold: `${base}turnEndFold.ts`, turns: `${base}turns.ts` },
       );
@@ -177,6 +182,23 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
   };
 
   const overlap = (a: Box, b: Box) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+
+  test("two retained rows wait for the first frame and travel together", async () => {
+    const result = await run({
+      keptWas: 504,
+      keptTop: 100,
+      keptBelowWas: 555,
+      keptBelowTop: 151,
+      replyTop: 700,
+      relayoutFrame: -1,
+    });
+    expect(result.heldAtStart).toBe(true);
+    expect(result.frames[0]!.kept.top).toBeCloseTo(504, 0);
+    expect(result.frames.at(-1)!.kept.top).toBeCloseTo(100, 0);
+    for (const frame of result.frames) {
+      expect(frame.keptBelow!.top - frame.kept.top).toBeCloseTo(51, 0);
+    }
+  });
 
   test("F1: a relayout that makes a kept row cross the reply holds the reply's ink again", async () => {
     // At the first pass the kept row slides 520 -> 100 and the reply sits at 600: nothing crosses it,
