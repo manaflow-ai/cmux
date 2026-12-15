@@ -157,7 +157,7 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   if (state.backdropImages) {
     const images = state.backdropImages;
     const replaceImages = () => {
-      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb")) {
+      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb, img.bg-shelf-img")) {
         const src = img.getAttribute("src") ?? "";
         const id = src.startsWith("museum/")
           ? decodeURIComponent(src)

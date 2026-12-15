@@ -15,7 +15,7 @@ public nonisolated enum ImportSourceKind: String, Codable, Sendable, CaseIterabl
     case iterm2
     /// cmux Classic's saved workspaces.
     case cmuxClassic
-    /// Conductor's workspaces (`~/conductor/workspaces`), adopted in place.
+    /// Legacy Conductor import jobs from older versions.
     case conductor
 }
 
@@ -45,7 +45,7 @@ public nonisolated struct ImportFinding: Codable, Sendable, Hashable, Identifiab
         }
     }
 
-    /// `browser.<id>`, `agents.claudeCode`, `agents.codex`, `terminal.ghostty`, `terminal.iterm2`, `cmux.classic`, `agents.conductor`, `cloud.moveThisMac`.
+    /// `browser.<id>`, `agents.claudeCode`, `agents.codex`, `terminal.ghostty`, `terminal.iterm2`, `cmux.classic`, `cloud.moveThisMac`.
     public var id: String
     public var kind: ImportSourceKind
     /// The browser, for `.browser`.
@@ -54,7 +54,7 @@ public nonisolated struct ImportFinding: Codable, Sendable, Hashable, Identifiab
     public var name: String
     /// Browser profiles (only those not imported yet) or iTerm2 profiles.
     public var profiles: [Profile]
-    /// Sessions, threads or workspaces, for the agent, Classic and Conductor sources.
+    /// Sessions, threads or workspaces, for agent and Classic sources.
     public var count: Int?
     public var access: Access
 

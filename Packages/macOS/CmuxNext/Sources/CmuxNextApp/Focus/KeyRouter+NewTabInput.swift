@@ -29,10 +29,10 @@ final class NewTabInputCoordinator {
     private var buffers: [ObjectIdentifier: Entry] = [:] // by the window, not its number: a window with no window-server device has number 0, so all such had one hold
     /// The longest a key may wait for the New Tab field. Its readiness normally comes within one
     /// page render; past this the hold ends with no field ready (see the class comment), and later keys go where the keyboard is.
-    var holdLimit: Duration = .seconds(2)
+    var holdLimit: Duration = KeyRouter.typeAheadWait
     /// The same for a page that does not exist yet (Cmd-N): the daemon makes the workspace and its
     /// first tab first, so the field comes later than in a pane that already shows.
-    var incomingHoldLimit: Duration = .seconds(4)
+    var incomingHoldLimit: Duration = KeyRouter.typeAheadWait + .seconds(2)
     /// Injected for tests; the hold limit is the only time this coordinator reads.
     var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// Runs `fire` once `limit` from now (injected for tests), detached: never inside the opening run's `ActionRunScope`.

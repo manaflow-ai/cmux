@@ -242,11 +242,7 @@ public final class CloudAuth {
         authDefaults = signIn.memoryOnly ? MemoryAuthKeyValueStore() : defaults
         client = Self.stackClient(configuration: configuration, tokenStore: fencedStore)
         #endif
-        let config = AuthConfig(
-            stack: CMUXAuthConfig(projectId: configuration.stackProjectID, publishableClientKey: configuration.stackPublishableClientKey),
-            magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
-            apiBaseURL: configuration.apiBaseURL.absoluteString
-        )
+        let config = Self.authConfig(configuration)
         // The production client is composed above so the DEBUG capture branch
         // never constructs StackAuth's network client or touches Keychain.
         // Which launches sign in from which credentials is Rust's (``launchSignIn``); the account
@@ -273,7 +269,15 @@ public final class CloudAuth {
                                       includesDevAuth: signIn.devAuth, replaceStoredSessionWithAutoLogin: login?.replaceSession ?? false,
                                       // A signed build signs in only from the file's resolved credentials, never raw launch keys.
                                       allowsEnvironmentAutoLogin: login?.allowsEnvironmentAutoLogin ?? signIn.devAuth),
-            isOnline: { !useCaptureFixture }
+            isOnline: { !useCaptureFixture },
+            // Every local sign-out leaves a line in this build's own folder (`sign-outs.jsonl`), with the build and
+            // its token store names, so a sign-out after an update can be traced past the os_log's retention.
+            signOutRecorder: (useCaptureFixture || signIn.memoryOnly) ? nil
+                : AuthSignOutLog(directory: configuration.credentialsDirectory, context: [
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-",
+                    "keychainService": configuration.keychainService,
+                    "sharedAccessGroup": configuration.sharedSession?.accessGroup ?? "-",
+                ]).append
         )
         activeTeam = ActiveTeam(source: coordinator)
         callbackRouter = AuthCallbackRouter(extraAllowedScheme: configuration.callbackScheme)
@@ -411,11 +415,7 @@ public final class CloudAuth {
 
     private static func stackClient(configuration: CloudConfiguration,
                                     tokenStore: some StackAuthTokenStoreProtocol) -> any AuthClient {
-        let config = AuthConfig(
-            stack: CMUXAuthConfig(projectId: configuration.stackProjectID, publishableClientKey: configuration.stackPublishableClientKey),
-            magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
-            apiBaseURL: configuration.apiBaseURL.absoluteString
-        )
+        let config = Self.authConfig(configuration)
         // A session adopted from cmux NIGHTLY, or imported from the shared item, is the other build's own: a
         // sign-out here leaves it alive on the server.
         var keepsServerSession: (@Sendable (String) async -> Bool)?

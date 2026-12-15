@@ -28,6 +28,14 @@ const FAREWELL_WAITS: [Duration; 4] = [
 /// (see [`Driver::answer_cookie`]).
 pub(super) const COOKIE_RETRY_SPACING: Duration = Duration::from_millis(250);
 
+impl super::WgNet {
+    /// Auto's repair data for a host to log: each turn with its cause, and the counters
+    /// ([`crate::RepairWatch`]). Nothing is read per datagram.
+    pub fn repair_watch(&self) -> crate::RepairWatch {
+        crate::RepairWatch::new(&self.ultra)
+    }
+}
+
 impl Driver {
     /// A reset is sent once and never retransmitted, and the driver ends
     /// right after it: one lost datagram would leave the peer's connection
@@ -52,6 +60,14 @@ impl Driver {
                 underlay.flush();
             }
         });
+    }
+
+    /// End a pass: what it sent leaves, and so does its parity, except a bulk group's
+    /// while the pacer holds data: it leaves at `pace_deadline` or as the peer acknowledges,
+    /// and that pass adds to the group.
+    pub(super) fn end_pass(&mut self) {
+        self.underlay.hold_bulk(self.pace_deadline.is_some() || self.pacer.has_queued());
+        self.underlay.flush();
     }
 
     /// Force one new handshake when the session sent data and nothing came
@@ -204,14 +220,16 @@ impl Driver {
         }
         let Some(auto) = self.auto.as_mut() else { return };
         let sample = self.underlay.take_loss();
-        let resent = self.pacer.take_resent();
+        let resent = self.pacer.take_loss_resent(self.last_inbound);
         let was_on = auto.is_on();
-        let changed = auto.observe(Instant::now(), sample, resent);
+        let spurious = self.pacer.take_spurious_resent();
+        let now = Instant::now();
+        let changed = auto.observe(now, sample, resent) | auto.spurious(now, spurious);
         if !changed {
             return;
         }
-        if !was_on && auto.is_on() {
-            self.underlay.count_auto_on();
+        if was_on != auto.is_on() {
+            self.underlay.note_auto(auto.is_on(), sample, resent);
         }
         let (mode, metered) = auto.wanted();
         self.negotiation.advertise(mode, metered);

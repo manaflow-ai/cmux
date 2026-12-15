@@ -116,8 +116,8 @@ final class CaptureSceneRegistry {
                 }),
             ])
         }
-
-        let turn = await DebugAgentPane.handle(["action": .string("seed_rows"), "fixture": .string("worked-turn")], services)
+        let fixture = definition.name.hasPrefix("annotation") ? definition.name : "worked-turn"
+        let turn = await DebugAgentPane.handle(["action": .string("seed_rows"), "fixture": .string(fixture)], services)
         guard case .object(let turnReport) = turn,
               (turnReport["rows"]?.intValue ?? 0) > 0 else {
             return .object(["error": .string("worked agent turn did not seed"), "scene": .string(definition.name), "turn": turn])
@@ -226,6 +226,9 @@ final class CaptureSceneRegistry {
             let hint = await DebugShortcutHintControl().handle(["modifier": .string("ctrl")], services: services)
             let menu = await DebugAgentPane.handle(["action": .string("open_menu"), "label": .string("Model")], services)
             return .object(["hint": hint, "menu": menu])
+        case "annotation-single-hover":
+            return await DebugAgentPane.handle(["action": .string("hover"),
+                                                "selector": .string(".cv-user__annotations .cv-annotation-chip__main")], services)
         default:
             return .object(["scene": .string(name)])
         }
@@ -264,6 +267,9 @@ final class CaptureSceneRegistry {
                                description: "Native Session Info open on a dense agent chat, full length below the header."),
         CaptureSceneDefinition(name: "hints-cmd-held", description: "Command modifier hint destination."),
         CaptureSceneDefinition(name: "hints-ctrl-held", description: "Control modifier hint destination."),
+        CaptureSceneDefinition(name: "annotations-numbered", description: "Three single annotations with running numbers 1, 2 and 3."),
+        CaptureSceneDefinition(name: "annotations-reset", description: "Cited annotations reset the next annotation's number to 1."),
+        CaptureSceneDefinition(name: "annotation-single-hover", description: "A single annotation hover card without a large number badge."),
         CaptureSceneDefinition(name: "workspace-auto-name",
                                description: "A real agent chat changes a daemon-owned workspace from its first auto name to its generated title."),
         CaptureSceneDefinition(name: homeChiefScene,
@@ -461,14 +467,12 @@ extension CaptureSceneRegistry {
             return await failure("auto-name scene failed: \(error)")
         }
     }
-
     /// A frame-based condition wait: no sleeps or socket polling.
     private func autoNameSettled(_ ready: @escaping () -> Bool) async -> (Double?, CmuxNextSettings.JSONValue) {
         frames.start()
         let settled = await frames.settled(until: ready, start: ContinuousClock.now, window: 100, deadline: 20_000)
         return (settled, frames.stop())
     }
-
     private func autoNameReady(workspace: WorkspaceModel, tabID: String, windowID: String, expected: String,
                                expectedSource: WorkspaceNameSource = .auto,
                                expectedGeneratedTitle: String = CaptureSceneRegistry.generatedAutoName) -> Bool {
@@ -500,13 +504,11 @@ extension CaptureSceneRegistry {
         return (ready, String(diagnostic.prefix(420)))
     }
 }
-
 /// A deterministic capture of the native Session Info path. The fixture and click are the same
 /// production paths a person uses; only the tunable and the readiness witness are capture-only
 /// (``AgentPaneView/debugSessionInfoReadiness(pane:windowWidth:settle:)``).
 extension CaptureSceneRegistry {
     static let sessionInfoNativeScene = "session-info-native"
-
     private func nativeSessionInfoReadiness(windowID: String) async -> (ready: Bool, report: CmuxNextSettings.JSONValue) {
         guard let controller = services.windows.controller(for: windowID),
               let key = controller.content?.focusedPane?.currentTabKey,
@@ -520,7 +522,6 @@ extension CaptureSceneRegistry {
         }
     }
 }
-
 extension CaptureSceneRegistry {
     /// Removes the previous scene's fixture after the capture driver has finished its stills.
     func endSpacesSwitcher(force: Bool = false) async -> [String] {
@@ -533,7 +534,6 @@ extension CaptureSceneRegistry {
         if errors.isEmpty, services.spacesSwitcherFixture === fixture { services.spacesSwitcherFixture = nil }
         return errors
     }
-
     /// Captures the original window after a second window owns a workspace in its own Space and the
     /// original sidebar has observed that window. All fixture IDs belong to this invocation.
     func renderSpacesSwitcher(_ params: [String: CmuxNextSettings.JSONValue], original: WindowController) async -> CmuxNextSettings.JSONValue {

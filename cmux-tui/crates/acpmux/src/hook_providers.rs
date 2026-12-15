@@ -221,7 +221,7 @@ pub fn save(home: &Path, provider: &Provider) -> Result<PathBuf, String> {
         return Err(why);
     }
     let dir = dir(home);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::home_fs::create_dir_all(&dir, 0o777).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(format!("{}.json", provider.name));
     let text = serde_json::to_string_pretty(provider).map_err(|e| e.to_string())?;
     crate::agent_login::write_private(&path, text.as_bytes())
@@ -232,7 +232,7 @@ pub fn save(home: &Path, provider: &Provider) -> Result<PathBuf, String> {
 /// Removes provider `name` under `home`; whether there was one.
 pub fn remove(home: &Path, name: &str) -> Result<bool, String> {
     let path = dir(home).join(format!("{name}.json"));
-    match std::fs::remove_file(&path) {
+    match crate::home_fs::remove_file(&path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", path.display())),

@@ -8,6 +8,8 @@ about = "Expiry, replacement and cancellation through remote lease, using tempor
 inputs = [
   "ci/steps.d/loop-initial-lease.toml",
   "scripts/cmux-next/loop.py",
+  "scripts/ci/new_red_only.sh",
   "tests/test_loop_initial_lease.py",
 ]
-run = "python3 tests/test_loop_initial_lease.py"
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py).
+run = 'scripts/ci/new_red_only.sh loop-initial-lease -- python3 tests/test_loop_initial_lease.py'

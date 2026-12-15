@@ -90,3 +90,15 @@ fn of_session_augments_persisted_antigravity_modes_once() {
         .collect();
     assert_eq!(claude_ids, vec!["default", "auto"]);
 }
+
+#[test]
+fn config_only_mode_uses_the_reported_value_and_never_guesses_a_default() {
+    let mut options = json!([option("mode", "mode", &["build", "plan"])]);
+    assert_eq!(permission_modes(None, Some(&options)), None);
+    options[0]["currentValue"] = json!("plan");
+    let view = permission_modes(None, Some(&options)).unwrap();
+    assert_eq!(view["currentModeId"], "plan");
+    assert_eq!(view["availableModes"][0]["id"], "build");
+    options[0]["currentValue"] = json!("other");
+    assert_eq!(permission_modes(None, Some(&options)), None);
+}
