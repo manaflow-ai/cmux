@@ -348,7 +348,7 @@ keyed! {
     /// `_acpmux/subagent_stop`.
     SubagentStopParams: ["sessionId", "subagentSessionId"];
     /// `_acpmux/subagent_transcript`.
-    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "before", "after", "limit"];
+    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "toolUseId", "before", "after", "limit"];
     /// `_acpmux/subagents`.
     SubagentListParams: ["sessionId", "ended"];
     /// `_acpmux/subsession/limits`.

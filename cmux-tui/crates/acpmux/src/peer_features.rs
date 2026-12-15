@@ -124,6 +124,11 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
         id: crate::hub::SUBAGENT_TRANSCRIPT_FEATURE,
         gates: &[m::MUX_SUBAGENT_TRANSCRIPT],
     },
+    // A transcript found by its Agent tool call (`hub/subagent_transcript.rs`).
+    PeerFeature {
+        id: crate::hub::SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE,
+        gates: &["param:_acpmux/subagent_transcript#toolUseId"],
+    },
     PeerFeature { id: crate::hub::NATIVE_HISTORY_FEATURE, gates: &[m::MUX_NATIVE_HISTORY] },
     PeerFeature { id: crate::attach::FEATURE, gates: &[] },
     PeerFeature { id: crate::prompt_uploads::FEATURE, gates: &[] },
