@@ -24,7 +24,7 @@ import Testing
         -> (AcpmuxHub, MockMacLink, AcpmuxSessionSource, AgentChatStore) {
         let link = ChatPromptBlipTests.link(mac)
         let hub = AcpmuxHub()
-        hub.keepsSendsOffline = { true }
+        hub.pendingPrompts = .inMemory()
         hub.heldSendsDirectory = directory
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let source = hub.source(sessionID: "s1", summary: Self.summary)
@@ -54,6 +54,7 @@ import Testing
         #expect(store.returnedDraft == nil)
         var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
         #expect(kept.load().map(\.text) == ["first", "second"], "kept on disk")
+        #expect(hub.pendingPrompts.count == 0)
 
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         await settle { mac.prompts.count == 2 }
@@ -61,6 +62,29 @@ import Testing
         #expect(mac.prompts.map(\.text) == ["first", "second"], "in order, each once")
         #expect(store.returnedDraft == nil)
         #expect(kept.load().isEmpty, "answered sends leave the disk")
+    }
+
+    @Test func aRestoredSendHasOneOwnerEvenWhenTheOldPendingStoreContainsIt() async throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var previous = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct-1", macID: "mac-1", tabID: "s1"))
+        let hub = AcpmuxHub()
+        hub.heldSendsDirectory = folder
+        hub.pendingPrompts = .inMemory()
+        hub.pendingPrompts.save(key, [.init(promptID: "p1", text: "one", steer: false, at: Date())])
+        previous.put(.init(promptID: "p1", text: "one", steer: false, tappedMs: 1_000,
+                           blocks: [.object(["type": .string("text"), "text": .string("one")])]))
+        let source = hub.source(sessionID: "s1", summary: Self.summary)
+        let store = AgentChatStore(source: source)
+        #expect(source.shown.map(\.promptID) == ["p1"])
+        #expect(hub.pendingPrompts.count == 0)
+        let mac = Mac()
+        let link = ChatPromptBlipTests.link(mac)
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { !mac.prompts.isEmpty && previous.load().isEmpty }
+        #expect(mac.prompts.map(\.promptID) == ["p1"])
+        #expect(store.returnedDraft == nil)
     }
 
     @Test func sendsKeptByAKilledRunGoAgainAsResendsInTapOrder() async throws {

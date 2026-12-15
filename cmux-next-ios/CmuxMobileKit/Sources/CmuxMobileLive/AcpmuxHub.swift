@@ -1633,6 +1633,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let instant = now()
         let wallNow = Date().timeIntervalSince1970 * 1000
         let kept = store.load()
+        let restoredIDs = Set(kept.map(\.promptID))
+        restoredPending.removeAll { restoredIDs.contains($0.promptID) }
+        keepPending()
         for entry in kept {
             guard let blocks = entry.blocks else {
                 // A send with attachments (their bytes are not kept): its text comes back to the
@@ -1647,6 +1650,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                     resend: true, blocks: blocks, at: instant - age)
             prompt.waitingSince = instant
             heldPrompts.append(prompt)
+            show(text: entry.text, attachments: [], promptID: entry.promptID, steer: entry.steer)
         }
         sendStore = store
         guard !kept.isEmpty else { return }
@@ -1708,7 +1712,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// run's not dealt with yet) when they changed.
     private func keepPending() {
         guard let hub else { return }
-        let entries = restoredPending + shown.filter { $0.attachments.isEmpty }.map {
+        let entries = restoredPending + (keepsSends ? [] : shown).filter { $0.attachments.isEmpty }.map {
             PendingPromptStore.Entry(promptID: $0.promptID, text: $0.text, steer: $0.steers != nil, at: $0.at)
         }
         guard entries != (keptPending ?? []) || (keptPending == nil && !entries.isEmpty) else { return }
