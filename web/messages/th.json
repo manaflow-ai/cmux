@@ -5691,6 +5691,16 @@
     "successBodyAny": "เราจะส่งอีเมลถึงคุณเมื่อ cmux พร้อมใช้งานบนแพลตฟอร์มของคุณ",
     "done": "เสร็จสิ้น"
   },
+  "ios": {
+    "chiefAlt": "การสนทนากับ Chief เกี่ยวกับโปรเจกต์บน Mac",
+    "workspacesAlt": "รายการพื้นที่ทำงานของ Mac ใน cmux บน iPhone",
+    "galleryTitle": "สำรวจ cmux สำหรับ iPhone",
+    "terminalLabel": "{name} ในเทอร์มินัล",
+    "chatLabel": "แชตกับ {name}",
+    "browserLabel": "เบราว์เซอร์",
+    "tabsLabel": "ภาพรวมแท็บ",
+    "galleryItemAlt": "{name} ใน cmux บน iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "เบราว์เซอร์ cmux",
     "title": "cmux สำหรับ {platform}",

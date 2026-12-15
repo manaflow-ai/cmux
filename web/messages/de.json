@@ -5686,6 +5686,16 @@
     "successBodyAny": "Wir benachrichtigen dich per E-Mail, sobald cmux für deine Plattform bereit ist.",
     "done": "Fertig"
   },
+  "ios": {
+    "chiefAlt": "Chat mit Chief über Projekte auf dem Mac",
+    "workspacesAlt": "Liste der Mac-Arbeitsbereiche in cmux auf dem iPhone",
+    "galleryTitle": "Ein Blick in cmux für iPhone",
+    "terminalLabel": "{name} im Terminal",
+    "chatLabel": "Chat mit {name}",
+    "browserLabel": "Browser",
+    "tabsLabel": "Tabübersicht",
+    "galleryItemAlt": "{name} in cmux auf dem iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "cmux Browser",
     "title": "cmux für {platform}",

@@ -5683,6 +5683,16 @@
     "successBodyAny": "Vi sender deg en e-post når cmux er klar for plattformen din.",
     "done": "Ferdig"
   },
+  "ios": {
+    "chiefAlt": "Chat med Chief om prosjekter på Macen",
+    "workspacesAlt": "Liste over arbeidsområder fra Macen i cmux på iPhone",
+    "galleryTitle": "Se cmux for iPhone",
+    "terminalLabel": "{name} i terminalen",
+    "chatLabel": "Chat med {name}",
+    "browserLabel": "Nettleser",
+    "tabsLabel": "Faneoversikt",
+    "galleryItemAlt": "{name} i cmux på iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "cmux-nettleser",
     "title": "cmux for {platform}",

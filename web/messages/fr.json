@@ -5688,6 +5688,16 @@
     "successBodyAny": "Nous vous enverrons un e-mail dès que cmux sera prêt pour votre plateforme.",
     "done": "Terminé"
   },
+  "ios": {
+    "chiefAlt": "Discussion avec Chief sur les projets du Mac",
+    "workspacesAlt": "Liste des espaces de travail du Mac dans cmux sur iPhone",
+    "galleryTitle": "Aperçu de cmux pour iPhone",
+    "terminalLabel": "{name} dans le terminal",
+    "chatLabel": "Discussion avec {name}",
+    "browserLabel": "Navigateur",
+    "tabsLabel": "Vue d’ensemble des onglets",
+    "galleryItemAlt": "{name} dans cmux sur iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "Navigateur cmux",
     "title": "cmux pour {platform}",

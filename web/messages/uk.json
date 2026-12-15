@@ -5756,6 +5756,16 @@
     "successBodyAny": "Ми напишемо вам, коли cmux буде готовий для вашої платформи.",
     "done": "Готово"
   },
+  "ios": {
+    "chiefAlt": "Чат із Chief про проєкти на Mac",
+    "workspacesAlt": "Список робочих просторів Mac у cmux на iPhone",
+    "galleryTitle": "Як виглядає cmux на iPhone",
+    "terminalLabel": "{name} у терміналі",
+    "chatLabel": "Чат із {name}",
+    "browserLabel": "Браузер",
+    "tabsLabel": "Огляд вкладок",
+    "galleryItemAlt": "{name} у cmux на iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "Браузер cmux",
     "title": "cmux для {platform}",

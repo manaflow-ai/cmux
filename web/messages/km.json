@@ -5684,6 +5684,16 @@
     "successBodyAny": "យើងនឹងផ្ញើអ៊ីមែលទៅអ្នក ពេល cmux រួចរាល់សម្រាប់វេទិការបស់អ្នក។",
     "done": "រួចរាល់"
   },
+  "ios": {
+    "chiefAlt": "ការជជែកជាមួយ Chief អំពីគម្រោងនៅលើ Mac",
+    "workspacesAlt": "បញ្ជីកន្លែងធ្វើការរបស់ Mac ក្នុង cmux នៅលើ iPhone",
+    "galleryTitle": "ស្វែងយល់ពី cmux សម្រាប់ iPhone",
+    "terminalLabel": "{name} ក្នុងស្ថានីយបញ្ជា",
+    "chatLabel": "ជជែកជាមួយ {name}",
+    "browserLabel": "កម្មវិធីរុករកតាមអ៊ីនធឺណិត",
+    "tabsLabel": "ទិដ្ឋភាពទូទៅនៃផ្ទាំង",
+    "galleryItemAlt": "{name} ក្នុង cmux នៅលើ iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "កម្មវិធីរុករក cmux",
     "title": "cmux សម្រាប់ {platform}",

@@ -5685,6 +5685,16 @@
     "successBodyAny": "Te enviaremos un correo cuando cmux esté listo para tu plataforma.",
     "done": "Listo"
   },
+  "ios": {
+    "chiefAlt": "Chat con Chief sobre los proyectos del Mac",
+    "workspacesAlt": "Lista de espacios de trabajo del Mac en cmux para iPhone",
+    "galleryTitle": "Así es cmux para iPhone",
+    "terminalLabel": "{name} en la terminal",
+    "chatLabel": "Chat con {name}",
+    "browserLabel": "Navegador",
+    "tabsLabel": "Vista general de pestañas",
+    "galleryItemAlt": "{name} en cmux para iPhone"
+  },
   "browserDownloads": {
     "eyebrow": "Navegador cmux",
     "title": "cmux para {platform}",
