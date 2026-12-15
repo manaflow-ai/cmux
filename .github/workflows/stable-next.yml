@@ -905,12 +905,14 @@ jobs:
                echo "::error title=cmux NEXT Stable::Sentry could not be read for $RELEASE"; exit 1 ;;
           esac
 
+  # perf-budgets no longer gates publish (Leo, 2026-12-15: "Just remove the perf thing on release at least for now").
+  # The perf job still runs and its Slack lane still reports the verdict; it just does not hold the release.
   publish:
-    needs: [plan, crash-class, perf-budgets-fleet, sign, smoke-27, smoke-26, soak]
+    needs: [plan, crash-class, sign, smoke-27, smoke-26, soak]
     concurrency:
       group: stable-next-publish-${{ github.ref_name }}
       cancel-in-progress: false
-    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.perf-budgets-fleet.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success' && needs.soak.result == 'success'
+    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success' && needs.soak.result == 'success'
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20
