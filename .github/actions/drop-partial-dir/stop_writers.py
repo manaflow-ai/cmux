@@ -1,4 +1,4 @@
-"""Stop every process with its cwd or an open file in a directory: an extractor a step timeout orphaned.
+"""Stop every process still writing in a directory: an extractor a step timeout orphaned.
 
 Usage: stop_writers.py DIR. Linux only (reads /proc); elsewhere it does nothing. Never fails.
 """
@@ -10,6 +10,7 @@ import time
 
 
 def holders(roots: set[str], skip: set[int]) -> dict[int, str]:
+    """Processes with the directory as cwd, an open file in it, or its path on their command line."""
     found: dict[int, str] = {}
     try:
         names = os.listdir("/proc")
@@ -19,6 +20,14 @@ def holders(roots: set[str], skip: set[int]) -> dict[int, str]:
         if not name.isdigit() or int(name) in skip:
             continue
         base = f"/proc/{name}"
+        try:
+            with open(f"{base}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue
+        if any(f" {root} " in f" {cmd} " or f" {root}/" in f" {cmd}" for root in roots):
+            found[int(name)] = cmd
+            continue
         links = ["cwd"]
         try:
             links += [f"fd/{fd}" for fd in os.listdir(f"{base}/fd")]
@@ -30,11 +39,6 @@ def holders(roots: set[str], skip: set[int]) -> dict[int, str]:
             except OSError:
                 continue
             if any(target == root or target.startswith(root + "/") for root in roots):
-                try:
-                    with open(f"{base}/cmdline", "rb") as f:
-                        cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
-                except OSError:
-                    cmd = "?"
                 found[int(name)] = cmd
                 break
     return found
@@ -46,18 +50,18 @@ def main() -> int:
     root = sys.argv[1].rstrip("/")
     roots = {root, os.path.realpath(root)}
     skip = {os.getpid(), os.getppid()}
-    # tar holds no file under the directory between two entries, so one empty scan proves little: keep scanning
-    # until several in a row come back empty, bounded well under the calling step's minute.
-    deadline = time.monotonic() + 20
-    quiet = 0
+    # A writer holds a file in the directory only while it writes one (tar between two entries holds none), so
+    # one empty scan proves little: scan back to back until none has turned up for 3 s, bounded well under the
+    # calling step's minute.
+    deadline = time.monotonic() + 30
+    last_seen = time.monotonic()
     stopped: set[int] = set()
-    while quiet < 5 and time.monotonic() < deadline:
+    while time.monotonic() - last_seen < 3 and time.monotonic() < deadline:
         found = holders(roots, skip)
         if not found:
-            quiet += 1
-            time.sleep(0.2)
+            time.sleep(0.005)
             continue
-        quiet = 0
+        last_seen = time.monotonic()
         for pid, cmd in found.items():
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -66,7 +70,6 @@ def main() -> int:
             if pid not in stopped:
                 stopped.add(pid)
                 print(f"stop_writers: killed pid {pid} still writing in {root}: {cmd[:200]}")
-        time.sleep(0.1)
     if not stopped:
         print(f"stop_writers: nothing was writing in {root}")
     return 0

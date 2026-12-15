@@ -201,7 +201,7 @@ jobs:
 
       # The restore's orphaned extractor can still be writing in the target, which made a bare `rm -rf` fail
       # ("Directory not empty", fast gates job 152115724579, 2026-12-14). This stops it first and never fails.
-      - name: Drop the target the seed restore did not finish
+      - name: Drop a target the seed restore did not finish
         if: ${{ steps.seed.outcome != 'success' }}
         timeout-minutes: 3
         continue-on-error: true

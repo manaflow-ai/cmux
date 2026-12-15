@@ -37,13 +37,14 @@ class DropPartialDirTest(unittest.TestCase):
             # A writer like tar -P: keeps creating files in the directory, with one open, until it is stopped.
             writer = subprocess.Popen([sys.executable, "-c", (
                 "import os, sys, itertools\n"
-                "d = sys.argv[1]\n"
+                "d = os.environ['WRITE_IN']\n"
                 "for i in itertools.count():\n"
                 "    sub = os.path.join(d, f'pkg{i % 50}')\n"
                 "    os.makedirs(sub, exist_ok=True)\n"
                 "    with open(os.path.join(sub, f'f{i}'), 'w') as f:\n"
                 "        f.write('x' * 4096)\n"
-            ), str(cache)])
+            # The directory comes through the environment, so only its open files can give the writer away.
+            )], env=dict(os.environ, WRITE_IN=str(cache)))
             try:
                 result, github_env = run_action("~/.bun/install/cache", home, "BUN_INSTALL_CACHE_DIR")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -868,7 +868,6 @@ jobs:
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-cache.outcome == 'failure' || steps.bun-cache.outcome == 'cancelled' || steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        continue-on-error: true
         uses: ./.github/actions/drop-partial-dir
         with:
           path: ~/.bun/install/cache
@@ -2284,7 +2283,6 @@ jobs:
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        continue-on-error: true
         uses: ./.github/actions/drop-partial-dir
         with:
           path: ~/.bun/install/cache
