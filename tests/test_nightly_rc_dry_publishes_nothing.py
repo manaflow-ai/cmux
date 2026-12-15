@@ -529,9 +529,21 @@ class RcPrepareOnly(unittest.TestCase):
     def test_old_helper_cannot_start_preparation_or_publish(self):
         context = {"inputs.rc_dry": "prepare:" + self.pin, "steps.decide.outputs.should_publish": "true",
                    "steps.decide.outputs.should_build": "true", "steps.decide.outputs.no_publish": "false"}
-        for key, expected in (("should_publish", "false"), ("no_publish", "true"), ("should_build", "false")):
+        for key, expected in (("should_publish", "false"), ("no_publish", "true")):
             condition = strip_expr(self.jobs["decide"]["outputs"][key])
             self.assertEqual(Evaluator(lambda k: context.get(k, "")).evaluate(condition), expected, key)
+
+        contract = self.step("decide", "rc-contract")
+        self.assertNotIn("continue-on-error", contract)
+        self.assertNotEqual(subprocess.run(["bash", "-e", "-c", contract["run"]], capture_output=True).returncode, 0)
+        context.update({"github.sha": self.pin, "steps.decide.outputs.head_sha": self.pin,
+                        "steps.decide.outputs.track": "rc"})
+        for flag, publish, veto, refuse in (("", "true", "false", True), ("", "false", "true", True),
+                                            ("true", "true", "true", True), ("true", "false", "false", True),
+                                            ("true", "false", "true", False)):
+            context.update({"steps.decide.outputs.rc_prepare_only": flag,
+                            "steps.decide.outputs.should_publish": publish, "steps.decide.outputs.no_publish": veto})
+            self.assertIs(Evaluator(context.__getitem__).evaluate(strip_expr(contract["if"])), refuse)
 
     def test_prepare_only_reaches_build_sign_verify_and_run_artifacts(self):
         jobs, off, decision, lookup = analyse(self.ref, prepare_sha=self.pin)

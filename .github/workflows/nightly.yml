@@ -359,7 +359,7 @@ jobs:
     runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
-      should_build: ${{ (!startsWith(inputs.rc_dry, 'prepare:') || steps.decide.outputs.rc_prepare_only == 'true') && steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
+      should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
       decision_reason: ${{ steps.saved-data.outcome == 'failure' && 'The saved-data check refused the update.' || steps.app-input-digest.outputs.skip_unchanged == 'true' && 'The app input digest matches the published build.' || steps.decide.outputs.decision_reason }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
@@ -606,7 +606,12 @@ jobs:
         with:
           script: return await require('./scripts/ci/nightly-steps/decide.cjs')({require, __original_require__, github, octokit, getOctokit, context, core, exec, glob, io})
       - name: Refuse a decision helper without the pinned preparation contract
-        if: startsWith(inputs.rc_dry, 'prepare:') && (steps.decide.outputs.rc_prepare_only != 'true' || steps.decide.outputs.head_sha != github.sha || steps.decide.outputs.should_publish != 'false' || steps.decide.outputs.no_publish != 'true')
+        id: rc-contract
+        if: >-
+          startsWith(inputs.rc_dry, 'prepare:') &&
+          (steps.decide.outputs.rc_prepare_only != 'true' || steps.decide.outputs.head_sha != github.sha ||
+           steps.decide.outputs.track != 'rc' || steps.decide.outputs.should_build != 'true' ||
+           steps.decide.outputs.should_publish != 'false' || steps.decide.outputs.no_publish != 'true')
         run: echo "::error::This decision helper cannot prepare an RC safely" && exit 1
       - name: Shadow the app-input digest
         id: app-input-digest
