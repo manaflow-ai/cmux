@@ -2541,6 +2541,7 @@ jobs:
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
+          python3 tests/test_react_apps_shard_fail_fast.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
@@ -3166,6 +3167,10 @@ jobs:
       - name: Validate an iOS live pair heals a gone Mac app and a stale rig keychain record
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_selfheal.py
+
+      - name: Validate an iOS live checkout that fails stops pair-up and the receipt names the built commit
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_checkout_stops.py
 
       - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}

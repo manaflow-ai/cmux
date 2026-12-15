@@ -767,8 +767,9 @@ fn a_daemon_answer_resets_the_missing_socket_grace() {
 
 #[test]
 fn continuous_socket_absence_expires_at_the_grace_boundary() {
-    let daemon = FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
-        .missing(usize::MAX);
+    let daemon =
+        FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
+            .missing(usize::MAX);
     let asks = daemon.asks.clone();
     let mut caller = caller(daemon).detached();
     caller.sleep = |_| {};
