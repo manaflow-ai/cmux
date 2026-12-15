@@ -27,7 +27,7 @@
      "nightly-next-one": "waiting"
     },
     "why_contains": [
-     "glaeda-trusted-next-signing"
+     "mac-trusted-signing"
     ]
    }
   }
