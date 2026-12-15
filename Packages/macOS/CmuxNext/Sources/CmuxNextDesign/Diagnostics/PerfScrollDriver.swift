@@ -34,9 +34,9 @@ public final class PerfScrollDriver {
     private var aimedAt: String?
 
     /// The largest shown view (not hidden, nonzero visible rect) whose class name is `name` (unqualified or
-    /// qualified), and its window: the app's visible windows front to back, the first that has one.
+    /// qualified), and its window: every visible window, panels too (the palette, popups), highest level first, then front to back.
     private static func largestShown(_ name: String) -> (NSWindow, NSView)? {
-        for window in NSApp.orderedWindows where window.isVisible {
+        for window in NSApp.windows.filter(\.isVisible).sorted(by: { ($0.level.rawValue, -$0.orderedIndex) > ($1.level.rawValue, -$1.orderedIndex) }) {
             guard let root = window.contentView?.superview ?? window.contentView else { continue }
             var best: (NSView, CGFloat)?
             var stack: [NSView] = [root]
