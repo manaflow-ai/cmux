@@ -3238,6 +3238,10 @@ class LookKitErrorTest(unittest.TestCase):
             def socket(self):
                 return "/tmp/look-test.sock"
 
+            def app(self):
+                # A look with no route runs LOOK_START through the copy's own CLI; there is none here, so they fail.
+                return Path("/nonexistent/look-test.app")
+
             def remember(self, **fields):
                 pass
 
@@ -3990,6 +3994,88 @@ class GithubRefsSeedTest(unittest.TestCase):
         self.assertIn("/*", hv.WEB_SPARSE)
         dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
         self.assertEqual(dropping, [])
+
+
+
+
+class WarmCaptureFastPathsTest(unittest.TestCase):
+    def test_shooter_caches_window_id_and_refreshes_once_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shoot = hv.Shooter()
+            wids = iter([101, 202])
+            shots = []
+
+            def fake_run(argv, **kw):
+                shots.append(list(argv))
+                if "-l101" in argv and len(shots) == 3:
+                    return subprocess.CompletedProcess(argv, 1, "", "window closed")
+                Path(argv[-1]).write_bytes(b"png")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv, "window_id", side_effect=lambda _pid: next(wids)) as wid_mock, \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(shoot(42, Path(tmp) / "s1.png"), "screencapture")
+                self.assertEqual(shoot(42, Path(tmp) / "s2.png"), "screencapture")
+                self.assertEqual(wid_mock.call_count, 1, "second shot reuses cached window id")
+                # Third shot fails on stale wid 101 and refreshes once to 202.
+                self.assertEqual(shoot(42, Path(tmp) / "s3.png"), "screencapture")
+                self.assertEqual(wid_mock.call_count, 2)
+                self.assertIn("-l202", shots[-1])
+
+    def test_repaint_wait_skips_extra_stable_poll_on_change_timeout_and_take_reuses_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp) / "scratch"
+            scratch.mkdir()
+            calls = []
+
+            def fake_shoot(_pid, path):
+                calls.append(path)
+                path.write_bytes(b"frame-bytes")
+                return "screencapture"
+
+            repaint = hv.Repaint(fake_shoot, 42, scratch)
+            repaint.path.write_bytes(b"frame-bytes")
+            repaint.last = hv.png_pixels(repaint.path)
+
+            with unittest.mock.patch.object(hv, "wait_until", return_value=False), \
+                    unittest.mock.patch.object(hv, "wait_stable", side_effect=AssertionError("redundant wait_stable")), \
+                    unittest.mock.patch.object(hv, "log"):
+                repaint.wait("the web reload", 20.0, changed=True)
+
+            self.assertTrue(repaint.settled)
+            dest = Path(tmp) / "out/after/light.png"
+            self.assertTrue(repaint.take(dest))
+            self.assertEqual(dest.read_bytes(), b"frame-bytes")
+            self.assertFalse(repaint.take(dest), "settled frame is consumed once")
+
+    def test_theme_pair_reuses_settled_repaint_frame_without_redundant_shoot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            scratch = Path(tmp) / "scratch"
+            scratch.mkdir()
+            colors = [b"light-pixels", b"dark-pixels"]
+            mode_idx = [-1]
+            shoot_calls = []
+
+            def fake_set_theme(_sock, mode, *_a, **_k):
+                mode_idx[0] = 0 if mode == "light" else 1
+                return []
+
+            def fake_shoot(_pid, path):
+                shoot_calls.append(str(path))
+                path.write_bytes(colors[mode_idx[0]])
+                return "screencapture"
+
+            repaint = hv.Repaint(fake_shoot, 42, scratch)
+            with unittest.mock.patch.object(hv, "set_theme", side_effect=fake_set_theme), \
+                    unittest.mock.patch.object(hv, "wait_until", side_effect=lambda fn, *a, **k: bool(fn())), \
+                    unittest.mock.patch.object(hv, "wait_stable", side_effect=lambda fn, *a, **k: fn()):
+                ok = hv.theme_pair("after", out, "/sock", 42, repaint, fake_shoot, {"errors": []})
+            self.assertTrue(ok)
+            self.assertEqual((out / "after/light.png").read_bytes(), b"light-pixels")
+            self.assertEqual((out / "after/dark.png").read_bytes(), b"dark-pixels")
+            # No direct shoot calls to out/after/{light,dark}.png; only repaint.path was captured.
+            self.assertTrue(all(p.endswith("repaint.png") for p in shoot_calls), shoot_calls)
 
 
 if __name__ == "__main__":

@@ -2374,6 +2374,9 @@ public final class AgentChatStore {
     public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
     /// A seek is moving turns between the two spills (`seek(toHeld:)`).
     public private(set) var isSeeking = false
+    /// The last seek's move and read-back: done once the page it lands on is in `turns`. A test awaits it rather
+    /// than polling `isSeeking` against a wall clock that a busy main actor runs out (AgentChatSeekTests).
+    @ObservationIgnored private(set) var seekTask: Task<Void, Never>?
 
     /// The reader went to a place far from the window, among the turns on this phone's disk (the
     /// scroll indicator dragged, a fling into the room a list keeps for them): the window becomes
@@ -2421,7 +2424,7 @@ public final class AgentChatStore {
             isSeeking = true
             revision &+= 1
             refreshDerived()
-            Task { @MainActor [weak self] in
+            seekTask = Task { @MainActor [weak self] in
                 let moved = await spill.moveTop(atLeast: older - place, toBottomOf: newer)
                 guard let self else { return }
                 let count = min(moved, self.spilledTurns.count)
@@ -2457,7 +2460,7 @@ public final class AgentChatStore {
         revision &+= 1
         refreshEarlierHistory()
         refreshDerived()
-        Task { @MainActor [weak self] in
+        seekTask = Task { @MainActor [weak self] in
             // Whole pages, short of the place: the page read back after them holds it.
             let moved = await newerSpill.moveBottom(atLeast: skip - newerSpill.pageSize + 1, toTopOf: spill)
             guard let self else { return }

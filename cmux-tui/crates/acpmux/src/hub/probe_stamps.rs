@@ -86,4 +86,22 @@ impl Hub {
         }
         changed
     }
+
+    /// A model probe whose `session/new` listed the harness's own models proves its sign-in, as a
+    /// chat's `session/new` does (`lifecycle_cold_start.rs`): a health row an earlier refusal left
+    /// on signed out reads signed in again once the person signs in, in our terminal or their own
+    /// (Kiro after `kiro-cli login`, 2026-12-14). Not for harnesses that list models with no
+    /// sign-in: OpenCode's free models, and the providers routed through it.
+    pub(super) fn record_probe_sign_in(&self, name: &str, family: &str, reported_models: usize) {
+        if reported_models == 0
+            || matches!(family, "opencode" | "opencode-v2" | "github-copilot" | "openrouter")
+        {
+            return;
+        }
+        self.health.record_acp_auth_success(name, "the model probe's session/new listed its models");
+    }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "probe_auth_success_tests.rs"]
+mod probe_auth_success_tests;

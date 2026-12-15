@@ -1,4 +1,5 @@
 import { loginTerminal } from "./loginTerminal";
+import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -212,6 +213,7 @@ import {
 import {
   createPaneQueryClient,
   harnessCatalogKey,
+  rereadHarnesses,
   useHarnessCatalog,
   useHarnessesListed,
   type HarnessCatalogSource,
@@ -268,8 +270,7 @@ import { chatAccessGrants } from "./header/grantsMenu";
 import { SIGN_IN_REQUIRED } from "./startRefusal";
 import { type EmptyStateProjects } from "./EmptyState";
 import { isNewChat, projectName } from "./emptyStateModel";
-import type { TourOfferActions } from "./repoTour/TourOffer";
-import { dismissTour, isTourDismissed, offersTour, TOUR_PROMPT, type TourTask } from "./repoTour/tourModel";
+import type { TourTask } from "./repoTour/tourModel";
 import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
@@ -735,6 +736,7 @@ import {
   boundFamilyRoutes,
   harnessAuthStates,
   isHarnessUnsigned,
+  listedHarnessesKey,
   shortUnsignedBrand,
   signedOutHarnesses,
 } from "./signIn";
@@ -2234,7 +2236,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's folder, where a login terminal opens.
   const cwdRef = useRef(snapshot.summary?.cwd);
   cwdRef.current = snapshot.summary?.cwd;
+  const loginCatalog = useRef(pickerState.catalog);
+  loginCatalog.current = pickerState.catalog;
+  // A Log In's terminal is followed until the harness reads signed in or lists models, each look
+  // re-reading the lists (acpmux re-probes a harness whose sign-in files changed), then auth is
+  // read at once: a login in a split beside the composer never takes the pane's focus.
+  const followLogin = useCallback(
+    (harness: string) =>
+      watchLogin(harness, {
+        check: async (id) => {
+          const { health } = await readHarnessHealth({ id, refresh: true });
+          await rereadHarnesses(queryClient).catch(() => undefined);
+          return health ?? undefined;
+        },
+        listed: (id) =>
+          loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
+        signedIn: recheckAuth,
+      }),
+    [readHarnessHealth, recheckAuth, queryClient],
+  );
+  const openLogIn = useCallback(
+    (harness: string, login: string) => {
+      healthStale.current = true;
+      followLogin(harness);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+    },
+    [followLogin],
+  );
   const signedOutRechecked = useRef(0);
+  // A sign-in in any terminal re-probes its harness, which then lists models: read the rows again.
+  const listedKey = listedHarnessesKey(pickerState.catalog);
   useEffect(() => {
     const client = directClient.current;
     // A read matching what the pane holds keeps its objects: each new copy redrew the whole pane,
@@ -2260,7 +2291,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, listedKey]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(
@@ -2455,17 +2486,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           () => callNative("action.run", { id: CONNECT_ACTIONS.cloudSignIn }),
         ).catch(() => undefined);
       },
-      logIn: (_harness, login) => {
-        healthStale.current = true;
-        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
-      },
-      openLogIn: (_harness, login) => {
-        healthStale.current = true;
-        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
-          () => true,
-          () => false,
-        );
-      },
+      logIn: (harness, login) => void openLogIn(harness, login),
+      openLogIn,
     }),
     [
       signedOut,
@@ -2481,6 +2503,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       healthRecheck,
       authObservation,
       snapshot.summary?.cwd,
+      openLogIn,
     ],
   );
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
@@ -2526,6 +2549,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             // terminal tab on this click; coming back to the chat checks the harnesses again.
             logIn: (harness) => {
               healthStale.current = true;
+              followLogin(harness);
               return openAccountLogin(
                 healthRowsRef.current,
                 catalogRef.current,
@@ -2536,7 +2560,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth],
+    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -7485,7 +7509,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     supportsBtwGuest(directClient.current?.capabilities);
   const remoteRef = useRef(remoteChat);
   remoteRef.current = remoteChat;
-  // The repo tour's offer and Start (repoTour/) only for a chat on this Mac: not a peer's or Cloud
+  // The repo tour's Start (repoTour/) only for a chat on this Mac: not a peer's or Cloud
   // chat, nor one whose page talks to another machine's acpmux (chatMachine.ts `elsewhere`).
   const tourHere = !remoteChat && snapshot.origin !== "remote" && snapshot.origin !== "peer";
   // The one-time share nudge (share/shareNudgeModel.ts): the first chat on this Mac, its first reply.
@@ -11379,51 +11403,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (heroShown !== undefined) acpmuxPerf.noteStartState(heroShown);
   });
-  // The repo tour (repoTour/): a new chat in a folder no chat on this Mac has used offers it under
-  // the hero's question; Take the tour sends the tour prompt first, × closes the offer for that folder.
-  const [tourDismissed, setTourDismissed] = useState<ReadonlySet<string>>(() => new Set());
-  const tourCwd = composerSnapshot.summary?.cwd;
-  const tourOffered = useMemo(
-    () =>
-      Boolean(heroPicker) &&
-      tourHere &&
-      !cloudPicked &&
-      sandbox.mode !== "sandboxed" &&
-      offersTour({
-        cwd: tourCwd,
-        local: !composerSnapshot.summary?.peer && composerSnapshot.summary?.hostKind !== "cloud",
-        listed: composerSnapshot.listedSessions === true,
-        sessions: newTabSessions,
-        sessionId: snapshot.sessionId,
-        dismissed: (folder) => tourDismissed.has(folder) || isTourDismissed(folder),
-      }),
-    [
-      heroPicker,
-      tourHere,
-      cloudPicked,
-      sandbox.mode,
-      tourCwd,
-      composerSnapshot.summary?.peer,
-      composerSnapshot.summary?.hostKind,
-      composerSnapshot.listedSessions,
-      newTabSessions,
-      snapshot.sessionId,
-      tourDismissed,
-    ],
-  );
-  const tourOffer = useMemo<TourOfferActions | undefined>(
-    () =>
-      tourOffered && tourCwd
-        ? {
-            onTake: () => void callNative("chat.send", { text: TOUR_PROMPT }).catch(() => undefined),
-            onDismiss: () => {
-              dismissTour(tourCwd);
-              setTourDismissed((folders) => new Set(folders).add(tourCwd.replace(/(.)\/+$/, "$1")));
-            },
-          }
-        : undefined,
-    [tourOffered, tourCwd],
-  );
   // A tour task's Start (repoTour/TourCard.tsx): a new worktree of the chat's folder, then a tagged
   // chat there opened as this chat's side chat before its prompt goes. The prompt is the agent's
   // words, so it never runs in the person's checkout: no worktree means no task, and the card says why.
@@ -13336,7 +13315,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     githubRepository,
     sandboxView,
     sandboxHoldsChat,
-    tourOffer,
     chatTones,
     chatAgentNames,
     chatAgentOpen,

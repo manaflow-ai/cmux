@@ -6,6 +6,17 @@ set -euo pipefail
 job_zig="$(command -v zig || true)"
 export PATH="$HOME/.cargo/bin:$PATH"
 
+# Some owned runners export the internal HTTP mirror for rustup. The installer
+# enforces HTTPS for its downloader, so that URL fails before rustup exists.
+# Fall back to the public HTTPS mirror for this install and for later target
+# downloads while retaining any already-usable HTTPS mirror configuration.
+case "${RUSTUP_UPDATE_ROOT:-}" in
+  http://*) export RUSTUP_UPDATE_ROOT="https://static.rust-lang.org/rustup" ;;
+esac
+case "${RUSTUP_DIST_SERVER:-}" in
+  http://*) export RUSTUP_DIST_SERVER="https://static.rust-lang.org" ;;
+esac
+
 if ! command -v rustup >/dev/null 2>&1; then
   # To a file first: a retried transfer never pipes a partial installer into sh.
   rustup_init="$(mktemp "${TMPDIR:-/tmp}/rustup-init.XXXXXX")"

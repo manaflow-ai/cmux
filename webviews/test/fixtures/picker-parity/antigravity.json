@@ -1,0 +1,1728 @@
+{
+ "harness": "antigravity",
+ "family": "antigravity",
+ "captured": "agy acp, signed in, 2026-12-14",
+ "initialize": {
+  "protocolVersion": 1,
+  "agentCapabilities": {},
+  "authMethods": [],
+  "agentInfo": {
+   "name": "Antigravity ACP Server",
+   "version": "1.5.30"
+  }
+ },
+ "sessionNew": {
+  "sessionId": "parity-1",
+  "configOptions": [
+   {
+    "id": "model",
+    "name": "Model",
+    "category": "model",
+    "type": "select",
+    "currentValue": "gemini-4-neon",
+    "options": [
+     {
+      "value": "gemini-4-neon",
+      "name": "Gemini 4 Neon"
+     },
+     {
+      "value": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon"
+     },
+     {
+      "value": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen"
+     },
+     {
+      "value": "gemini-pro-orchestrator-neon",
+      "name": "Orchestrator (Neon)"
+     },
+     {
+      "value": "gemini-pro-orchestrator",
+      "name": "Orchestrator (Carbon)"
+     },
+     {
+      "value": "gemini-pro-orchestrator-argon",
+      "name": "Orchestrator (Argon)"
+     },
+     {
+      "value": "claude-opus-5-5",
+      "name": "Claude Opus 5.5"
+     },
+     {
+      "value": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5"
+     }
+    ]
+   },
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "models": {
+   "currentModelId": "gemini-4-neon-high",
+   "availableModels": [
+    {
+     "modelId": "gemini-4-neon-high",
+     "name": "Gemini 4 Neon (High)"
+    },
+    {
+     "modelId": "gemini-4-neon-xhigh",
+     "name": "Gemini 4 Neon (XHigh)"
+    },
+    {
+     "modelId": "gemini-4-neon-medium",
+     "name": "Gemini 4 Neon (Medium)"
+    },
+    {
+     "modelId": "gemini-4-neon-low",
+     "name": "Gemini 4 Neon (Low)"
+    },
+    {
+     "modelId": "gemini-4-carbon-medium",
+     "name": "Gemini 4 Carbon (Medium)"
+    },
+    {
+     "modelId": "gemini-4-carbon-high",
+     "name": "Gemini 4 Carbon (High)"
+    },
+    {
+     "modelId": "gemini-4-carbon-low",
+     "name": "Gemini 4 Carbon (Low)"
+    },
+    {
+     "modelId": "gemini-4-hydrogen-high",
+     "name": "Gemini 4 Hydrogen (High)"
+    },
+    {
+     "modelId": "gemini-4-hydrogen-xhigh",
+     "name": "Gemini 4 Hydrogen (XHigh)"
+    },
+    {
+     "modelId": "gemini-4-hydrogen-medium",
+     "name": "Gemini 4 Hydrogen (Medium)"
+    },
+    {
+     "modelId": "gemini-4-hydrogen-low",
+     "name": "Gemini 4 Hydrogen (Low)"
+    },
+    {
+     "modelId": "gemini-pro-orchestrator-neon",
+     "name": "Orchestrator (Neon)"
+    },
+    {
+     "modelId": "gemini-pro-orchestrator",
+     "name": "Orchestrator (Carbon)"
+    },
+    {
+     "modelId": "gemini-pro-orchestrator-argon",
+     "name": "Orchestrator (Argon)"
+    },
+    {
+     "modelId": "claude-opus-5-5-low",
+     "name": "Claude Opus 5.5 (Low)"
+    },
+    {
+     "modelId": "claude-opus-5-5-medium",
+     "name": "Claude Opus 5.5 (Medium)"
+    },
+    {
+     "modelId": "claude-opus-5-5-high",
+     "name": "Claude Opus 5.5 (High)"
+    },
+    {
+     "modelId": "claude-sonnet-5-5-low",
+     "name": "Claude Sonnet 5.5 (Low)"
+    },
+    {
+     "modelId": "claude-sonnet-5-5-medium",
+     "name": "Claude Sonnet 5.5 (Medium)"
+    },
+    {
+     "modelId": "claude-sonnet-5-5-high",
+     "name": "Claude Sonnet 5.5 (High)"
+    }
+   ]
+  },
+  "modes": {
+   "currentModeId": "default",
+   "availableModes": [
+    {
+     "id": "default",
+     "name": "Default",
+     "description": "Ask before edits and commands, per your permission settings."
+    },
+    {
+     "id": "accept-edits",
+     "name": "Accept edits",
+     "description": "Approve file edits in the workspace without asking."
+    },
+    {
+     "id": "auto",
+     "name": "Auto",
+     "description": "Approve edits and safe commands; ask before irreversible actions."
+    },
+    {
+     "id": "plan",
+     "name": "Plan",
+     "description": "Plan carefully before executing a task."
+    }
+   ]
+  }
+ },
+ "selected": {
+  "gemini-4-neon": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-carbon": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-hydrogen": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-pro-orchestrator-neon": [
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-pro-orchestrator": [
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-pro-orchestrator-argon": [
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-opus-5-5": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-sonnet-5-5": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-neon-high": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-neon-xhigh": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "xhigh",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-neon-medium": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-neon-low": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "low",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-carbon-medium": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-carbon-high": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-carbon-low": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "low",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-hydrogen-high": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-hydrogen-xhigh": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "xhigh",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-hydrogen-medium": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "gemini-4-hydrogen-low": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "low",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     },
+     {
+      "value": "xhigh",
+      "name": "Extra"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-opus-5-5-low": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "low",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-opus-5-5-medium": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-opus-5-5-high": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-sonnet-5-5-low": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "low",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-sonnet-5-5-medium": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ],
+  "claude-sonnet-5-5-high": [
+   {
+    "id": "thought_level",
+    "name": "Thinking Level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "high",
+    "options": [
+     {
+      "value": "low",
+      "name": "Low"
+     },
+     {
+      "value": "medium",
+      "name": "Medium"
+     },
+     {
+      "value": "high",
+      "name": "High"
+     }
+    ]
+   },
+   {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+     {
+      "value": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+     },
+     {
+      "value": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Approve edits and safe commands; ask before irreversible actions."
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+     }
+    ]
+   }
+  ]
+ },
+ "expected": [
+  {
+   "id": "gemini-4-neon",
+   "name": "Gemini 4 Neon",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-carbon",
+   "name": "Gemini 4 Carbon",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen",
+   "name": "Gemini 4 Hydrogen",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-pro-orchestrator-neon",
+   "name": "Orchestrator (Neon)",
+   "levels": []
+  },
+  {
+   "id": "gemini-pro-orchestrator",
+   "name": "Orchestrator (Carbon)",
+   "levels": []
+  },
+  {
+   "id": "gemini-pro-orchestrator-argon",
+   "name": "Orchestrator (Argon)",
+   "levels": []
+  },
+  {
+   "id": "claude-opus-5-5",
+   "name": "Claude Opus 5.5",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-sonnet-5-5",
+   "name": "Claude Sonnet 5.5",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "gemini-4-neon-high",
+   "name": "Gemini 4 Neon (High)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-neon-xhigh",
+   "name": "Gemini 4 Neon (XHigh)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-neon-medium",
+   "name": "Gemini 4 Neon (Medium)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-neon-low",
+   "name": "Gemini 4 Neon (Low)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-carbon-medium",
+   "name": "Gemini 4 Carbon (Medium)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "gemini-4-carbon-high",
+   "name": "Gemini 4 Carbon (High)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "gemini-4-carbon-low",
+   "name": "Gemini 4 Carbon (Low)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen-high",
+   "name": "Gemini 4 Hydrogen (High)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen-xhigh",
+   "name": "Gemini 4 Hydrogen (XHigh)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen-medium",
+   "name": "Gemini 4 Hydrogen (Medium)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen-low",
+   "name": "Gemini 4 Hydrogen (Low)",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "claude-opus-5-5-low",
+   "name": "Claude Opus 5.5 (Low)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-opus-5-5-medium",
+   "name": "Claude Opus 5.5 (Medium)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-opus-5-5-high",
+   "name": "Claude Opus 5.5 (High)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-sonnet-5-5-low",
+   "name": "Claude Sonnet 5.5 (Low)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-sonnet-5-5-medium",
+   "name": "Claude Sonnet 5.5 (Medium)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "claude-sonnet-5-5-high",
+   "name": "Claude Sonnet 5.5 (High)",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  }
+ ]
+}

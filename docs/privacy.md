@@ -22,10 +22,10 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   frames, breadcrumbs, context, tags, request and user. `SeededSecretTests` puts known secrets in every field and
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
-  sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both go out for cmux
-  team accounts and TestFlight builds always. In the App Store build they go out until the person turns off Share
-  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is on until they do
-  (`TelemetryPreference.appStoreDefaultOn` is `true`), and turning it off stops collection and Sentry reporting and
+  sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both are always enabled for cmux
+  team accounts and cmux INTERNAL. In the main app, including when installed through TestFlight, everyone else can turn off Share
+  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it defaults to on for new installs and upgrades without a saved choice
+  (`TelemetryPreference.appStoreDefaultOn` is `true`). Turning it off stops collection and Sentry reporting and
   deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
   sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
@@ -42,8 +42,14 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
     sizes, bytes moved, uploads and downloads, timeouts and failures); for the link to a Mac, counts of its liveness
     checks and loss repair, how long and how many bytes an upload was held back, the fastest second each way, and how
     many dropped links had a transfer in flight or a failed check just before; memory, thermal and power state, memory warnings
-    and free storage (TestFlight builds only, never in the App Store build); launch time, and at launch whether the
+    and free storage (cmux INTERNAL only among distributed builds); launch time, and at launch whether the
     person is signed in and how many Macs the account lists as paired (`signed_in`, `paired_macs`).
+  - Workspace list loads (`workspace_list_fetch`): load type, outcome and reason code, timing by phase, row,
+    page and reply counts, data sizes, compression and paging options, and network, transport and route.
+    The record excludes workspace names, paths and IDs.
+  - Session timeline (`timeline_event`, restricted to verified team accounts with a service grant): sequences
+    of phone and Mac events with timings, outcomes, request IDs and hashed device identifiers. The phone has a
+    separate Record Session Timeline switch. See [the event inventory](../cmux-next-ios/docs/OBSERVABILITY.md#session-timeline-verified-manaflowai-accounts-only).
   - Usage (`usage_window`): per-feature foreground time and session counts (terminal, chat, browser, screen sharing,
     files, voice).
   - Stability (`app_exit`, `metrickit_daily`): why the last run ended, with the previous app version and build
