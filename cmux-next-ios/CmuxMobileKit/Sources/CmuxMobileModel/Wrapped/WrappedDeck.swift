@@ -48,12 +48,12 @@ public enum WrappedDeck {
     /// The person's working rhythm, from the hour most sessions start.
     public static func persona(peakHour: Int) -> (title: String, line: String) {
         switch peakHour {
-        case 0..<5: (title: "Night Owl", "Most of your agents started after midnight.")
-        case 5..<9: ("Early Riser", "You had agents working before most people had coffee.")
-        case 9..<12: ("Morning Shipper", "Your mornings were when the work got going.")
-        case 12..<17: ("Afternoon Engine", "Your afternoons were the busiest stretch.")
-        case 17..<21: ("Evening Builder", "You did your best work after hours.")
-        default: ("Late-Night Hacker", "Your agents worked late into the night.")
+        case 0..<4: (title: "Night Owl", line: "Most of your agents started after midnight.")
+        case 4..<9: (title: "Early Riser", line: "You had agents working before most people had coffee.")
+        case 9..<12: (title: "Morning Shipper", line: "Your mornings were when the work got going.")
+        case 12..<17: (title: "Afternoon Engine", line: "Your afternoons were the busiest stretch.")
+        case 17..<22: (title: "Evening Builder", line: "You did your best work after hours.")
+        default: (title: "Late-Night Hacker", line: "Your agents worked late into the night.")
         }
     }
 }

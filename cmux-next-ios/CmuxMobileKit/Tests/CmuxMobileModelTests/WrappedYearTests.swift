@@ -78,6 +78,7 @@ import Testing
         #expect(WrappedDeck.persona(peakHour: 23).title == "Late-Night Hacker")
         #expect(WrappedDeck.persona(peakHour: 2).title == "Night Owl")
         #expect(WrappedDeck.persona(peakHour: 7).title == "Early Riser")
+        #expect(WrappedDeck.persona(peakHour: 21).title == "Evening Builder")
     }
 
     @Test func ranksProjectsAgentsAndModels() {

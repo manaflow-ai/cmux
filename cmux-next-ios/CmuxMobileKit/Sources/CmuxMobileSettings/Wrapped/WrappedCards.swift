@@ -390,7 +390,7 @@ private struct HourDial: View {
                            with: .color(palette.ink.opacity(0.15)), lineWidth: 1)
             for hour in 0..<24 {
                 let angle = (Double(hour) / 24) * 2 * .pi - .pi / 2
-                let length = (radius - inner) * (0.08 + 0.92 * Double(hours[hour]) / maxValue) * progress
+                let length = (radius - inner) * (0.08 + 0.92 * Double(hours[hour]) / maxValue)
                 var path = Path()
                 path.move(to: CGPoint(x: center.x + inner * cos(angle), y: center.y + inner * sin(angle)))
                 path.addLine(to: CGPoint(x: center.x + (inner + length) * cos(angle), y: center.y + (inner + length) * sin(angle)))
@@ -400,8 +400,16 @@ private struct HourDial: View {
             context.fill(Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)), with: .color(palette.ink))
         }
         .aspectRatio(1, contentMode: .fit)
+        // A Canvas draws its last state, never the frames between: the dial grows and turns into place as a whole.
+        .scaleEffect(0.35 + 0.65 * progress)
+        .rotationEffect(.degrees(-120 * (1 - progress)))
+        .opacity(0.3 + 0.7 * progress)
         .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(duration: 1.2, bounce: 0.2).delay(0.3)) { progress = 1 }
+            if reduceMotion {
+                progress = 1
+            } else {
+                withAnimation(.spring(duration: 1.2, bounce: 0.25).delay(0.3)) { progress = 1 }
+            }
         }
         .accessibilityHidden(true)
     }
