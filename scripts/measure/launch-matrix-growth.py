@@ -38,7 +38,7 @@ def rows(lines):
             continue
         if (isinstance(row, dict) and isinstance(row.get("minute"), int)
                 and not isinstance(row["minute"], bool) and row["minute"] > 0
-                and _number(row.get("cpu_pct"))):
+                and _number(row.get("cpu_pct")) and row["cpu_pct"] >= 0):
             yield row
 
 
@@ -85,6 +85,9 @@ def incomplete_reasons(lines, expected_minutes=None):
             continue
         if "cpu_pct" in row and not _number(row["cpu_pct"]):
             reasons.append(f"minute {minute}: nonnumeric cpu_pct")
+            continue
+        if row.get("cpu_pct", 0) < 0:
+            reasons.append(f"minute {minute}: negative cpu_pct")
             continue
         if minute > 0 and "cpu_pct" not in row:
             reasons.append(f"minute {minute}: missing cpu_pct")

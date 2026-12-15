@@ -357,6 +357,10 @@ jobs:
           # The files those shards run, for react-apps-base-early (RFD 0023 item 3): only when the pick ran fewer
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
           rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$FULL_CI" != true ]; then
+            exit 0
+          fi
+          echo "early_base=true" >> "$GITHUB_OUTPUT"
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
           if [ -n "$shards" ] && [ -z "$halved" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
@@ -368,7 +372,7 @@ jobs:
       # Do not compile the base unless the early replay actually has files. Head/base remain distinct trees.
       - name: Plan the early base bundle
         id: base-bundle-plan
-        if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') && steps.reuse.outputs.react_apps == 'true' }}
+        if: ${{ steps.react-shards.outputs.early_base == 'true' }}
         env:
           REACT_APPS_CLASS: ${{ steps.react-shards.outputs.class }}
         run: |
@@ -377,8 +381,11 @@ jobs:
           cp scripts/ci/webviews_test_history.py "$plan/"
           only=()
           if [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; then
-            (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$plan/affected" || : > "$plan/affected"
-            [ ! -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ] || cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$plan/affected"
+            if [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
+              cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$plan/affected"
+            else
+              (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$plan/affected" || : > "$plan/affected"
+            fi
             [ ! -s "$plan/affected" ] || only=(--only "$plan/affected")
           fi
           head_key="$(python3 scripts/cmux-next/web-bundle-key.py . --source)"
@@ -2041,29 +2048,12 @@ jobs:
           # a release-notes highlight (cmux#53546 35726b7d, run 45771042383); the post-merge batch runs every file.
           if [ -n "$BASE_REF" ] && { [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; }; then
             affected_files="$RUNNER_TEMP/webviews-affected-files"
-            python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD > "$affected_files" || : > "$affected_files"
             # Shard 1 runs only the touched tests (webviews_pr_shards.py --direct-out), as one unsplit list, not its
             # share of the closure above: the touched tests in its own share and every touched test outside it that no
             # sampled shard runs (maybe none). No entry
             # (an every-shard pick, a failed pick, no file) keeps the closure share; "-" below marks no entry.
             own="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(d[sys.argv[2]]) if sys.argv[2] in d else "-")' \
               "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$CMUX_WEB_TEST_SHARD" 2>/dev/null)" || own="-"
-            if [ "$own" != - ] && [ -n "$own" ]; then
-              printf '%s\n' "$own" > "$affected_files"
-              export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
-              echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
-            fi
-            # Pass via CMUX_WEB_TEST_FILES_FROM instead of an inline env var: a wide closure (>128 KiB) hits Linux's
-            # MAX_ARG_STRLEN and makes subsequent commands (including `mkdir -p`) fail with E2BIG (exit 126).
-            unset CMUX_WEB_TEST_FILES || true
-            if [ -s "$affected_files" ]; then
-              export CMUX_WEB_TEST_FILES_FROM="$affected_files"
-            else
-              unset CMUX_WEB_TEST_FILES_FROM || true
-            fi
-            # A fast push (docs or comments only, webviews_pr_shards.py classify), or a pick that left shard 1 no
-            # touched test, runs no test file there: shard 1's checks above were its run. An empty head map is a run
-            # with no red, which react-apps-base-check passes.
             if [ "${{ matrix.shard }}" = 1 ] && { [ "$REACT_APPS_CLASS" = fast ] || [ -z "$own" ]; }; then
               printf '{}\n' > "$CMUX_WEB_TEST_RESULTS"
               if [ "$REACT_APPS_CLASS" = fast ]; then
@@ -2072,6 +2062,21 @@ jobs:
                 echo "shard 1 holds no touched test: its checks above were its run (webviews_pr_shards.py --direct-out)"
               fi
               exit 0
+            fi
+            if [ "$own" != - ] && [ -n "$own" ]; then
+              printf '%s\n' "$own" > "$affected_files"
+              export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
+              echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
+            else
+              python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD > "$affected_files" || : > "$affected_files"
+            fi
+            # Pass via CMUX_WEB_TEST_FILES_FROM instead of an inline env var: a wide closure (>128 KiB) hits Linux's
+            # MAX_ARG_STRLEN and makes subsequent commands (including `mkdir -p`) fail with E2BIG (exit 126).
+            unset CMUX_WEB_TEST_FILES || true
+            if [ -s "$affected_files" ]; then
+              export CMUX_WEB_TEST_FILES_FROM="$affected_files"
+            else
+              unset CMUX_WEB_TEST_FILES_FROM || true
             fi
           fi
           # A pull request's passes, as they come, for its next head (Upload the files that passed): the merge commit
@@ -2401,12 +2406,14 @@ jobs:
           only=()
           # A full-ci head whose pick ran runs the pick's files (Test webviews), so the same narrowing holds here.
           if [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; then
-            (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$RUNNER_TEMP/base-early/affected" ||
-              : > "$RUNNER_TEMP/base-early/affected"
             # A pull request whose pick ran fewer than every head shard: only those shards' files can be red there
             # (web-subarea-scope's pr-shard-files, RFD 0023 item 3).
-            [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ] &&
+            if [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
               cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$RUNNER_TEMP/base-early/affected"
+            else
+              (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$RUNNER_TEMP/base-early/affected" ||
+                : > "$RUNNER_TEMP/base-early/affected"
+            fi
             [ -s "$RUNNER_TEMP/base-early/affected" ] && only=(--only "$RUNNER_TEMP/base-early/affected")
           fi
           git checkout -q --detach HEAD^1
