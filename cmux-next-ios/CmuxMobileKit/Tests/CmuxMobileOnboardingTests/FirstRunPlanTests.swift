@@ -83,6 +83,18 @@ import Testing
         }
     }
 
+    /// The progress bar counts every planned page; Create your team stands where the space
+    /// choice it was pushed from does.
+    @Test func theProgressBarCountsThePlannedPages() {
+        let plan = SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true)
+        #expect(SetupFlow.progress(of: .intro, in: plan).map { [$0.index, $0.count] } == [0, 4])
+        #expect(SetupFlow.progress(of: .team, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .createTeam, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .notifications, in: plan).map { [$0.index, $0.count] } == [3, 4])
+        // A page the plan dropped after the team list loaded counts nowhere.
+        #expect(SetupFlow.progress(of: .pairMac, in: [.intro, .team]) == nil)
+    }
+
     @Test func everyStepNameRoundTrips() {
         for step in SetupFlow.Step.allCases { #expect(SetupFlow.Step(rawValue: step.rawValue) == step) }
     }

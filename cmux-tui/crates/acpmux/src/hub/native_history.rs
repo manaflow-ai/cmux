@@ -159,6 +159,19 @@ pub(super) fn turn_records(
     turn_id: &str,
     prompt_id: &str,
 ) -> Vec<TurnRecord> {
+    turn_records_with(turn, agent_sid, turn_id, prompt_id, None)
+}
+
+/// [`turn_records`], with each Claude Code Agent call's subagent records around its call when
+/// `subagents` names the chat (the acpmux session its subagents are under) and the subagent files
+/// beside its transcript (`adopt_subagents.rs`): an adopted chat shows its subagents as live.
+pub(super) fn turn_records_with(
+    turn: &PastTurn,
+    agent_sid: &str,
+    turn_id: &str,
+    prompt_id: &str,
+    subagents: Option<(&str, &crate::adopt_subagents::AgentFiles)>,
+) -> Vec<TurnRecord> {
     let update = |fields: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": fields}});
     let record = |dir, kind, msg, at| TurnRecord { dir, kind, msg, at, names_turn: false };
     // The turn ends with its answer, or its last tool call when that ended later.
@@ -199,6 +212,13 @@ pub(super) fn turn_records(
     for (i, tool) in turn.tools.iter().enumerate() {
         harness(&mut out, i, i + 1);
         let start = tool.started_at.or(tool.ended_at).or(started);
+        // A subagent comes before its Agent call, as live (`claude_stdio`'s `spawn_subagent`).
+        let agent =
+            subagents.and_then(|(chat, files)| crate::adopt_subagents::records(tool, chat, files));
+        let after = agent.and_then(|(spawned, after)| {
+            out.push(record("in", "subagent_spawned", update(spawned), start));
+            after
+        });
         let mut call = tool.call.clone();
         call.set("sessionUpdate", json!("tool_call"));
         call.set("toolCallId", json!(tool.id));
@@ -208,6 +228,13 @@ pub(super) fn turn_records(
         done.set("sessionUpdate", json!("tool_call_update"));
         done.set("toolCallId", json!(tool.id));
         out.push(record("in", "tool_call_update", update(done), tool.ended_at.or(start)));
+        if let Some(after) = after {
+            let kind = match after.get("sessionUpdate").and_then(Value::as_str) {
+                Some("subagent_progress") => "subagent_progress",
+                _ => "subagent_state_update",
+            };
+            out.push(record("in", kind, update(after), tool.ended_at.or(start)));
+        }
     }
     harness(&mut out, turn.tools.len(), usize::MAX);
     if !turn.answer.is_empty() {
