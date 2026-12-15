@@ -5658,7 +5658,7 @@ jobs:
   # Why: jobs/generate-nightly-deltas.md
   generate-nightly-deltas:
     environment: *release-environment
-    needs: [resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
+    needs: [published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
@@ -5688,7 +5688,8 @@ jobs:
         id: signer-scripts
         shell: bash
         env:
-          WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.scripts_sha256 }}
+          # The tail reads push-side outputs only through published-build (tests/test_nightly_next_tail_off_push_group.py).
+          WANT_SHA256: ${{ needs.published-build.outputs.scripts_sha256 }}
         run: |
           # Why: 2026-12-14-signer-scripts-by-digest.md
           set -euo pipefail
@@ -7981,6 +7982,8 @@ jobs:
       comment: ${{ steps.record.outputs.comment }}
       one_pkg: ${{ steps.record.outputs.one_pkg }}
       publish_attempt: ${{ steps.record.outputs.publish_attempt }}
+      # The signer scripts' pack digest for the tail's admit-signer-scripts step (empty in a dispatched tail run).
+      scripts_sha256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.scripts_sha256 }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
     env:
       GH_TOKEN_SPARES: *pool-spares-r1
