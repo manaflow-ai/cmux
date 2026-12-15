@@ -235,10 +235,8 @@ async fn signed_out_remaining_harnesses_refuse_probe_before_spawning_and_reprobe
 
     // Writing Kiro's data.sqlite3 triggers a fingerprint change for immediate re-probe.
     let kiro_bin = home.path().join("kiro-cli");
-    let kiro_hub = hub_for(
-        "kiro",
-        json!({"argv": [kiro_bin, "acp"], "family": "kiro", "env": clean_env}),
-    );
+    let kiro_hub =
+        hub_for("kiro", json!({"argv": [kiro_bin, "acp"], "family": "kiro", "env": clean_env}));
     let kiro_profile = kiro_hub.config.read().await.harnesses["kiro"].clone();
     assert!(kiro_hub.probe_one("kiro", &kiro_profile).await.is_err());
     assert!(kiro_hub.changed_acp_fingerprints().await.is_empty());
@@ -256,5 +254,8 @@ async fn signed_out_remaining_harnesses_refuse_probe_before_spawning_and_reprobe
     .unwrap();
     drop(conn);
     let changed = kiro_hub.changed_acp_fingerprints().await;
-    assert!(changed.contains("kiro"), "expected reprobe after kiro data.sqlite3 write: {changed:?}");
+    assert!(
+        changed.contains("kiro"),
+        "expected reprobe after kiro data.sqlite3 write: {changed:?}"
+    );
 }

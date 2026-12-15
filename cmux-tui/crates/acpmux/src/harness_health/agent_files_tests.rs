@@ -30,9 +30,7 @@ fn nothing_found_is_unknown_not_signed_out() {
     for (family, program) in [
         ("gemini", "gemini"),
         ("opencode", "opencode"),
-        ("pi", "pi-acp"),
         ("cursor", "cursor-agent"),
-        ("grok", "grok"),
         ("antigravity", "agy_acp_server.par"),
         ("antigravity", "agy"),
         ("prime", "prime-agent"),
@@ -43,6 +41,10 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("muse", "muse-acp"),
         ("muse", "muse"),
         ("muse-code", "muse"),
+        ("omp", "omp"),
+        ("kiro", "kiro-cli"),
+        ("pi", "pi-acp"),
+        ("grok", "grok"),
         ("deepseek", "dsh"),
         ("hermes", "hermes"),
     ] {
@@ -93,7 +95,7 @@ fn login_files_prove_a_sign_in() {
     write(&dir.join(".local/share/opencode/auth.json"), r#"{"anthropic":{"type":"oauth"}}"#);
     assert_eq!(auth("opencode", "opencode", &env), Some(Auth::SignedIn));
     write(&dir.join(".pi/agent/auth.json"), "{}");
-    assert_eq!(auth("pi", "pi-acp", &env), None, "no provider is no sign-in proven");
+    assert_eq!(auth("pi", "pi-acp", &env), Some(Auth::SignedOut), "no provider is signed out");
     write(
         &dir.join(".pi/agent/auth.json"),
         r#"{"anthropic":{"type":"api_key"},"openai":{"type":"oauth"}}"#,
@@ -110,7 +112,7 @@ fn login_files_prove_a_sign_in() {
     );
     assert_eq!(auth("copilot", "copilot", &env), Some(Auth::SignedIn));
     write(&dir.join(".grok/user-settings.json"), r#"{"apiKey":""}"#);
-    assert_eq!(auth("grok", "grok", &env), None);
+    assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedOut));
     write(&dir.join(".grok/user-settings.json"), r#"{"apiKey":"xai-1"}"#);
     assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedIn));
     let _ = std::fs::remove_dir_all(&dir);
@@ -121,7 +123,7 @@ fn a_grok_login_session_is_a_sign_in() {
     let dir = home("grok-login");
     let env = env(&dir, &[]);
     write(&dir.join(".grok/auth.json"), "{}");
-    assert_eq!(auth("grok", "grok", &env), None, "an empty file proves nothing");
+    assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedOut), "an empty file is signed out");
     write(&dir.join(".grok/auth.json"), r#"{"access_token":"x","refresh_token":"y"}"#);
     let (auth, detail) = file_auth("grok", "grok", &env).unwrap();
     assert_eq!(auth, Auth::SignedIn);
@@ -159,7 +161,7 @@ fn folder_variables_move_the_login_files() {
         auth("prime", "prime-agent", &env(&dir, &[("PRIME_AGENT_CODING_AGENT_DIR", &moved)])),
         Some(Auth::SignedIn)
     );
-    assert_eq!(auth("hermes", "hermes", &env(&dir, &[])), None);
+    assert_eq!(auth("hermes", "hermes", &env(&dir, &[])), Some(Auth::SignedOut));
     assert_eq!(
         auth("hermes", "hermes", &env(&dir, &[("HERMES_HOME", &moved)])),
         Some(Auth::SignedIn)
@@ -365,7 +367,11 @@ fn a_deepseek_web_credentials_file_is_a_sign_in_and_watched_for_the_next_probe()
         &creds,
         "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n",
     );
-    assert_eq!(auth("deepseek", "dsh", &plain), None, "device id alone is no sign-in");
+    assert_eq!(
+        auth("deepseek", "dsh", &plain),
+        Some(Auth::SignedOut),
+        "device id alone is no sign-in"
+    );
     write(
         &creds,
         "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n  deepseek-account-platform/default:\n    kind: json\n    payload:\n      version: 1\n      token: \"ds-secret-token\"\n      issuer: https://platform.deepseek.com\n",
@@ -541,7 +547,8 @@ fn muse_and_deepseek_with_no_sign_in_are_signed_out() {
     let dir = home("signed-out-84290");
     let plain = env(&dir, &[]);
     for (family, program) in [("muse", "muse"), ("muse", "muse-acp"), ("deepseek", "dsh")] {
-        let (found, detail) = file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
+        let (found, detail) =
+            file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
         assert_eq!(found, Auth::SignedOut, "{family}");
         assert!(detail.is_some(), "{family} says where it looked");
     }
@@ -569,13 +576,9 @@ fn remaining_file_backed_harnesses_report_signed_out_without_cli_login() {
             ("XDG_DATA_HOME", dir.join(".local/share").to_str().unwrap()),
         ],
     );
-    for (family, program) in [
-        ("omp", "omp"),
-        ("kiro", "kiro-cli"),
-        ("pi", "pi"),
-        ("pi", "pi-acp"),
-        ("grok", "grok"),
-    ] {
+    for (family, program) in
+        [("omp", "omp"), ("kiro", "kiro-cli"), ("pi", "pi"), ("pi", "pi-acp"), ("grok", "grok")]
+    {
         let got = file_auth(family, program, &clean);
         assert!(
             matches!(got, Some((Auth::SignedOut, Some(_)))),
