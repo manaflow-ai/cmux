@@ -2,7 +2,6 @@
 // the default button) and a row (icon column, title over subtitle, a trailing control), at
 // pageInfoWindows.css's metrics.
 import type { KeyboardEvent, ReactNode } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
 import "./pageInfoWindows.css";
 
 export function WindowFrame({
@@ -55,7 +54,7 @@ export function WindowRow({
   trailing,
   id,
 }: {
-  icon?: string;
+  icon?: ReactNode;
   title: string;
   subtitle?: string;
   trailing?: ReactNode;
@@ -63,7 +62,7 @@ export function WindowRow({
 }) {
   return (
     <li className="piw-row" data-row-id={id} data-subtitle={subtitle ? true : undefined}>
-      <span className="piw-row-icon">{icon && <Icon name={icon} size={16} row />}</span>
+      <span className="piw-row-icon">{icon}</span>
       <span className="piw-row-text">
         <span className="piw-row-title">{title}</span>
         {subtitle && <span className="piw-row-subtitle">{subtitle}</span>}

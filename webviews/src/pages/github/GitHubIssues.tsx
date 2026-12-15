@@ -4,7 +4,8 @@
 // number, title, labels, author, comment count, last activity); a row opens the issue in place.
 import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
 import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { GITHUB_ICONS } from "./githubIcons";
 import type { Strings } from "../shared/i18n";
 import { GitHubMarkdown } from "./GitHubMarkdown";
 import type { IssuesStore } from "./issuesStore";
@@ -193,7 +194,7 @@ function IssueList({
             </div>
             {issue.comments > 0 && (
               <span className="gh-issue-comments gh-muted" aria-label={strings.t("github.issue.comments")}>
-                <Icon name="bubble.left.and.text.bubble.right" size={12} />
+                <SubsetIcon catalog={GITHUB_ICONS} name="bubble.left.and.text.bubble.right" size={12} />
                 {issue.comments}
               </span>
             )}
@@ -267,7 +268,7 @@ function IssueGlyph({ issue }: { issue?: GitHubIssue }) {
   const name = notPlanned ? "git.issue.notplanned" : issue?.state === "closed" ? "git.issue.closed" : "git.issue";
   return (
     <span className="gh-glyph" data-state={state} aria-hidden="true">
-      <Icon name={name} size={16} />
+      <SubsetIcon catalog={GITHUB_ICONS} name={name} size={16} />
     </span>
   );
 }

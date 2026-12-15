@@ -6,7 +6,9 @@ import type { Strings } from "../../pages/shared/i18n";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { permissionIcon, type SitePermissionSetting } from "./model";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
 import { WindowFrame, WindowRow } from "./PageInfoWindowParts";
+import { SITE_SETTINGS_ICONS } from "./siteSettingsIcons";
 import { pageInfoStrings } from "./strings";
 import type { PageInfoWindowCommand, SiteSettingsPermission, SiteSettingsState } from "./windows";
 import { choiceTitle, permissionName } from "./words";
@@ -99,7 +101,7 @@ export function SiteSettingsWindow({
             <WindowRow
               key={row.kind}
               id={`pageInfo.siteSettings.${row.kind}`}
-              icon={permissionIcon(row.kind, false)}
+              icon={<SubsetIcon catalog={SITE_SETTINGS_ICONS} name={permissionIcon(row.kind, false)} size={16} row />}
               title={permissionName(strings, row.kind)}
               trailing={<PermissionControl row={row} look={look} strings={strings} send={onCommand} />}
             />

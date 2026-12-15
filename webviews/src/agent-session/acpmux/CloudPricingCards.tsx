@@ -8,7 +8,8 @@ import { keyedIconProps } from "../../ui/DialogButton";
 import { focusRoute } from "../../ui/focusRoute";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, CLOUD_RECOMMENDED_PLAN, primaryCloudPlan, type CloudPlanId } from "./cloudPlans";
 import type { StringKey, Translate } from "./i18n";
-import { Icon } from "./icons/Icon";
+import { CLOUD_PRICING_ICONS } from "./cloudPricingIcons";
+import { SubsetIcon } from "./icons/SubsetIcon";
 import "./cloudPricing.css";
 
 function planTaglineKey(plan: CloudPlanId): StringKey {
@@ -82,7 +83,7 @@ export function CloudPricingCards({
           {...keyedIconProps(t("image.close"), "escape")}
           onClick={onClose}
         >
-          <Icon name="action.close" />
+          <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="action.close" />
         </Button>
       </header>
 
@@ -129,15 +130,15 @@ export function CloudPricingCards({
 
               <ul className="acpmux-pricing-card__specs">
                 <li>
-                  <Icon name="status.check" size={12} />
+                  <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="status.check" size={12} />
                   <span>{t("pricing.spec.compute", { cpu: String(offer.cpu), memory: String(offer.memory) })}</span>
                 </li>
                 <li>
-                  <Icon name="status.check" size={12} />
+                  <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="status.check" size={12} />
                   <span>{t("pricing.spec.disk", { disk: String(offer.disk) })}</span>
                 </li>
                 <li>
-                  <Icon name="status.check" size={12} />
+                  <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="status.check" size={12} />
                   <span>{machinesLine}</span>
                 </li>
               </ul>
@@ -160,7 +161,7 @@ export function CloudPricingCards({
                 >
                   {isPending ? (
                     <>
-                      <Icon name="time.waiting" size={14} />
+                      <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="time.waiting" size={14} />
                       <span>{t("pricing.opening")}</span>
                     </>
                   ) : (
@@ -175,7 +176,7 @@ export function CloudPricingCards({
 
       {error && (
         <output className="acpmux-pricing-studio__error" data-subscribe-error="true" role="alert">
-          <Icon name="status.error" size={14} />
+          <SubsetIcon catalog={CLOUD_PRICING_ICONS} name="status.error" size={14} />
           <span>{error}</span>
         </output>
       )}

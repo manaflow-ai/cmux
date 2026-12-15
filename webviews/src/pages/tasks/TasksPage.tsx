@@ -15,7 +15,8 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { TASKS_ICONS } from "./tasksIcons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { Menu, MenuButton, MenuCheckboxItem, MenuGroup, MenuPopup, MenuSeparator } from "../../ui/Menu";
@@ -80,7 +81,7 @@ export function TasksPage({ store, strings, layout, copy }: TasksPageProps) {
       {unreachableLasting ? <ConnectionChip text={t("owner.lost")} /> : null}
       {state.scope === "mine" ? (
         <div className="tasks-scope-bar">
-          <Icon name="account" size={14} />
+          <SubsetIcon catalog={TASKS_ICONS} name="account" size={14} />
           <span>{t("inbox.mine")}</span>
           <button
             type="button"
@@ -114,7 +115,7 @@ export function TasksPage({ store, strings, layout, copy }: TasksPageProps) {
 function OwnerNotRunning({ strings, copy }: { strings: Strings; copy?: (text: string) => void }) {
   return (
     <div className="tasks-owner-missing">
-      <Icon name="task.status.todo" size={28} />
+      <SubsetIcon catalog={TASKS_ICONS} name="task.status.todo" size={28} />
       <h1>{strings.t("owner.notRunning.title")}</h1>
       <p>{strings.t("owner.notRunning.hint")}</p>
       <div className="tasks-command">
@@ -127,7 +128,7 @@ function OwnerNotRunning({ strings, copy }: { strings: Strings; copy?: (text: st
             title={strings.t("owner.copyCommand")}
             onClick={() => copy(SERVE_COMMAND)}
           >
-            <Icon name="action.copy" size={12} />
+            <SubsetIcon catalog={TASKS_ICONS} name="action.copy" size={12} />
           </button>
         ) : null}
       </div>
@@ -158,7 +159,7 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
   const busy = outcome?.state === "sending" || unsentKey !== undefined;
   return (
     <label className={`tasks-new${unsentKey ? " unsent" : ""}`}>
-      <Icon name="action.add" size={14} />
+      <SubsetIcon catalog={TASKS_ICONS} name="action.add" size={14} />
       <input
         ref={input}
         className="tasks-new-input"
@@ -771,7 +772,8 @@ function SessionCard({ session, strings }: { session: Session; strings: Strings 
           <ol className="tasks-plan">
             {session.plan.map((step, index) => (
               <li key={index} className={step.status === "completed" ? "done" : undefined}>
-                <Icon
+                <SubsetIcon
+                  catalog={TASKS_ICONS}
                   name={
                     step.status === "completed"
                       ? "status.complete"
