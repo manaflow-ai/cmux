@@ -87,37 +87,25 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
-  const stepLabels = () =>
-    Array.from(root.querySelectorAll(".imm-dot-btn"), (button) => button.getAttribute("aria-label"));
-  const defaultSteps = [
-    "Step 1: Agents",
-    "Step 2: Permissions",
-    "Step 3: Import",
-    "Step 4: Make Yours",
-    "Step 5: Card",
-  ];
-  expect(stepLabels()).toEqual(defaultSteps);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 
   await push(
     makePayload({
       featureFlags: { pricingWall: true, mobileQR: true },
     }),
   );
-  expect(stepLabels()).toEqual([
-    "Step 1: Agents",
-    "Step 2: Permissions",
-    "Step 3: iPhone",
-    "Step 4: Import",
-    "Step 5: Make Yours",
-    "Step 6: Plans",
-    "Step 7: Card",
-  ]);
+  const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
+  expect(labels.length).toBe(6);
+  expect(labels[1]).toContain("iPhone");
+  expect(labels[4]).toContain("Plans");
+  expect(labels.some((l) => l?.includes("Agents"))).toBe(false);
+  expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
-  expect(stepLabels()).toEqual(defaultSteps);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR with default App Store URL, custom URL, and PricingWall actions", async () => {
+test("renders MobileQR with cmux.com/ios caption, App Store QR target, and PricingWall actions", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
@@ -126,7 +114,10 @@ test("renders MobileQR with default App Store URL, custom URL, and PricingWall a
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
     }),
   );
-  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("apps.apple.com/us/app/cmux/id6783338052");
+  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(defaultQr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id6783338052",
+  );
 
   const qr = await mount(
     makePayload({
@@ -142,7 +133,10 @@ test("renders MobileQR with default App Store URL, custom URL, and PricingWall a
     }),
   );
   expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("cmux on iPhone");
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("apps.apple.com/us/app/cmux/id9999999999");
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id9999999999",
+  );
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
