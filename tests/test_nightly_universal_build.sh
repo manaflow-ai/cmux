@@ -372,12 +372,13 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "publish" && /build-nightly-ghostty-cli-helper/ { saw_publish_needs_helper=1 }
   job == "publish" && /build-nightly-app/ { saw_publish_needs_app=1 }
   job == "publish" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_publish_xcode=1 }
-  job == "publish" && /select-ci-xcode\.sh/ { saw_publish_selection=1 }
+  # RFD 0217 "signer only signs": the signer compiles nothing, so it no longer selects
+  # an Xcode (#83428); it still pins the macOS 26 Xcode the app was built with.
   job == "publish" && /name: cmux-nightly-unsigned-app/ { saw_app_download=1 }
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
   job == "publish" && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
   job == "publish" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
-  END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_publish_selection && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
+  END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: nightly must build and hand off the macOS 26 helper and Xcode 26.5 app before publishing"
   exit 1
@@ -480,7 +481,7 @@ if ! awk '
   /^  republish-nightly-deltas:/ { job="republish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   # The tail jobs read the published build from published-build (in the dispatched run on nightly-next).
-  job == "delta" && /needs: \[published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
+  job == "delta" && /needs: \[resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
   job == "delta" && /fail-fast: false/ { saw_matrix=1 }
   job == "republish" && /needs: \[published-build, generate-nightly-deltas\]/ { saw_delta_need=1 }
   # The tag itself: commits/<name> resolves a same-named branch (cx-urd.67).

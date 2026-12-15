@@ -175,9 +175,71 @@ pub struct Cli {
 }
 
 /// Whether the engine accepts this root command name or alias.
+///
+/// Checks the fast static set of hot verbs and root aliases first (zero allocation), then falls
+/// back to a process-cached set extracted once from `Cli::command()` so newly added subcommands
+/// are recognized automatically without rebuilding clap's grammar tree on every call.
 pub fn owns_word(word: &str) -> bool {
-    use clap::CommandFactory as _;
-    Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
+    if matches!(
+        word,
+        "stop"
+            | "--skill"
+            | "--guide"
+            | "ls"
+            | "send"
+            | "status"
+            | "info"
+            | "last"
+            | "last-message"
+            | "pending"
+            | "session"
+            | "daemon"
+            | "new"
+            | "wait"
+            | "cancel"
+            | "kill"
+            | "rename"
+            | "bg"
+            | "notices"
+            | "models"
+            | "preset"
+            | "who"
+            | "who-else"
+            | "resolve"
+            | "search"
+            | "history"
+            | "care"
+            | "worktree"
+            | "harness"
+            | "host"
+            | "forum"
+            | "task"
+            | "channel"
+            | "ledger"
+            | "capabilities"
+            | "gh"
+            | "gh-read"
+            | "gh-write"
+            | "pr-wait"
+            | "ci"
+    ) || aliases::GROUPS.iter().any(|group| group.contains(&word))
+    {
+        return true;
+    }
+    static ENGINE_WORDS: std::sync::LazyLock<std::collections::HashSet<String>> =
+        std::sync::LazyLock::new(|| {
+            use clap::CommandFactory as _;
+            let cmd = Cli::command();
+            let mut words = std::collections::HashSet::new();
+            for sub in cmd.get_subcommands() {
+                words.insert(sub.get_name().to_owned());
+                for alias in sub.get_all_aliases() {
+                    words.insert(alias.to_owned());
+                }
+            }
+            words
+        });
+    ENGINE_WORDS.contains(word)
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
@@ -523,7 +585,8 @@ pub enum Command {
     #[command(aliases = aliases::PRESET)]
     Preset {
         name: Option<String>,
-        /// key=value pairs: harness, model, effort, policy, description, env.KEY, args (a JSON list)
+        /// key=value pairs: harness, model, effort, policy, description, env.KEY, args (a JSON list).
+        /// env.KEY sets a spawn env: only the cmux app may write one, so from the CLI it exits 1 with "approve this on the Mac app".
         pairs: Vec<String>,
         #[arg(long)]
         clear: bool,
@@ -534,7 +597,8 @@ pub enum Command {
     /// A name that is not a family or profile is an alias: `-u deepseek` then works. `key=` clears one key; `--clear` removes the entry.
     Defaults {
         family: Option<String>,
-        /// key=value pairs: model, effort, policy, prefer (comma list), env.KEY
+        /// key=value pairs: model, effort, policy, prefer (comma list), env.KEY.
+        /// env.KEY sets a spawn env: only the cmux app may write one, so from the CLI it exits 1 with "approve this on the Mac app".
         pairs: Vec<String>,
         #[arg(long)]
         clear: bool,

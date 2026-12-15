@@ -97,7 +97,10 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
                 r"|createSymbolicLink|setAttributes)\(")),
 ]
 # A string scan inside a loop is quadratic when the loop advances by a small
-# step: flag scan calls within LOOP_WINDOW lines after a `while`/`repeat`.
+# step: flag scan calls within LOOP_WINDOW lines after a `while`/`repeat`, and only
+# while the loop's body is open: a one-line `while x { y }` ends its window on its
+# own line, so the next function's scans are not its (2026-12-14: `foldersLast`'s
+# `hasPrefix` read as inside the `while` that closed the function above it).
 LOOP = re.compile(r"^\s*(\}\s*)?(while\b|repeat\s*\{)")
 LOOP_WINDOW = 12
 SCAN = re.compile(r"\.range\(of:|\.firstRange\(of:|\.firstIndex\(of:|\.lastIndex\(of:|\.index\(after:|\.index\([^)]*offsetBy:"
@@ -405,7 +408,7 @@ def scan_file(path: str, default_main: bool) -> list[tuple[int, str, str]]:
     for index, raw in enumerate(lines):
         if ALLOW.search(raw) and not ui_type_named(raw):
             hits.append((index + 1, UNTYPED_RULE, raw.strip()))
-    loop_until = -1
+    loop_until, loop_open = -1, None
     for index, raw in enumerate(lines):
         if COMMENT_ONLY.match(raw) or not main_lines[index] or allowed(lines, index):
             continue
@@ -413,11 +416,19 @@ def scan_file(path: str, default_main: bool) -> list[tuple[int, str, str]]:
         for name, rx in RULES:
             if rx.search(raw if name == "line split of a whole input" else code):
                 hits.append((index + 1, name, raw.strip()))
-        if LOOP.search(code):
+        loop = LOOP.search(code)
+        if loop:
             loop_until = index + LOOP_WINDOW
+            loop_open = None  # the body's open braces, from the loop's own `{` on
         if index <= loop_until and SCAN.search(raw):
             hits.append((index + 1, LOOP_RULE, raw.strip()))
             loop_until = -1
+        if index <= loop_until:
+            body = code[loop.start(2):] if loop else code
+            if loop_open is not None or "{" in body:
+                loop_open = (loop_open or 0) + body.count("{") - body.count("}")
+                if loop_open <= 0:
+                    loop_until = -1
     return hits
 
 

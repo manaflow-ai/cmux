@@ -2,7 +2,7 @@
 """Run a build in the background of a CI job, and join it in a later step.
 
   background_build.py start --state DIR NAME -- COMMAND...
-  background_build.py join  --state DIR NAME [--timeout SECONDS]
+  background_build.py join  --state DIR NAME [--timeout SECONDS] [--cancel-on-failure]
   background_build.py stop  --state DIR
 
 build-nightly-app starts the OptChat Chief and iPhone host builds with `start`
@@ -16,6 +16,8 @@ its exit status. `join` blocks on that lock (nothing polls), prints the log and
 exits 0 only for status 0: a failed or killed build, or one that never started,
 fails the joining step. `stop` (an always() cleanup step) kills the process
 group of every build that has not finished, and never one that has.
+With `--cancel-on-failure`, a failed build (3) or timeout (124) is
+reported only after the process group stops. Cancellation failure returns 125.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -92,7 +96,57 @@ class Timeout(Exception):
     pass
 
 
-def join(state: Path, name: str, timeout: int) -> int:
+def group_has_live_members(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Darwin can report EPERM while the last members are exiting.
+        pass
+    # An unreaped zombie can keep the group visible to killpg but cannot
+    # write output. Inspect only process groups and status, never arguments.
+    # Older build steps copy just this script and never request cancellation.
+    from ci_process_tree import run_bounded
+
+    listing = run_bounded(
+        ["ps", "-A", "-o", "pgid=", "-o", "stat="],
+        capture_output=True, text=True, check=True, timeout=2,
+    ).stdout
+    for row in listing.splitlines():
+        fields = row.split()
+        if len(fields) == 2 and fields[0] == str(group) and not fields[1].startswith("Z"):
+            return True
+    return False
+
+
+def stop_process_group(files: dict[str, Path], name: str) -> bool:
+    try:
+        group = int(files["pid"].read_text().strip())
+        if group <= 1 or group == os.getpgrp():
+            raise ValueError("invalid background process group")
+        if not group_has_live_members(group):
+            return True
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(group, sig)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                if group_has_live_members(group):
+                    raise
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if not group_has_live_members(group):
+                    return True
+                time.sleep(0.05)
+        raise Timeout("process group is still active")
+    except (ImportError, OSError, ValueError, subprocess.SubprocessError, Timeout) as error:
+        print(f"::error::could not confirm {name} stopped: {error}")
+        return False
+
+
+def join(state: Path, name: str, timeout: int, cancel_on_failure: bool = False) -> int:
     files = paths(state, name)
     if not files["pid"].exists():
         print(f"::error::{name} was never started in {state}")
@@ -108,8 +162,17 @@ def join(state: Path, name: str, timeout: int) -> int:
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
     except Timeout:
-        print(f"::error::{name} did not finish within {timeout} s")
-        return 1
+        if not cancel_on_failure:
+            print(f"::error::{name} did not finish within {timeout} s")
+            return 1
+        # If it finished as the alarm fired, handle its real status instead.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not stop_process_group(files, name):
+                return 125
+            print(f"::warning::{name} timed out after {timeout} s and was stopped")
+            return 124
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
@@ -123,7 +186,13 @@ def join(state: Path, name: str, timeout: int) -> int:
     if status == "0":
         print(f"{name} finished (waited {waited:.0f} s)")
         return 0
-    print(f"::error::{name} failed ({'status ' + status if status else 'it ended without a status: killed?'})")
+    detail = f"status {status}" if status else "it ended without a status: killed?"
+    if cancel_on_failure:
+        if not stop_process_group(files, name):
+            return 125
+        print(f"::warning::{name} failed ({detail}) and was stopped")
+        return 3
+    print(f"::error::{name} failed ({detail})")
     return 1
 
 
@@ -159,6 +228,7 @@ def main(argv: list[str]) -> int:
             sub.add_argument("name", nargs="?")
         if command == "join":
             sub.add_argument("--timeout", type=int, default=1800)
+            sub.add_argument("--cancel-on-failure", action="store_true")
         if command == "_supervise":
             sub.add_argument("--lock-fd", required=True, type=int)
         if command in ("start", "_supervise"):
@@ -172,7 +242,7 @@ def main(argv: list[str]) -> int:
             return start(args.state, args.name, build)
         return supervise(args.state, args.name, args.lock_fd, build)
     if args.command == "join":
-        return join(args.state, args.name, args.timeout)
+        return join(args.state, args.name, args.timeout, args.cancel_on_failure)
     return stop(args.state, args.name)
 
 

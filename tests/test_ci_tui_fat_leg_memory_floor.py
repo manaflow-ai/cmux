@@ -72,7 +72,8 @@ class FatLegMemoryFloor(unittest.TestCase):
         self.assertEqual(steps[0].get("name"), STEP, "it runs before the checkout, so a small runner costs seconds")
         gate = guard()["if"]
         for part in ("inputs.lto != 'thin'", "runner.os == 'Linux'", "runner.environment != 'github-hosted'",
-                     "github.repository_owner == 'manaflow-ai'", "endsWith(matrix.target, '-unknown-linux-musl')"):
+                     "github.repository_owner == 'manaflow-ai'", "endsWith(matrix.target, '-unknown-linux-musl')",
+                     "matrix.darwin_on_linux"):
             self.assertIn(part, gate)
         self.assertGreaterEqual(int(guard()["env"]["FAT_LEG_MIN_GIB"]), 24)
 

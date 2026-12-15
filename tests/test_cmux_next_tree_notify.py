@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import re
 import sys
 import unittest
 import zipfile
@@ -1176,7 +1177,9 @@ class NotifyNeverLost(unittest.TestCase):
         self.assertIn("name: cmux-next-tree-notify-pending", text)
         manifests = text.split("\n  sweep-commit-manifests:\n", 1)[1].split("\n  sweep-pending-tree-notify:", 1)[0]
         self.assertNotIn("--sweep-pending", manifests)
-        sweep = text.split("\n  sweep-pending-tree-notify:\n", 1)[1].split("\n  # Cloud machines keep their cmux-tui", 1)[0]
+        # The job's own text: up to the next job's key, not up to a comment that may move (it did, and the
+        # slice ran to the end of the file and read a later job's concurrency group).
+        sweep = re.split(r"\n  [A-Za-z0-9_-]+:\n", text.split("\n  sweep-pending-tree-notify:\n", 1)[1], maxsplit=1)[0]
         self.assertIn("cmux_next_tree_notify.py --repo \"$GITHUB_REPOSITORY\" --sweep-pending", sweep)
         self.assertIn("pull-requests: read", sweep)
         # Overlapping sweeps claim a record by deleting it (sweep_pending), not by a concurrency group: GitHub

@@ -234,7 +234,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             "--cmux-scrim": Self.css(tokens.scrim),
         ].merging((app ?? ThemeScope.app.store.appTheme ?? tokens.app).cssVariables) { own, _ in own }
             // The sidebar cards' sizes at `sidebar.density` (the Updated card's page, 2026-11-01).
-            .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
+            .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale, cache: Metrics.memo.core)) { own, _ in own }
             // The sidebar's workspace row (height, corner, inset): Settings rows match it.
             .merging(SidebarRowTokens.current.rowCSSVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
             // Control corner radii and Shell / Connected Tab Sheet in-card chat header clearance (`WebTheme+ShellChrome.swift`).

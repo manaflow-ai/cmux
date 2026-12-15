@@ -22,7 +22,21 @@
 
 use super::kind_index::{Check, INDEXED_KINDS, Scan, names_subagent};
 use super::*;
-use std::sync::Arc;
+use rustc_hash::FxHashMap;
+use std::sync::{Arc, LazyLock};
+
+const _: () = assert!(INDEXED_KINDS.len() <= 128);
+
+/// O(1) byte-slice lookup for `INDEXED_KINDS`, replacing per-line linear scans during `place`.
+static KIND_IDS: LazyLock<FxHashMap<&'static [u8], u16>> = LazyLock::new(|| {
+    let mut map = FxHashMap::with_capacity_and_hasher(INDEXED_KINDS.len(), Default::default());
+    for (i, kind) in INDEXED_KINDS.iter().enumerate() {
+        if let Ok(id) = u16::try_from(i) {
+            map.insert(kind.as_bytes(), id);
+        }
+    }
+    map
+});
 
 /// Bytes of line places held in all.
 const BUDGET: usize = 48 << 20;
@@ -59,13 +73,18 @@ impl Placed {
         &'a self,
         scan: &'a Scan<'_>,
     ) -> impl Iterator<Item = (u64, usize)> + 'a {
-        let mask: Vec<bool> = INDEXED_KINDS.iter().map(|k| scan.kinds.contains(k)).collect();
+        let mut mask = 0u128;
+        for (i, kind) in INDEXED_KINDS.iter().enumerate() {
+            if scan.kinds.contains(kind) {
+                mask |= 1u128 << i;
+            }
+        }
         self.lines
             .iter()
             .filter(move |l| {
                 l.kind == UNNAMED
                     || (scan.calls && l.call)
-                    || mask.get(usize::from(l.kind)).copied().unwrap_or(false)
+                    || (usize::from(l.kind) < INDEXED_KINDS.len() && ((mask >> l.kind) & 1) != 0)
             })
             .map(|l| (l.at, l.len as usize))
     }
@@ -74,21 +93,35 @@ impl Placed {
 /// Places `lines`, a copy's lines that start `at` bytes past its header, onto `into`; false when
 /// one is too long to place (the copy is then not held).
 fn place(into: &mut Vec<Line>, mut at: u64, lines: &[u8]) -> bool {
-    for line in lines.split_inclusive(|b| *b == b'\n') {
+    let kind_ids = &*KIND_IDS;
+    let mut push_line = |line: &[u8], at: &mut u64| -> bool {
         let len = line.len() as u64;
         if !line.iter().all(u8::is_ascii_whitespace) {
             let Ok(len) = u32::try_from(len) else { return false };
             let kind = match record_kind(line) {
                 None => UNNAMED,
-                Some(kind) => INDEXED_KINDS
-                    .iter()
-                    .position(|k| k.as_bytes() == kind)
-                    .and_then(|i| u16::try_from(i).ok())
-                    .unwrap_or(UNINDEXED),
+                Some(kind) => kind_ids.get(kind).copied().unwrap_or(UNINDEXED),
             };
-            into.push(Line { at, len, kind, call: names_subagent(line) });
+            into.push(Line { at: *at, len, kind, call: names_subagent(line) });
         }
-        at = at.saturating_add(len);
+        *at = at.saturating_add(len);
+        true
+    };
+    let mut start = 0usize;
+    for nl in memchr::memchr_iter(b'\n', lines) {
+        let end = nl + 1;
+        if let Some(line) = lines.get(start..end)
+            && !push_line(line, &mut at)
+        {
+            return false;
+        }
+        start = end;
+    }
+    if start < lines.len()
+        && let Some(tail) = lines.get(start..)
+        && !push_line(tail, &mut at)
+    {
+        return false;
     }
     true
 }
