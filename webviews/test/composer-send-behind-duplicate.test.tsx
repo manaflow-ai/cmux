@@ -72,6 +72,9 @@ test("a duplicate file in a send-behind batch still settles its stand-in instead
 
   const settledA = settleBehindSend(standIns![0]!);
   const settledB = settleBehindSend(standIns![1]!);
+  let settled = 0;
+  void settledA.then(() => settled++);
+  void settledB.then(() => settled++);
 
   await act(async () =>
     resolvePaths([
@@ -80,11 +83,12 @@ test("a duplicate file in a send-behind batch still settles its stand-in instead
     ]),
   );
 
-  const outcomes = await Promise.race([
-    Promise.all([settledA, settledB]),
-    new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 500)),
-  ]);
-  expect(outcomes).not.toBe("hung");
+  // Yield whole macrotasks (no wall-clock wait) until both stand-ins settle; on base the duplicate never does.
+  for (let turn = 0; turn < 50 && settled < 2; turn++) {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  }
+  expect(settled).toBe(2);
+  const outcomes = await Promise.all([settledA, settledB]);
   const [first, second] = outcomes as [
     { chip: ComposerAttachment } | { error: string },
     { chip: ComposerAttachment } | { error: string },
