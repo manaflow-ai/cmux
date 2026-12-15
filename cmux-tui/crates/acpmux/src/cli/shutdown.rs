@@ -32,7 +32,8 @@ pub(crate) async fn run(
     // `--keep-agents` is a compatibility no-op; only the explicit restart
     // command or --restart updater flag requests service-restart signaling.
     let _ = keep_agents;
-    let Some(was) = run_on(&*TokioClock::new(), end_agents, json_out, false, restart).await? else {
+    let Some(was) = run_on(&*TokioClock::new(), end_agents, json_out, false, restart, None).await?
+    else {
         return Ok(());
     };
     // With `acpmux.v2` `start` a restart never exits: the installed build runs in its place.
@@ -105,8 +106,10 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
     let mut status = Value::Null;
     for attempt in 1..=RESTART_ATTEMPTS {
         // A holder stopped by its pid left nothing to shut down on the first attempt.
-        let handed_off = if before.is_some() || attempt > 1 {
-            run_on(&*TokioClock::new(), false, json_out, true, true).await?
+        let target = if attempt == 1 { before.as_ref() } else { Some(&status) };
+        let handed_off = if let Some(target) = target {
+            let pid = target.get("pid").and_then(Value::as_u64);
+            run_on(&*TokioClock::new(), false, json_out, true, true, pid).await?
         } else {
             None
         };
@@ -323,6 +326,7 @@ async fn run_on(
     json_out: bool,
     quiet: bool,
     restart: bool,
+    expected_pid: Option<u64>,
 ) -> Result<Option<u64>> {
     let keep_agents = !end_agents;
     let hosts = agent_host::hosts_dir();
@@ -335,6 +339,9 @@ async fn run_on(
     #[cfg(not(unix))]
     let stopping: Option<u32> = None;
     let mut params = if keep_agents { json!({}) } else { json!({"endAgents": true}) };
+    if let Some(pid) = expected_pid {
+        params.set("expectedPid", json!(pid));
+    }
     if restart {
         params.set("restart", json!(true));
     }
@@ -352,8 +359,10 @@ async fn run_on(
     // A restart whose installed build failed its check: the daemon serves on, unchanged.
     if let Err(e) = &answer
         && e.downcast_ref::<crate::client::DaemonError>().is_some_and(|e| {
-            e.0.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str)
-                == Some("restart.handoff_check_failed")
+            matches!(
+                e.0.data.as_ref().and_then(|data| data.get("reason")).and_then(Value::as_str),
+                Some("restart.handoff_check_failed" | "shutdown.stale_daemon")
+            )
         })
     {
         return Err(anyhow!("{e}; the daemon is still running"));
