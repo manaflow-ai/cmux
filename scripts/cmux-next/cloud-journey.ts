@@ -939,7 +939,8 @@ export class Api {
       const left = deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, deadlineAt - Date.now());
       if (left <= 0) throw new Error(`${op}: no answer within its bound (${attempt - 1} attempts)`);
       try {
-        r = await http("POST", `${this.origin}/v1/ops`, { op, params, ...(key ? { idempotency_key: key } : {}) }, { ...(await this.headers()), ...extra }, left, !!key);
+        const requestParams = op === "cloud.machine.create" ? testMachineTtl(params) : params;
+        r = await http("POST", `${this.origin}/v1/ops`, { op, params: requestParams, ...(key ? { idempotency_key: key } : {}) }, { ...(await this.headers()), ...extra }, left, !!key);
       } catch (error) {
         // A keyed op the client stopped waiting on: ask again under the same key, which cannot apply it twice.
         if (key && attempt < OP_ATTEMPTS && requestTimedOut(error) && (deadlineAt === undefined || Date.now() + 2000 * attempt < deadlineAt)) { await sleep(2000 * attempt); continue; }
@@ -6069,6 +6070,16 @@ export function journeyMachineTtl(long: JourneyLength, env: Record<string, strin
   }
   if (env.GITHUB_ACTIONS !== "true") return {};
   return { ttl_seconds: Math.round((long ? lengthBound(long) : SHORT_JOURNEY_MS) / 1000) };
+}
+
+/** The bounded lifetime for synthetic test/staging machines made by the NEXT harnesses. */
+export const TEST_MACHINE_TTL_S = 6 * 3_600;
+const SYNTHETIC_MACHINE_NAME = /^(?:auto journey |autocloud sync probe$|cmux-test-(?:chief-|exec-)|cloud fork placement |cloud count probe |cloud (?:start|ensure) bench |cloud preclaim |selftest |two-owner-|cmuxnp kvmz |rfd0080-)/;
+export function testMachineTtl(params: unknown, _env: Record<string, string | undefined> = process.env): unknown {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return params;
+  const p = params as Record<string, unknown>;
+  if (p.ttl_seconds !== undefined || typeof p.name !== "string" || !SYNTHETIC_MACHINE_NAME.test(p.name)) return params;
+  return { ...p, ttl_seconds: TEST_MACHINE_TTL_S };
 }
 /**
  * The live machines on ROWS that carry one of TAG's own names (autoMachineName either length, its gateway and its cold create cell), minus

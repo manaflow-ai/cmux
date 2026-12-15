@@ -82,7 +82,7 @@ def main():
             run.record("delete machine", status == 200 and st == 404, 0, f"cloud.machine.delete {machine} by exact id: HTTP {status}; provider VM by name now {st}")
             return 0 if status == 200 and st == 404 else 1
         tag = f"kvmz-t2-{secrets.token_hex(4)}"
-        status, body = api.op("cloud.machine.create", {"name": f"cmuxnp kvmz t2 {tag}", "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384}}, f"{tag}-create")
+        status, body = api.op("cloud.machine.create", {"name": f"cmuxnp kvmz t2 {tag}", "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384, "ttl_seconds": 6 * 3600}}, f"{tag}-create")
         machine = ((body.get("value") or {}).get("machine") or {}).get("id")
         if not machine:
             run.record("cloud.machine.create", False, 0, json.dumps(body)[:300])
