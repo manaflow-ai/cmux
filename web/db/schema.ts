@@ -641,6 +641,27 @@ export const cloudVmNetworks = pgTable(
 );
 
 /**
+ * The collision-safe IPv4 allocation for a production team network. Provider
+ * networks created before this table existed are intentionally absent: their
+ * existing CIDR is reused by slug and must not be rewritten.
+ */
+export const cloudVmTeamNetworkCidrs = pgTable(
+  "cloud_vm_team_network_cidrs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    teamId: text("team_id").notNull(),
+    provider: vmProvider("provider").notNull(),
+    cidr: text("cidr").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("cloud_vm_team_network_cidrs_team_provider_unique").on(table.teamId, table.provider),
+    uniqueIndex("cloud_vm_team_network_cidrs_provider_cidr_unique").on(table.provider, table.cidr),
+  ],
+);
+
+/**
  * One WireGuard tunnel per (user, device): the user's Mac as a member of their
  * own private network.
  *

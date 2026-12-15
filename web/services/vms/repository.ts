@@ -15,6 +15,7 @@ import {
   cloudVmBillingGrants,
   cloudVmLeases,
   cloudVmNetworks,
+  cloudVmTeamNetworkCidrs,
   cloudVmObservedDestroyCleanups,
   cloudVmAccessGrants,
   cloudVmAccessGrantSessions,
@@ -308,6 +309,12 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
     readonly cidr?: string | null;
     readonly cidrV6?: string | null;
   }) => Effect.Effect<CloudVmNetworkRow, VmDatabaseError>;
+  /** Claim one production team CIDR without colliding with another team. */
+  readonly claimTeamNetworkCidr?: (input: {
+    readonly teamId: string;
+    readonly provider: ProviderId;
+    readonly candidates: readonly string[];
+  }) => Effect.Effect<string, VmDatabaseError>;
   readonly deleteNetwork?: (id: string) => Effect.Effect<void, VmDatabaseError>;
   readonly findAccessGrant?: (input: {
     readonly userId: string;
@@ -1791,6 +1798,11 @@ function networkUpsertLockKey(input: { readonly userId: string; readonly provide
   return `network:${input.provider}:${input.userId}`;
 }
 
+/** Provider-wide lock for the team CIDR allocation table. */
+function teamNetworkCidrClaimLockKey(provider: ProviderId): string {
+  return `team-network-cidr:${provider}`;
+}
+
 /**
  * A personal Freestyle network nothing has used since `idleBefore`. Only a
  * destroyed machine row counts as gone (a failed row may still hold a
@@ -1940,6 +1952,34 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
           .returning();
         if (!row) throw new Error("upsertNetwork returned no row");
         return row;
+      });
+    }),
+
+  claimTeamNetworkCidr: (input) =>
+    dbEffect("claimTeamNetworkCidr", async () => {
+      if (input.candidates.length === 0) throw new Error("team CIDR allocator received no candidates");
+      const db = cloudDb();
+      return db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${teamNetworkCidrClaimLockKey(input.provider)}, 0))`);
+        const [existing] = await tx
+          .select({ cidr: cloudVmTeamNetworkCidrs.cidr })
+          .from(cloudVmTeamNetworkCidrs)
+          .where(and(
+            eq(cloudVmTeamNetworkCidrs.teamId, input.teamId),
+            eq(cloudVmTeamNetworkCidrs.provider, input.provider),
+          ))
+          .limit(1);
+        if (existing) return existing.cidr;
+
+        for (const cidr of input.candidates) {
+          const [row] = await tx
+            .insert(cloudVmTeamNetworkCidrs)
+            .values({ teamId: input.teamId, provider: input.provider, cidr })
+            .onConflictDoNothing({ target: [cloudVmTeamNetworkCidrs.provider, cloudVmTeamNetworkCidrs.cidr] })
+            .returning({ cidr: cloudVmTeamNetworkCidrs.cidr });
+          if (row) return row.cidr;
+        }
+        throw new Error(`no production team CIDR slots remain for ${input.provider}`);
       });
     }),
 
