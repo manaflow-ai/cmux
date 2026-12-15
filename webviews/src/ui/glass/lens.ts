@@ -556,7 +556,28 @@ class GlassLens {
     this.invalidate();
   };
 
-  private readonly onScroll = () => this.invalidate();
+  private readonly onScroll = (event: Event) => {
+    const target = event.target;
+    if (
+      target &&
+      target !== this.view &&
+      target !== this.doc &&
+      target !== this.root &&
+      target !== this.doc.body &&
+      typeof (target as Node).contains === "function"
+    ) {
+      const node = target as Node;
+      let affectsGlass = false;
+      for (let i = 0; i < this.glass.length; i += 1) {
+        if (node.contains(this.glass[i]!)) {
+          affectsGlass = true;
+          break;
+        }
+      }
+      if (!affectsGlass) return;
+    }
+    this.invalidate();
+  };
   private readonly onMotion = () => {
     this.hot = true;
     this.invalidate();

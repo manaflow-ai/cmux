@@ -512,6 +512,10 @@ impl Hub {
                 )
             }
         };
+        let (_, home) = crate::routes::places(&*self.config.read().await);
+        if let Err(binding) = crate::routes::remove_chat_binding(&home, &probe.id) {
+            tracing::warn!(session = %probe.id, "could not remove refused fork route binding: {binding}");
+        }
         let message = format!("{}; {closed}", e.message);
         RpcError { message, ..e }
     }

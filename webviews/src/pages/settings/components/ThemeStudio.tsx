@@ -20,12 +20,12 @@ import {
 } from "../../../theme/themeEdits";
 import { accentChoices } from "../accentChoices";
 import { useColorScheme } from "../colorScheme";
-import { useRowState, useSettingsState, useStore, type RowState } from "../context";
+import { deepEqual, shallowEqual, useRowState, useSettingsSelector, useStore, type RowState } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
 import { rowsByKey } from "../schema";
-import { managedOf, valueOf, type WriteResult } from "../store";
+import type { WriteResult } from "../store";
 import { t, text } from "../strings";
 import {
   configThemeColors,
@@ -34,6 +34,7 @@ import {
   fallbackThemeName,
   terminalThemeColors,
 } from "../themeDefaults";
+import { namesForSide } from "../themeSides";
 import { formatThemeSpec, parseThemeSpec, themeFor, type ThemeSpec } from "../themeSpec";
 import { AccentPicker } from "./AccentPicker";
 import { ScopeOverrides } from "./ScopeOverrides";
@@ -69,7 +70,15 @@ const FOLLOW_TERMINAL = "followTerminal";
 
 export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   const store = useStore();
-  const state = useSettingsState();
+  const { names, themeColors } = useSettingsSelector(
+    (s) => ({ names: s.domains.themes, themeColors: s.themeColors }),
+    shallowEqual,
+  );
+  const hostThemeConfig = useSettingsSelector((s) => s.host?.theme?.config, deepEqual);
+  const themeState = useRowState(THEME_KEY);
+  const appState = useRowState(APP_THEME_KEY);
+  const editsState = useRowState(THEME_EDITS_KEY);
+  const terminalFontFamily = (useRowState("terminal.fontFamily").value as string | null) ?? null;
   const scheme = useColorScheme();
   const ids = {
     theme: useId(),
@@ -93,17 +102,16 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   const load = useCallback((node: HTMLElement | null) => void (node && store.loadThemeColors()), [store]);
 
   const row = rowsByKey.get(THEME_KEY)!;
-  const spec = parseThemeSpec(valueOf(state, THEME_KEY));
-  const managed = managedOf(state, THEME_KEY);
-  const disabled = !state.connected || !state.readable || managed !== null;
-  const names = state.domains.themes;
+  const spec = parseThemeSpec(themeState.value);
+  const managed = themeState.managed;
+  const disabled = !themeState.connected || !themeState.readable || managed !== null;
   // Each theme with the user's edits (appearance.themeEdits): what the app shows for it.
-  const edits = valueOf(state, THEME_EDITS_KEY) as ThemeEditMap | null;
-  const colors = useMemo(() => withAllEdits(state.themeColors, edits), [state.themeColors, edits]);
+  const edits = editsState.value as ThemeEditMap | null;
+  const colors = useMemo(() => withAllEdits(themeColors, edits), [themeColors, edits]);
   const custom = (name: string) => isEdited(edits, name);
   // The starred themes every picker here lists first (appearance.favoriteThemes).
   const starred = useThemeFavorites();
-  const editsManaged = managedOf(state, THEME_EDITS_KEY);
+  const editsManaged = editsState.managed;
   // A token's live preview, at most every 80 ms: each one reloads the terminals' config.
   const pendingEdit = useRef<{ timer: ReturnType<typeof setTimeout> | null; next: ThemeEditMap | null }>({
     timer: null,
@@ -146,22 +154,20 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   const fallbackName = fallbackThemeName(scheme);
   // The Ghostty config's own colors, from the host while appearance.theme is unset.
   const configLabel = t("settingsWindow.themeUseConfig");
-  const configColors = configThemeColors(state.host?.theme?.config, colors, scheme, configLabel);
+  const configColors = configThemeColors(hostThemeConfig, colors, scheme, configLabel);
   // appearance.appTheme: followTerminal (the default) or a theme apart from the terminal's.
   const appRow = rowsByKey.get(APP_THEME_KEY);
-  const appValue = valueOf(state, APP_THEME_KEY);
+  const appValue = appState.value;
   const appSpec = typeof appValue === "string" && appValue !== FOLLOW_TERMINAL ? parseThemeSpec(appValue) : null;
-  const appManaged = managedOf(state, APP_THEME_KEY);
+  const appManaged = appState.managed;
   const wholeAppOn = wholeApp && appSpec !== null && appManaged === null;
   // Right-click on a row's title: the same menu as every other setting row (cx-64hi).
   const themeMenu = useRowMenu(THEME_KEY);
   const appMenu = useRowMenu(APP_THEME_KEY);
   const accentMenu = useRowMenu(ACCENT_KEY);
   const themeFileMenu = useRowMenu(THEME_FILE_KEY);
-  const appState = useRowState(APP_THEME_KEY);
-  const appDisabled = !state.connected || !state.readable || appManaged !== null;
+  const appDisabled = !appState.connected || !appState.readable || appManaged !== null;
   const appPaired = appSpec?.kind === "pair";
-  const themeState = useRowState(THEME_KEY);
   const accentRow = rowsByKey.get(ACCENT_KEY);
   const selectionRow = rowsByKey.get(SELECTION_KEY);
   const highlightRow = rowsByKey.get(HIGHLIGHT_COLOR_KEY);
@@ -174,7 +180,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   // revealed once: a row that mounts later (Match System Appearance swapping the rows) never takes
   // the focus back from the control just used.
   const revealed = useRef<string | null>(null);
-  const focused = state.readable && focus !== revealed.current ? focus : null;
+  const focused = themeState.readable && focus !== revealed.current ? focus : null;
   const markRevealed = () => void (revealed.current = focus);
   // A route without `?focus=` forgets the revealed row, so Back to the same `?focus=` reveals it again.
   useEffect(() => {
@@ -185,7 +191,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   const terminal =
     previewing?.target === "terminal"
       ? lookup(previewing.name)
-      : terminalThemeColors(valueOf(state, THEME_KEY), colors, scheme, configColors);
+      : terminalThemeColors(themeState.value, colors, scheme, configColors);
   const appSource =
     (previewing?.target === "app" || (previewing?.target === "terminal" && wholeAppOn)
       ? lookup(previewing.name)
@@ -257,10 +263,16 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   };
   const paired = spec?.kind === "pair";
   const current = (side: "light" | "dark") => (spec ? themeFor(spec, side, fallbackName) : null);
-  const picker = (id: string, value: string | null, onPick: (name: string | null) => void | Promise<unknown>) => (
+  // A side's picker lists that side's schemes only (themeSides.ts); the single picker lists all.
+  const picker = (
+    id: string,
+    value: string | null,
+    onPick: (name: string | null) => void | Promise<unknown>,
+    side?: "light" | "dark",
+  ) => (
     <ThemePicker
       value={value}
-      names={names}
+      names={side ? namesForSide(names, side) : names}
       colors={colors}
       labelId={id}
       disabled={disabled}
@@ -290,17 +302,15 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
           <ThemePreview
             theme={terminal}
             app={app}
-            fontFamily={(valueOf(state, "terminal.fontFamily") as string | null) ?? null}
+            fontFamily={terminalFontFamily}
             label={t("settingsPage.theme.previewOf", terminal.name)}
           />
           <ThemeTokens
             theme={terminal}
-            base={state.themeColors?.get(terminal.name) ?? terminal}
+            base={themeColors?.get(terminal.name) ?? terminal}
             edits={edits}
-            others={state.themeColors?.values() ?? []}
-            editable={
-              !disabled && editsManaged === null && previewing === null && !!state.themeColors?.has(terminal.name)
-            }
+            others={themeColors?.values() ?? []}
+            editable={!disabled && editsManaged === null && previewing === null && !!themeColors?.has(terminal.name)}
             onPreview={(token, color) => previewEdit(terminal.name, token, color)}
             onCommit={(token, color) => commitEdit(terminal.name, token, color)}
           />
@@ -314,12 +324,12 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
           <ThemeFiles
             base={terminal.name}
             disabled={disabled || previewing !== null}
-            canSave={!!state.themeColors?.has(terminal.name)}
+            canSave={!!themeColors?.has(terminal.name)}
             onSaved={(name) => (paired ? pickSide(scheme)(name) : write({ kind: "single", name }))}
           />
         </figure>
       ) : null}
-      <ThemeOverrides disabled={!state.connected} />
+      <ThemeOverrides disabled={!themeState.connected} />
       <section className="group" data-theme-rows="">
         <div className="rows">
           {modeRow && <SettingRow row={modeRow} focused={focused === APPEARANCE_MODE_KEY} />}
@@ -362,7 +372,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                     title={side === "light" ? t("settingsPage.theme.light") : t("settingsPage.theme.dark")}
                     menu={themeMenu}
                   >
-                    {picker(ids[side], current(side), pickSide(side))}
+                    {picker(ids[side], current(side), pickSide(side), side)}
                   </StudioRow>
                 ))
               ) : (
@@ -491,7 +501,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                 variant="ghost"
                 type="button"
                 className="link-button"
-                disabled={!state.connected}
+                disabled={!themeState.connected}
                 data-theme-file-action="open"
                 onClick={() => void store.openThemeFile()}
               >

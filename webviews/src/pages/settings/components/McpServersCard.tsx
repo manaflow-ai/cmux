@@ -139,7 +139,7 @@ export function McpServersCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const refresh = useCallback(async () => {
     setState(await store.runMcpServers({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -149,7 +149,7 @@ export function McpServersCard() {
     if (!waiting) return;
     const timer = setInterval(() => void store.mcpServersState().then(setState), SIGN_IN_POLL_MS);
     return () => clearInterval(timer);
-  }, [waiting, store]);
+  }, [waiting, store, setState]);
   const run = useCallback(
     (name: string, action: "signin" | "remove") => {
       setBusy(name);
@@ -158,7 +158,7 @@ export function McpServersCard() {
         .then(setState)
         .finally(() => setBusy(null));
     },
-    [store],
+    [store, setState],
   );
   return (
     <>

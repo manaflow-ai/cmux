@@ -48,12 +48,14 @@ pub(super) fn token_from(
 ) -> Option<String> {
     ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
-        .find_map(|name| env(name).map(|value| value.trim().to_owned()).filter(valid))
-        .or_else(|| gh().map(|value| value.trim().to_owned()).filter(valid))
+        .find_map(|name| {
+            env(name).map(|value| value.trim().to_owned()).filter(|token| valid(token))
+        })
+        .or_else(|| gh().map(|value| value.trim().to_owned()).filter(|token| valid(token)))
 }
 
 /// A token goes into a header: one line of printable ASCII.
-fn valid(token: &String) -> bool {
+fn valid(token: &str) -> bool {
     !token.is_empty() && token.len() <= 1024 && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
@@ -261,7 +263,7 @@ pub(super) mod tests {
                 _ => (404, vec![], vec![]),
             }
         });
-        let github = GitHub { web: origin.clone(), api: origin.clone() };
+        let github = GitHub { web: origin.clone(), api: origin };
         let http = super::super::pr::Http::for_test(github, Some("tok_1")).unwrap();
         let source = fork();
         let layer = super::super::pr::fork_asset(&http, &source, "layer.json", 1 << 20).unwrap();
@@ -292,7 +294,7 @@ pub(super) mod tests {
             }
             _ => (404, vec![], vec![]),
         });
-        let github = GitHub { web: origin.clone(), api: origin.clone() };
+        let github = GitHub { web: origin.clone(), api: origin };
         let http = super::super::pr::Http::for_test(github, None).unwrap();
         let got = super::super::pr::fork_asset(&http, &fork(), "layer.json", 1 << 20).unwrap();
         assert_eq!(got.as_deref(), Some(&b"{}"[..]));
@@ -311,7 +313,7 @@ pub(super) mod tests {
             }
             _ => (404, vec![], vec![]),
         });
-        let github = GitHub { web: origin.clone(), api: origin.clone() };
+        let github = GitHub { web: origin.clone(), api: origin };
         let http = super::super::pr::Http::for_test(github, Some("stale")).unwrap();
         let got = super::super::pr::fork_asset(&http, &fork(), "layer.json", 1 << 20).unwrap();
         assert_eq!(got.as_deref(), Some(&b"{}"[..]));

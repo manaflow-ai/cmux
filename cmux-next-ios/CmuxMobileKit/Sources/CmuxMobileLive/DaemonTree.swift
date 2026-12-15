@@ -133,6 +133,12 @@ public struct DaemonTree: Sendable {
     /// The app tab id for a daemon surface.
     public static func tabID(surface: Int) -> String { "s\(surface)" }
 
+    /// The daemon surface an app tab id names (`tabID(surface:)` read back), or nil.
+    public static func surface(tabID: String) -> Int? {
+        guard tabID.hasPrefix("s"), let surface = Int(tabID.dropFirst()), surface >= 0, tabID == Self.tabID(surface: surface) else { return nil }
+        return surface
+    }
+
     /// Pins and sidebar places from the Mac's arrangement (nil: the daemon's
     /// order and pin flags).
     public mutating func apply(_ arrangement: SidebarArrangement?) {
@@ -496,6 +502,10 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
+            // under another surface number is the same tab to the person.
+            let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            terminal.terminalID = resource ?? (tab["terminal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))

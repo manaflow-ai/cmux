@@ -3,6 +3,7 @@ import { useContext, useLayoutEffect, useState, useSyncExternalStore, type React
 import { useT } from "../i18n";
 import type { AcpmuxRow, QueueEdit } from "../model";
 import { Close } from "./icons";
+import { Tooltip } from "../../../ui/Tooltip";
 import { MessageCopy, MessageFooterRow } from "./MessageActions";
 import { ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions, type TakeBack } from "./turnActions";
@@ -13,7 +14,7 @@ import {
   sentNowState,
   sentNowListeners,
   publishSentNow,
-  markSentNow,
+  sendPromptNow,
 } from "./pendingSteerModel";
 /// A prompt's one pending look, from the moment it is on its way until acpmux took it and the agent
 /// read it: copy, Retry, Fork and the X on hover, and Send now, as a steer queued behind the
@@ -47,7 +48,7 @@ export function PendingSteer({
   const waiting = row.steer === "waiting";
   const [kept, setKept] = useState(false);
   const promptId = row.steerPromptId;
-  const sent = useSyncExternalStore(subscribeSentNow, readSentNow, readSentNow);
+  const sent = useSentNow();
   // On its way or going again by itself, past its first second (PromptDelivery.tsx). A steer or a
   // prompt queued behind the turn has its own terms (queued above, or gone once sent now: Leo,
   // 2026-10-24: "after i clicked send now and it worked it should just disappear").
@@ -69,7 +70,8 @@ export function PendingSteer({
   const queuedNow = waiting && !ownSent && !covered;
   if (!queuedNow && !onItsWay) return children ?? null;
   if (queuedNow && !promptId) return null;
-  const busy = sending;
+  const sendingNow = Boolean(promptId && sent.sending.has(promptId));
+  const busy = sending || sendingNow;
   const offersSendNow = !queuedNow || newest === undefined || newest === row.id;
   const act = (name: string) => window.cmuxAcpmuxActions?.[name]?.({ rowId: row.id, rowIds: [row.id] });
   // What X and Send now do in the row's state; undefined: drawn, disabled (nothing to do yet).
@@ -91,13 +93,10 @@ export function PendingSteer({
             .catch(() => false)
       : undefined;
   return (
-    <div className="cv-user__pending" ref={markSteerPending}>
-      <MessageFooterRow>
-        {/* Copy, Retry, Fork and the X show on hover, in the sent row's order; Send now stays
-            (Leo, 2026-11-03: "the copy is always showing for no reason... plus the order is wrong").
-            No Save as Prompt here or in any footer (Leo, 2026-11-24: "save prompt butotn still bad"). */}
-        <span className="cv-user__queued-hover">
-          {row.text?.trim() && <MessageCopy text={row.text} />}
+    <PendingActionsRow
+      copyText={row.text?.trim() ? row.text : undefined}
+      hoverActions={
+        <>
           {queued?.retry}
           {queued?.fork}
           {(!queuedNow || (promptId && unsteer)) && (
@@ -118,8 +117,10 @@ export function PendingSteer({
               <Close size={ROW_ICON} />
             </button>
           )}
-        </span>
-        {kept && (
+        </>
+      }
+      note={
+        kept && (
           <span
             className="cv-user__kept"
             // tooltip-allow: in a narrow pane the note is cut to the row so Send now stays clear of it
@@ -127,28 +128,62 @@ export function PendingSteer({
           >
             {t("message.readAfterStep")}
           </span>
-        )}
-        {offersSendNow && (
-          <button
-            type="button"
-            className="cv-user__send-now"
-            // tooltip-allow: says Send now stops only the current step, not the turn; shown nowhere else
-            title={t("steer.sendNowHelp")}
-            disabled={busy || !sendNow}
-            data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
-            onClick={() => {
-              if (!sendNow) return;
-              setSending(true);
-              void sendNow()
-                .then((sent) => {
-                  if (sent && promptId) markSentNow(promptId);
-                })
-                .finally(() => setSending(false));
-            }}
-          >
-            {t("steer.sendNow")}
-          </button>
-        )}
+        )
+      }
+      action={
+        offersSendNow && (
+          // tooltip-allow: the explanation distinguishes stopping a step from ending the turn.
+          <Tooltip className="ui-card" label={t("steer.sendNow")} detail={t("steer.sendNowHelp")} side="top">
+            <button
+              type="button"
+              className="cv-user__send-now"
+              disabled={busy || !sendNow}
+              aria-busy={sendingNow || undefined}
+              data-pending-state={queuedNow && !sendingNow ? "queued" : retrying ? "retrying" : "sending"}
+              onClick={() => {
+                if (!sendNow) return;
+                if (queuedNow && promptId) {
+                  void sendPromptNow(promptId, sendNow);
+                  return;
+                }
+                setSending(true);
+                void sendNow().finally(() => setSending(false));
+              }}
+            >
+              {sendingNow ? t("steerQueue.state.sending") : t("steer.sendNow")}
+            </button>
+          </Tooltip>
+        )
+      }
+    />
+  );
+}
+
+/// Shared pending-prompt action row used by both waiting steers (`PendingSteer`) and transcript-rendered
+/// queued prompts (`ComposerQueue`) so bubble-edge alignment, hover reveal, copy button and pending-state
+/// markings follow one UI path.
+export function PendingActionsRow({
+  copyText,
+  hoverActions,
+  note,
+  action,
+}: {
+  copyText?: string;
+  hoverActions?: ReactNode;
+  note?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="cv-user__pending" ref={markSteerPending}>
+      <MessageFooterRow>
+        {/* Copy, Retry, Fork and take-back/edit controls show on hover, in the sent row's order;
+            Send now / Stop & send stays at the bubble's right edge (Leo, 2026-11-03). */}
+        <span className="cv-user__queued-hover">
+          {copyText && <MessageCopy text={copyText} />}
+          {hoverActions}
+        </span>
+        {note}
+        {action}
       </MessageFooterRow>
     </div>
   );
@@ -159,7 +194,7 @@ const steerMarks = new WeakMap<Element, number>();
 /// counted, set as the controls mount (before paint) and cleared as they unmount: conversation.css
 /// lays the prompt's action row from it where it asked `.cv-user:has(.cv-user__pending)`, a rule
 /// Chromium answered by restyling every prompt's row in the pane on each insert under it.
-function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
+export function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
   const prompt = controls?.closest(".cv-user");
   if (!prompt) return;
   const count = steerMarks.get(prompt) ?? 0;
@@ -171,6 +206,10 @@ function markSteerPending(controls: HTMLDivElement | null): (() => void) | undef
     steerMarks.delete(prompt);
     prompt.removeAttribute("data-steer-pending");
   };
+}
+
+export function useSentNow(): typeof sentNowState {
+  return useSyncExternalStore(subscribeSentNow, readSentNow, readSentNow);
 }
 
 function subscribeSentNow(listener: () => void): () => void {

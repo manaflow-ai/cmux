@@ -48,7 +48,7 @@ pub(crate) fn targets(
             let ssh = row
                 .get("url")
                 .and_then(Value::as_str)
-                .is_some_and(|url| crate::peer::ssh_target(url).is_ok());
+                .is_some_and(|url| crate::hub_parts::ssh::ssh_target(url).is_ok());
             let reason = if let Some(reason) = source_reason {
                 Some(reason.to_owned())
             } else if ssh {

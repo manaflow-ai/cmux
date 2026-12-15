@@ -82,6 +82,27 @@ fn exact_prompt_stop_reports_failed_persistence_and_retries_before_acknowledging
     }
 }
 
+/// A chat's stop set is read from its journal with the retry mark free: every row of the chat
+/// takes the mark (`retry_row`), so a scan under it, waiting on a busy store, once held 43
+/// runtime workers until the daemon exited for a fresh start (2026-12-08).
+#[test]
+fn stop_set_loads_before_the_retry_mark_is_taken() {
+    let (hub, session) = retry_chat();
+    hub.clear_prompt_stop_cache_for_test(&session);
+    let (saw, seen) = std::sync::mpsc::channel();
+    hub.on_stop_scan_for_test(&session, saw);
+    let turn = TurnInfo::prompted("person", "hi", "first-turn", "first-prompt", Control::Local);
+    let _ = hub.start_turn(&session, None, None, false, false, turn);
+    assert_eq!(seen.try_recv(), Ok(true), "start_turn scanned the stop set under the retry mark");
+
+    let (hub, session) = retry_chat();
+    hub.clear_prompt_stop_cache_for_test(&session);
+    let (saw, seen) = std::sync::mpsc::channel();
+    hub.on_stop_scan_for_test(&session, saw);
+    let _ = hub.stop_prompt_retry(&session, "some-prompt");
+    assert_eq!(seen.try_recv(), Ok(true), "a Stop scanned the stop set under the retry mark");
+}
+
 fn retry_chat() -> (Arc<Hub>, Arc<Session>) {
     let mut config = crate::config::Config::default();
     config.store.mode = crate::config::StoreMode::Memory;
@@ -95,7 +116,7 @@ fn retry_chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 async fn live_retry_chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -564,7 +585,8 @@ fn a_capacity_wait_never_runs_out_and_is_capped() {
 /// A capacity outage, an account's rate limit and a refused connection (the gateway down) are
 /// waited out (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail
 /// instead of waiting it out?"); any other connection error keeps its configured attempts, and
-/// `[]` keeps every loop off.
+/// An explicit empty wait list keeps finite retries off while capacity and 429 outages retain
+/// their durable built-in backoff.
 #[test]
 fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let delays = DEFAULT_DELAYS_MS.to_vec();
@@ -588,8 +610,23 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
     assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
+    // A gateway's own 5xx is an outage that ends when the gateway answers again: waited out, not
+    // used up (2026-12-14: two Codex lanes used up every attempt on this 502 and sat failed).
+    for gateway in [
+        "unexpected status 502 Bad Gateway: upstream request failed, url: http://gw.invalid/v1/responses",
+        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}}",
+        "unexpected status 504 Gateway Timeout",
+    ] {
+        assert_eq!(
+            crate::turn_errors::resume_cause(gateway, gateway).and_then(RetryReason::from_cause),
+            Some(RetryReason::Transport),
+            "{gateway}"
+        );
+        assert!(super::waits_it_out(RetryReason::Transport, gateway, &delays), "{gateway}");
+        assert!(!super::waits_it_out(RetryReason::Transport, gateway, &[]), "{gateway}");
+    }
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
-    assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
+    assert!(super::waits_it_out(RetryReason::RateLimit, "", &[]));
     assert!(!super::waits_it_out(RetryReason::Transport, refused, &[]));
     assert_eq!(
         crate::turn_errors::resume_cause(refused, refused).and_then(RetryReason::from_cause),
@@ -608,6 +645,34 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     ] {
         let cause = crate::turn_errors::resume_cause(error, error);
         assert_eq!(cause.and_then(RetryReason::from_cause), Some(reason), "{error}");
+    }
+}
+
+/// Repeated provider capacity and Codex 429 failures never reach the exhausted path, even when
+/// finite waits are disabled. This is the regression for lanes that died after a capacity pause or
+/// after `exceeded retry limit, last status: 429 Too Many Requests`.
+#[test]
+fn capacity_and_429_storms_stay_parked_with_empty_delays() {
+    let cases = [
+        (
+            "Selected model is at capacity. Please try a different model.",
+            RetryReason::Capacity,
+        ),
+        (
+            "exceeded retry limit, last status: 429 Too Many Requests",
+            RetryReason::RateLimit,
+        ),
+    ];
+    for (error, reason) in cases {
+        assert_eq!(
+            crate::turn_errors::resume_cause(error, error).and_then(RetryReason::from_cause),
+            Some(reason),
+            "{error}"
+        );
+        for attempt in 0..64 {
+            assert!(super::waits_it_out(reason, error, &[]), "attempt {attempt}: {error}");
+            assert!(super::capacity_wait(attempt, &[], "storm") > 0, "attempt {attempt}: {error}");
+        }
     }
 }
 

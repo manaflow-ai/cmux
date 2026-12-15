@@ -201,7 +201,7 @@ fn arms(workspaces: usize) -> Arms {
     // closed tabs. The second number is the table's rows at that write; a session whose
     // terminals are parked holds one row for each.
     let before = walk_counts_for_test();
-    let wanted = std::collections::HashSet::from([terminal_tab]);
+    let wanted = HashSet::from([terminal_tab]);
     let candidates = mux.reclaim_candidates(Some(&wanted)).len();
     let after = walk_counts_for_test();
     eprintln!(

@@ -114,7 +114,8 @@ pub fn reply_words(text: &str) -> usize {
     count(&shown(text))
 }
 
-/// The refusal for `text` when its prose is over `limit` words or one list
+/// The refusal for `text` when its prose is over `limit` words (past a fifth
+/// more, [`length_check`]'s grace) or one list
 /// line is over [`line_max_words`], and this turn has not been refused for
 /// length yet (`refused_before`); None when it may post.
 pub fn length_check(text: &str, limit: usize, refused_before: bool) -> Option<String> {
@@ -123,7 +124,9 @@ pub fn length_check(text: &str, limit: usize, refused_before: bool) -> Option<St
     }
     let (prose, lines) = parts(text);
     let line_limit = line_max_words(limit).max(1);
-    let what = if prose > limit {
+    // A fifth over posts: Dec 7-13 on Leo's Chief, 13 of 20 refusals were
+    // 1-9 words over 45, and the resend said nearly the same thing.
+    let what = if prose > limit + limit / 5 {
         format!("its prose is {prose} words and the limit is {limit}")
     } else if let Some((k, words)) = lines
         .iter()

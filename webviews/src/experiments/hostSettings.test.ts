@@ -5,6 +5,7 @@ import { setExperimentSwitches } from "./switches";
 import { menuStyleV2 } from "../ui/menuStyleV2.experiment";
 import { menuRowStates } from "../ui/menuRowStates.experiment";
 import { trayFoldHeadLook } from "../agent-session/acpmux/subagents/trayFoldHead.experiment";
+import { jumpUpButton } from "../agent-session/acpmux/jumpUp.experiment";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -79,6 +80,19 @@ describe("Settings switches pick experiment arms", () => {
     }
   });
 
+  test("Settings > Advanced > Experiments > Jump Up Button turns on the jump-up arm, off by default", () => {
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("off");
+    setExperimentSwitches({ jumpUp: true });
+    expect(settingArms()).toEqual({ "jump-up": "on" });
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("on");
+    // The gallery's override still wins over the switch.
+    expect(experimentArm(jumpUpButton, { overrides: { "jump-up": "off" }, stored: {} })).toBe("off");
+    setExperimentSwitches({ jumpUp: false });
+    expect(settingArms()).toEqual({});
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("off");
+    expect(switchFor("jump-up")).toBe("jumpUp");
+  });
+
   test("each menu experiment has one switch", () => {
     expect(switchFor("menu-style-v2")).toBe("menuStyleV2");
     expect(switchFor("menu-row-states")).toBe("menuRowStates");
@@ -95,6 +109,41 @@ test("an arm reads its default with no localStorage at all, on the first lookup"
     const { tunableValue } = await import(`./tunable?fresh=${Date.now()}`);
     expect(() => experimentArm(menuStyleV2)).not.toThrow();
     expect(typeof tunableValue).toBe("function");
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test("an inaccessible storage getter falls through without overriding host or Settings choices", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let reads = 0;
+  const refuse = () => {
+    reads += 1;
+    throw new DOMException("Access denied", "SecurityError");
+  };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get: refuse });
+  try {
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("off");
+    expect(reads).toBe(1);
+    expect(experimentArm(menuStyleV2, { overrides: { "menu-style-v2": "v2" }, settings: {} })).toBe("v2");
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: { "menu-style-v2": "v2" } })).toBe("v2");
+    expect(reads).toBe(1);
+
+    // Storage becoming available again must still make the debug override visible.
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: () => JSON.stringify({ "menu-style-v2": "v2" }) },
+    });
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("v2");
+
+    // Refusal by getItem itself also falls through, even after a cached debug value.
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: refuse },
+    });
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("off");
+    expect(reads).toBe(2);
   } finally {
     if (saved) Object.defineProperty(globalThis, "localStorage", saved);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
