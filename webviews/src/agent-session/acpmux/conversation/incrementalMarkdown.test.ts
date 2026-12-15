@@ -42,7 +42,7 @@ describe("IncrementalMarkdown whole parses", () => {
   });
 });
 
-import { footnoteOrder, parseMarkdown } from "./markdownModel";
+import { footnoteOrder, type MdBlock, parseMarkdown } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
 import { replyFolders } from "../chips/replyFolders";
 import { safeTail } from "./safeTail";
@@ -296,5 +296,59 @@ describe("IncrementalMarkdown streaming O(1) tail equivalence", () => {
     expect(fenceParser.tailBlocks[0]).toBe(blockBeforeCloser);
     fenceParser.advance(`${baseFence}\`\``, { streaming: true });
     expect(fenceParser.tailBlocks[0]).toBe(blockBeforeCloser);
+  });
+});
+
+// Review of the O(1) tail (#84152): each input below drew differently from the parser before it.
+describe("IncrementalMarkdown streaming tail regressions", () => {
+  const blocksOf = (parser: IncrementalMarkdown) => [...parser.closedBlocks, ...parser.tailBlocks].map((e) => e.block);
+
+  test("a closed fence and the next one stay two code blocks across a line with a pipe", () => {
+    const text =
+      "Install:\n\n```bash\nnpm i\n```\nThen filter with `cat log | grep err`:\n```bash\ncat log | grep err\ntail -f log";
+    const want: MdBlock[] = [
+      { type: "paragraph", text: "Install:" },
+      { type: "code", lang: "bash", code: "npm i" },
+      { type: "paragraph", text: "Then filter with `cat log | grep err`:" },
+      { type: "code", lang: "bash", code: "cat log | grep err\ntail -f log", open: true },
+    ];
+    const parser = new IncrementalMarkdown();
+    for (let end = 1; end <= text.length; end += 1)
+      parser.advance(text.slice(0, end), { streaming: true, messageAt: 1 });
+    expect(blocksOf(parser)).toEqual(want);
+    parser.advance(text, { streaming: false, messageAt: 1 });
+    expect(blocksOf(parser)).toEqual(parseMarkdown(text, { messageAt: 1 }));
+  });
+
+  test("one delta that closes a fence and opens the next keeps them apart", () => {
+    const first = "Run:\n```sh\nmake\n";
+    const text = `${first}\`\`\`\nThen | check:\n  \`\`\`ts\nlet x = 1\n`;
+    const parser = new IncrementalMarkdown();
+    parser.advance(first, { streaming: true, messageAt: 1 });
+    parser.advance(text, { streaming: true, messageAt: 1 });
+    const fresh = new IncrementalMarkdown();
+    fresh.advance(text, { streaming: true, messageAt: 1 });
+    const want: MdBlock[] = [
+      { type: "paragraph", text: "Run:" },
+      { type: "code", lang: "sh", code: "make" },
+      { type: "paragraph", text: "Then | check:" },
+      { type: "code", lang: "ts", code: "let x = 1", open: true },
+    ];
+    expect(blocksOf(parser)).toEqual(want);
+    expect(blocksOf(fresh)).toEqual(want);
+    parser.advance(text, { streaming: false, messageAt: 1 });
+    expect(blocksOf(parser)).toEqual(parseMarkdown(text, { messageAt: 1 }));
+  });
+
+  test("a fence line inside a closed $$ display holds the tail as it did before", () => {
+    // The fence line counts as a fence for the half-written tail, so the frame draws the equation.
+    expect(safeTail("$$\nbold** *it* tick`\n```\n$$")).toBe("$$\nbold** *it* tick`\n```\n$$");
+    const parser = new IncrementalMarkdown();
+    parser.advance("$$\nbold** *it* tick`\n```\n$$", { streaming: true, messageAt: 1 });
+    expect(blocksOf(parser)).toEqual([{ type: "math", tex: "bold** *it* tick`\n```" }]);
+    const rule = "| **bold bold** |\n| ---: |\n\n$$\n[^n1] `tick\n```\n$$\n\n\n***";
+    const rows = new IncrementalMarkdown();
+    rows.advance(rule, { streaming: true, messageAt: 1 });
+    expect(blocksOf(rows).at(-1)).toEqual({ type: "hr" });
   });
 });
