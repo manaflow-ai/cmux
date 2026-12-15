@@ -2,8 +2,10 @@
 """The short CI router must not queue behind the build pool.
 
 The ``changes`` job only classifies a pull request and starts downstream jobs.
-Internal pull requests can use the trusted one-job JIT runner, while fork pull
-requests stay on hosted Ubuntu and non-PR events keep the base light runner.
+A pull request's first attempt runs on hosted Ubuntu, fork or internal: the one-job
+cmux-need-secret VMs queued this 53 s router p95 1,561 s on 2026-12-15 while hosted
+started jobs in 3 s. An internal re-run takes the Namespace spill; non-PR events keep
+cmux-linux.
 """
 
 from __future__ import annotations
@@ -22,12 +24,12 @@ EXPECTED_RUNNER = (
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository "
     "&& 'ubuntu-24.04' || "
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository "
-    "&& 'cmux-need-secret' || 'cmux-fleet-linux-x64-light' }}"
+    "&& (github.run_attempt == 1 && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }}"
 )
 
 
 class CiChangesRunnerTests(unittest.TestCase):
-    def test_changes_uses_jit_for_internal_prs_and_hosted_for_forks(self) -> None:
+    def test_changes_runs_hosted_on_a_first_pr_attempt(self) -> None:
         with WORKFLOW.open(encoding="utf-8") as stream:
             runs_on = yaml.safe_load(stream)["jobs"]["changes"]["runs-on"]
         self.assertEqual(runs_on, EXPECTED_RUNNER)
