@@ -96,7 +96,8 @@ impl Hub {
         if reported_models == 0 || matches!(family, "opencode" | "github-copilot" | "openrouter") {
             return;
         }
-        self.health.record_acp_auth_success(name, "the model probe's session/new listed its models");
+        self.health
+            .record_acp_auth_success(name, "the model probe's session/new listed its models");
     }
 }
 
