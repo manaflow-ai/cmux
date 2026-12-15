@@ -31,7 +31,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-SCRIPT = "scripts/ci-infra-local-overlay"
+SCRIPT = "scripts/ci/nightly-steps/use-local-cmux-infra.sh"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -94,10 +94,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                                   and (layout != "smoke" or s.get("with", {}).get("path") == ".publish-tooling"))
                     self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
-                    expected_ref = {
-                        "picker": "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-                    }.get(layout, "${{ github.sha }}")
-                    self.assertEqual(inputs["ref"], expected_ref)
+                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
                     checkout = workspace / inputs.get("path", "")
                     self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
@@ -106,34 +103,14 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     run("git", "checkout", "-q", "--detach", sha, cwd=checkout)
 
                 if layout == "smoke":
-                    # RFD 0284 removes the gate and frame-pacing helpers from cmux. The
-                    # preceding overlay step supplies them on a real runner. Keep the
-                    # fixture executable for a checkout that carries the provider files,
-                    # and verify the ordering when this sparse checkout does not.
-                    gate = checkout / "scripts/ci/nightly-steps/launch-smoke-gate.sh"
-                    if not gate.is_file():
-                        self.assertTrue(any("cmux-infra" in str(s.get("name", "")).lower()
-                                            for s in steps[:steps.index(step)]))
-                    else:
-                        self.check_launch_smoke(checkout, env, run, step["run"])
+                    self.check_launch_smoke(checkout, env, run, step["run"])
                     continue
                 if layout == "signer":
-                    # The signer helper and its transport are provider files after RFD
-                    # 0284. The job's overlay must run before the pick when either is absent.
-                    transport = checkout / "scripts/ci/deadline_http.py"
-                    helper = checkout / "scripts/ci/nightly_next_signer_pick.py"
-                    if not transport.is_file() or not helper.is_file():
-                        self.assertTrue(any("cmux-infra" in str(s.get("name", "")).lower()
-                                            for s in steps[:steps.index(step)]))
-                    else:
-                        self.check_signer(checkout, env, run, step["run"])
+                    self.check_signer(checkout, env, run, step["run"])
                     continue
 
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
-                if not target.is_file():
-                    self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
-                    continue
                 original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
                 # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).

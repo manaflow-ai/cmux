@@ -127,7 +127,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             if str(s.get("name", "")).startswith("Use local cmux-infra scripts/ci")
         )
         script = local_step["run"]
-        overlay = Path("scripts/ci/nightly-steps/use-local-cmux-infra.sh")
+        overlay = Path("scripts/ci-infra-local-overlay")
         self.assertIn(f"bash -e {overlay}", script)
         body = (ROOT / overlay).read_text(encoding="utf-8")
         self.assertNotRegex(script + "\n" + body, r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
@@ -150,8 +150,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             def run_local(extra_env: dict[str, str], label: str) -> tuple[subprocess.CompletedProcess, Path]:
                 ws = tmp / f"ws-{label}"
                 (ws / "scripts/ci").mkdir(parents=True)
-                helper = "scripts/ci-infra-local-overlay"
-                (ws / helper).write_bytes((ROOT / helper).read_bytes())
+                (ws / overlay).write_text(body, encoding="utf-8")
                 (ws / "scripts/ci/tool.py").write_text("in-tree\n")
                 rt = tmp / f"rt-{label}"
                 rt.mkdir()
@@ -160,7 +159,8 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     **os.environ,
                     "PATH": f"{bin_dir}:{os.environ['PATH']}",
                     "GITHUB_WORKSPACE": str(ws),
-                    "GITHUB_JOB": "decide",
+                    "GITHUB_JOB": "runner-preflight",
+                    "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                     "GITHUB_REF": "refs/heads/nightly-next",
                     "RUNNER_TEMP": str(rt),
                     "RUNNER_TOOL_CACHE": str(tmp / f"tc-{label}"),
