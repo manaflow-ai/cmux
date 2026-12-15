@@ -461,7 +461,9 @@ class PullRequestTiers(unittest.TestCase):
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/LaunchCleanup.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(LaunchCleanupTests)\.")
+        # The changed suite runs; the suites that use LaunchCleanup's declarations run beside it (DependentSuites).
+        suites = re.fullmatch(r"\.\*\((.*)\)\\\.", result["swift_priority_filter"]).group(1).split("|")
+        self.assertIn("LaunchCleanupTests", suites)
 
     def test_nested_changed_swift_suite_is_prioritized(self):
         # The changed suite runs; the suites that use WebAuthCallback's types run beside it (DependentSuites).

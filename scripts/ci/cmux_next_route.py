@@ -1427,6 +1427,7 @@ def route(root: Path, event: str, changed: list[str] | None, labels: set[str],
         for name in HOT_ONLY_OFF:
             setattr(result, name, False)
         result.tests, result.priority_suites, result.swift_canary_targets = set(), set(), set()
+        result.dependent_suites = set()
         result.hot_only, result.hot_layers = True, layers
         what = " and ".join(f"{len(paths)} {HOT_LAYER_NAMES[layer]}" for layer, paths in sorted(layers.items()))
         result.reasons.append(f"hot-only: {what} file(s) a running app takes live (hot-apply.py) and nothing an app "
@@ -1758,7 +1759,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     own = sorted(result.priority_suites)
     dependents = dependent_suites(root, graph, changed, result.tests) if result.tests and not result.all_tests else []
     kept, left = capped_suites(own, dependents)
-    result.priority_suites = set(kept)
+    result.priority_suites = set(kept) & set(own)
     result.dependent_suites = set(kept) - set(own)
     if result.dependent_suites:
         result.reasons.append(f"{len(result.dependent_suites)} Swift suites use a type this change declares or extends")
@@ -1803,10 +1804,11 @@ def swift_filter(result: Route) -> str:
 
 
 def swift_priority_filter(result: Route) -> str:
-    """A regex matching only suites named by changed Swift files."""
+    """A regex matching the suites named by changed Swift files and the suites that use what they declare."""
     # SwiftPM names a suite as Target.Suite.Test; unlike the target filter,
     # this shard must allow the target prefix before the changed suite.
-    return ".*(" + "|".join(sorted(result.priority_suites)) + ")\\." if result.priority_suites else ""
+    suites = result.priority_suites | result.dependent_suites
+    return ".*(" + "|".join(sorted(suites)) + ")\\." if suites else ""
 
 
 def canary_swift_path(path: str) -> bool:
