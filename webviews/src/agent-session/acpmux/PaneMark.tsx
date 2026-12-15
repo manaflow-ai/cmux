@@ -13,7 +13,7 @@ import "./conversation/spinner.css";
 
 /// The host's ring, turning on the shared spinner clock (spinner.css).
 export function PaneSpinner() {
-  const { side, thickness } = PANE_MARK;
+  const { side, thickness, opacity } = PANE_MARK;
   const { radius, dash } = paneRing();
   const middle = side / 2;
   return (
@@ -23,6 +23,7 @@ export function PaneSpinner() {
       height={side}
       viewBox={`0 0 ${side} ${side}`}
       fill="none"
+      opacity={opacity}
       aria-hidden="true"
       data-spinner-look="pane"
     >
