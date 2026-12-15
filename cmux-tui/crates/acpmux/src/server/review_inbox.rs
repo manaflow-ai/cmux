@@ -12,6 +12,11 @@
 //!   after the head is read again and is still the one shown), `try` (`cmux app try N`, detached),
 //!   `comment` (`gh pr comment`), `later` (hidden until the head moves). Every action is logged.
 //!
+//! - `_acpmux/review/media {url}` -> `{contentType, size, data}` (base64): one picture or video a
+//!   card shows, fetched here (the page's content policy loads only `data:` and `blob:` media) from
+//!   GitHub's attachment and raw hosts only, at most [`MEDIA_MAX`] bytes, kept on disk by URL.
+//!   When the artifact store (`cmux artifact`) holds a PR's media, this is where it is read from.
+//!
 //! Config: `ACPMUX_HOME/review-inbox/config.json`:
 //! `{"repo": "OWNER/REPO", "base": "BRANCH", "routeCommand": [ARGV], "shipCommand": [ARGV]}`.
 //! The route command reads one PR per line on stdin (`number, title, body, additions, deletions,
@@ -25,7 +30,6 @@ use super::{Conn, str_param};
 use crate::pr_poller;
 use crate::rpc::{RpcError, method};
 use cmux_review_inbox as inbox;
-use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -57,7 +61,7 @@ pub(super) async fn dispatch(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if !matches!(m, method::MUX_REVIEW_INBOX | method::MUX_REVIEW_ACT) {
+    if !matches!(m, method::MUX_REVIEW_INBOX | method::MUX_REVIEW_ACT | method::MUX_REVIEW_MEDIA) {
         return None;
     }
     if conn.origin.web_class() {
@@ -65,7 +69,11 @@ pub(super) async fn dispatch(
             "{m} (not served to a remote WebSocket connection or a peer)"
         ))));
     }
-    Some(if m == method::MUX_REVIEW_INBOX { list(params).await } else { act(params).await })
+    Some(match m {
+        method::MUX_REVIEW_INBOX => list(params).await,
+        method::MUX_REVIEW_MEDIA => media(params).await,
+        _ => act(params).await,
+    })
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -175,6 +183,34 @@ fn number(value: &Value) -> Option<u64> {
         _ => None,
     }
     .filter(|n| *n > 0)
+}
+
+/// F over INPUTS, at most READS_AT_ONCE at a time, each its own task (owned inputs, so the
+/// futures are `Send + 'static`), answers in INPUTS' order.
+async fn each<I, T, Fut>(inputs: Vec<I>, f: impl Fn(I) -> Fut) -> Vec<T>
+where
+    I: Send + 'static,
+    T: Send + 'static,
+    Fut: std::future::Future<Output = T> + Send + 'static,
+{
+    let mut set = tokio::task::JoinSet::new();
+    let mut got: Vec<(usize, T)> = Vec::new();
+    for (i, input) in inputs.into_iter().enumerate() {
+        if set.len() >= READS_AT_ONCE
+            && let Some(Ok(done)) = set.join_next().await
+        {
+            got.push(done);
+        }
+        let fut = f(input);
+        set.spawn(async move { (i, fut.await) });
+    }
+    while let Some(done) = set.join_next().await {
+        if let Ok(done) = done {
+            got.push(done);
+        }
+    }
+    got.sort_by_key(|(i, _)| *i);
+    got.into_iter().map(|(_, t)| t).collect()
 }
 
 async fn get(path: &str, fresh: Duration) -> Result<Value, String> {
@@ -395,12 +431,10 @@ async fn list(params: &Value) -> Result<Value, RpcError> {
     let mut prs: Vec<inbox::Pr> = if explicit.is_empty() {
         open_prs(&repo, &base, fresh, &mut notes).await
     } else {
-        let reads = futures::stream::iter(explicit.iter().map(|n| {
+        let reads = each(explicit.clone(), |n| {
             let repo = repo.clone();
-            async move { (*n, get(&format!("repos/{repo}/pulls/{n}"), fresh).await) }
-        }))
-        .buffered(READS_AT_ONCE)
-        .collect::<Vec<_>>()
+            async move { (n, get(&format!("repos/{repo}/pulls/{n}"), fresh).await) }
+        })
         .await;
         reads
             .into_iter()
@@ -423,15 +457,13 @@ async fn list(params: &Value) -> Result<Value, RpcError> {
         .filter(|p| state.routes.get(&key(&repo, p.number)).is_none_or(|r| r.head != p.head))
         .map(|p| (*p).clone())
         .collect();
-    let read = futures::stream::iter(need.into_iter().map(|p| {
+    let read = each(need, |p| {
         let repo = repo.clone();
         async move {
             let got = files(&repo, p.number).await;
             (p, got)
         }
-    }))
-    .buffered(READS_AT_ONCE)
-    .collect::<Vec<_>>()
+    })
     .await;
     let mut todo = Vec::new();
     let mut unread = Vec::new();
@@ -500,13 +532,13 @@ async fn list(params: &Value) -> Result<Value, RpcError> {
         .filter(|p| verdicts.get(&p.number).is_none_or(|v| v.route == inbox::Route::Decision))
         .map(|p| (p.number, p.head.clone()))
         .collect();
-    let got = futures::stream::iter(shown.into_iter().map(|(n, head)| {
+    let got: HashMap<u64, inbox::Checks> = each(shown, |(n, head)| {
         let repo = repo.clone();
         async move { (n, checks(&repo, &head, fresh).await) }
-    }))
-    .buffered(READS_AT_ONCE)
-    .collect::<HashMap<_, _>>()
-    .await;
+    })
+    .await
+    .into_iter()
+    .collect();
     for p in &mut prs {
         if let Some(c) = got.get(&p.number) {
             p.checks = c.clone();
@@ -657,11 +689,9 @@ async fn ship(
     }
 }
 
+/// This binary: `cmux`, `acpmux` and `cmux-tui` are one program, and `app try` is its own verb.
 fn cmux_program() -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("cmux")).find(|f| f.is_file()))
-        .or_else(|| std::env::current_exe().ok())
-        .unwrap_or_else(|| Path::new("cmux").to_path_buf())
+    std::env::current_exe().unwrap_or_else(|_| Path::new("cmux-tui").to_path_buf())
 }
 
 /// `cmux app try N`, detached: it opens a copy of the app with the PR in it; its log is kept.
@@ -698,8 +728,132 @@ async fn comment(repo: &str, n: u64, text: &str) -> Result<(bool, String), RpcEr
     }
 }
 
+/// The largest picture or video a card fetches.
+const MEDIA_MAX: usize = 64 << 20;
+// timeout: one media download (a 120 fps video is a few MB); past it the card shows a link.
+const MEDIA_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// GitHub's attachment and raw content hosts: the only places a card's media is fetched from.
+fn media_host(host: &str) -> bool {
+    host == "github.com"
+        || host == "raw.githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+
+fn media_url(url: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_owned();
+    if parsed.scheme() != "https" || !media_host(&host) {
+        return None;
+    }
+    if host == "github.com" {
+        let path = parsed.path();
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        let attachment = path.starts_with("/user-attachments/assets/")
+            || (parts.len() == 4 && parts[2] == "assets");
+        if !attachment {
+            return None;
+        }
+    }
+    Some(parsed)
+}
+
+async fn media(params: &Value) -> Result<Value, RpcError> {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let url = str_param(params, "url").unwrap_or_default().trim().to_owned();
+    let parsed = media_url(&url).ok_or_else(|| {
+        RpcError::invalid_params(
+            "url must be a GitHub attachment or raw.githubusercontent.com https URL",
+        )
+    })?;
+    let name: String =
+        sha2::Sha256::digest(url.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let cache = dir().join("media");
+    let body_file = cache.join(&name);
+    let type_file = cache.join(format!("{name}.type"));
+    let (bytes, content_type) =
+        match (std::fs::read(&body_file), std::fs::read_to_string(&type_file)) {
+            (Ok(bytes), Ok(t)) => (bytes, t),
+            _ => {
+                let client = reqwest::Client::builder()
+                    .timeout(MEDIA_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                        if attempt.previous().len() < 5
+                            && attempt.url().host_str().is_some_and(media_host)
+                        {
+                            attempt.follow()
+                        } else {
+                            attempt.stop()
+                        }
+                    }))
+                    .build()
+                    .map_err(|e| RpcError::internal(&e.to_string()))?;
+                let reply = client
+                    .get(parsed)
+                    .send()
+                    .await
+                    .map_err(|e| RpcError::internal(&format!("media: {e}")))?;
+                if !reply.status().is_success() {
+                    return Err(RpcError::internal(&format!(
+                        "media: GitHub answered {}",
+                        reply.status()
+                    )));
+                }
+                if reply.content_length().is_some_and(|n| n > MEDIA_MAX as u64) {
+                    return Err(RpcError::internal("media: larger than the inbox shows"));
+                }
+                let content_type = reply
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("application/octet-stream")
+                    .to_owned();
+                let bytes =
+                    reply.bytes().await.map_err(|e| RpcError::internal(&format!("media: {e}")))?;
+                if bytes.len() > MEDIA_MAX {
+                    return Err(RpcError::internal("media: larger than the inbox shows"));
+                }
+                if std::fs::create_dir_all(&cache).is_ok() {
+                    let tmp = body_file.with_extension(format!("tmp{}", std::process::id()));
+                    if std::fs::write(&tmp, &bytes).is_ok()
+                        && std::fs::rename(&tmp, &body_file).is_ok()
+                    {
+                        let _ = std::fs::write(&type_file, &content_type);
+                    }
+                }
+                (bytes.to_vec(), content_type)
+            }
+        };
+    if !(content_type.starts_with("image/")
+        || content_type.starts_with("video/")
+        || content_type == "application/octet-stream")
+    {
+        return Err(RpcError::internal(&format!(
+            "media: {content_type} is not a picture or a video"
+        )));
+    }
+    Ok(json!({
+        "contentType": content_type,
+        "size": bytes.len(),
+        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn media_is_fetched_only_from_github_attachment_and_raw_hosts() {
+        assert!(media_url("https://raw.githubusercontent.com/o/r/media/a.png").is_some());
+        assert!(media_url("https://github.com/user-attachments/assets/0a1b2c3d-1111").is_some());
+        assert!(media_url("https://github.com/o/r/assets/123/abc").is_some());
+        assert!(media_url("https://private-user-images.githubusercontent.com/1/x.mp4").is_some());
+        assert!(media_url("http://raw.githubusercontent.com/o/r/a.png").is_none());
+        assert!(media_url("https://github.com/o/r/pull/5").is_none());
+        assert!(media_url("https://evil.example/x.mp4").is_none());
+        assert!(media_url("https://githubusercontent.com.evil.example/x.png").is_none());
+    }
+
     use super::*;
 
     #[test]
