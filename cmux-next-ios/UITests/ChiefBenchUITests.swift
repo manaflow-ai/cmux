@@ -354,6 +354,50 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
     }
 }
 
+/// A long working conversation (`bodies=long`, verify/chief-bench.md): Chief's messages are
+/// reports a screen or more tall, and each older page takes 250 ms, as over a link. Aziz,
+/// 2026-12-14, on his phone: "In this video I Still experience hitches": while he flung toward
+/// older messages the display held for 50 to 67 ms about every 0.3 s. The default history
+/// (mostly one-liners, pages at once) never showed it.
+final class ChiefBenchLongHistoryUITests: ChiefBenchCase {
+    /// Flings toward older messages while pages arrive from the server, back toward the newest,
+    /// then up again over ground already reached (pages from the phone's history).
+    @MainActor
+    func testFlingsThroughLongMessages() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(2.5)
+        shot("long-newest")
+        send("begin", ["name": "long-fling-older", "trace": true])
+        for _ in 0..<14 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        shot("long-older")
+        send("begin", ["name": "long-fling-newer", "trace": true])
+        for _ in 0..<8 {
+            fling(towardOlder: false)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        send("begin", ["name": "long-fling-older-again", "trace": true])
+        for _ in 0..<8 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        send("begin", ["name": "long-rest", "still": true])
+        pause(3)
+        send("end")
+        judge(try finish("long-history"), still: ["long-rest"])
+    }
+}
+
 /// Pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=3`, verify/chief-bench.md): the bench Chief
 /// streams and bursts by itself, as it does for a person trying the conversation by hand on a
 /// phone. No stream or burst command is sent here: the conversation grows on its own, a reader
@@ -676,14 +720,14 @@ class ChiefBenchCase: XCTestCase {
 
     @MainActor
     func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
-                environment: [String: String] = [:], arguments: [String] = []) throws {
+                bodies: String = "", environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
-            + (pressure > 0 ? ",pressure=\(pressure)" : "")
+            + (pressure > 0 ? ",pressure=\(pressure)" : "") + (bodies.isEmpty ? "" : ",bodies=\(bodies)")
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
