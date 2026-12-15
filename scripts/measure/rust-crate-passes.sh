@@ -39,7 +39,12 @@ for c in "${CRATES[@]}"; do
     touch "$(cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys;print([p['manifest_path'] for p in json.load(sys.stdin)['packages'] if p['name']=='$c'][0])")"
     cargo rustc -p "$c" --lib -- -Zself-profile="$prof" -Zself-profile-events=default >/dev/null 2>&1
     f=$(ls "$prof"/*.mm_profdata 2>/dev/null | head -1)
-    [ -n "$f" ] && summarize summarize "${f%.mm_profdata}" 2>/dev/null | head -45 | sed "s/^/RUST-QUERY $c /"
+    if [ -n "$f" ]; then
+      summarize summarize "${f%.mm_profdata}" >"$OUT/$c-queries.txt" 2>&1
+      # Table rows only (no separators); the slowest 40, then every coherence/impl query wherever it ranks.
+      grep -E '^\| [a-z_]' "$OUT/$c-queries.txt" | head -40 | sed "s/^/RUST-QUERY $c /"
+      grep -E '^\| [a-z_]*(coheren|impl|overlap|orphan)[a-z_]* ' "$OUT/$c-queries.txt" | sed "s/^/RUST-COHERENCE $c /"
+    fi
   fi
 done
 rm -rf "$CARGO_TARGET_DIR"
