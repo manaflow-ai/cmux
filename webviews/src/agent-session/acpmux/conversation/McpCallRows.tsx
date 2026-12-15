@@ -341,12 +341,19 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
 /// Pair a Raw string argument with its rendered presentation. Find uses the rendered copy only
 /// when it can highlight every indexed occurrence; hidden URLs and shadow-root code use Raw.
 /// Keys, other arguments and the response remain searchable.
-function requestPresentation(request: string, alternatives: Readonly<Record<string, string>>): ReactNode {
+export function requestPresentation(request: string, alternatives: Readonly<Record<string, string>>): ReactNode {
   if (!Object.keys(alternatives).length) return request;
   const parts: ReactNode[] = [];
   let from = 0;
   for (const match of request.matchAll(/^  ("(?:\\.|[^"\\])*"): ("(?:\\.|[^"\\])*")/gm)) {
-    const primary = alternatives[JSON.parse(match[1]!)];
+    let key: unknown;
+    try {
+      key = JSON.parse(match[1]!);
+    } catch {
+      continue;
+    }
+    if (typeof key !== "string" || !Object.hasOwn(alternatives, key)) continue;
+    const primary = alternatives[key];
     if (!primary) continue;
     const start = match.index + 2 + match[1]!.length + 2;
     parts.push(request.slice(from, start));

@@ -121,9 +121,9 @@ export function exactPretty(text: string): string {
     } else if (token === ",") out += `,${line()}`;
     else if (token === ":") out += ": ";
     else if (token.startsWith('"')) {
-      const value = JSON.parse(token) as string;
+      const value = parseJSONText(token);
       // A key stays as it came; a value loses the injected context, as the fields show it.
-      out += next === ":" ? token : JSON.stringify(cleanText(value).replace(/\n$/, ""));
+      out += next === ":" || typeof value !== "string" ? token : JSON.stringify(cleanText(value).replace(/\n$/, ""));
     } else out += token;
   });
   return out;
@@ -149,7 +149,10 @@ export function rawMembers(text: string): Map<string, string> | undefined {
   const take = (end: number) => {
     const member = source.slice(start, end);
     const colon = keyEnd(member);
-    if (colon > 0) members.set(JSON.parse(member.slice(0, colon).trim()) as string, member.slice(colon + 1).trim());
+    if (colon > 0) {
+      const key = parseJSONText(member.slice(0, colon).trim());
+      if (typeof key === "string") members.set(key, member.slice(colon + 1).trim());
+    }
   };
   for (let index = 1; index < source.length; index++) {
     const char = source[index];
