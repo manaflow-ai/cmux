@@ -580,6 +580,7 @@ jobs:
           REPUBLISH_RUN: ${{ inputs.nightly_next_republish_run }}
           REPUBLISH_ATTEMPT: ${{ inputs.nightly_next_republish_attempt }}
         with:
+          retries: 3
           script: return await require('./scripts/ci/nightly-steps/decide.cjs')({require, __original_require__, github, octokit, getOctokit, context, core, exec, glob, io})
       - name: Shadow the app-input digest
         id: app-input-digest
@@ -684,6 +685,7 @@ jobs:
           DEBOUNCE: ${{ inputs.promote_nightly_next_debounce && 'true' || 'false' }}
           MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_NEXT_MIN_INTERVAL_HOURS || '2' }}
         with:
+          retries: 3
           script: return await require('./.github/scripts/nightly/promote-decide.cjs')({require, github, context, core, getOctokit, process})
       - &claim-root-checkout-mac
         name: Claim the signing slot for the release App key
@@ -706,6 +708,7 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
         with: &promote-move-with
+          retries: 3
           script: return await require('./.github/scripts/nightly/promote-move.cjs')({require, github, context, core, getOctokit, process})
       - &wipe-owned-credentials
         name: Wipe this job's credentials and files from the owned Mac
@@ -757,6 +760,7 @@ jobs:
           REQUESTED_SHA: ${{ needs.promote-nightly-next.outputs.sha }}
           EXPECTED_CURRENT: ${{ needs.promote-nightly-next.outputs.current }}
         with:
+          retries: 3
           script: return await require('./.github/scripts/nightly/promote-ack.cjs')({require, github, context, core, getOctokit, process})
       - *claim-root-checkout-mac
       - name: Mint release App token
@@ -2786,6 +2790,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
         with:
+          retries: 3
           script: |
             const { owner, repo } = context.repo;
             const title = 'NIGHTLY App Store shelf is red';
@@ -2885,7 +2890,12 @@ jobs:
         run: |
           set -euo pipefail
           # Why: count-gh-api-repos-github-repository-actions-run-2.md
-          if ! count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT&per_page=20" --jq '[.artifacts[] | select(.expired == false)] | length')"; then
+          count=""
+          for attempt in 1 2 3; do
+            count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT&per_page=20" --jq '[.artifacts[] | select(.expired == false)] | length')" && break
+            count=""; [ "$attempt" -lt 3 ] && sleep $((attempt * 5))
+          done
+          if [ -z "$count" ]; then
             echo "::warning::could not list this run's prepared artifacts; preparing the variant here"
             count=0
           fi
@@ -3079,7 +3089,12 @@ jobs:
           # Why: 2026-12-10-every-primary-leg-uploaded-its-prepared-l3214.md
           if [ "$PRIMARY_RESULT" = success ]; then { echo "exists=true" >> "$GITHUB_OUTPUT"; echo PREPARE_REUSED=true >> "$GITHUB_ENV"; }; exit 0; fi
           # Why: count-gh-api-repos-github-repository-actions-run.md
-          if ! count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT&per_page=20" --jq '[.artifacts[] | select(.expired == false)] | length')"; then
+          count=""
+          for attempt in 1 2 3; do
+            count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT&per_page=20" --jq '[.artifacts[] | select(.expired == false)] | length')" && break
+            count=""; [ "$attempt" -lt 3 ] && sleep $((attempt * 5))
+          done
+          if [ -z "$count" ]; then
             echo "::warning::could not list this run's prepared artifacts; preparing the variant here"
             count=0
           fi
@@ -3710,6 +3725,7 @@ jobs:
           # RC keeps three minutes for digest verification and extraction.
           FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
         with: &ranged-download-script
+          retries: 3
           script: |
             const script = (process.env.FETCH_TOOLING || '') + 'scripts/ci/fetch_run_artifact.py'
             const args = ['-I', script, '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
@@ -4510,6 +4526,7 @@ jobs:
           MODE: *visual-gate-mode
           VERDICT: ${{ needs.visual-gate-nightly.outputs.verdict }}
         with:
+          retries: 3
           script: |
             const title = 'nightly-next visual gate';
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
@@ -6565,6 +6582,7 @@ jobs:
           NIGHTLY_NEXT_PREBUILD: &off-signer-prebuild ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         uses: *a-github-script
         with:
+          retries: 3
           script: |
             const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
@@ -8192,7 +8210,7 @@ jobs:
           RUN: ${{ steps.source.outputs.run }}
           NAME: nightly-published-build-${{ steps.source.outputs.attempt }}
           DEST: ${{ runner.temp }}/published-build
-        run: gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$DEST"
+        run: bash scripts/ci/nightly-steps/net-retry.sh --tries 3 -- gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$DEST"
       - name: Read the published build
         id: record
         env:
@@ -8771,6 +8789,7 @@ jobs:
           REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason || needs.nightly-next-one.outputs.refusal_reason }}
           TRACK: ${{ needs.decide.outputs.track || needs.published-build.outputs.track || inputs.nightly_next_post_publish != '' && 'nightly-next' || '' }}
         with:
+          retries: 3
           github-token: ${{ steps.report-token.outputs.token || github.token }}
           script: await require('./.publish-tooling/scripts/ci/nightly-steps/report-nightly-failure.cjs')({github, context, core});
 
