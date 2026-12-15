@@ -234,6 +234,7 @@ extension CEFRuntime {
             linkClicksWired = true
             windowRequests.linkClicks.onGesture = { [weak self] browser, press in
                 guard let tab = self?.tabsByBrowser[browser] else { return }
+                tab.mayHaveUserActivation = true
                 tab.automaticDownloads.userGesture(); tab.refusesDownloadsUntilGesture = false; tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
             }
             windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }

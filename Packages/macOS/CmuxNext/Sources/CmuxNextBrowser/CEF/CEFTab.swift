@@ -319,6 +319,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed back to the app and asked for the tab's
     /// close (``closeAfterHandoff()``): nobody's close for the page to decide (`CEFTab+UserClose`).
     @ObservationIgnored var handedOff = false
+    /// Input that gives a page user activation may have reached it: the person's mouse down, mouse up or key on it
+    /// (``CEFLinkClickTracker/onGesture``), an agent's script with a gesture, or input sent through DevTools
+    /// (`Input.*`, an agent's raw DevTools relay). Chromium asks a page's beforeunload only after such input, so a
+    /// person's close of a page with none closes at once (`CEFTab+UserClose`). Never cleared: a document the tab
+    /// navigated to since counts as used too (the safe side: its close still lets the page decide).
+    @ObservationIgnored var mayHaveUserActivation = false
     /// The browser went with the engine's stop for quit (``browserDidClose(closesTab:)`` false), not by
     /// itself: a cmux page on it is not reopened elsewhere and reports no crash (`PageChromiumEvent.engineStopped`).
     @ObservationIgnored public private(set) var browserEndedForQuit = false

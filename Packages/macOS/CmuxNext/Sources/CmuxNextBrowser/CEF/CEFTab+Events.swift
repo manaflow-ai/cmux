@@ -247,6 +247,8 @@ extension CEFTab {
         // calls below: an isolated-world evaluate is four round trips, and re-reading it after one
         // of them would trap once the runtime's last owner went (see `CEFMediaBridge.run`).
         let runtime = self.runtime
+        // An agent's gesture gives the page user activation: its close lets the page decide (`CEFTab+UserClose`).
+        if gesture == .agent { mayHaveUserActivation = true }
         // No DevTools session for the tab's own scripts (fork API 29): its renderer stays shareable.
         if runtime.forkFeatures.rendererPaths {
             let result = try await runtime.evaluate(browserID, world: world == .isolated ? "cmux" : "", script: script,

@@ -12,7 +12,7 @@ closes it (`origin: user`), its page served by a local server:
   loaded       the shown tab, its page fully loaded: Cmd-W
   midload      the shown tab, its document committed and still loading (the server sent half the body and holds
                the rest): Cmd-W
-  navigating   the shown tab, a loaded page that started a navigation to a held destination: Cmd-W
+  navigating   the shown tab, a loaded page whose own script started a navigation to a held destination: Cmd-W
   beforeunload the shown tab, a loaded page whose `beforeunload` handler returns nothing (after a click in the page,
                so Chromium runs it): Cmd-W
   busy         the shown tab, a loaded page whose script keeps its renderer busy (400 ms of every 450 ms): Cmd-W
@@ -42,6 +42,7 @@ ALL_KINDS = ("active", "background", "never", "loaded", "midload", "navigating",
 PAGE = "<!doctype html><title>{kind}</title><body style='height:2000px'><h1>{kind}</h1>{extra}</body>"
 EXTRA = {
     "beforeunload": "<script>window.onbeforeunload = function () {}; addEventListener('beforeunload', () => {});</script>",
+    "navigating": "<script>setTimeout(() => { location.href = '/held/' + Math.random(); }, 800);</script>",
     "busy": "<script>setInterval(() => { const t = Date.now(); while (Date.now() - t < 400) {} }, 450);</script>",
 }
 
@@ -135,9 +136,6 @@ class Bench:
     def key(self, key, *modifiers):
         return rpc(self.path, "debug.key", {"key": key, "modifiers": list(modifiers)})
 
-    def js(self, tab, script):
-        return rpc(self.path, "browser.page.eval", {"tab": tab, "script": script})
-
     def stage(self, row, key=None, run=None, target=None, watch=None):
         params = {"id": row, "expect": "tab_removed", "timeout_ms": TIMEOUT_MS, "sent_at": stages.uptime(), "content": "none", "focus": False}
         if key:
@@ -150,8 +148,8 @@ class Bench:
             params["watch_tab"] = watch
         return rpc(self.path, "debug.action_stages", params)
 
-    def opened(self, kept, made):
-        new = [tab for tab in self.tabs() if tab not in kept]
+    def opened(self, before, made):
+        new = (made or {}).get("created") or [tab for tab in self.tabs() if tab not in before]
         if len(new) != 1:
             raise SystemExit(f"tab-close-latency: the open made {len(new)} tabs: {str(made)[:300]}")
         return new[0]
@@ -168,21 +166,23 @@ def click_in_page(bench):
 
 def burst(bench, kept, port, n):
     tabs = []
+    kept = bench.tabs()
     for i in range(BURST):
         made = bench.act("openBrowser", url=f"http://127.0.0.1:{port}/burst/{n}/{i}/{uuid.uuid4().hex[:6]}")
-        tabs = [t for t in bench.tabs() if t not in kept]
+        tabs += (made or {}).get("created") or []
         if len(tabs) != i + 1:
             raise SystemExit(f"tab-close-latency: burst open made {len(tabs)} tabs: {str(made)[:300]}")
     time.sleep(LOADED_S)
+    bench.show(tabs[-1])  # a script's open does not always show its tab: the closes start on the last one
     start = time.monotonic()
     for _ in tabs:
         bench.key("w", "command")
     while time.monotonic() - start < TIMEOUT_MS / 1000:
-        left = [t for t in bench.tabs() if t in tabs]
-        if not left:
-            return round((time.monotonic() - start) * 1000, 1), False
+        now = bench.tabs()
+        if not [t for t in now if t in tabs]:
+            return round((time.monotonic() - start) * 1000, 1), False, len([t for t in kept if t not in now])
         time.sleep(0.01)
-    return None, True
+    return None, True, 0
 
 
 def main():
@@ -208,23 +208,22 @@ def main():
     for n in range(args.rounds):
         for kind in kinds:
             if kind == "burst":
-                ms, timed_out = burst(bench, kept, port, n)
+                ms, timed_out, collateral = burst(bench, kept, port, n)
                 rows[kind].append(ms)
-                notes[kind].append({"timed_out": timed_out})
+                notes[kind].append({"timed_out": timed_out, "other_tabs_closed": collateral})
             else:
-                path = "loaded" if kind == "navigating" else kind
+                path = kind
                 url = f"http://127.0.0.1:{port}/{path}/{n}/{uuid.uuid4().hex[:6]}"
-                pages = bench.pages()
+                pages, before = bench.pages(), bench.tabs()
                 made = bench.act("openBrowser", url=url, background=kind == "never")
                 time.sleep(LOADED_S if kind in ("loaded", "beforeunload", "busy", "navigating") else SETTLE_S)
-                tab = bench.opened(kept, made)
+                tab = bench.opened(before, made)
                 made_page = bench.pages() > pages
                 prep = None
+                if kind != "never" and kind != "background":
+                    bench.show(tab)  # a script's open does not always show its tab: Cmd-W closes the shown one
                 if kind == "beforeunload":
                     prep = click_in_page(bench)
-                if kind == "navigating":
-                    prep = bench.js(tab, f"location.href = 'http://127.0.0.1:{port}/held/{n}'; 1")
-                    time.sleep(0.3)
                 if kind in ("active", "loaded", "midload", "navigating", "beforeunload", "busy"):
                     reply = bench.stage(f"close_{kind}", key=("w", "command"))
                 else:
@@ -241,6 +240,11 @@ def main():
             for t in left:  # a close that never finished: out before the next round
                 bench.act("closeTab", target=f"tab:{t}")
                 time.sleep(1.0)
+            now = bench.tabs()
+            kept = [t for t in kept if t in now]
+            if not kept:
+                raise SystemExit("tab-close-latency: every tab the run started with closed")
+            home = kept[0]
             bench.show(home)
     report = {"label": args.label, "rounds": args.rounds, "kinds": {}}
     for kind, values in rows.items():

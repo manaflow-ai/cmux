@@ -55,6 +55,9 @@ public final class CEFAgentRelay {
     /// Sends one raw DevTools message; its "id" must be a raw id (>= 2^30).
     public func send(_ message: String) -> CEFDevToolsRawSend {
         guard let tab, !tab.isClosed, let browser = tab.browserID, let shim = tab.runtime.shim else { return .noBrowser }
+        // An agent's raw DevTools message may be input (`Input.*`) or a script with a gesture: the page may have
+        // user activation from now on (`CEFTab+UserClose`).
+        tab.mayHaveUserActivation = true
         switch message.withCString({ shim.devToolsSend(browser, $0) }) {
         case 1: return .sent
         case 0: return .noBrowser
