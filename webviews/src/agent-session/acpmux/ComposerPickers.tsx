@@ -3274,6 +3274,7 @@ const SHORT_LEVEL_KEYS: Record<string, StringKey> = {
   medium: "effort.short.medium",
   high: "effort.short.high",
   xhigh: "effort.short.xhigh",
+  "extra-high": "effort.short.xhigh",
   max: "effort.short.max",
 };
 
