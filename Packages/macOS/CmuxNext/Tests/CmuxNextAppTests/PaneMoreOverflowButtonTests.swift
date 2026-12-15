@@ -67,8 +67,9 @@ import Testing
             ]),
         ])
         let summary = PaneTabRowTool(id: "summary", symbol: "list.bullet", label: "Summary", toggled: true)
-        // Room for one button: the chat's menu, in the trailing slot.
-        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + PaneToolbarHeaderGlyph.side + 2, height: 30))
+        // Room for exactly one button: the chat's menu, in the trailing slot. Any point more is a sliver the next
+        // button narrows into (the fold narrows point by point), which shows instead of folding under the menu.
+        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + PaneToolbarHeaderGlyph.side, height: 30))
         view.show(nativeItems: [summary, chatMenu])
         var invoked: [String] = []
         view.onNativeTool = { id, _ in invoked.append(id) }
