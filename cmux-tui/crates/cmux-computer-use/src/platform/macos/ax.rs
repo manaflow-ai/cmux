@@ -14,7 +14,7 @@ use crate::desktop::{DResult, DesktopError, Element, Rect, TreeOptions, UiTree};
 /// `cannot complete` (a hung app must not hang the worker).
 pub(super) const MESSAGE_TIMEOUT_SECONDS: f32 = 1.5;
 /// The longest value text kept per element.
-const MAX_VALUE_CHARS: usize = 2000;
+const MAX_VALUE_CHARS: usize = crate::desktop::MAX_AX_VALUE_CHARS;
 /// Windows whose element cache is kept.
 const MAX_CACHED_WINDOWS: usize = 32;
 
@@ -505,12 +505,44 @@ pub fn window_states(pid: i32) -> HashMap<u32, (String, bool)> {
     let Some(app) = Ax::application(pid) else { return out };
     for w in app.windows() {
         if let Some(id) = w.window_id() {
-            let title = w.string("AXTitle").unwrap_or_default();
-            let minimized = w.bool("AXMinimized").unwrap_or(false);
-            out.insert(id, (title, minimized));
+            let state = window_state_from_batch(
+                w.attrs(&["AXTitle", "AXMinimized"]),
+                || w.string("AXTitle"),
+                || w.bool("AXMinimized"),
+            );
+            out.insert(id, state);
         }
     }
     out
+}
+
+/// A successful batch slot has the same semantics as a single attribute
+/// read, including an explicitly absent value. An incomplete or failed
+/// slot gets the original single-attribute read as a compatibility fallback.
+fn window_state_slot<T>(
+    slot: Option<&Result<Option<Cf>, AXError>>,
+    decode: impl FnOnce(&Cf) -> Option<T>,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    match slot {
+        Some(Ok(Some(value))) => decode(value).or_else(read),
+        Some(Ok(None)) => None,
+        _ => read(),
+    }
+}
+
+/// Read title and minimized state together on the normal path, without
+/// dropping the individual reads for applications with incomplete batch
+/// support. An entire failed batch falls back to both legacy reads.
+fn window_state_from_batch(
+    batch: Result<Vec<Result<Option<Cf>, AXError>>, AXError>,
+    read_title: impl FnOnce() -> Option<String>,
+    read_minimized: impl FnOnce() -> Option<bool>,
+) -> (String, bool) {
+    let slots = batch.unwrap_or_default();
+    let title = window_state_slot(slots.first(), Cf::as_string, read_title).unwrap_or_default();
+    let minimized = window_state_slot(slots.get(1), Cf::as_bool, read_minimized).unwrap_or(false);
+    (title, minimized)
 }
 
 const NODE_ATTRS: [&str; 17] = [
@@ -762,10 +794,11 @@ impl Walk {
                 return Ok(None);
             }
         }
-        let children: Vec<Ax> = children
-            .map(|c| c.items().into_iter().filter_map(Ax::from_cf).collect())
-            .unwrap_or_default();
-        if children.is_empty() {
+        // Retain children only as the walk reaches them. At the depth limit
+        // we need only one valid child to know that the result is truncated.
+        let mut children =
+            children.iter().flat_map(|c| c.iter_items()).filter_map(Ax::from_cf).peekable();
+        if children.peek().is_none() {
             return Ok(Some(element));
         }
         if depth + 1 >= self.options.max_depth {
@@ -775,10 +808,14 @@ impl Walk {
         // Where this node's children are: a menu (an unreadable role counts
         // as one: its items are checked), an item's submenu, or as before.
         let next = MenuPlace::below(place, role, raw.title.as_deref());
+        // Menu launch detection needs the entire sibling list, including
+        // siblings past the traversal budget. Keep that policy read intact.
+        let mut siblings = Vec::new();
         let child_launch = match &next {
             Some(n) if n.in_menu && (f.needs_siblings)(n.depth) => {
+                siblings.extend(children.by_ref());
                 // A title that cannot be read leaves the siblings unknown.
-                let titles: Option<Vec<String>> = children
+                let titles: Option<Vec<String>> = siblings
                     .iter()
                     .map(|c| {
                         c.attr("AXTitle").map(|v| v.and_then(|v| v.as_string()).unwrap_or_default())
@@ -789,7 +826,7 @@ impl Walk {
             }
             _ => false,
         };
-        for child in children {
+        for child in siblings.into_iter().chain(children) {
             if self.elements.len() >= self.options.max_nodes {
                 self.truncated = true;
                 break;
@@ -1205,5 +1242,72 @@ pub struct TimeoutGuard {
 impl Drop for TimeoutGuard {
     fn drop(&mut self) {
         self.el.set_timeout(self.restore);
+    }
+}
+
+#[cfg(test)]
+mod window_state_tests {
+    use super::*;
+
+    #[test]
+    fn window_state_batch_uses_both_values_without_extra_reads() {
+        let slots = vec![
+            Ok(Some(Cf::string("Fixture").expect("fixture title"))),
+            Ok(Some(Cf::boolean(true).expect("fixture minimized state"))),
+        ];
+        let actual = window_state_from_batch(
+            Ok(slots),
+            || panic!("unexpected title read"),
+            || panic!("unexpected minimized read"),
+        );
+        assert_eq!(actual, ("Fixture".to_string(), true));
+    }
+
+    #[test]
+    fn window_state_batch_defaults_explicitly_absent_values() {
+        let actual = window_state_from_batch(
+            Ok(vec![Ok(None), Ok(None)]),
+            || panic!("unexpected title read"),
+            || panic!("unexpected minimized read"),
+        );
+        assert_eq!(actual, (String::new(), false));
+    }
+
+    #[test]
+    fn window_state_batch_retries_only_the_failed_or_missing_slot() {
+        let slots = vec![
+            Ok(Some(Cf::string("Batch title").expect("fixture title"))),
+            Err(AX_CANNOT_COMPLETE),
+        ];
+        let actual = window_state_from_batch(
+            Ok(slots),
+            || panic!("unexpected title read"),
+            || Some(true),
+        );
+        assert_eq!(actual, ("Batch title".to_string(), true));
+
+        let actual = window_state_from_batch(
+            Ok(vec![Ok(Some(Cf::string("Short batch").expect("fixture title")))]),
+            || panic!("unexpected title read"),
+            || Some(false),
+        );
+        assert_eq!(actual, ("Short batch".to_string(), false));
+    }
+
+    #[test]
+    fn window_state_batch_recovers_from_failed_batch_and_invalid_types() {
+        let actual = window_state_from_batch(
+            Err(AX_ATTRIBUTE_UNSUPPORTED),
+            || Some("Legacy title".into()),
+            || Some(true),
+        );
+        assert_eq!(actual, ("Legacy title".to_string(), true));
+
+        let slots = vec![
+            Ok(Some(Cf::boolean(false).expect("fixture wrong title type"))),
+            Ok(Some(Cf::string("wrong type").expect("fixture wrong minimized type"))),
+        ];
+        let actual = window_state_from_batch(Ok(slots), || None, || Some(true));
+        assert_eq!(actual, (String::new(), true));
     }
 }

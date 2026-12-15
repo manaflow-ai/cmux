@@ -1,19 +1,5 @@
 {
-  "channels-conversation-list": [
-    "mounted",
-    "flat:mounted",
-    "flat:nodes",
-    "renders:change",
-    "renders:select",
-    "renders:tick",
-    "webkit:mounted",
-    "webkit:flat:mounted",
-    "webkit:flat:nodes",
-    "webkit:renders:change",
-    "webkit:renders:select",
-    "webkit:renders:tick"
-  ],
-  "ledger": ["renders:scroll", "renders:tick", "webkit:renders:scroll", "webkit:renders:tick"],
+  "ledger": ["renders:tick", "webkit:renders:tick"],
   "minimap-rail": [
     "renders:change",
     "renders:scroll",

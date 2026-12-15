@@ -514,37 +514,40 @@ public final class TerminalModel {
         }
     }
 
-    /// Opens a web link on the Mac: a cmux browser tab beside the terminal in the workspace
-    /// (the page sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not
-    /// observed: the page sets it while SwiftUI builds it.
+    /// Opens a link in a cmux browser tab beside the terminal in the workspace (the page
+    /// sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not observed:
+    /// the page sets it while SwiftUI builds it.
     @ObservationIgnored public var linkOpener: (@MainActor (URL) -> Void)?
 
     /// Where this terminal's links open (``TerminalLinkRoute``).
     var linkRoute: TerminalLinkRoute { TerminalLinkRoute(opensOnMac: linkOpener != nil) }
 
-    /// Who can reach `url`: the Rust classifier (`link_open_side`) reads its host.
+    /// Who can reach `url`: a file is the Mac's; for an address the Rust classifier
+    /// (`link_open_side`) reads its host.
     func linkReach(_ url: URL) -> TerminalLinkReach {
+        if url.isFileURL { return .macFile }
         switch linkOpenSide(url: url.absoluteString) {
-        case .phone: .phone
-        case .mac: .mac
-        case .notWeb: .notWeb
+        case .phone: return .phone
+        case .mac: return .mac
+        case .notWeb: return .notWeb
         }
     }
 
-    /// The long-press menu's row for the device a tap does not open `url` on.
-    func otherLinkDevice(_ url: URL) -> TerminalLinkAction? {
-        linkRoute.otherDevice(for: linkReach(url))
+    /// The selection's edit menu rows for `url` (``TerminalLinkRoute/menu(for:reach:)``).
+    func linkMenu(_ url: URL) -> [TerminalLinkMenuItem] {
+        linkRoute.menu(for: url, reach: linkReach(url))
     }
 
-    /// Opens a web link the person tapped or picked in the menu, where
-    /// ``TerminalLinkRoute`` says: a public page on this iPhone in a Safari view (Safari's
-    /// passkeys, AutoFill and cookies work there, unlike in a web view or a page streamed
-    /// from the Mac), a page only the Mac reaches in a browser tab on the Mac.
+    /// Opens a link the person tapped or picked in the selection's menu, where
+    /// ``TerminalLinkRoute`` says: Open Link in a cmux browser tab beside the terminal (the
+    /// in-app browser, the Mac's Cmd-click); a tapped public page on this iPhone in a Safari
+    /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
+    /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)
-        case .mac(let page): linkOpener?(page)
+        case .browserTab(let page): linkOpener?(page)
         case .none: break
         }
     }
@@ -847,6 +850,12 @@ public final class TerminalModel {
         composerText = text
     }
 
+    /// The composer's text taken at the Send tap, while its attachments upload: still the draft
+    /// until it went (``draftToKeep``), and the person's again if the upload fails.
+    @ObservationIgnored var textGoingWithUpload: String? {
+        didSet { if oldValue != textGoingWithUpload { onDraftChange?() } }
+    }
+
     private func sendAttachments(pressReturn: Bool) {
         guard !isUploading else { return }
         guard let uploader else {
@@ -854,6 +863,12 @@ public final class TerminalModel {
             return
         }
         let pending = attachments
+        // The text that goes is the text at the tap, as in a send without attachments: a key
+        // that reaches the composer while the files upload is neither sent with them nor
+        // cleared after them (pair run V9: 79 of 80 keys beside an upload).
+        let text = composerText
+        textGoingWithUpload = text
+        composerText = ""
         isUploading = true
         attachmentError = nil
         uploadTask = Task { [weak self] in
@@ -865,14 +880,17 @@ public final class TerminalModel {
                     guard let self else { return }
                     self.isUploading = false
                     self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
+                    // Nothing went: the text is the person's again, ahead of what they typed since.
+                    self.textGoingWithUpload = nil
+                    if !text.isEmpty { self.putBackComposerText(text + self.composerText) }
                     return
                 }
             }
             guard let self else { return }
             self.isUploading = false
-            let submit = ComposerSubmit(attachmentPaths: paths, text: self.composerText, pressReturn: pressReturn)
+            let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
             self.controller?.surface.perform(submit)
-            self.composerText = ""
+            self.textGoingWithUpload = nil
             self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
         }
     }

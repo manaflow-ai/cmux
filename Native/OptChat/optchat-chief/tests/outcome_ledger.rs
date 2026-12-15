@@ -42,11 +42,15 @@ fn script(chief: fn(usize, &str) -> Option<&'static str>) -> Script {
         };
         // A second run of the subagent (a Chief tell sends it back to work).
         if text.contains("REPORT-AGAIN") && !text.contains("<open-items>") {
-            return say("Landed the follow-up on feat-cmux-next.");
+            return say(
+                "Landed the follow-up on feat-cmux-next as 5e6f7a8b..9a0b1c2d; tests green.",
+            );
         }
         // The subagent's own prompt (a Chief turn names the task too, in `<open-items>`).
         if text.contains("REPORT-TASK") && !text.contains("<open-items>") {
-            return say("Landed the sidebar fix on feat-cmux-next.");
+            return say(
+                "Landed the sidebar fix on feat-cmux-next as 1a2b3c4d..5e6f7a8b; tests green.",
+            );
         }
         // A judgment report (an open question) keeps the model turn: it is
         // never host-posted, so it waits untold for the Chief.
@@ -556,7 +560,7 @@ fn a_host_post_after_the_turn_that_saw_the_report_carries_its_text() {
     let posts = host_posts(&h);
     assert_eq!(posts.len(), 1, "one post: {posts:?}");
     assert!(
-        posts[0].contains("Landed the sidebar fix on feat-cmux-next."),
+        posts[0].contains("Landed the sidebar fix on feat-cmux-next as 1a2b3c4d..5e6f7a8b"),
         "the report itself: {posts:?}"
     );
     assert_person_readable(&posts[0]);

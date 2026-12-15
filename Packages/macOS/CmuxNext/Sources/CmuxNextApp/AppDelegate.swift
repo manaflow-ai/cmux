@@ -117,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func finishLaunching(_ launch: LaunchSnapshotRead, settings: SettingsController.LaunchRead, debugTunables: TunableStore.LaunchRead? = nil) async throws { let launchSnapshot = launch.snapshot; try await LaunchTestDelay.atLaunch { DebugTimings.markLaunch($0) } // launch-tti.sh control=MS: a known wait before any window
+    private func finishLaunching(_ launch: LaunchSnapshotRead, settings: SettingsController.LaunchRead, debugTunables: TunableStore.LaunchRead?) async throws { let launchSnapshot = launch.snapshot; try await LaunchTestDelay.atLaunch { DebugTimings.markLaunch($0) } // launch-tti.sh control=MS: a known wait before any window
         let preparedDaemon = DaemonService.prestart(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment,
             terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
             resolvesShellIntegration: environment.resolvesShellIntegration, echoesPlacementShift: true)
@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // cmux.json's appearance goes on the Ghostty overrides before the runtime's first config
         // load, so the first frame needs no reload; appearance.fontSmoothing before any window.
         let settingsRead = SettingsController.appliedAtLaunch(settings)
+        let debugSettingsFile = DebugSettingsService.prepareLaunch(debugTunables)
         TerminalThemeSetting.prime(settingsRead.snapshot)
         // Before the import cards start (AppActions.bind): off at launch, they never scan or resume.
         BrowserImportGate.prime(settingsRead.snapshot)
@@ -186,8 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
         }
-        // Debug Settings overrides (DEV and NIGHTLY only) applied synchronously before any window lays out.
-        services.debugSettings.start(launch: debugTunables)
+        // Complete the service-specific Debug Settings wiring after the service graph exists.
+        services.debugSettings.start(preparedFileURL: debugSettingsFile)
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
         DebugTimings.markLaunch("dfl.app_actions") // AppActions.bind alone; dfl.bind adds the palette, Ghostty keybinds and terminal hooks
@@ -245,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugTimings.markLaunch("frame.commit_start"); CATransaction.setMainCompletion { [weak self] in
                 DebugTimings.markLaunch("first_window_frame_committed")
                 TerminalLaunchFrames.closeLaunches() // the terminals that asked by now are this frame's
-                DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done")
+                ImmersiveOnboardingController.afterSplashIntro(of: services?.onboarding.immersiveController, upTo: 1200) { [weak self] in DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done") }
             }
         }
         // At idle after the first terminal frame: the palette's command model, the icon catalog (off the main actor), then the hover card. The native palette panel is made on first open. The icon picker and

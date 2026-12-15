@@ -131,6 +131,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -143,6 +144,7 @@ jobs:
       # (tests/test_ci_infra_overlay_steps.py).
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -231,13 +233,32 @@ jobs:
           export CMUX_LIVE_CODE_SEED_DERIVED_DATA="$RUNNER_TEMP_DIR/live-seed-dd"
           export CMUX_LIVE_CODE_SEED_OUT="$RUNNER_TEMP_DIR/live-seed-out"
           export CMUX_SEED_LOCAL_CACHE="$RUNNER_TEMP_DIR/live-seed-cache"
+          # The seed's bytes leave the Mac whether the step passes or fails. A seed is ~14 GiB of DerivedData plus an
+          # archive of up to ~15 GiB. On 2026-12-14 a seed on a pool Mac hit a full disk ("3493 MiB free for its
+          # archive, 15002 MiB needed"), its worker died (exit 134), and the rm at the end never ran. That left 18 GiB
+          # behind in the runner's temp dir and TMPDIR, at 0 GiB free, on a Mac its other runners share.
+          # Detector: tests/test_ci_live_code_seed_bounds_its_disk.py.
+          seed_cleanup() {
+            rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$RUNNER_TEMP_DIR"/live-seed-readback.* \
+              "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT" "$CMUX_SEED_LOCAL_CACHE"
+          }
+          trap seed_cleanup EXIT
+          # Room first: the DerivedData and its archive coexist at the save (the readback starts after the
+          # DerivedData is gone, below). Refuse before 40 minutes of build rather than fill a shared Mac.
+          need_gib="${CMUX_LIVE_CODE_SEED_NEED_GIB:-32}"
+          free_gib="$(df -Pk "$RUNNER_TEMP_DIR" | awk 'NR==2 {print int($4 / 1048576)}')"
+          if [ "${free_gib:-0}" -lt "$need_gib" ]; then
+            echo "::error::the live code seed needs ${need_gib} GiB free under the runner temp dir; this Mac has ${free_gib} GiB"; exit 1
+          fi
           bash scripts/live-code/seed.sh build HEAD | tee "$RUNNER_TEMP_DIR/seed.log"
-          # seed.sh falls back to a Mac-local seed without credentials: here that is a failure.
-          if grep -q "not saved to R2" "$RUNNER_TEMP_DIR/seed.log"; then
+          # seed.sh falls back to a Mac-local seed without credentials, and r2-cache.sh skips an archive it has no
+          # room for ("r2-cache: KEY not saved: N MiB free"): either is a seed not in R2, a failure here.
+          if grep -qE "not saved( to R2|:)" "$RUNNER_TEMP_DIR/seed.log"; then
             echo "::error::the live code seed was not saved to R2"; exit 1
           fi
           rev="$(git rev-parse HEAD)"
+          # The seed is in R2: its local DerivedData is not needed for the readback.
+          rm -rf "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"
           # Read it back the way any Mac does (public URL, no key): this proves the upload.
           rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_SEED_LOCAL_CACHE"
           env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY bash scripts/live-code/seed.sh restore "$RUNNER_TEMP_DIR/live-seed-readback" "$rev"
-          rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"

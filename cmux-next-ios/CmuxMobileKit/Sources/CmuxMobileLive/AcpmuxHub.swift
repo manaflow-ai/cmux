@@ -80,6 +80,9 @@ public final class AcpmuxHub {
     /// ``AcpmuxConnection/endedByRestart``): ``onDown`` reopens at once, not on its backoff
     /// (RFD 0082 path 5). Cleared by the next bind.
     @ObservationIgnored public internal(set) var downByRestart = false
+    /// A chat with a tab here turned out to be gone from the Mac (`AcpmuxHub+ChatPresence.swift`).
+    /// `nothingShown`: its tab never showed a record of it (a tab opened on a chat already gone).
+    @ObservationIgnored public var onChatGone: (@MainActor (_ sessionID: String, _ nothingShown: Bool) -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
@@ -1263,6 +1266,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         // The Mac refused a pick made before the chat opened here (its start's): the first reader says why.
         if let refused = hub?.takeRefusedPicks(sessionID) { continuation.yield(.clientError(refused)) }
+        // A read that is failing now: this reader shows it until it is taken back.
+        if let loadFailure { continuation.yield(.loadFailed(loadFailure)) }
         return (start, stream)
     }
 
@@ -2437,6 +2442,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         gapTask = nil
         saveKept()
+        // The link's own line ("Connecting to {Mac}…") speaks now, not the read the drop ended.
+        say(loadFailure: nil)
         emit(.status(.disconnected))
         shownLinkChanged()
         // A chat with history catches up again when the link comes back (a new chat stays new).
@@ -2465,6 +2472,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var generation = 0
     /// Attaches failed in a row since the last one that caught up.
     private var failures = 0
+    /// What the chat's failing read says (``AgentSessionEvent/loadFailed(_:)``), nil while none is
+    /// failing: said at the first failure of a run, taken back when a read catches up or the link
+    /// drops. A reader that opens meanwhile is told it (``reader(holdingFirst:)``).
+    private var loadFailure: String?
+
+    private func say(loadFailure said: String?) {
+        guard loadFailure != said else { return }
+        loadFailure = said
+        emit(.loadFailed(said))
+    }
     /// The next attach after a failed one (`scheduleRetry`).
     private var retryTask: Task<Void, Never>?
     /// The attach running (`linkUp`), cancelled when the link drops.
@@ -2496,7 +2513,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         flushHeldPrompts()
         if let hub, hub.isReady { shownLinkChanged() }
         // Kept records still being read: the attach starts once they are in (`restoreKept`).
-        guard !attaching, !restoring, let hub, hub.isReady else { return }
+        guard !attaching, !restoring, !isGone, let hub, hub.isReady else { return }
         retryTask?.cancel()
         retryTask = nil
         gapTask?.cancel()
@@ -2527,6 +2544,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         pagesAhead?.forget()
     }
 
+    /// How many history reads in a row may be refused as an unresolved session, with the Mac
+    /// unable to say whether it has the chat, before the chat is taken as gone.
+    static let goneAfterRefusals = 5
+
     /// How long a failed attach waits before the next try: 250 ms, doubling, at most 15 s.
     static func retryDelay(afterFailures failures: Int) -> Duration {
         .milliseconds(min(15_000, 250 << min(max(failures - 1, 0), 6)))
@@ -2538,12 +2559,64 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func scheduleRetry() {
         failures += 1
         let delay = Self.retryDelay(afterFailures: failures)
+        let (hub, session) = (hub, sessionID)
+        let refused = Self.isUnresolved(lastFailure)
         retryTask = Task { @MainActor [weak self] in
+            // A chat the Mac says it no longer has is never asked for again (`chatGone`).
+            if let hub {
+                let presence = await hub.presence(of: session)
+                guard !Task.isCancelled, let self else { return }
+                // A Mac that cannot say: a run of reads each refused as an unresolved session
+                // ends as gone too. A read that failed any other way, or a Mac that says the
+                // chat is here, starts the run again.
+                self.refusals = presence == .unknown && refused ? self.refusals + 1 : 0
+                if presence == .gone || self.refusals >= Self.goneAfterRefusals {
+                    self.chatGone()
+                    return
+                }
+            }
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.retryTask = nil
             self?.linkUp(.retry)
         }
+    }
+
+    /// The Mac said it no longer has this chat (``AcpmuxHub/presence(of:timeout:)``), or refused
+    /// ``goneAfterRefusals`` reads of it in a row as an unresolved session without being able to
+    /// say: nothing is read for it again on any link.
+    private(set) var isGone = false
+
+    /// Why the last history read failed, when it did.
+    private var lastFailure: (any Error)?
+    /// Reads in a row refused as an unresolved session while the Mac could not say whether it
+    /// has the chat. Kept across link drops: only a read that works, a failure of another kind
+    /// or the Mac's own "here" ends the run.
+    private var refusals = 0
+
+    /// A request refused because its chat could not be resolved: the Mac's phone host's answer
+    /// for a chat acpmux no longer has, and for one its agent service was slow to name
+    /// (`services.rs` `unresolved_reply`).
+    static func isUnresolved(_ error: (any Error)?) -> Bool {
+        guard let error = error as? AcpmuxConnection.RPCError, error.code == -32602 else { return false }
+        return error.message == "Session exposure could not be resolved"
+    }
+
+    /// The chat is gone from the Mac: the history read stops for good, the loading state ends,
+    /// the person is told once, and the hub is told so the tab can close (``AcpmuxHub/onChatGone``).
+    private func chatGone() {
+        guard !isGone else { return }
+        isGone = true
+        retryTask = nil
+        attachTask?.cancel()
+        attachTask = nil
+        attaching = false
+        let nothingShown = lastSeq == 0 && replay.events.isEmpty
+        log.info("chat \(self.sessionID, privacy: .public) is gone from the Mac; nothing shown \(nothingShown, privacy: .public)")
+        emit(.historyLoading(false))
+        emit(.status(.closed))
+        emit(.clientError("This chat is no longer on \(summary.macName)."))
+        hub?.onChatGone?(sessionID, nothingShown)
     }
 
     /// One catch-up's start: from the last record applied (none: a first attach).
@@ -2827,6 +2900,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         failures = 0
         attached = true
+        say(loadFailure: nil)
         resumePending()
         keepPagesAhead(pages.result, reset: read.firstAttach)
         // The link is back: a page a reader waited for while it was down is read now.
@@ -2983,9 +3057,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func apply(_ pages: CatchUpPages, _ read: CatchUpRead) -> Bool {
         let (result, page) = (pages.result, pages.page)
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
+        lastFailure = pages.failure
+        if pages.failure == nil { refusals = 0 }
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
-            if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }
+            if failures == 0 { say(loadFailure: Self.message(failure, macName: summary.macName)) }
             // A first attach's page is the newest records, with a gap before them until the
             // older pages are in: nothing of it is applied. A reattach's is the oldest after
             // `lastSeq`: what was read has no gap and is applied.
@@ -3852,7 +3928,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         default: break
         }
         switch event {
-        case .clientError, .promptNotSent, .historyLoading:
+        case .clientError, .promptNotSent, .historyLoading, .loadFailed:
             // Not history: a later reader learns the load state from `events()` itself.
             break
         default:
