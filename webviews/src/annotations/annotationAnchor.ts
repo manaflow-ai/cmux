@@ -70,7 +70,10 @@ export function annotationText(root: Element, skip: string): string {
 
 /** The boxes of a range's characters that have a size. */
 export function visibleRects(range: Range): DOMRect[] {
-  return Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width > 0 && rect.height > 0);
+  const rects = Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width > 0 && rect.height > 0);
+  if (rects.length) return rects;
+  const box = range.getBoundingClientRect?.();
+  return box && box.width > 0 && box.height > 0 ? [box] : [];
 }
 
 export function unionOf(rects: readonly DOMRect[]): DOMRect {
