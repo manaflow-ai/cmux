@@ -5,6 +5,7 @@
 # `RUST-PASS <crate> <pass> <seconds>` for the slowest passes and `RUST-MACRO <crate> ...` for the biggest
 # macro expansions. Raw rustc output for each crate goes to $FAST_CHECKS_OUT/<crate>-passes.log.
 # Needs the ghostty-next submodule (fetched here when missing).
+# SELF_PROFILE=1 also records rustc -Zself-profile and prints the top queries (RUST-QUERY lines; installs measureme summarize).
 # Run: cmux-ci test --not-tests --timeout 5400 --artifact /tmp/rp -- bash scripts/measure/rust-crate-passes.sh acpmux cmux-tui-lib cmux-tui-core
 set -uo pipefail
 CRATES=("${@:-acpmux}")
@@ -23,5 +24,14 @@ for c in "${CRATES[@]}"; do
   echo "RUST-CRATE $c $(( $(date +%s) - start ))s rc=$?"
   grep -E '^time: ' "$log" | awk -v c="$c" '{t=$2; sub(/;.*/,"",t); n=$NF; print t, n}' | sort -rn | head -25 | while read -r t n; do echo "RUST-PASS $c $n $t"; done
   awk '/macro-stats/' "$log" | head -40 | sed "s/^/RUST-MACRO $c /"
+  if [ -n "${SELF_PROFILE:-}" ]; then
+    # rustc's self-profile, summarized by measureme's `summarize` (query-level times, e.g. which coherence query).
+    command -v summarize >/dev/null || cargo install -q --locked --git https://github.com/rust-lang/measureme --tag "${MEASUREME_TAG:-12.0.1}" summarize 2>&1 | tail -2
+    prof="$OUT/$c-self-profile"; rm -rf "$prof"; mkdir -p "$prof"
+    touch "$(cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys;print([p['manifest_path'] for p in json.load(sys.stdin)['packages'] if p['name']=='$c'][0])")"
+    cargo rustc -p "$c" --lib -- -Zself-profile="$prof" -Zself-profile-events=default >/dev/null 2>&1
+    f=$(ls "$prof"/*.mm_profdata 2>/dev/null | head -1)
+    [ -n "$f" ] && summarize summarize "${f%.mm_profdata}" 2>/dev/null | head -45 | sed "s/^/RUST-QUERY $c /"
+  fi
 done
 rm -rf "$CARGO_TARGET_DIR"
