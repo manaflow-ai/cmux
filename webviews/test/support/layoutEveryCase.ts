@@ -42,6 +42,8 @@ import { warmViteServer } from "./warmDevServer";
 export const PARTS = 12;
 
 const PAGE = "/test/browser/chat-sim.html";
+/** Frames a second on the frames' clock: the rate the runner's QUIET/MIN/MAX frame counts mean. */
+const FPS = 60;
 
 type CaseServer = { origin: string; close(): Promise<void> };
 
@@ -66,13 +68,14 @@ async function caseServer(): Promise<CaseServer> {
 
 /** The chat simulator's page in a fresh browser, drawn only on the frames' clock. */
 async function openCasePage(origin: string, label: string): Promise<Frames120> {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
-  page.on("pageerror", (error) => console.error(`${label} page: ${error.message}`));
-  await page.goto(`${origin}${PAGE}`);
-  await page.waitForFunction(() => "__chatSim" in window);
-  return { page, start() {}, stop: async () => ({ frameMs: [], dropped: 0 }), close: () => browser.close() };
+  const frames = await open120Hz(`${origin}${PAGE}?clock=frames&fps=${FPS}`, {
+    clock: "frames",
+    frameMs: 1000 / FPS,
+    viewport: { width: 1400, height: 1000 },
+  });
+  frames.page.on("pageerror", (error) => console.error(`${label} page: ${error.message}`));
+  await frames.page.waitForFunction(() => "__chatSim" in window && "__frameIdle" in window);
+  return frames;
 }
 
 const playCase = async (page: Page, id: string) =>
@@ -85,7 +88,7 @@ const flagLines = (result: LayoutCaseResult) =>
   result.flags.map((flag) => `step ${flag.step} ${flag.kind} ${flag.label} ${flag.px}px`);
 
 /** False (and the file's tests skipped) where this Chrome cannot draw on the frames' clock, outside CI. */
-export async function framesClockHere(file: string): Promise<boolean> {
+async function framesClockHere(file: string): Promise<boolean> {
   try {
     await (await open120Hz("about:blank", { clock: "frames" })).close();
     return true;
@@ -100,6 +103,7 @@ export async function framesClockHere(file: string): Promise<boolean> {
 export async function layoutEveryCase({ file, part }: { file: string; part: number }): Promise<void> {
   await requireBrowserLane(file, async () => {
     setDefaultTimeout(600_000);
+    if (!(await framesClockHere(file))) return;
     const webviews = path.resolve(import.meta.dir, "../..");
     const baseline = JSON.parse(readFileSync(path.join(webviews, "test/layout-every-case-baseline.json"), "utf8")) as {
       flags: Record<string, number>;
@@ -190,6 +194,7 @@ export async function layoutEveryCase({ file, part }: { file: string; part: numb
 export async function layoutEveryCaseRerun({ file, ids, runs }: { file: string; ids: string[]; runs: number }) {
   await requireBrowserLane(file, async () => {
     setDefaultTimeout(600_000);
+    if (!(await framesClockHere(file))) return;
     let server: CaseServer | undefined;
     beforeAll(async () => {
       server = await caseServer();
