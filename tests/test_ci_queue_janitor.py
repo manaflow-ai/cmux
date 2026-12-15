@@ -4300,6 +4300,13 @@ class UnclaimedLegDetectionTests(unittest.TestCase):
 
 
 class UnclaimedLegPlanTests(unittest.TestCase):
+    def test_an_ios_retry_requiring_the_same_host_runtime_keeps_its_queue_position(self):
+        run, jobs = unclaimed_world(path=".github/workflows/test-ios.yml", label="glaeda-std-xcode-27.2",
+                                    name="mobile-core-package")
+        decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("stay on the owned label", decision.note)
+
     def test_run_39652497071_is_cancelled_for_a_blacksmith_re_run_at_the_live_branch_head(self):
         run, jobs = unclaimed_world(age=50)
         decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)

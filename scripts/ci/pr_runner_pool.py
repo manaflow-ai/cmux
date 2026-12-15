@@ -593,6 +593,11 @@ def sim_first(label: str) -> bool:
     return bool(SIM_FIRST_LABEL.fullmatch(label or ""))
 
 
+def ios_retry_keeps_pool(label: str) -> bool:
+    """Xcode 27.2 iOS jobs need a host Swift runtime missing from the macOS 26 retry image."""
+    return (persistent(label) or sim_first(label)) and label.endswith("-xcode-27.2")
+
+
 def sim_first_label(pr_xcode_app: str | None) -> str:
     """The sim-first label for the lane's Xcode pin (`glaeda-sim-xcode-26.6`), or "" without one."""
     match = XCODE_APP.search(pr_xcode_app or "")
