@@ -756,9 +756,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         twoFingerTap.numberOfTouchesRequired = 2
         twoFingerTap.cancelsTouchesInView = false
         view.addGestureRecognizer(twoFingerTap)
-        // The rows, for UI tests that touch them as an element (a two-finger tap needs one).
-        scrollView.accessibilityIdentifier = "terminal.rows"
-        tuiClip.accessibilityIdentifier = "terminal.tuiRows"
         // The model may already have a closed or hidden composer (a page rebuilt for it).
         dockChanged()
         installSelection()
@@ -3746,6 +3743,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The terminal demo's tap (`-CmuxMobileTerminalDemoToggle tap`): the
     /// handler a tap on the terminal runs.
     func debugTapTerminal() { terminalTapped() }
+    /// A two-finger tap on the rows (Tap Mode Entry `twoFingers`).
+    func debugTwoFingerTap() { twoFingerTapped() }
     #endif
 
     @objc private func twoFingerTapped() {

@@ -111,6 +111,30 @@ import UIKit
         #expect(screen.surface.isFirstResponder, "the tap never raised the keyboard outside Tap Mode")
     }
 
+    /// Tap Mode Entry `twoFingers`: the page has a two-finger tap on its rows, and it turns the
+    /// mode on and off only in that variant. (XCUITest's `twoFingerTap` finds no point on the
+    /// iOS 27 simulator, so the UI walk cannot make one.)
+    @Test func aTwoFingerTapTogglesTheModeOnlyInItsVariant() async throws {
+        let page = try await TerminalTUIAreaTests.open(.embedded)
+        defer { page.close() }
+        let screen = page.screen
+        let twoFinger = screen.view.gestureRecognizers?.compactMap { $0 as? UITapGestureRecognizer }
+            .first { $0.numberOfTouchesRequired == 2 }
+        #expect(twoFinger != nil, "no two-finger tap on the page")
+        let defaults = UserDefaults.standard
+        let key = "devswitch.terminal.tapModeEntry"
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.set("twoFingers", forKey: key)
+        screen.debugTwoFingerTap()
+        #expect(screen.model.tapMode)
+        screen.debugTwoFingerTap()
+        #expect(!screen.model.tapMode)
+        defaults.set("handKey", forKey: key)
+        screen.debugTwoFingerTap()
+        #expect(!screen.model.tapMode, "a two-finger tap turned the mode on outside its variant")
+    }
+
     @Test func turningItOnPutsTheKeyboardDown() async throws {
         let page = try await TerminalTUIAreaTests.open(.embedded)
         defer { page.close() }
