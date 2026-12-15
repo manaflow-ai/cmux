@@ -24,6 +24,14 @@
 //! text area reports are answered here in host cells
 //! ([`Projection::take_replies`]).
 
+#[cfg(test)]
+mod feed_differential_tests;
+/// [`Projection::feed`] as it was, a byte at a time: the oracle of the differential tests and
+/// fuzz targets.
+#[cfg(any(test, feature = "reference"))]
+pub mod feed_reference;
+#[cfg(test)]
+mod feed_worst_case_bench;
 pub mod fit_policy;
 pub mod held;
 mod line_runs;

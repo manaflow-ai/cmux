@@ -3640,6 +3640,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]
