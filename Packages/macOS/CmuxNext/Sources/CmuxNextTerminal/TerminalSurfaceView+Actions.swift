@@ -67,14 +67,18 @@ extension TerminalSurfaceView {
             model.backgroundOverride = NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
             (superview as? TerminalHostView)?.programBackgroundDidChange(self)
         case .scrollbar(let scrollbar):
-            model.scrollbar = scrollbar
+            if model.scrollbar != scrollbar { model.scrollbar = scrollbar }
             // Output or a mouse scroll moved the viewport under the cursor box.
-            copyMode.syncCursor()
+            syncCopyModeCursorIfActive()
             // ...and under a wrapped link's underlines. Output actions can arrive while the
             // output lane still holds the surface lock, so resolve after that output is parsed.
-            lane?.perform { [weak self] _ in
-                MainDelivery().run { [weak self] in
-                    self?.linkPointer.viewportMoved()
+            if linkViewportMoveGate.isActive {
+                let linkGate = linkViewportMoveGate
+                lane?.perform { [weak self] _ in
+                    guard linkGate.claimDispatch() else { return }
+                    MainDelivery().run { [weak self] in
+                        self?.linkPointer.handleCoalescedViewportMove()
+                    }
                 }
             }
         case .startSearch(let needle):

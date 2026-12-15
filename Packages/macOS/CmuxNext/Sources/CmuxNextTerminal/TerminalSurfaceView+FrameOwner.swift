@@ -287,7 +287,7 @@ extension TerminalSurfaceView {
     /// when it went to Ghostty).
     func frameDidLand() {
         presentation.didCommitFrame(size: bounds.size, scale: resolvedBackingScale, generation: frameOwnership.resizeGeneration)
-        copyMode.syncCursor()
+        syncCopyModeCursorIfActive()
         updateSurfaceSize()
         resolveRevealRedraws()
     }

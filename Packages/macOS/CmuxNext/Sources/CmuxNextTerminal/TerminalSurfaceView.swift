@@ -173,12 +173,13 @@ public final class TerminalSurfaceView: NSView {
     /// Shift- or Option-Command (``TerminalPointerMods``): its drags and release go the same way.
     var linkPressInCapture = false
 
-    /// Keyboard copy mode (``TerminalCopyMode``).
-    private(set) lazy var copyMode = TerminalCopyMode(view: self)
+    var copyModeStorage: TerminalCopyMode?
     /// Ghostty's clipboard reads and confirmations (``TerminalClipboardRequests``).
     private(set) lazy var clipboardRequests = TerminalClipboardRequests(view: self)
+    /// Lock-free gate shared with ``linkPointer`` so high-throughput output skips idle `MainActor` hops.
+    let linkViewportMoveGate = TerminalLinkPointer.ViewportMoveGate()
     /// Cmd-hover and Cmd-click on links beyond Ghostty's own (``TerminalLinkPointer``).
-    private(set) lazy var linkPointer = TerminalLinkPointer(view: self)
+    private(set) lazy var linkPointer = TerminalLinkPointer(view: self, viewportMoveGate: linkViewportMoveGate)
     /// Option-drag selection while a program has the mouse, and its first-use hint (``TerminalSelectionHint``).
     private(set) lazy var selectionHint = TerminalSelectionHint(view: self)
 
@@ -265,11 +266,7 @@ public final class TerminalSurfaceView: NSView {
         GhosttyRuntime.shared.registerColorScheme(of: self)
         let outputLane = TerminalOutputLane(surface: surface, label: "com.cmuxterm.next.terminal.output",
                                             frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction,
-                                            afterSurfaceChange: { [weak self] in
-                                                MainDelivery().later { [weak self] in
-                                                    self?.linkPointer.viewportMoved()
-                                                }
-                                            })
+                                            afterSurfaceChange: linkViewportMoveGate.makeOutputCallback(view: self))
         lane = outputLane
         teardownSlot.set(teardown: TerminalSurfaceTeardown(surface: surface, bridge: bridge), lane: outputLane, viewID: ObjectIdentifier(self))
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff])
@@ -404,7 +401,7 @@ public final class TerminalSurfaceView: NSView {
             if sized { pendingForcedReport = false }
         }
         // A landing runs under the Core Animation lock: its cursor box follows after it (``frameDidLand()``).
-        if !frameOwnership.landing { copyMode.syncCursor() }
+        if !frameOwnership.landing { syncCopyModeCursorIfActive() }
     }
 
     /// `ghostty_surface_set_content_scale` + `ghostty_surface_set_display_id`
@@ -513,7 +510,7 @@ public final class TerminalSurfaceView: NSView {
             pendingForcedReport = pendingForcedReport || forceReport
             return false
         }
-        defer { if !drawingAhead { copyMode.syncCursor() } }
+        defer { if !drawingAhead { syncCopyModeCursorIfActive() } }
         setSurfacePixels(pixels, on: surface)
         let size = ghostty_surface_size(surface)
         #if DEBUG || CMUX_BENCH_HOOKS
