@@ -101,7 +101,7 @@ pub(super) struct SshSetup {
 }
 
 impl SshSetup {
-    /// `--wg-hub`, else [`default_hub`]; the state directory, the ssh
+    /// `--wg-hub`, else [`hub_in`] of the state root; the state directory, the ssh
     /// client and this binary from the environment.
     pub(super) fn from_env(hub: Option<PathBuf>) -> Self {
         Self::from_vars(hub, &super::process_var)
@@ -122,14 +122,8 @@ impl SshSetup {
     }
 }
 
-/// `<carrier state root>/carrier/tunnel.sock` ([`super::state_root`]: the
-/// app's daemon state dir, where its link serves the hub): where a dial looks for the
-/// tunnel hub when `--wg-hub` names none (`carrier tunnel --socket` takes it).
-pub(super) fn default_hub() -> Option<PathBuf> {
-    hub_in(super::state_root::state_root())
-}
-
-/// [`default_hub`] under the state root `root`.
+/// `<root>/carrier/tunnel.sock` (`root`: the app's daemon state dir, where its link serves the
+/// hub): where a dial looks for the tunnel hub when `--wg-hub` names none.
 fn hub_in(root: Option<PathBuf>) -> Option<PathBuf> {
     root.map(|dir| dir.join("carrier").join("tunnel.sock"))
         .filter(|path| cmux_unix_socket::fits(path))

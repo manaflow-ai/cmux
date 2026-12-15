@@ -163,7 +163,7 @@ extension DaemonStore {
         let targets = Set(intentLog.entries.compactMap { entry -> PaneID? in
             if case .splitPane(let target, _, _, _) = entry.kind { return target }
             if case .splitTab(_, _, let target, _, _) = entry.kind { return target }
-            if case .createTab(let target, _) = entry.kind { return target }
+            if case .createTab(let target, _, _) = entry.kind { return target }
             return nil
         })
         standInTargets = standInTargets.filter { targets.contains($0.key) }

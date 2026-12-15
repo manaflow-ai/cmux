@@ -280,9 +280,10 @@ extension VerticalTabListView {
         guard maxScrollOffset > 0 else { return super.scrollWheel(with: event) }
         var delta = event.scrollingDeltaY
         if !event.hasPreciseScrollingDeltas { delta *= 12 }
-        scrollOffset -= delta
-        clampScroll()
-        updateAccessibilityRows()
+        let next = min(max(0, scrollOffset - delta), maxScrollOffset)
+        guard next != scrollOffset else { return }
+        scrollOffset = next
+        accessibilityFramesDirty = true
         needsDisplay = true
         updateHover(at: convert(event.locationInWindow, from: nil))
     }

@@ -347,6 +347,12 @@ pub fn on_unverified(mut provenance: Value, params: &Value) -> Value {
     provenance
 }
 
+/// The name of the program that ran `pid`'s chain ([`find`]): a script's file or an executable.
+/// What `hub/created_by.rs` records as a `script` creator's `by`.
+pub(crate) fn program_name(pid: u32) -> Option<String> {
+    find(lookup, pid)?.get("name")?.as_str().map(str::to_owned)
+}
+
 /// One process and its argv, read for its pid alone with the readers acpmux already has: its
 /// parent from `sender_harness.rs`, its exact argv from `agent_host/tree.rs`. Nothing lists
 /// processes.

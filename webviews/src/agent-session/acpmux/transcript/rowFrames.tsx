@@ -23,7 +23,7 @@ import { settledRowHeight } from "../conversation/settledRowSkip";
 import { type ReferenceScope } from "../conversation/bareReferences";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
 import { isEditRow } from "../turnChanges/sessionRows";
-import { THINKING, WORKED } from "../conversation/turns";
+import { LIVE_THINKING, THINKING, WORKED } from "../conversation/turns";
 import { type Folds } from "../conversation/viewFolds";
 import { SUBAGENT_DONE, SUBAGENT_STARTED, SUBAGENT_ROW, isRunGroup } from "../subagents/subagentRows";
 import { SUBAGENTS } from "../subagents/subagentFold";
@@ -149,6 +149,9 @@ type RowFramesView = {
   githubRepository: string | undefined;
   rowRepositories: ((index: number) => string | undefined) | undefined;
   scopeAt: (index: number) => ReferenceScope | undefined;
+  /// Place the running turn's live line (`LIVE_THINKING`) with a composited `transform: translateY(...)`
+  /// so it stays directly beneath `Working for` and streaming replies without triggering Chromium CLS.
+  compositedLiveLine?: boolean;
 };
 
 /// A key no other mounted row has this render: `preferred`, else the row's id, else the id numbered.
@@ -222,6 +225,7 @@ export function drawRowFrames(
     view.onOpenDiff,
     view.streams,
     view.sessionId,
+    view.compositedLiveLine,
   ]);
   const rowFrames: React.ReactElement[] = [];
   const used = new Set<string>();
@@ -291,6 +295,7 @@ export function drawRowFrames(
           setSizeRef={view.setSizeRef}
           intrinsicHeight={inputs.intrinsicHeight}
           top={inputs.top}
+          compositedTop={view.compositedLiveLine === true && row.id === LIVE_THINKING}
           gapBelow={inputs.gapBelow}
           rowWidth={view.rowWidth}
           expanded={isExpanded}

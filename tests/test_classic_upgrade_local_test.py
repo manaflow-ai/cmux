@@ -136,6 +136,14 @@ class MigrationVerificationTests(unittest.TestCase):
                 ]
             },
         }
+        daemon["data"]["registry_id"] = "local"
+        for workspace in daemon["data"]["workspaces"]:
+            workspace["key"] = workspace["id"]
+        daemon["personal"] = {"data": {
+            "groups": [{"id": "new-group", "name": "Migration Lab"}],
+            "workspaces": [{"session_id": "local", "workspace_key": key, "group": "new-group"}
+                           for key in ("ws-1", "ws-2")],
+        }}
         info = {
             "CFBundleIdentifier": "com.cmuxterm.app",
             "CFBundleShortVersionString": "2.0.0",
@@ -150,7 +158,7 @@ class MigrationVerificationTests(unittest.TestCase):
             report = mod.evaluate_migration(
                 expected_workspaces=expected,
                 ledger_data=ledger,
-                daemon_tree=daemon,
+                daemon_tree=daemon, daemon_personal=daemon["personal"],
                 installed_info=info,
                 expected_min_build=117,
                 expected_short_version="2.0.0",
@@ -160,6 +168,42 @@ class MigrationVerificationTests(unittest.TestCase):
             self.assertTrue(report["ok"], report)
             self.assertEqual(report["warnings"], [])
 
+    def test_wrong_group_title_or_agent_surface_fails_even_with_matching_counts(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, ledger, daemon, info = self._fixture_and_matching_daemon(mod, root)
+            sid = str(uuid.uuid4())
+            seed = mod.build_seed_session(root, codex_session_id=sid)
+            worker = seed["windows"][0]["tabManager"]["workspaces"][0]["panels"][1]["terminal"]
+            self.assertEqual(worker["resumeBinding"]["checkpointId"], sid)
+            self.assertTrue(worker["wasAgentRunning"])
+            expected = mod.extract_expected_from_classic_session(seed)
+            ws = daemon["data"]["workspaces"][0]
+            ws["screens"][0]["panes"][0]["tabs"][1]["terminal_id"] = "worker"
+            agent = {"surface": 2, "agent_session_id": sid, "source": "hook", "state": "idle"}
+            def verify():
+                return mod.evaluate_migration(expected_workspaces=expected, ledger_data=ledger,
+                    daemon_tree=daemon, daemon_personal=daemon["personal"], installed_info=info,
+                    daemon_agents={"data": {"agents": [agent]}})
+            self.assertTrue(verify()["ok"])
+            ws["title"] = "wrong"
+            daemon["personal"]["data"]["workspaces"][0]["group"] = None
+            agent["surface"] = 1
+            report = verify()
+            self.assertFalse(report["workspaces"][0]["ok"])
+            self.assertEqual({c["check"].split(":")[0] for c in report["checks"] if not c["ok"]},
+                             {"title", "group", "agent_resume"})
+
+    def test_agy_fixture_preserves_its_own_local_conversation(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            sid = str(uuid.uuid4())
+            seed = mod.build_seed_session(Path(tmp), agy_conversation_id=sid)
+            agents = [a for w in mod.extract_expected_from_classic_session(seed) for a in w["agents"]]
+            self.assertEqual(agents, [{"kind": "antigravity", "session_id": sid,
+                                      "working_directory": str(Path(tmp) / "web")}])
+
     def test_missing_browser_url_fails(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,7 +212,7 @@ class MigrationVerificationTests(unittest.TestCase):
             report = mod.evaluate_migration(
                 expected_workspaces=expected,
                 ledger_data=ledger,
-                daemon_tree=daemon,
+                daemon_tree=daemon, daemon_personal=daemon["personal"],
                 installed_info=info,
                 expected_min_build=117,
                 expected_short_version="2.0.0",
@@ -186,7 +230,7 @@ class MigrationVerificationTests(unittest.TestCase):
             report = mod.evaluate_migration(
                 expected_workspaces=expected,
                 ledger_data=ledger,
-                daemon_tree=daemon,
+                daemon_tree=daemon, daemon_personal=daemon["personal"],
                 installed_info=info,
                 expected_min_build=117,
                 expected_short_version="2.0.0",
@@ -203,7 +247,7 @@ class MigrationVerificationTests(unittest.TestCase):
             report = mod.evaluate_migration(
                 expected_workspaces=expected,
                 ledger_data=ledger,
-                daemon_tree=daemon,
+                daemon_tree=daemon, daemon_personal=daemon["personal"],
                 installed_info=info,
                 expected_min_build=117,
                 expected_short_version="2.0.0",

@@ -271,6 +271,19 @@ pub(super) async fn create(
             workspace: workspace_id.clone(),
         })
     });
+    // A script's create also names the program and the service unit that ran it, from the
+    // socket peer's process chain (`hub/created_by.rs`).
+    let created_by = match created_by {
+        Some(by) => {
+            let (pid, _) = crate::sender_harness::check_trust(
+                conn.socket_peer,
+                conn.origin == super::super::Origin::Local,
+                false,
+            );
+            Some(crate::hub::created_by::with_script_origin(by, pid).await)
+        }
+        None => None,
+    };
     // The owner's own daemon starts this machine's own chat, not a remote chain
     // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
     // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.

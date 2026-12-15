@@ -1,4 +1,4 @@
-# nightly.yml: RC no-cancel concurrency, redundant-only guard, and zero-network early gates
+# nightly.yml: RC no-cancel concurrency, publication evidence, and zero-network early gates
 
 On 2026-12-11, `rc/v2.0.0` push run `48751133849` failed to start its build because `nightly-handoff-gate`
 (job `149866893272`) had `timeout-minutes: 2` while running `actions/checkout` (26s+) and `*ci-infra-scripts`
@@ -18,10 +18,11 @@ Changes:
 2. **RC no-cancel concurrency**:
    - Top-level `concurrency.group` keys `rc/**`, `rc-dry/**`, and `rc_dry=intel` runs by `format('rc-run-{0}', github.run_id)`
      (right after the `nightly-next` clause) so a newer RC push never displaces or cancels a pending RC run.
-3. **Early redundant-only guard for `rc/**`**:
-   - `decide` adds `rc-redundant`, which skips a publishing `rc/**` run ONLY when another `nightly.yml` push
-     run for the exact same `head_sha` and `head_branch` has already succeeded or is already active with a
-     lower run ID (fail-open on unread API, bypassed by `force`, `build_only`, `fast`, and `rc/dry/**`).
+3. **Publication evidence for `rc/**`**:
+   - Keep the existing `decide.cjs` exact-source publication-marker check, app-input digest decision, and
+     later publish recheck. A same-SHA workflow can fail after admission or finish green without publishing.
+     Remove the status-only API lookup introduced by #80391, retaining its independent run concurrency
+     and sweeper protections.
 4. **Superseded-run sweepers**:
    - `ci-pr-superseded-cancel.yml` skips `rc/**` and `rc-dry/**` head refs at the job `if:` gate.
    - `scripts/ci/shed_superseded_runs.py` (owned by `manaflow-ai/cmux-infra`) adds `rc/.*|rc-dry/.*` to

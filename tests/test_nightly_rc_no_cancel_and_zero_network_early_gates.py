@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC no-cancel concurrency, redundant-only guard, and zero-network early gates in nightly.yml.
+"""RC no-cancel concurrency, publication evidence, and zero-network early gates in nightly.yml.
 
 2026-12-11: rc/v2.0.0 push run 48751133849 was fake-cancelled because nightly-handoff-gate had
 timeout-minutes: 2 while running actions/checkout and *ci-infra-scripts (network git fetch / codeload).
@@ -12,14 +12,12 @@ This test verifies:
      zero network calls, and falls back non-blockingly to in-tree scripts/ci when none is present.
   4. nightly.yml gives every rc/**, rc-dry/**, and rc_dry=intel run a unique per-run concurrency group
      so newer pushes never displace or cancel pending RC runs.
-  5. decide's rc-redundant step skips ONLY when another push run for the exact same branch+SHA is
-     already active (with lower run id) or succeeded, never for a different SHA or failed/cancelled run,
-     and fails open when the API is unread.
+  5. The existing publication-marker and app-input digest checks own build eligibility; workflow status
+     alone cannot veto an eligible RC build.
   6. ci-pr-superseded-cancel.yml skips rc/** and rc-dry/** PR head refs.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -33,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 PR_CANCEL = ROOT / ".github/workflows/ci-pr-superseded-cancel.yml"
 SHA_A = "a" * 40
-SHA_B = "b" * 40
 INFRA_SHA = "d" * 40
 
 
@@ -230,7 +227,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-mirror\n")
 
 
-class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
+class RcNoCancelAndPublicationEvidence(unittest.TestCase):
     def test_rc_and_rc_dry_get_unique_per_run_concurrency_groups(self) -> None:
         doc = load_nightly()
         group = doc["concurrency"]["group"]
@@ -239,84 +236,16 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("startsWith(github.ref, 'refs/heads/rc-dry/')", group)
         self.assertIn("format('rc-run-{0}', github.run_id)", group)
 
-    def test_rc_redundant_guard_skips_only_exact_same_sha_active_or_green(self) -> None:
-        doc = load_nightly()
-        decide = doc["jobs"]["decide"]
-        self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
-        step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
-        self.assertTrue(step.get("continue-on-error"))
-        self.assertEqual(step["run"], "bash -e scripts/nightly/rc-redundant-run.sh")
-        self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
-        self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
-
-        def run_guard(payload: dict | None, *, run_id: int = 200) -> tuple[int, str, str]:
-            with tempfile.TemporaryDirectory() as tmp_s:
-                tmp = Path(tmp_s)
-                bin_dir = tmp / "bin"
-                bin_dir.mkdir()
-                out_file = tmp / "out"
-                if payload is None:
-                    (bin_dir / "curl").write_text("#!/bin/bash\nexit 22\n")
-                else:
-                    body = tmp / "body.json"
-                    body.write_text(json.dumps(payload))
-                    (bin_dir / "curl").write_text(f"#!/bin/bash\ncat '{body}'\n")
-                (bin_dir / "curl").chmod(0o755)
-                env = {
-                    **os.environ,
-                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "GH_TOKEN": "tok",
-                    "GITHUB_API_URL": "https://api.github.com",
-                    "GITHUB_REPOSITORY": "manaflow-ai/cmux",
-                    "GITHUB_REF_NAME": "rc/v2.0.0",
-                    "GITHUB_RUN_ID": str(run_id),
-                    "HEAD_SHA": SHA_A,
-                    "GITHUB_OUTPUT": str(out_file),
-                }
-                proc = subprocess.run(["bash", "-ec", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
-                out_text = out_file.read_text() if out_file.exists() else ""
-                return proc.returncode, proc.stdout + proc.stderr, out_text
-
-        # Exact same SHA already in_progress with lower run id -> skip as redundant.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "in_progress", "conclusion": None},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertIn("redundant=true", gh_out)
-
-        # Exact same SHA already succeeded -> skip as redundant.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 250, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "success"},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertIn("redundant=true", gh_out)
-
-        # Different SHA active or green -> MUST build.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_B, "event": "push", "status": "in_progress", "conclusion": None},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # Same SHA previously failed or cancelled -> MUST build.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 150, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "failure"},
-            {"id": 151, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "completed", "conclusion": "cancelled"},
-        ]})
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # Newer run (higher id) in_progress -> tie-break keeps older run (run_id 200) building.
-        rc, out, gh_out = run_guard({"workflow_runs": [
-            {"id": 250, "head_branch": "rc/v2.0.0", "head_sha": SHA_A, "event": "push", "status": "in_progress", "conclusion": None},
-        ]}, run_id=200)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
-
-        # API error -> fail open (build).
-        rc, out, gh_out = run_guard(None)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(gh_out, "")
+    def test_rc_build_decision_uses_publication_evidence_not_run_status(self) -> None:
+        # Keep the current app-input digest and saved-data checks while
+        # forbidding a status-only veto of an otherwise eligible RC build.
+        decide = load_nightly()["jobs"]["decide"]
+        self.assertEqual(decide["outputs"]["should_build"],
+                         "${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && "
+                         "steps.saved-data.outcome != 'failure' && "
+                         "steps.decide.outputs.should_build || 'false' }}")
+        self.assertFalse(any(s.get("id") == "rc-redundant" for s in decide["steps"]))
+        self.assertNotIn("scripts/nightly/rc-redundant-run.sh", NIGHTLY.read_text(encoding="utf-8"))
 
     def test_pr_superseded_cancel_skips_rc_branches(self) -> None:
         doc = yaml.safe_load(PR_CANCEL.read_text(encoding="utf-8"))

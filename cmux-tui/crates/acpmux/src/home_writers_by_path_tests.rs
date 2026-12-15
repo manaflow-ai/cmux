@@ -105,6 +105,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      a cgroup file takes a write in place, and `home_fs::write`'s new copy renamed over it would \
      be refused by cgroupfs.",
     ),
+    (
+        "src/machine_env_files.rs",
+        "write_file_safely",
+        "*",
+        "Writes a Cloud chat's staged `.env` files into the person's project under `$HOME/work` \
+     (the machine user's `HOME`, not the daemon's home), after its own no-symlink walk and \
+     canonical-root check: `home_fs::create_dir` would narrow the project's folders to 0700.",
+    ),
 ];
 
 /// Whether `pattern` (an `ALLOWED` field) matches `value`.
@@ -361,6 +369,8 @@ struct State {
     params: BTreeSet<(usize, usize)>,
     /// Tainted fields: (struct, field).
     fields: BTreeSet<(String, String)>,
+    /// Field names tainted on any struct (O(1) lookup for unresolved receivers).
+    field_names: BTreeSet<String>,
 }
 
 fn is_test_attr(attrs: &[syn::Attribute]) -> bool {
@@ -1041,6 +1051,14 @@ impl<'a> Visit<'a> for Bindings<'a> {
     fn visit_item(&mut self, _: &'a syn::Item) {}
 }
 
+/// Invariant facts extracted once per function before fixed-point taint iteration.
+struct FuncFacts<'a> {
+    bindings: Vec<(Vec<String>, &'a syn::Expr)>,
+    types: HashMap<String, String>,
+    builders: HashMap<String, (bool, HashSet<String>)>,
+    paths: HashSet<String>,
+}
+
 /// Where a function is read: its module, type and taint so far.
 struct Scope<'i, 'a> {
     index: &'i Index<'a>,
@@ -1048,18 +1066,23 @@ struct Scope<'i, 'a> {
     func: &'i Func<'a>,
     env: HashSet<String>,
     /// Locals and parameters whose type is one of the crate's structs.
-    types: HashMap<String, String>,
+    types: &'i HashMap<String, String>,
     /// Locals bound to an `OpenOptions` (true) or a `DirBuilder` (false), and the methods called
     /// on them anywhere in the function.
-    builders: HashMap<String, (bool, HashSet<String>)>,
+    builders: &'i HashMap<String, (bool, HashSet<String>)>,
     /// Locals and parameters that hold a path by their shape (a path-typed parameter, or a
     /// local bound to a path's method).
-    paths: HashSet<String>,
+    paths: &'i HashSet<String>,
 }
 
 /// What a builder chain's receiver is: an `OpenOptions` (true) or a `DirBuilder` (false), and
 /// the methods called on the chain.
-fn builder_root(scope: &Scope<'_, '_>, mut expr: &syn::Expr) -> Option<(bool, HashSet<String>)> {
+fn builder_root(
+    index: &Index<'_>,
+    module: &[String],
+    builders: &HashMap<String, (bool, HashSet<String>)>,
+    mut expr: &syn::Expr,
+) -> Option<(bool, HashSet<String>)> {
     let mut methods = HashSet::new();
     loop {
         match expr {
@@ -1072,7 +1095,7 @@ fn builder_root(scope: &Scope<'_, '_>, mut expr: &syn::Expr) -> Option<(bool, Ha
             syn::Expr::Call(c) => {
                 let syn::Expr::Path(p) = &*c.func else { return None };
                 let segments = path_segments(&p.path);
-                let full = scope.index.expand(&scope.func.module, &segments).unwrap_or(segments);
+                let full = index.expand(module, &segments).unwrap_or(segments);
                 if full.iter().any(|s| s == "home_fs") {
                     return None;
                 }
@@ -1087,7 +1110,7 @@ fn builder_root(scope: &Scope<'_, '_>, mut expr: &syn::Expr) -> Option<(bool, Ha
             }
             syn::Expr::Path(p) => {
                 let ident = p.path.get_ident()?.to_string();
-                let (open, more) = scope.builders.get(&ident)?;
+                let (open, more) = builders.get(&ident)?;
                 methods.extend(more.iter().cloned());
                 return Some((*open, methods));
             }
@@ -1096,36 +1119,40 @@ fn builder_root(scope: &Scope<'_, '_>, mut expr: &syn::Expr) -> Option<(bool, Ha
     }
 }
 
+fn expr_path_shaped(paths: &HashSet<String>, expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Reference(r) => expr_path_shaped(paths, &r.expr),
+        syn::Expr::Paren(p) => expr_path_shaped(paths, &p.expr),
+        syn::Expr::Group(g) => expr_path_shaped(paths, &g.expr),
+        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+            expr_path_shaped(paths, &u.expr)
+        }
+        syn::Expr::MethodCall(m) => {
+            let method = m.method.to_string();
+            PATH_MAKERS.contains(&method.as_str())
+                || (SAME_VALUE.contains(&method.as_str()) && expr_path_shaped(paths, &m.receiver))
+        }
+        syn::Expr::Call(c) => {
+            let syn::Expr::Path(p) = &*c.func else { return false };
+            let segments = path_segments(&p.path);
+            let Some((name, qualifier)) = segments.split_last() else { return false };
+            let name = name.as_str();
+            let on_path = qualifier.last().is_some_and(|ty| ty == "Path" || ty == "PathBuf");
+            (on_path && (matches!(name, "new" | "from") || PATH_MAKERS.contains(&name)))
+                || (SAME_VALUE.contains(&name)
+                    && c.args.first().is_some_and(|a| expr_path_shaped(paths, a)))
+        }
+        syn::Expr::Path(p) => p.path.get_ident().is_some_and(|i| paths.contains(&i.to_string())),
+        _ => false,
+    }
+}
+
 impl Scope<'_, '_> {
     /// Whether `expr` is a path by its shape: a path-making method (`join`, `parent`, ...),
     /// `Path::new` or `PathBuf::from`, a local or parameter that holds one, or a known path
     /// through a [`SAME_VALUE`] method, `*` or `&`.
     fn path_shaped(&self, expr: &syn::Expr) -> bool {
-        match expr {
-            syn::Expr::Reference(r) => self.path_shaped(&r.expr),
-            syn::Expr::Paren(p) => self.path_shaped(&p.expr),
-            syn::Expr::Group(g) => self.path_shaped(&g.expr),
-            syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.path_shaped(&u.expr),
-            syn::Expr::MethodCall(m) => {
-                let method = m.method.to_string();
-                PATH_MAKERS.contains(&method.as_str())
-                    || (SAME_VALUE.contains(&method.as_str()) && self.path_shaped(&m.receiver))
-            }
-            syn::Expr::Call(c) => {
-                let syn::Expr::Path(p) = &*c.func else { return false };
-                let segments = path_segments(&p.path);
-                let Some((name, qualifier)) = segments.split_last() else { return false };
-                let name = name.as_str();
-                let on_path = qualifier.last().is_some_and(|ty| ty == "Path" || ty == "PathBuf");
-                (on_path && (matches!(name, "new" | "from") || PATH_MAKERS.contains(&name)))
-                    || (SAME_VALUE.contains(&name)
-                        && c.args.first().is_some_and(|a| self.path_shaped(a)))
-            }
-            syn::Expr::Path(p) => {
-                p.path.get_ident().is_some_and(|i| self.paths.contains(&i.to_string()))
-            }
-            _ => false,
-        }
+        expr_path_shaped(self.paths, expr)
     }
 
     fn methods_of(&self, name: &str, on_self: bool) -> Vec<usize> {
@@ -1181,7 +1208,7 @@ impl Scope<'_, '_> {
                     return self.state.fields.contains(&(ty.clone(), name));
                 }
                 // Not resolved: any type's field of that name.
-                self.state.fields.iter().any(|(_, field)| *field == name)
+                self.state.field_names.contains(&name)
             }
             E::Call(c) => {
                 if let E::Path(p) = &*c.func
@@ -1288,6 +1315,7 @@ struct Found {
 
 struct Walk<'s, 'i, 'a> {
     scope: &'s Scope<'i, 'a>,
+    collect_rows: bool,
     found: Found,
 }
 
@@ -1340,50 +1368,57 @@ impl<'ast> Visit<'ast> for Walk<'_, '_, '_> {
         let args: Vec<&syn::Expr> = c.args.iter().collect();
         if let syn::Expr::Path(p) = &*c.func {
             let segments = path_segments(&p.path);
-            let full = self
-                .scope
-                .index
-                .expand(&self.scope.func.module, &segments)
-                .unwrap_or_else(|| segments.clone());
-            let n = full.len();
-            let tail: Vec<&str> = full[n.saturating_sub(2)..].iter().map(String::as_str).collect();
-            let by_path = !full.iter().any(|s| s == "home_fs");
-            let sink = match tail.as_slice() {
-                ["fs", op] if by_path && FS_WRITES.contains(op) => Some(format!("fs::{op}")),
-                ["File", op @ ("create" | "create_new")] if by_path => Some(format!("File::{op}")),
-                _ => None,
-            };
             let targets = self.scope.index.resolve(
                 &self.scope.func.module,
                 self.scope.func.self_ty.as_deref(),
                 &segments,
             );
-            let owner_only = targets.iter().any(|&t| {
-                let f = &self.scope.index.funcs[t];
-                f.module.last().is_some_and(|m| m == "owner_only")
-                    && OWNER_ONLY_WRITES.contains(&f.name.as_str())
-            });
-            let sink = sink.or_else(|| {
-                owner_only.then(|| {
-                    format!("owner_only::{}", segments.last().cloned().unwrap_or_default())
-                })
-            });
-            if let Some(sink) = sink
-                && args.iter().any(|a| self.scope.taint(a))
-            {
-                self.row(c.span(), sink);
-            }
-            let read = match tail.as_slice() {
-                ["fs", op] if by_path && FS_READS.contains(op) => Some(format!("fs::{op}")),
-                ["File", "open"] if by_path => Some("File::open".to_owned()),
-                // A path's read in its associated-function form (`Path::exists(&p)`).
-                ["Path" | "PathBuf", op] if PATH_READS.contains(op) => Some(format!("Path::{op}")),
-                _ => None,
-            };
-            if let Some(read) = read
-                && args.first().is_some_and(|a| self.scope.taint(a))
-            {
-                self.read_row(c.span(), read);
+            if self.collect_rows {
+                let full = self
+                    .scope
+                    .index
+                    .expand(&self.scope.func.module, &segments)
+                    .unwrap_or_else(|| segments.clone());
+                let n = full.len();
+                let tail: Vec<&str> =
+                    full[n.saturating_sub(2)..].iter().map(String::as_str).collect();
+                let by_path = !full.iter().any(|s| s == "home_fs");
+                let sink = match tail.as_slice() {
+                    ["fs", op] if by_path && FS_WRITES.contains(op) => Some(format!("fs::{op}")),
+                    ["File", op @ ("create" | "create_new")] if by_path => {
+                        Some(format!("File::{op}"))
+                    }
+                    _ => None,
+                };
+                let owner_only = targets.iter().any(|&t| {
+                    let f = &self.scope.index.funcs[t];
+                    f.module.last().is_some_and(|m| m == "owner_only")
+                        && OWNER_ONLY_WRITES.contains(&f.name.as_str())
+                });
+                let sink = sink.or_else(|| {
+                    owner_only.then(|| {
+                        format!("owner_only::{}", segments.last().cloned().unwrap_or_default())
+                    })
+                });
+                if let Some(sink) = sink
+                    && args.iter().any(|a| self.scope.taint(a))
+                {
+                    self.row(c.span(), sink);
+                }
+                let read = match tail.as_slice() {
+                    ["fs", op] if by_path && FS_READS.contains(op) => Some(format!("fs::{op}")),
+                    ["File", "open"] if by_path => Some("File::open".to_owned()),
+                    // A path's read in its associated-function form (`Path::exists(&p)`).
+                    ["Path" | "PathBuf", op] if PATH_READS.contains(op) => {
+                        Some(format!("Path::{op}"))
+                    }
+                    _ => None,
+                };
+                if let Some(read) = read
+                    && args.first().is_some_and(|a| self.scope.taint(a))
+                {
+                    self.read_row(c.span(), read);
+                }
             }
             self.flow(&targets, &args, true);
         }
@@ -1392,24 +1427,34 @@ impl<'ast> Visit<'ast> for Walk<'_, '_, '_> {
 
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
         let method = m.method.to_string();
-        if matches!(method.as_str(), "open" | "create")
-            && let Some((open, methods)) = builder_root(self.scope, &m.receiver)
-            && m.args.first().is_some_and(|a| self.scope.taint(a))
-        {
-            if open && method == "open" && methods.iter().any(|x| WRITEISH.contains(&x.as_str())) {
-                self.row(m.span(), "OpenOptions::open".to_owned());
-            } else if open && method == "open" {
-                self.read_row(m.span(), "OpenOptions::open (read)".to_owned());
-            } else if !open && method == "create" {
-                self.row(m.span(), "DirBuilder::create".to_owned());
+        if self.collect_rows {
+            if matches!(method.as_str(), "open" | "create")
+                && let Some((open, methods)) = builder_root(
+                    self.scope.index,
+                    &self.scope.func.module,
+                    self.scope.builders,
+                    &m.receiver,
+                )
+                && m.args.first().is_some_and(|a| self.scope.taint(a))
+            {
+                if open
+                    && method == "open"
+                    && methods.iter().any(|x| WRITEISH.contains(&x.as_str()))
+                {
+                    self.row(m.span(), "OpenOptions::open".to_owned());
+                } else if open && method == "open" {
+                    self.read_row(m.span(), "OpenOptions::open (read)".to_owned());
+                } else if !open && method == "create" {
+                    self.row(m.span(), "DirBuilder::create".to_owned());
+                }
             }
-        }
-        if m.args.is_empty()
-            && PATH_READS.contains(&method.as_str())
-            && (!SHARED_READS.contains(&method.as_str()) || self.scope.path_shaped(&m.receiver))
-            && self.scope.taint(&m.receiver)
-        {
-            self.read_row(m.span(), format!("Path::{method}"));
+            if m.args.is_empty()
+                && PATH_READS.contains(&method.as_str())
+                && (!SHARED_READS.contains(&method.as_str()) || self.scope.path_shaped(&m.receiver))
+                && self.scope.taint(&m.receiver)
+            {
+                self.read_row(m.span(), format!("Path::{method}"));
+            }
         }
         let targets = self.scope.methods_of(&method, Scope::is_self(&m.receiver));
         let args: Vec<&syn::Expr> = m.args.iter().collect();
@@ -1462,58 +1507,42 @@ impl<'ast> Visit<'ast> for Walk<'_, '_, '_> {
     }
 }
 
-/// Reads `func` with its tainted parameters (`with_params`) or none.
-fn read_func<'a>(index: &Index<'a>, state: &State, at: usize, with_params: bool) -> Found {
-    let func = &index.funcs[at];
-    let mut env = HashSet::new();
-    if with_params {
-        for (j, (names, _)) in func.params.iter().enumerate() {
-            if state.params.contains(&(at, j)) {
-                env.extend(names.iter().cloned());
-            }
-        }
-    }
+/// Extracts per-function AST facts that are invariant across taint fixed-point iterations.
+fn extract_facts<'a>(index: &Index<'a>, func: &Func<'a>) -> FuncFacts<'a> {
     let mut bindings = Bindings(Vec::new());
     bindings.visit_block(func.body);
     let types =
         local_types(func).into_iter().filter(|(_, ty)| index.structs.contains(ty)).collect();
-    let mut scope = Scope {
-        index,
-        state,
-        func,
-        env,
-        types,
-        builders: HashMap::new(),
-        paths: func
-            .params
-            .iter()
-            .filter(|(_, pathy)| *pathy)
-            .flat_map(|(names, _)| names.clone())
-            .collect(),
-    };
+    let mut paths: HashSet<String> = func
+        .params
+        .iter()
+        .filter(|(_, pathy)| *pathy)
+        .flat_map(|(names, _)| names.clone())
+        .collect();
     loop {
-        let before = scope.paths.len();
+        let before = paths.len();
         for (names, value) in &bindings.0 {
             if let [name] = names.as_slice()
-                && !scope.paths.contains(name)
-                && scope.path_shaped(value)
+                && !paths.contains(name)
+                && expr_path_shaped(&paths, value)
             {
-                scope.paths.insert(name.clone());
+                paths.insert(name.clone());
             }
         }
-        if scope.paths.len() == before {
+        if paths.len() == before {
             break;
         }
     }
+    let mut builders: HashMap<String, (bool, HashSet<String>)> = HashMap::new();
     // Builder locals, and every method called on them.
     for (names, value) in &bindings.0 {
         if let [name] = names.as_slice()
-            && let Some((open, methods)) = builder_root(&scope, value)
+            && let Some((open, methods)) = builder_root(index, &func.module, &builders, value)
         {
-            scope.builders.insert(name.clone(), (open, methods));
+            builders.insert(name.clone(), (open, methods));
         }
     }
-    if !scope.builders.is_empty() {
+    if !builders.is_empty() {
         // A method anywhere on a chain that starts at the local counts, not only one called on
         // the local itself: `options.read(true).write(true)` writes (#41462 review F2).
         struct OnLocal<'b>(&'b mut HashMap<String, (bool, HashSet<String>)>);
@@ -1532,11 +1561,39 @@ fn read_func<'a>(index: &Index<'a>, state: &State, at: usize, with_params: bool)
                 syn::visit::visit_expr_method_call(self, m);
             }
         }
-        OnLocal(&mut scope.builders).visit_block(func.body);
+        OnLocal(&mut builders).visit_block(func.body);
     }
+    FuncFacts { bindings: bindings.0, types, builders, paths }
+}
+
+fn scope_for<'i, 'a>(
+    index: &'i Index<'a>,
+    facts: &'i FuncFacts<'a>,
+    state: &'i State,
+    at: usize,
+    with_params: bool,
+) -> Scope<'i, 'a> {
+    let func = &index.funcs[at];
+    let mut env = HashSet::new();
+    if with_params {
+        for (j, (names, _)) in func.params.iter().enumerate() {
+            if state.params.contains(&(at, j)) {
+                env.extend(names.iter().cloned());
+            }
+        }
+    }
+    let mut scope = Scope {
+        index,
+        state,
+        func,
+        env,
+        types: &facts.types,
+        builders: &facts.builders,
+        paths: &facts.paths,
+    };
     loop {
         let before = scope.env.len();
-        for (names, value) in &bindings.0 {
+        for (names, value) in &facts.bindings {
             if names.iter().any(|n| !scope.env.contains(n)) && scope.taint(value) {
                 scope.env.extend(names.iter().cloned());
             }
@@ -1545,7 +1602,67 @@ fn read_func<'a>(index: &Index<'a>, state: &State, at: usize, with_params: bool)
             break;
         }
     }
-    let mut walk = Walk { scope: &scope, found: Found::default() };
+    scope
+}
+
+/// Checks only whether `func` returns a tainted value when none of its parameters are tainted.
+fn returns_without_params<'a>(
+    index: &Index<'a>,
+    facts: &FuncFacts<'a>,
+    state: &State,
+    at: usize,
+) -> bool {
+    let func = &index.funcs[at];
+    let scope = scope_for(index, facts, state, at, false);
+    if scope.taint_block(func.body) {
+        return true;
+    }
+    struct ReturnsWalk<'s, 'i, 'a> {
+        scope: &'s Scope<'i, 'a>,
+        returns: bool,
+    }
+    impl<'ast> Visit<'ast> for ReturnsWalk<'_, '_, '_> {
+        fn visit_item(&mut self, _: &'ast syn::Item) {}
+        fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
+            if !self.returns && r.expr.as_ref().is_some_and(|e| self.scope.taint(e)) {
+                self.returns = true;
+            }
+            if !self.returns {
+                syn::visit::visit_expr_return(self, r);
+            }
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            if self.returns {
+                return;
+            }
+            if let Ok(args) = mac.parse_body_with(
+                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+            ) {
+                for arg in &args {
+                    <Self as Visit<'_>>::visit_expr(self, arg);
+                    if self.returns {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let mut walk = ReturnsWalk { scope: &scope, returns: false };
+    walk.visit_block(func.body);
+    walk.returns
+}
+
+/// Reads `func` with its tainted parameters (`with_params`) or none.
+fn read_func<'a>(
+    index: &Index<'a>,
+    facts: &FuncFacts<'a>,
+    state: &State,
+    at: usize,
+    collect_rows: bool,
+) -> Found {
+    let func = &index.funcs[at];
+    let scope = scope_for(index, facts, state, at, true);
+    let mut walk = Walk { scope: &scope, collect_rows, found: Found::default() };
     walk.visit_block(func.body);
     let mut found = walk.found;
     found.returns |= scope.taint_block(func.body);
@@ -1555,30 +1672,46 @@ fn read_func<'a>(index: &Index<'a>, state: &State, at: usize, with_params: bool)
 /// The taint of the whole crate at its fixed point, and the writes by path it finds.
 fn analyze(sources: &[Source]) -> Vec<Row> {
     let index = Index::new(sources);
+    let facts: Vec<FuncFacts<'_>> =
+        index.funcs.iter().map(|func| extract_facts(&index, func)).collect();
     let mut state = State::default();
     for (i, f) in index.funcs.iter().enumerate() {
         if f.module == ["config"] && matches!(f.name.as_str(), "home" | "default_home") {
             state.returns.insert(i);
         }
     }
-    let rows = loop {
+    loop {
         let mut next = state.clone();
-        let mut rows = BTreeSet::new();
-        for at in 0..index.funcs.len() {
+        for (at, func_facts) in facts.iter().enumerate() {
+            let has_tainted_param =
+                (0..index.funcs[at].params.len()).any(|j| state.params.contains(&(at, j)));
+            let found = read_func(&index, func_facts, &state, at, false);
             // Its return with no tainted parameter: tainted whatever its arguments.
-            if !index.funcs[at].returns_scalar && read_func(&index, &state, at, false).returns {
-                next.returns.insert(at);
+            if !index.funcs[at].returns_scalar && !next.returns.contains(&at) {
+                if !has_tainted_param {
+                    if found.returns {
+                        next.returns.insert(at);
+                    }
+                } else if returns_without_params(&index, func_facts, &state, at) {
+                    next.returns.insert(at);
+                }
             }
-            let found = read_func(&index, &state, at, true);
             next.params.extend(found.params);
-            next.fields.extend(found.fields);
-            rows.extend(found.rows);
+            for (ty, field) in found.fields {
+                next.field_names.insert(field.clone());
+                next.fields.insert((ty, field));
+            }
         }
         if next == state {
-            break rows;
+            break;
         }
         state = next;
-    };
+    }
+    let mut rows = BTreeSet::new();
+    for (at, func_facts) in facts.iter().enumerate() {
+        let found = read_func(&index, func_facts, &state, at, true);
+        rows.extend(found.rows);
+    }
     rows.into_iter().collect()
 }
 
@@ -1597,7 +1730,15 @@ pub(crate) fn rows() -> Vec<Row> {
 
 /// The crate's writes and reads by path from the home, outside `home_fs.rs`.
 fn all_rows() -> Vec<Row> {
-    analyze(&crate_sources()).into_iter().filter(|row| row.rel != "src/home_fs.rs").collect()
+    static CACHED: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            analyze(&crate_sources())
+                .into_iter()
+                .filter(|row| row.rel != "src/home_fs.rs")
+                .collect()
+        })
+        .clone()
 }
 
 /// #41697 review F1: no read by path from the home in [`READ_CHECKED`]. A read there decides

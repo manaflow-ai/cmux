@@ -7,7 +7,7 @@ import type { ChatEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
-import type { MoveAction } from "../packages/client/src/move.ts";
+import type { MoveAction, MoveStep } from "../packages/client/src/move.ts";
 import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
 import { claudeProjectDir, looksSecret } from "../packages/client/src/move-git.ts";
 import { moveFeature } from "../server/control/src/features/move.ts";
@@ -226,6 +226,35 @@ test("a chat that went on in Cloud after the copy was made is not committed from
   await expect(client.call("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: begin.transferId })).rejects.toThrow(/went on in Cloud/);
   expect((await getChat(client, threadId)).chat.place).toBe("cloud");
   await bringBack(client, threadId, { home: localHome }); // a fresh copy works
+});
+
+test("Bring Back is idempotent when begin and commit are retried", async () => {
+  await moveToCloud(client, threadId, { home: localHome });
+  const first = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  const second = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  expect(second.transferId).toBe(first.transferId);
+
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: first.transferId })).chat.place).toBe("local");
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: second.transferId })).chat.place).toBe("local");
+  expect((await getChat(client, threadId)).chat.place).toBe("local");
+});
+
+test("a Bring Back that another mover of the chat finished first ends with the chat here, not a refusal", async () => {
+  // Chat move readback runs 49103734711 and 49142754637 (2026-12-13): the chat's policy was auto on
+  // an awake computer, so AutoCloud's handoff brought it back while the person's move did too. The
+  // other begin replaced this copy ("no such copy to finish") or its commit landed first ("the chat
+  // does not run in Cloud"), and the person's move failed although the chat came here.
+  await moveToCloud(client, threadId, { home: localHome });
+  const step: MoveStep = async (name, work) => {
+    if (name === "commit") {
+      const other = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+      await client.call("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: other.transferId });
+    }
+    return work();
+  };
+  const r = await bringBack(client, threadId, { home: localHome, step });
+  expect(r.chat.place).toBe("local");
+  expect((await getChat(client, threadId)).chat.place).toBe("local");
 });
 
 test("AutoCloud: policy and presence decide, and handoff moves the chat at sleep and back at wake", async () => {

@@ -337,8 +337,6 @@ impl Hub {
         ends_by: tokio::time::Instant,
     ) -> usize {
         const LOCK: std::time::Duration = std::time::Duration::from_millis(200);
-        // The longest a detach under way takes to end its agent (`Session::detaching`).
-        const DETACH: std::time::Duration = crate::agent::KILL_GRACE.saturating_add(LOCK);
         // A pass that already started finishes first (bounded by its kills).
         drop(self.idle_pass.lock().await);
         // A start that waits to be tried again ends its wait (`start_retry.rs`).
@@ -403,10 +401,13 @@ impl Hub {
             let reached = match tokio::time::timeout(LOCK, s.child.lock()).await {
                 Ok(slot) => Some(slot),
                 // A detach that decided before the shutdown began is ending this agent
-                // (`detach_child`): the agent is not kept. Wait for that end, which takes at most
-                // the agent's kill grace (router review of #28503).
+                // (`detach_child`): the agent is not kept. Wait for that end (router review of
+                // #28503). The detach's own kill bounds it; a guess at its length (kill grace plus
+                // 200 ms) ran out on a loaded machine before the kill's reap, and the shutdown
+                // went on with the agent alive. So the wait ends with the detach, or at the
+                // shutdown's own deadline.
                 Err(_) if s.detaching.load(Ordering::SeqCst) => {
-                    tokio::time::timeout(DETACH, s.child.lock()).await.ok()
+                    tokio::time::timeout_at(ends_by, s.child.lock()).await.ok()
                 }
                 Err(_) => None,
             };
