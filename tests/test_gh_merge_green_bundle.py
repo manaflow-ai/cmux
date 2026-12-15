@@ -203,7 +203,9 @@ class UnpackRefusesTest(unittest.TestCase):
 
 
 # `gh` for the publish step: `mode` next to it says what GitHub answers. limited: every call refused (2026-12-15,
-# the token's hour spent); missing: no release yet; else the release names the sha in `release.json`.
+# the token's hour spent); missing: no release yet; download-refused: the release reads but its `release.json` does
+# not; compare-refused: the asset reads but the compare does not; else the release serves `release.json` and the
+# compare answers what `compare` holds (ahead, behind, diverged).
 FAKE_PUBLISH_GH = """#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >> "$here/gh-calls"
@@ -213,10 +215,14 @@ if [ "$mode" = limited ]; then
 fi
 case "$1 $2" in
   "release view") if [ "$mode" = missing ]; then echo "release not found" >&2; exit 1; fi; exit 0 ;;
-  "release download") cat "$here/release.json"; exit 0 ;;
+  "release download")
+    if [ "$mode" = download-refused ]; then echo "HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/releases)" >&2; exit 1; fi
+    cat "$here/release.json"; exit 0 ;;
   "release create") exit 0 ;;
   "release upload") for a; do case "$a" in */release.json) cp "$a" "$here/uploaded.json" ;; esac; done; exit 0 ;;
-  "api "*) echo ahead; exit 0 ;;
+  "api "*)
+    if [ "$mode" = compare-refused ]; then echo "gh: API rate limit exceeded: this token's hour has 0 core calls left" >&2; exit 1; fi
+    cat "$here/compare"; exit 0 ;;
 esac
 echo "unexpected gh call: $*" >&2
 exit 1
@@ -268,11 +274,14 @@ class BundlePublishTest(unittest.TestCase):
         (self.fake / "gh").write_text(FAKE_PUBLISH_GH)
         (self.fake / "gh").chmod(0o755)
 
-    def publish(self, mode, old=None, sha="4" * 40):
+    def publish(self, mode, old=None, sha="4" * 40, compare="ahead", asset=None):
         doc, _ = self.load("gh-merge-green-bundle.yml")
         step = next(s for s in doc["jobs"]["publish"]["steps"] if s.get("name") == "Publish")
         (self.fake / "mode").write_text(mode)
-        (self.fake / "release.json").write_text(json.dumps({"sha": old}) if old else "")
+        if asset is None:
+            asset = json.dumps({"sha": old}) if old else ""
+        (self.fake / "release.json").write_text(asset)
+        (self.fake / "compare").write_text(compare + "\n")
         runner = self.tmp / "runner"
         runner.mkdir(exist_ok=True)
         env = {"PATH": f"{self.fake}:{os.environ['PATH']}", "HOME": str(self.tmp), "RUNNER_TEMP": str(runner),
@@ -298,6 +307,38 @@ class BundlePublishTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads((self.fake / "uploaded.json").read_text())["sha"], "4" * 40)
         self.assertNotIn("release create", calls)
+
+    def test_a_bundle_on_a_newer_or_diverged_commit_is_never_overwritten(self):
+        for status in ("behind", "diverged"):
+            with self.subTest(status=status):
+                (self.fake / "gh-calls").unlink(missing_ok=True)
+                r, calls = self.publish("present", old="5" * 40, compare=status)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("api repos/o/r/compare/" + "5" * 40 + "..." + "4" * 40, calls)
+                self.assertNotIn("release upload", calls)
+                self.assertNotIn("release create", calls)
+
+    def test_a_refused_read_after_release_view_fails_the_run_and_uploads_nothing(self):
+        for mode in ("download-refused", "compare-refused"):
+            with self.subTest(mode=mode):
+                (self.fake / "gh-calls").unlink(missing_ok=True)
+                r, calls = self.publish(mode, old="3" * 40)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("release view", calls)
+                self.assertIn("release download", calls)
+                self.assertNotIn("release upload", calls)
+                self.assertNotIn("release create", calls)
+
+    def test_an_empty_or_corrupt_release_json_is_named_and_republished(self):
+        for asset in ("", "{not json", "[]", json.dumps({"sha": "not-a-sha"})):
+            with self.subTest(asset=asset):
+                (self.fake / "gh-calls").unlink(missing_ok=True)
+                (self.fake / "uploaded.json").unlink(missing_ok=True)
+                r, calls = self.publish("present", asset=asset)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("release.json asset is empty or corrupt", r.stdout)
+                self.assertNotIn("api ", calls)
+                self.assertEqual(json.loads((self.fake / "uploaded.json").read_text())["sha"], "4" * 40)
 
     def test_a_missing_release_is_created(self):
         r, calls = self.publish("missing")

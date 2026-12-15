@@ -95,7 +95,21 @@ jobs:
           old=""
           if [ -z "$create" ]; then
             if json="$(gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p release.json -O - 2>"$err")"; then
-              old="$(printf '%s' "$json" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("sha", ""))')"
+              # An empty or corrupt release.json reads as "no old sha", as the job in ci-fast-guards.yml did. Failing
+              # here instead would fail every hourly run and leave installs on an asset they cannot read until someone
+              # fixed it by hand; republishing a green main commit over it is at worst an hour behind (the next
+              # hourly run publishes the newest green commit over it).
+              old="$(printf '%s' "$json" | python3 -I -c '
+          import json, re, sys
+          try:
+              sha = json.load(sys.stdin).get("sha", "")
+          except (ValueError, AttributeError):
+              sha = ""
+          print(sha if isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha) else "")
+          ')"
+              if [ -z "$old" ]; then
+                echo "::warning::$TAG's release.json asset is empty or corrupt (no commit sha in it); republishing ${SHA:0:10} over it"
+              fi
             elif ! grep -q "no assets match" "$err"; then
               echo "::error::cannot read $TAG's release.json"; cat "$err" >&2; exit 1
             fi
