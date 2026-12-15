@@ -265,7 +265,7 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               if (!rowBox) continue;
               await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
               await settle(page);
-              const controls: ElementHandle<HTMLElement | SVGElement>[] = [];
+              const controls: ElementHandle<Node>[] = [];
               for (const handle of await row.locator(surface.controls).elementHandles()) {
                 const box = await handle.boundingBox();
                 if (box && box.width > 0 && box.height > 0) controls.push(handle);
@@ -275,7 +275,10 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               const where = `${surface.name} #${index}`;
               // Every control named before any move, so a failure says which one the pointer is on instead.
               for (const [i, handle] of controls.entries())
-                await handle.evaluate((el, id) => el.setAttribute("data-hover-probe", id), `${where}/${i}`);
+                await handle.evaluate(
+                  (el, id) => (el as Element).setAttribute("data-hover-probe", id),
+                  `${where}/${i}`,
+                );
 
               // Path: content -> gap -> each control.
               for (let at = 0; at < count; at++) {
