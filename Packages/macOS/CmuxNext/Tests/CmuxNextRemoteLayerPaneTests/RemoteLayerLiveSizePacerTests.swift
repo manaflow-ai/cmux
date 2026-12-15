@@ -3,11 +3,24 @@ import AppKit
 import CmuxRemoteLayerWire
 import Testing
 
-/// A pane's sizes in a live resize of the window go to its helper at most once a display refresh: AppKit takes about
-/// two resize steps a refresh, and with eight panes the helpers drawing every one of them kept an 8-pane drag at 17.5%
-/// missed frames against 1.7% with them stopped (2026-12-13).
+/// With pacing on (`debug.remote_layer resize {live_pacing: true}`), a pane's sizes in a live resize of the window go
+/// to its helper at most once a display refresh: AppKit takes about two resize steps a refresh, and with eight panes
+/// the helpers drawing every one of them kept an 8-pane drag at 17.5% missed frames against 1.7% with them stopped
+/// (2026-12-13). It is off by default: it cost the picture's step with the pane (2026-12-15).
 @MainActor @Suite(.serialized)
 struct RemoteLayerLiveSizePacerTests {
+    /// Off by default: in a live resize every size goes at once, as outside one, so the picture keeps the pane's size.
+    @Test func aPaneSendsEverySizeOfALiveResizeAtOnceUnlessPacingIsOn() {
+        let sent = Sent()
+        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) }
+        #expect(!pacer.pacesLiveResize)
+        for width in 1...5 { pacer.offer(size(width)) }
+        #expect(sent.widths == [1, 2, 3, 4, 5])
+        #expect(pacer.held == nil)
+        #expect(pacer.skipped == 0)
+        #expect(!pacer.refreshed())
+    }
+
     @Test func outsideALiveResizeEverySizeGoesAtOnce() {
         let sent = Sent()
         let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { false }) { sent.widths.append($0.width) }
@@ -20,7 +33,7 @@ struct RemoteLayerLiveSizePacerTests {
 
     @Test func inALiveResizeTheFirstSizeGoesAtOnceAndOnlyTheNewestOfTheRestAtTheRefresh() {
         let sent = Sent()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) })
         pacer.offer(size(1))
         #expect(sent.widths == [1])
         pacer.offer(size(2))
@@ -38,7 +51,7 @@ struct RemoteLayerLiveSizePacerTests {
     @Test func aLongDragSendsOneSizeARefreshAndItsLastSizeWhenItEnds() {
         let sent = Sent()
         let window = StandInLiveResize()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { window.live }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { window.live }) { sent.widths.append($0.width) })
         var width = 0
         for _ in 0..<60 {
             width += 1
@@ -64,7 +77,7 @@ struct RemoteLayerLiveSizePacerTests {
 
     @Test func aRefreshWithNothingHeldLetsTheNextSizeGoAtOnce() {
         let sent = Sent()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) })
         pacer.offer(size(1))
         #expect(!pacer.refreshed())  // nothing held: the client idles
         pacer.offer(size(2))
@@ -74,7 +87,7 @@ struct RemoteLayerLiveSizePacerTests {
     @Test func aSizeAfterTheLiveResizeGoesAtOnceAndReplacesAHeldOne() {
         let sent = Sent()
         let window = StandInLiveResize()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { window.live }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { window.live }) { sent.widths.append($0.width) })
         pacer.offer(size(1))
         pacer.offer(size(2))  // held
         window.live = false
@@ -88,7 +101,7 @@ struct RemoteLayerLiveSizePacerTests {
     /// (at the refresh, or when the drag ends) would leave the helper at a stale size.
     @Test func aHeldSizeOlderThanTheHelloNeverGoes() {
         let sent = Sent()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) })
         pacer.offer(size(1))
         pacer.offer(size(2))  // held
         pacer.discard()  // hello sent the pane's size, 2 or newer
@@ -99,7 +112,7 @@ struct RemoteLayerLiveSizePacerTests {
 
     @Test func theDebugSwitchSendsEverySizeAtOnceAndLetsAHeldOneGo() {
         let sent = Sent()
-        let pacer = RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) }
+        let pacer = paced(RemoteLayerLiveSizePacer(view: NSView(), inLiveResize: { true }) { sent.widths.append($0.width) })
         pacer.offer(size(1))
         pacer.offer(size(2))
         #expect(sent.widths == [1])
@@ -108,6 +121,11 @@ struct RemoteLayerLiveSizePacerTests {
         pacer.offer(size(3))
         pacer.offer(size(4))
         #expect(sent.widths == [1, 2, 3, 4])
+    }
+
+    private func paced(_ pacer: RemoteLayerLiveSizePacer) -> RemoteLayerLiveSizePacer {
+        pacer.pacesLiveResize = true
+        return pacer
     }
 
     private func size(_ width: Int) -> RemoteLayerMessage.Geometry {

@@ -79,7 +79,7 @@ nonisolated struct RemoteLayerHelperLaunchTests {
     /// the pane's start until the helper is gone.
     @MainActor @Test func aPanesHelperIsListedWhereTheControlSocketReadsIt() async throws {
         // cmux's own code, as a DEV build's sample is: it starts with no adding.
-        let panes = RemoteLayerPanes(ownCode: ["/bin/sleep"])
+        let panes = RemoteLayerPanes(ownCode: RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/bin/sleep").get().signer]))
         panes.prepare("tab", source: .launch(path: "/bin/sleep", arguments: ["30"]))
         let session = panes.session(for: "tab")
         try await RemoteLayerPaneSessionTests.until { session.pid > 0 }

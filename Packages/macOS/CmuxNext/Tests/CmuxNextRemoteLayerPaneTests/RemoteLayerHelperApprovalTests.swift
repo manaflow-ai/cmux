@@ -170,12 +170,50 @@ nonisolated struct RemoteLayerHelperApprovalTests {
 
     @Test func cmuxsOwnHelperNeedsNoAdding() async throws {
         let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: RemoteLayerHelperApprovals(storage: .memory()),
-                                                 ownCode: [Self.signed])
+                                                 ownCode: RemoteLayerOwnCode(helpers: [try Self.code(Self.signed).signer]))
         let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
         Darwin.close(handle.fd)
         Darwin.kill(handle.pid, SIGKILL)
         var status: Int32 = 0
         while waitpid(handle.pid, &status, 0) < 0, errno == EINTR {}
+        #expect(handle.preview == nil)
+    }
+
+    /// cmux's own helper is its signature, never its path: a file swapped in at the sample's path after cmux read the
+    /// sample's signer is code like any other, refused until the person adds it. It was once own code by its path.
+    @Test func aSwappedOwnHelperIsRefused() async throws {
+        let path = try Self.scratch("helper", Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true")))
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: RemoteLayerHelperApprovals(storage: .memory()),
+                                                 ownCode: RemoteLayerOwnCode(helpers: [try Self.code(path).signer]))
+        // A new file, not new bytes in the old one: what a person's or a program's copy over it does.
+        try FileManager.default.removeItem(atPath: path)
+        try Data(contentsOf: URL(fileURLWithPath: "/bin/echo")).write(to: URL(fileURLWithPath: path))
+        chmod(path, 0o755)
+        await #expect(throws: RemoteLayerHelperLauncher.Failure.self) {
+            _ = try await launcher.start(.launch(path: path, arguments: []))
+        }
+    }
+
+    /// The running process is checked by its signature too, cmux's own helper as any other: a process of other code
+    /// (a file swapped between the launch's two reads) is refused. The check of the process was once skipped for a
+    /// path that was cmux's own.
+    @Test func aRunningProcessOfOtherCodeIsNotOwnCode() throws {
+        let sleep = Process()
+        sleep.executableURL = URL(fileURLWithPath: Self.signed)
+        sleep.arguments = ["30"]
+        try sleep.run()
+        defer {
+            sleep.terminate()
+            sleep.waitUntilExit()
+        }
+        let running = RemoteLayerCode.process(sleep.processIdentifier)
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let notOwn = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals,
+                                               ownCode: RemoteLayerOwnCode(helpers: [try Self.code("/usr/bin/true").signer]))
+        #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try notOwn.admit(running) }
+        let own = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals,
+                                            ownCode: RemoteLayerOwnCode(helpers: [try Self.code(Self.signed).signer]))
+        #expect(try own.admit(running) == nil)
     }
 
     @Test func aRefusalIsABlockThePaneShows() throws {

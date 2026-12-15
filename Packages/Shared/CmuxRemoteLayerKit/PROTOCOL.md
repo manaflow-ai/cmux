@@ -350,7 +350,9 @@ any of them add itself.
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.
-- cmux's own helper (a DEV build's sample) is part of cmux and needs no adding.
+- cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
+  it by its code signature, as it knows an added helper, never by its path: a file swapped in at the sample's path is
+  any other code, and the running process is checked as any helper's is.
 
 ## Isolation and safety
 
@@ -450,7 +452,7 @@ click without `acceptsFirstMouse`, as in one of cmux's own windows. Don't create
 An app that already has its own `NSApplication` keeps it (its views then draw as in an inactive app) and calls
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
 main window's content into a helper listening at `PATH` and leaves the screen, and another cmux shows it with
-`cmux helper open --socket PATH`. That cmux runs cmux's own code, so it needs no adding; give it its own state,
+`cmux helper open --socket PATH`. Its code signature is cmux's own, so it needs no adding; give it its own state,
 settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`), and, when it is the
 same app as the cmux that shows it, `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a
 second copy without it hands off to the first and exits. A copy of the same build also shares the first one's terminal

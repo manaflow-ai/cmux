@@ -10,8 +10,8 @@ import CmuxRemoteLayerKit
 /// `CMUX_NEXT_SOCKET_PATH`) and `CMUX_NEXT_NO_ACTIVATE=1`; beside a running copy of the same app, also
 /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`, or it hands off to that copy and exits (`SingleInstanceGuard`); that copy also
 /// shares the first one's terminal daemon (``BuildIdentity/appSession`` is the build's), so another build is the way
-/// to show a cmux with terminals of its own. It runs cmux's
-/// own code, so the cmux that attaches it shows it without the approval card (``RemoteLayerPanes/ownCode(in:)``).
+/// to show a cmux with terminals of its own. Its code signature is cmux's own, so the cmux that attaches it shows it
+/// without the approval card (``RemoteLayerOwnCode``).
 /// ``RemoteLayerPanes/embedded`` is the app's one.
 @MainActor
 public final class RemoteLayerEmbeddedApp {
@@ -46,15 +46,5 @@ public final class RemoteLayerEmbeddedApp {
         let helper = RemoteLayerHelper(name: name, view: content)
         self.helper = helper
         helper.start(listen: path)
-    }
-}
-
-extension RemoteLayerPanes {
-    /// cmux's own code, which needs no adding: the sample a DEV build carries, and this app itself (its bundle, the
-    /// path a running process reads as, and its executable): another cmux as this one's helper (``RemoteLayerEmbeddedApp``).
-    public nonisolated static func ownCode(in bundle: Bundle) -> Set<String> {
-        var paths: Set<String> = [sample(in: bundle.bundleURL).path, bundle.bundleURL.path]
-        if let executable = bundle.executablePath { paths.insert(executable) }
-        return paths
     }
 }

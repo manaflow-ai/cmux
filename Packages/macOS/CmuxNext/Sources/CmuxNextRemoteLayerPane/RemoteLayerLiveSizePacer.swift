@@ -12,12 +12,19 @@ import CmuxRemoteLayerWire
 ///
 /// Outside a live resize every size goes at once: a split moved sends each size with a fence, in step with cmux's
 /// frame, and holding one back would break that step.
+///
+/// Off unless `debug.remote_layer resize {live_pacing: true}` turns it on. Measured on a fleet Mac (2026-12-15, 8
+/// helper panes, 8 rounds each, paired 95% intervals), pacing missed fewer of cmux's frames (27.3% against 32.3%) but
+/// the picture matched the pane's size in fewer drag frames (59.2% against 69.5%), and trailed it by more than a frame
+/// in 5.6% of them against 0.6%: the size held at a refresh took the next refresh's at-once slot, so in a steady drag
+/// each size reached the helper a refresh late. The panes' picture quality comes first.
 @MainActor
 final class RemoteLayerLiveSizePacer {
     typealias Geometry = RemoteLayerMessage.Geometry
 
-    /// false: in a live resize every size goes at once, as outside one (`debug.remote_layer` compares the two).
-    var pacesLiveResize = true {
+    /// true: in a live resize at most one size a refresh goes (above); false, the default: every size goes at once,
+    /// as outside one. `debug.remote_layer` compares the two.
+    var pacesLiveResize = false {
         didSet { if !pacesLiveResize { flush() } }
     }
     /// The newest geometry held for the next refresh.

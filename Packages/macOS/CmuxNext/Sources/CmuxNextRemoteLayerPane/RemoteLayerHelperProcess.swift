@@ -118,20 +118,30 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     let running: RemoteLayerHelperPIDs
     /// The helpers the person added: cmux starts or reaches no other (nil: every helper, tests' stand-ins).
     let approvals: RemoteLayerHelperApprovals?
-    /// cmux's own helpers, inside its bundle (a DEV build's sample): part of cmux, not added.
-    let ownCode: Set<String>
+    /// cmux's own code (this app, a DEV build's sample), by its signature: part of cmux, not added.
+    let ownCode: RemoteLayerOwnCode
 
-    public init(running: RemoteLayerHelperPIDs, approvals: RemoteLayerHelperApprovals? = nil, ownCode: Set<String> = []) {
+    public init(running: RemoteLayerHelperPIDs, approvals: RemoteLayerHelperApprovals? = nil, ownCode: RemoteLayerOwnCode = .none) {
         self.running = running
         self.approvals = approvals
         self.ownCode = ownCode
     }
 
-    /// The code at `path` (an app bundle or an executable), checked against the helpers the person added; throws
-    /// unless it is one. Off the main thread.
+    /// The code at `path` (an app bundle or an executable), checked as ``admit(_:)`` checks it; throws unless cmux
+    /// shows it, and for this app, wherever its file is. Off the main thread.
     func admit(file path: String) throws {
-        guard let approvals, !ownCode.contains(path) else { return }
-        _ = try Self.admit(RemoteLayerCode.file(path), approvals: approvals)
+        guard approvals != nil else { return }
+        let read = RemoteLayerCode.file(path)
+        if case .success(let code) = read, ownCode.isThisApp(code) { throw Failure.thisApp(path) }
+        _ = try admit(read)
+    }
+
+    /// Nil when `read` is cmux's own code or code the person added; a new build of a helper they built on this Mac
+    /// and added, which runs in Preview: that build. Throws for any other code. Off the main thread.
+    func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>) throws -> RemoteLayerHelperSigner? {
+        guard let approvals else { return nil }
+        if case .success(let code) = read, ownCode.owns(code) { return nil }
+        return try Self.admit(read, approvals: approvals)
     }
 
     /// Throws unless `read` is code the person added, or a new build of a helper they built on this Mac and added,
@@ -184,12 +194,13 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             let environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
             let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
             running.insert(pid)
-            // The process that runs must be the code the person added: a file swapped after the check above is caught
-            // here, before the pane shows a frame of it or sends it a key.
+            // The process that runs must be cmux's own code or code the person added, each by its signature: a file
+            // swapped after the check above (the sample's too) is caught here, before the pane shows a frame of it or
+            // sends it a key.
             var preview: RemoteLayerHelperSigner?
-            if let approvals, !ownCode.contains(path) {
+            if approvals != nil {
                 do {
-                    preview = try Self.admit(RemoteLayerCode.process(pid), approvals: approvals)
+                    preview = try admit(RemoteLayerCode.process(pid))
                 } catch {
                     Darwin.kill(pid, SIGKILL)
                     watchExit(of: pid) { _ in }
@@ -241,17 +252,16 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         // And only a helper the person added: the code of the process that listens, by the kernel's audit token for it.
         // That code is also the app the tab shows the icon of, never a name the helper gives itself.
         let code = Self.listenerCode(fd)
-        let signed = try? code.get().signer.path
-        var preview: RemoteLayerHelperSigner?
-        // cmux's own code, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``), needs no adding.
-        if let approvals, !(signed.map { ownCode.contains($0) } ?? false) {
-            do {
-                preview = try Self.admit(code, approvals: approvals)
-            } catch {
-                Darwin.close(fd)
-                throw error
-            }
+        // cmux's own code by its signature, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``),
+        // needs no adding.
+        let preview: RemoteLayerHelperSigner?
+        do {
+            preview = try admit(code)
+        } catch {
+            Darwin.close(fd)
+            throw error
         }
+        let signed = try? code.get().signer.path
         return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)))
     }
 

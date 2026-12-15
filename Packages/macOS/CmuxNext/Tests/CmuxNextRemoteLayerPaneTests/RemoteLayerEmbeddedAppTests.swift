@@ -4,7 +4,8 @@ import Foundation
 import Testing
 
 /// Another cmux as this one's helper (``RemoteLayerEmbeddedApp``): it starts listening on a socket, and cmux reaches it
-/// there as its own code, without the approval card; cmux never launches itself as a helper.
+/// there as its own code, by its signature (``RemoteLayerOwnCode``), without the approval card; cmux never launches
+/// itself as a helper.
 @Suite(.serialized)
 nonisolated struct RemoteLayerEmbeddedAppTests {
     @Test func theListenArgumentTakesAnAbsolutePath() {
@@ -15,12 +16,23 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         #expect(RemoteLayerEmbeddedApp.listenPath(in: ["cmux"]) == nil)
     }
 
-    @Test func ownCodeIsTheSampleAndThisAppItself() throws {
-        let bundle = Bundle.main
-        let own = RemoteLayerPanes.ownCode(in: bundle)
-        #expect(own.contains(RemoteLayerPanes.sample(in: bundle.bundleURL).path))
-        #expect(own.contains(bundle.bundleURL.path))
-        #expect(own.contains(try #require(bundle.executablePath)))
+    /// cmux's own code is this app's signature (and its sample's), read from the running process: not any code at a
+    /// path cmux's own once was.
+    @Test func ownCodeIsThisAppBySignature() throws {
+        let own = RemoteLayerOwnCode.of(.main)
+        let me = try RemoteLayerCode.process(getpid()).get()
+        #expect(own.owns(me))
+        #expect(own.isThisApp(me))
+        #expect(!own.owns(try RemoteLayerCode.file("/bin/sleep").get()))
+        #expect(!RemoteLayerOwnCode.none.owns(me))
+    }
+
+    /// Own code is known by its signature wherever its file is: a copy at another path is still cmux's own.
+    @Test func ownCodeIsTheSignatureNotThePath() throws {
+        let own = RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/bin/sleep").get().signer])
+        let copy = try Self.copy("/bin/sleep")
+        #expect(own.owns(try RemoteLayerCode.file(copy).get()))
+        #expect(!own.isThisApp(try RemoteLayerCode.file(copy).get()))
     }
 
     /// A process listening on a socket, read as code by the kernel's audit token for it: this test process stands in
@@ -32,21 +44,26 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
             Darwin.close(listener)
             unlink(path)
         }
-        let me = try RemoteLayerCode.process(getpid()).get().signer.path
+        let me = try RemoteLayerCode.process(getpid()).get().signer
         let approvals = RemoteLayerHelperApprovals(storage: .memory())
         let other = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals)
         await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await other.start(.attach(socket: path)) }
-        let own = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals, ownCode: [me])
+        // Own code that is other code's signature (another program's) does not cover the listener.
+        let someoneElse = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals,
+                                                    ownCode: RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/usr/bin/true").get().signer]))
+        await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await someoneElse.start(.attach(socket: path)) }
+        let own = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals, ownCode: RemoteLayerOwnCode(app: [me]))
         let handle = try await own.start(.attach(socket: path))
         Darwin.close(handle.fd)
         #expect(handle.preview == nil)
         // Its tab's icon is the app of the code that listens, read as the card reads it.
-        #expect(handle.app == RemoteLayerHelperLook.app(containing: me))
+        #expect(handle.app == RemoteLayerHelperLook.app(containing: me.path))
     }
 
     /// `remoteLayer.open` checks a socket's helper before it attaches it (`helpers.check`), and that check takes cmux's
-    /// own code as the attach does: an embedded cmux asks nothing. It once read every socket's listener as code to
-    /// add, so the card showed for another cmux and the pane never ran (fleet measurement, 2026-12-15).
+    /// own code as the attach does, by its signature: an embedded cmux asks nothing. It once read every socket's
+    /// listener as code to add, so the card showed for another cmux and the pane never ran (fleet measurement,
+    /// 2026-12-15).
     @MainActor @Test func theSocketCheckTakesCmuxsOwnCodeAsAdded() async throws {
         let path = "/tmp/rlp-check-\(getpid()).sock"
         let listener = try Self.listen(at: path)
@@ -54,10 +71,15 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
             Darwin.close(listener)
             unlink(path)
         }
-        let me = try RemoteLayerCode.process(getpid()).get().signer.path
+        let me = try RemoteLayerCode.process(getpid()).get().signer
         let other = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory())).check(socket: path)
         #expect(!other.isAdded)
-        let own = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()), ownCode: [me]).check(socket: path)
+        let someoneElse = RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/usr/bin/true").get().signer])
+        let notOwn = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()), ownCode: someoneElse).check(socket: path)
+        #expect(!notOwn.own)
+        #expect(!notOwn.isAdded)
+        let own = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode(app: [me]))
+            .check(socket: path)
         #expect(own.own)
         #expect(own.isAdded)
     }
@@ -67,10 +89,19 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
     @Test func cmuxNeverLaunchesItselfAsAHelper() async throws {
         let executable = try #require(Bundle.main.executablePath)
         let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: RemoteLayerHelperApprovals(storage: .memory()),
-                                                 ownCode: RemoteLayerPanes.ownCode(in: .main))
+                                                 ownCode: .of(.main))
         await #expect(throws: RemoteLayerHelperLauncher.Failure.thisApp(executable)) {
             _ = try await launcher.start(.launch(path: executable, arguments: []))
         }
+    }
+
+    /// A copy of the file at `path` in a folder of its own.
+    static func copy(_ path: String) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-own-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appending(path: (path as NSString).lastPathComponent).path
+        try FileManager.default.copyItem(atPath: path, toPath: copy)
+        return copy
     }
 
     static func listen(at path: String) throws -> Int32 {

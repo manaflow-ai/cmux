@@ -8,7 +8,7 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
     /// Why it cannot be shown at all (unsigned, a script, nothing there); nil when it can.
     public var problem: String?
     public var verdict: RemoteLayerHelperVerdict?
-    /// cmux's own helper (a DEV build's sample).
+    /// cmux's own code (this app, a DEV build's sample), by its signature (``RemoteLayerOwnCode``).
     public var own = false
 
     public var isAdded: Bool {
@@ -81,8 +81,9 @@ extension RemoteLayerPanes {
         guard RemoteLayerHelperLauncher.executable(for: path) != nil else {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
-        if ownCode.contains(path) { return RemoteLayerHelperCheck(own: true) }
-        return Self.check(RemoteLayerCode.file(path), approvals: approvals)
+        let read = RemoteLayerCode.file(path)
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(own: true) }
+        return Self.check(read, approvals: approvals)
     }
 
     /// What cmux would do with the helper listening at `socket`: it connects, reads the listener's code, and hangs up
@@ -93,9 +94,9 @@ extension RemoteLayerPanes {
         do { fd = try RemoteLayerHelperLauncher.connect(socket: socket) } catch { return RemoteLayerHelperCheck(problem: "\(error)") }
         defer { Darwin.close(fd) }
         let read = RemoteLayerHelperLauncher.listenerCode(fd)
-        // cmux's own code listening (another cmux, ``RemoteLayerEmbeddedApp``) is shown as the launcher's attach shows
-        // it: without adding, so `remoteLayer.open` asks nothing.
-        if case .success(let code) = read, ownCode.contains(code.signer.path) { return RemoteLayerHelperCheck(own: true) }
+        // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
+        // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing.
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(own: true) }
         return Self.check(read, approvals: approvals)
     }
 
