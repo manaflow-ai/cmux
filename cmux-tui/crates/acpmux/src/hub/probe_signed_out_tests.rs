@@ -101,3 +101,68 @@ async fn an_openclaw_not_set_up_stands_as_its_onboarding_without_starting() {
     assert!(message.contains("openclaw onboard"), "{message}");
     assert!(!ran.exists(), "an OpenClaw not set up is never started to probe");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn signed_out_github_copilot_and_native_copilot_refuse_before_spawning_and_reprobe_on_login()
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let ran = home.path().join("ran");
+    let opencode = home.path().join("opencode");
+    let copilot = home.path().join("copilot");
+    for bin in [&opencode, &copilot] {
+        std::fs::write(bin, format!("#!/bin/sh\ntouch {ran:?}\nexit 1\n")).unwrap();
+        std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let clean_env = json!({
+        "HOME": home.path(),
+        "XDG_DATA_HOME": home.path().join("xdg-data"),
+        "XDG_CONFIG_HOME": home.path().join("xdg-config"),
+        "COPILOT_HOME": home.path().join(".copilot"),
+        "COPILOT_GITHUB_TOKEN": "",
+        "GH_TOKEN": "",
+        "GITHUB_TOKEN": "",
+        "OPENCODE_AUTH_CONTENT": "",
+    });
+    let hub = hub_for(
+        "github-copilot",
+        json!({"argv": [opencode, "acp"], "family": "github-copilot", "env": clean_env}),
+    );
+    let profile = hub.config.read().await.harnesses["github-copilot"].clone();
+    let refused = hub.probe_one("github-copilot", &profile).await.expect_err("signed out");
+    assert!(crate::recovery::probe_wants_sign_in(&refused.to_string()), "{refused}");
+    assert!(!ran.exists(), "signed-out github-copilot should not spawn opencode");
+    assert!(hub.changed_acp_fingerprints().await.is_empty());
+
+    // Writing github-copilot into opencode/auth.json triggers a fingerprint change.
+    let auth_json = home.path().join("xdg-data/opencode/auth.json");
+    std::fs::create_dir_all(auth_json.parent().unwrap()).unwrap();
+    std::fs::write(&auth_json, r#"{"github-copilot":{"type":"oauth"}}"#).unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert!(
+        changed.contains("github-copilot"),
+        "expected reprobe after auth.json write: {changed:?}"
+    );
+
+    // Native Copilot CLI behaves the same way with ~/.copilot/config.json.
+    let copilot_hub = hub_for(
+        "github-copilot-cli",
+        json!({"argv": [copilot, "--acp"], "family": "github-copilot-cli", "env": clean_env}),
+    );
+    let copilot_profile = copilot_hub.config.read().await.harnesses["github-copilot-cli"].clone();
+    let refused = copilot_hub
+        .probe_one("github-copilot-cli", &copilot_profile)
+        .await
+        .expect_err("signed out");
+    assert!(crate::recovery::probe_wants_sign_in(&refused.to_string()), "{refused}");
+    assert!(!ran.exists(), "signed-out copilot should not spawn copilot");
+    let config_json = home.path().join(".copilot/config.json");
+    std::fs::create_dir_all(config_json.parent().unwrap()).unwrap();
+    std::fs::write(&config_json, r#"{"lastLoggedInUser":{"login":"octocat"}}"#).unwrap();
+    let changed = copilot_hub.changed_acp_fingerprints().await;
+    assert!(
+        changed.contains("github-copilot-cli"),
+        "expected reprobe after copilot config.json write: {changed:?}"
+    );
+}

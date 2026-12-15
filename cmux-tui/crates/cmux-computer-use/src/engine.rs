@@ -366,18 +366,31 @@ impl Engine {
         // An acting call on a window another agent session drives is refused
         // before it does anything (it would click and type into that agent's
         // page); the new-window chord is let through ([`crate::leases`]).
+        // With `wait_ms` it waits for the window instead, woken when the
+        // holder's lease ends, so a second agent never polls.
         if tool.acts()
             && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
             && !crate::leases::opens_new_window(name, args)
-            && let crate::leases::Claim::Held { label, idle } =
-                self.leases.claim_at(window_id, &ctx.session, &ctx.label, std::time::Instant::now())
         {
-            let out = ToolOutput::error(
-                crate::leases::LEASED_CODE,
-                crate::leases::refusal(window_id, &label, idle),
-            );
-            self.write_audit(ctx, name, None, &out);
-            return out;
+            let wait = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
+            let (claim, waited) = if wait == 0 {
+                let now = std::time::Instant::now();
+                (self.leases.claim_at(window_id, &ctx.session, &ctx.label, now), Duration::ZERO)
+            } else {
+                self.leases.claim_waiting(
+                    window_id,
+                    &ctx.session,
+                    &ctx.label,
+                    Duration::from_millis(wait),
+                    || self.stops.is_stopped(&ctx.session),
+                )
+            };
+            if let crate::leases::Claim::Held { label, idle } = claim {
+                let out = crate::leases::refused(window_id, &label, idle, waited);
+                self.write_audit(ctx, name, None, &out);
+                self.log_action(ctx, name, window_id, &out);
+                return out;
+            }
         }
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
@@ -576,7 +589,30 @@ impl Engine {
         }
         let out = self.end_if_stopped(ctx, out);
         self.write_audit_with(ctx, name, app.as_ref(), &out, focus.as_ref());
+        if tool.acts()
+            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
+        {
+            self.log_action(ctx, name, window_id, &out);
+        }
         out
+    }
+
+    /// Adds an acting call to its window's log ([`crate::leases::Leases::record`]).
+    fn log_action(&self, ctx: &CallContext, tool: &str, window_id: &str, out: &ToolOutput) {
+        self.leases.record(
+            window_id,
+            crate::leases::Action {
+                ts_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
+                session: ctx.session.clone(),
+                label: ctx.label.clone(),
+                tool: tool.to_string(),
+                ok: !out.is_error,
+                code: out.code.clone(),
+            },
+        );
     }
 
     /// The person stopped this session ([`Self::stop_session`]): the agent
@@ -976,6 +1012,8 @@ impl Engine {
             "screen_locked": self.desktop.screen_locked(),
             "while_locked": config.while_locked,
             "alerts": config.alerts,
+            // Which agent holds which window, and what each window saw.
+            "leases": self.leases.status_at(std::time::Instant::now()),
             // Which binary answers, so `cmux computer-use doctor` can say
             // whether the staged, verified helper is the one running.
             "worker": {
@@ -1326,26 +1364,32 @@ impl Engine {
                                 && quiet
                                 && elapsed < s.ceiling
                                 && let Some(signal_count) = signals_now.filter(|n| *n > 0)
-                                && read.as_ref().and_then(|r| r.since_last_ms)
+                                && read
+                                    .as_ref()
+                                    .and_then(|r| r.since_last_ms)
                                     .is_some_and(|ms| ms >= QUIET_MS)
                                 && let Some(expect) = semantic_check.take()
                             {
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 let holds = self.desktop.peek_back(&expect) == Some(true);
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 semantic = holds
                                     && watch.is_some_and(|w| w.signals().total() == signal_count);
                                 elapsed = (self.clock)().saturating_sub(start);
                             }
-                            if silent || semantic || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            if silent
+                                || semantic
+                                || (changed_shot.is_some() && quiet)
+                                || elapsed >= s.ceiling
+                            {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
@@ -1867,32 +1911,48 @@ pub(crate) fn no_visible_change_note(waited_ms: u64) -> String {
 /// with a confirmed route downgraded to delivered and the outcome uncertain
 /// (a restart before the outcome must not return a confirmed it never got).
 fn provisional_record(out: &ToolOutput) -> String {
-    let mut record = out.clone();
-    if record.body.get("evidence") == Some(&json!("confirmed")) {
-        set_key(&mut record.body, "evidence", json!("delivered"));
+    let mut body = retry_body(&out.body);
+    if body.get("evidence") == Some(&json!("confirmed")) {
+        set_key(&mut body, "evidence", json!("delivered"));
     }
-    if record.body.get("evidence").is_some() {
-        set_key(&mut record.body, "outcome", json!("uncertain"));
+    if body.get("evidence").is_some() {
+        set_key(&mut body, "outcome", json!("uncertain"));
         set_key(
-            &mut record.body,
+            &mut body,
             "outcome_reason",
             json!("the call was cut off before its outcome was read"),
         );
     }
-    retry_record(&record)
+    serialize_receipt(out, body)
+}
+
+/// Project the receipt before cloning values. The screenshot, entire state
+/// tree and route-internal checks need never be copied into a retry receipt.
+fn retry_body(body: &Value) -> Value {
+    match body {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "state" | "shows" | "expect"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Keep the existing ToolOutput wire envelope, moving the projected body
+/// into it instead of cloning the entire response through to_json.
+fn serialize_receipt(out: &ToolOutput, body: Value) -> String {
+    let mut record = json!({"is_error": out.is_error, "code": out.code, "body": null, "png": null});
+    set_key(&mut record, "body", body);
+    record.to_string()
 }
 
 /// What a retried call id returns: the result without its state, image or
 /// the route's internal keys (`shows`, `expect`).
 fn retry_record(out: &ToolOutput) -> String {
-    let mut record = out.clone();
-    if let Some(body) = record.body.as_object_mut() {
-        for key in ["state", "shows", "expect"] {
-            body.remove(key);
-        }
-    }
-    record.png_base64 = None;
-    record.to_json().to_string()
+    serialize_receipt(out, retry_body(&out.body))
 }
 
 #[path = "engine_observe.rs"]

@@ -12,6 +12,10 @@
 //! `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`) and has no file says nothing, so
 //! its sign-in stays unknown. A missing file is never signed out either
 //! (the module docs of `harness_health`): the CLI may sign in another way.
+//! The exceptions are the CLIs whose every sign-in is read here (Copilot,
+//! OpenCode's Copilot and OpenRouter, OpenClaw's setup, Muse, DeepSeek, Hermes):
+//! with none present they report `SignedOut`, so the picker offers their
+//! login instead of an empty or unusable model list.
 //!
 //! Where each CLI keeps its login:
 //! - Gemini CLI: `GEMINI_API_KEY` or `GOOGLE_API_KEY`; else
@@ -21,6 +25,10 @@
 //! - OpenCode: `OPENCODE_AUTH_CONTENT`, else
 //!   `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json`, one entry per
 //!   provider (`opencode auth list` reads the same file; `auth/index.ts`).
+//!   `github-copilot` and `openrouter` check their own provider entry in that
+//!   file (or `OPENCODE_AUTH_CONTENT`, `COPILOT_GITHUB_TOKEN`/`GITHUB_TOKEN`
+//!   for Copilot, `OPENROUTER_API_KEY` for OpenRouter) and report `SignedOut`
+//!   when none is present.
 //! - Pi: `<PI_CODING_AGENT_DIR or ~/.pi/agent>/auth.json`, one entry per
 //!   provider (`core/auth-storage.ts`).
 //! - Cursor CLI: `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`; else
@@ -33,7 +41,9 @@
 //! - Copilot CLI: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`; else
 //!   a signed-in user in `<COPILOT_HOME or ~/.copilot>/config.json`
 //!   (`lastLoggedInUser`, `loggedInUsers`; the token itself is in the
-//!   keychain or that file).
+//!   keychain or that file), or an entry in
+//!   `<XDG_CONFIG_HOME or ~/.config>/github-copilot/{hosts,apps}.json`.
+//!   When none is present it reports `SignedOut`.
 //! - Grok CLI (xAI's Grok Build): `GROK_API_KEY` or `XAI_API_KEY`; else the
 //!   `grok login` session in `<GROK_HOME or ~/.grok>/auth.json` (a SuperGrok
 //!   or X Premium+ sign-in; xai-org/grok-build `02-authentication.md`), or
@@ -46,11 +56,15 @@
 //!   one, so a keychain sign-in stays unknown; the two logins are separate.
 //! - Muse Code: `META_API_KEY`; else a provider in its launcher's login
 //!   file, `$MUSE_AUTH_PATH` or `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`.
+//!   Muse keeps its login nowhere else, so with none of them it reports
+//!   `SignedOut` (its ACP server refuses every session then).
 //! - DeepSeek Harness (`dsh`): `DEEPSEEK_API_KEY`, set or assigned in
 //!   `<DSH_HOME or ~/.dsh>/.env`, the Harness-home layer `dsh` loads at boot
 //!   (deepseek-ai/deepseek-harness `packages/boot/app-boot` `loadLayeredEnv`,
 //!   `packages/util/home-paths` `resolveDshHome`). A project `.env` also
 //!   counts there; it depends on the chat's folder, so it is not read here.
+//!   With no key there and no `dsh web` sign-in it reports `SignedOut`: its
+//!   ACP server still lists its default model then, so only this tells.
 //! - Prime Agent: `PRIME_API_KEY` (Prime Inference); else
 //!   `<PRIME_AGENT_CODING_AGENT_DIR or ~/.prime/agent>/auth.json`, one entry
 //!   per provider; the web-search (`serper`, `eco`) and `mcp:*` entries are
@@ -103,23 +117,34 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
                 folder.join("google_accounts.json"),
             ]
         }
-        "opencode" => {
-            vec![dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json")]
+        "opencode" | "github-copilot" | "openrouter" => {
+            vec![opencode_auth_file(env, &home)]
         }
         "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
+        // oh-my-pi keeps its provider logins in `agent.db` (table `auth_credentials`), which `omp
+        // login` writes and checkpoints as it exits (omp 19.6.0).
+        "omp" => vec![dir("PI_CODING_AGENT_DIR", home.join(".omp/agent")).join("agent.db")],
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
             cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG),
         ],
         "copilot" | "github-copilot-cli" => {
-            vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
+            let xdg_config = dir("XDG_CONFIG_HOME", home.join(".config"));
+            vec![
+                dir("COPILOT_HOME", home.join(".copilot")).join("config.json"),
+                xdg_config.join("github-copilot/hosts.json"),
+                xdg_config.join("github-copilot/apps.json"),
+            ]
         }
         "grok" => vec![
             dir("GROK_HOME", home.join(".grok")).join("auth.json"),
             home.join(".grok/user-settings.json"),
         ],
-        "deepseek" => vec![dir("DSH_HOME", home.join(".dsh")).join(".env")],
+        "deepseek" => {
+            let dsh = dir("DSH_HOME", home.join(".dsh"));
+            vec![dsh.join(".env"), dsh.join(".credentials.yaml")]
+        }
         "prime" => {
             vec![dir("PRIME_AGENT_CODING_AGENT_DIR", home.join(".prime/agent")).join("auth.json")]
         }
@@ -137,7 +162,7 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             };
             vec![folder.join(".env"), folder.join("auth.json")]
         }
-        "muse" => vec![muse_auth_file(env, &home)],
+        "muse" | "muse-code" => vec![muse_auth_file(env, &home)],
         "openclaw" => vec![openclaw_config(env, &home)],
         "claude" => vec![dir("CLAUDE_CONFIG_DIR", home.join(".claude")).join(".credentials.json")],
         "codex" => vec![dir("CODEX_HOME", home.join(".codex")).join("auth.json")],
@@ -265,7 +290,7 @@ pub(crate) fn auth_fingerprint(
     if paths.is_empty() {
         return None;
     }
-    let stamps = paths
+    let mut stamps: AuthFingerprint = paths
         .into_iter()
         .map(|path| {
             let stamp = std::fs::metadata(&path).ok().and_then(|meta| {
@@ -291,7 +316,85 @@ pub(crate) fn auth_fingerprint(
             (path, stamp)
         })
         .collect();
+    // Presence-only env stamps (never hashes secret values) so setting or clearing an auth
+    // env variable also triggers a re-probe.
+    let push_env = |stamps: &mut AuthFingerprint, key: &str, present: bool| {
+        stamps.push((PathBuf::from(format!("env:{key}")), present.then_some((1, 0))));
+    };
+    let var = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
+    match family {
+        "github-copilot" => {
+            for key in ["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"] {
+                push_env(&mut stamps, key, var(key));
+            }
+            push_env(
+                &mut stamps,
+                "OPENCODE_AUTH_CONTENT",
+                opencode_inline_has_provider(env, &["github-copilot", "github-copilot-enterprise"]),
+            );
+        }
+        "openrouter" => {
+            push_env(&mut stamps, "OPENROUTER_API_KEY", var("OPENROUTER_API_KEY"));
+            push_env(
+                &mut stamps,
+                "OPENCODE_AUTH_CONTENT",
+                opencode_inline_has_provider(env, &["openrouter"]),
+            );
+        }
+        "copilot" | "github-copilot-cli" => {
+            for key in ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] {
+                push_env(&mut stamps, key, var(key));
+            }
+        }
+        "muse" | "muse-code" => {
+            push_env(&mut stamps, "META_API_KEY", var("META_API_KEY"));
+        }
+        "prime" => {
+            push_env(&mut stamps, "PRIME_API_KEY", var("PRIME_API_KEY"));
+        }
+        "hermes" => {
+            for key in [
+                "OPENROUTER_API_KEY",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_TOKEN",
+                "OPENAI_BASE_URL",
+            ] {
+                push_env(&mut stamps, key, var(key));
+            }
+        }
+        _ => {}
+    }
     Some(stamps)
+}
+
+/// Whether `program` is harness `family`'s own agent (or its ACP adapter), by its exact program
+/// name, whose login files `file_auth` reads: a wrapper (`my-gemini-wrapper`, `ssh`) may run it
+/// elsewhere.
+pub(crate) fn own_program(family: &str, program: &str) -> bool {
+    // Only for the agent itself (or its ACP adapter), by its exact program
+    // name: a wrapper (`my-gemini-wrapper`, `ssh`) may run it elsewhere.
+    let names: &[&str] = match family {
+        "gemini" => &["gemini"],
+        "opencode" | "github-copilot" | "openrouter" => &["opencode"],
+        "pi" => &["pi", "pi-acp"],
+        "cursor" => &["cursor-agent", "agent"],
+        "copilot" | "github-copilot-cli" => &["copilot"],
+        "grok" => &["grok"],
+        "muse" | "muse-code" => &["muse", "muse-acp"],
+        "antigravity" => &["agy", "agy_acp_server.par"],
+        "deepseek" => &["dsh"],
+        "prime" => &["prime-agent"],
+        "hermes" => &["hermes"],
+        "openclaw" => &["openclaw"],
+        _ => return false,
+    };
+    // Windows names them `gemini.exe`, `opencode.cmd` (an npm shim).
+    let program = [".exe", ".cmd", ".bat"]
+        .iter()
+        .find_map(|suffix| program.strip_suffix(suffix))
+        .unwrap_or(program);
+    names.contains(&program)
 }
 
 /// The sign-in evidence for harness `family` whose program is `program`, in
@@ -301,29 +404,7 @@ pub(crate) fn file_auth(
     program: &str,
     env: &BTreeMap<String, String>,
 ) -> Option<(Auth, Option<String>)> {
-    // Only for the agent itself (or its ACP adapter), by its exact program
-    // name: a wrapper (`my-gemini-wrapper`, `ssh`) may run it elsewhere.
-    let names: &[&str] = match family {
-        "gemini" => &["gemini"],
-        "opencode" => &["opencode"],
-        "pi" => &["pi", "pi-acp"],
-        "cursor" => &["cursor-agent", "agent"],
-        "copilot" => &["copilot"],
-        "grok" => &["grok"],
-        "muse" => &["muse", "muse-acp"],
-        "antigravity" => &["agy", "agy_acp_server.par"],
-        "deepseek" => &["dsh"],
-        "prime" => &["prime-agent"],
-        "hermes" => &["hermes"],
-        "openclaw" => &["openclaw"],
-        _ => return None,
-    };
-    // Windows names them `gemini.exe`, `opencode.cmd` (an npm shim).
-    let program = [".exe", ".cmd", ".bat"]
-        .iter()
-        .find_map(|suffix| program.strip_suffix(suffix))
-        .unwrap_or(program);
-    if !names.contains(&program) {
+    if !own_program(family, program) {
         return None;
     }
     let var = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
@@ -344,9 +425,47 @@ pub(crate) fn file_auth(
                 .map(holds)
         }),
         "opencode" => set(&["OPENCODE_AUTH_CONTENT"]).or_else(|| {
-            let file = dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json");
+            let file = opencode_auth_file(env, &home);
             providers(&file)
         }),
+        "github-copilot" => {
+            const IDS: &[&str] = &["github-copilot", "github-copilot-enterprise"];
+            set(&["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"])
+                .or_else(|| {
+                    opencode_inline_has_provider(env, IDS)
+                        .then(|| signed_in("OPENCODE_AUTH_CONTENT signs in github-copilot".into()))
+                })
+                .or_else(|| {
+                    let file = opencode_auth_file(env, &home);
+                    if has_provider(&file, IDS) {
+                        Some(signed_in(format!("{} signs in github-copilot", file.display())))
+                    } else {
+                        Some((
+                            Auth::SignedOut,
+                            Some(format!("no github-copilot sign-in in {}", file.display())),
+                        ))
+                    }
+                })
+        }
+        "openrouter" => set(&["OPENROUTER_API_KEY"])
+            .or_else(|| {
+                opencode_inline_has_provider(env, &["openrouter"])
+                    .then(|| signed_in("OPENCODE_AUTH_CONTENT signs in openrouter".into()))
+            })
+            .or_else(|| {
+                let file = opencode_auth_file(env, &home);
+                if has_provider(&file, &["openrouter"]) {
+                    Some(signed_in(format!("{} signs in openrouter", file.display())))
+                } else {
+                    Some((
+                        Auth::SignedOut,
+                        Some(format!(
+                            "no openrouter sign-in in {} and OPENROUTER_API_KEY is not set",
+                            file.display()
+                        )),
+                    ))
+                }
+            }),
         "pi" => providers(&dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")),
         "cursor" => set(&["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]).or_else(|| {
             [
@@ -362,11 +481,27 @@ pub(crate) fn file_auth(
                     .map(|_| signed_in(format!("{} names a signed-in account", file.display())))
             })
         }),
-        "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
-            let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-            copilot_has_user(&file)
-                .then(|| signed_in(format!("{} names a signed-in user", file.display())))
-        }),
+        "copilot" | "github-copilot-cli" => {
+            set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"])
+                .or_else(|| {
+                    let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
+                    copilot_has_user(&file)
+                        .then(|| signed_in(format!("{} names a signed-in user", file.display())))
+                })
+                .or_else(|| {
+                    let xdg = dir("XDG_CONFIG_HOME", home.join(".config"));
+                    [xdg.join("github-copilot/hosts.json"), xdg.join("github-copilot/apps.json")]
+                        .into_iter()
+                        .find_map(|file| providers(&file))
+                })
+                .or_else(|| {
+                    let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
+                    Some((
+                        Auth::SignedOut,
+                        Some(format!("no Copilot sign-in in {}", file.display())),
+                    ))
+                })
+        }
         "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
             let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
             if non_empty(&session) {
@@ -388,9 +523,26 @@ pub(crate) fn file_auth(
             .find(|file| non_empty(file))
             .map(holds)
         }),
+        // Signed out when none of its sign-ins is there: `dsh --profile acp` with no key still
+        // lists `deepseek-v4-flash` (dsh 0.3.0-rc.2, scratch HOME 2026-12-14), so the picker
+        // showed a model no prompt could use; other providers' keys add nothing to its list.
         "deepseek" => set(&["DEEPSEEK_API_KEY"]).or_else(|| {
-            dotenv_sets(&dir("DSH_HOME", home.join(".dsh")).join(".env"), &["DEEPSEEK_API_KEY"])
+            let dsh = dir("DSH_HOME", home.join(".dsh"));
+            dotenv_sets(&dsh.join(".env"), &["DEEPSEEK_API_KEY"])
+                .or_else(|| dsh_credentials_signed_in(&dsh.join(".credentials.yaml")))
+                .or_else(|| {
+                    Some((
+                        Auth::SignedOut,
+                        Some(format!(
+                            "DEEPSEEK_API_KEY is not set and {} holds no DeepSeek sign-in",
+                            dsh.display()
+                        )),
+                    ))
+                })
         }),
+        // No `SignedOut` here: another provider's key in its environment (`OPENAI_API_KEY`,
+        // `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`...) lists that provider's models (prime-agent
+        // 0.4, scratch HOME 2026-12-14). Its probe answer decides (`no_provider_refusal`).
         "prime" => set(&["PRIME_API_KEY"]).or_else(|| {
             let file =
                 dir("PRIME_AGENT_CODING_AGENT_DIR", home.join(".prime/agent")).join("auth.json");
@@ -405,14 +557,14 @@ pub(crate) fn file_auth(
                 "ANTHROPIC_TOKEN",
                 "OPENAI_BASE_URL",
             ];
-            set(KEYS).or_else(|| {
-                let suffix = env.get("HERMES_DATA_DIR_SUFFIX").map(String::as_str).unwrap_or("");
-                let folder =
-                    match env.get("HERMES_HOME").map(|v| v.trim()).filter(|v| !v.is_empty()) {
-                        Some(named) => Some(PathBuf::from(named)).filter(|p| p.is_absolute())?,
-                        None => home.join(format!(".hermes{suffix}")),
-                    };
-                dotenv_sets(&folder.join(".env"), KEYS).or_else(|| {
+            let suffix = env.get("HERMES_DATA_DIR_SUFFIX").map(String::as_str).unwrap_or("");
+            let folder = match env.get("HERMES_HOME").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                Some(named) => Some(PathBuf::from(named)).filter(|p| p.is_absolute())?,
+                None => home.join(format!(".hermes{suffix}")),
+            };
+            set(KEYS)
+                .or_else(|| dotenv_sets(&folder.join(".env"), KEYS))
+                .or_else(|| {
                     let file = folder.join("auth.json");
                     let store = read_json(&file)?;
                     let active = store.get("active_provider").and_then(Value::as_str)?.trim();
@@ -421,7 +573,12 @@ pub(crate) fn file_auth(
                         signed_in(format!("{} signs in its active provider", file.display()))
                     })
                 })
-            })
+                .or_else(|| {
+                    Some((
+                        Auth::SignedOut,
+                        Some(format!("no Hermes sign-in in {}", folder.display())),
+                    ))
+                })
         }
         // OpenClaw's ACP command only bridges to its local Gateway, which `openclaw onboard` sets
         // up and writes `openclaw.json` for. A fresh install has no such file and its `openclaw
@@ -439,23 +596,88 @@ pub(crate) fn file_auth(
                 )
             })
         }
-        "muse" => set(&["META_API_KEY"]).or_else(|| {
+        "muse" | "muse-code" => set(&["META_API_KEY"]).or_else(|| {
             let file = muse_auth_file(env, &home);
-            let store = read_json(&file)?;
-            let providers = store.get("providers")?.as_object()?.values().any(Value::is_object);
-            providers.then(|| signed_in(format!("{} signs in a provider", file.display())))
+            if muse_providers(&file) == Some(true) {
+                return Some(signed_in(format!("{} signs in a provider", file.display())));
+            }
+            // Signed out only when neither file the launcher and the CLI read signs in: Muse
+            // 1.4.28 refuses every session then ("log in to Muse before opening a session",
+            // scratch HOME 2026-12-14), and nothing else (no keychain) holds its login.
+            let default = muse_default_auth_file(env, &home);
+            let signed_out = muse_providers(&file) == Some(false)
+                && (default == file || muse_providers(&default) == Some(false));
+            signed_out
+                .then(|| (Auth::SignedOut, Some(format!("no Muse sign-in in {}", file.display()))))
         }),
         _ => None,
     }
+}
+
+/// OpenCode's auth file: `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json`.
+fn opencode_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    env.get("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("opencode/auth.json")
+}
+
+/// Whether `OPENCODE_AUTH_CONTENT` is a JSON object with an object entry for any id in `ids`.
+fn opencode_inline_has_provider(env: &BTreeMap<String, String>, ids: &[&str]) -> bool {
+    let Some(raw) = env.get("OPENCODE_AUTH_CONTENT").map(String::as_str) else {
+        return false;
+    };
+    if raw.len() as u64 > JSON_CAP {
+        return false;
+    }
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| {
+            v.as_object().map(|obj| ids.iter().any(|id| obj.get(*id).is_some_and(Value::is_object)))
+        })
+        .unwrap_or(false)
+}
+
+/// Whether JSON file `file` has an object entry for any provider id in `ids`.
+fn has_provider(file: &Path, ids: &[&str]) -> bool {
+    read_json(file)
+        .and_then(|v| {
+            v.as_object().map(|obj| ids.iter().any(|id| obj.get(*id).is_some_and(Value::is_object)))
+        })
+        .unwrap_or(false)
 }
 
 /// Muse's login file: `$MUSE_AUTH_PATH`, else `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`
 /// (the `muse` launcher script, Muse 1.4.28), its providers under `providers`.
 fn muse_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
     let named = |key: &str| env.get(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
-    named("MUSE_AUTH_PATH").unwrap_or_else(|| {
-        named("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("muse/auth.json")
-    })
+    named("MUSE_AUTH_PATH").unwrap_or_else(|| muse_default_auth_file(env, home))
+}
+
+/// The login file Muse's CLI itself reads, whatever `$MUSE_AUTH_PATH` names (that variable is the
+/// launcher's: Muse 1.4.28 with it naming a missing file still listed its models, 2026-12-14).
+fn muse_default_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    env.get("XDG_CONFIG_HOME")
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("muse/auth.json")
+}
+
+/// Whether Muse login file `file` signs in a provider: `Some(false)` when it is missing or names
+/// none, `None` when it is there but cannot be read (no answer either way).
+fn muse_providers(file: &Path) -> Option<bool> {
+    if !file.exists() {
+        return Some(false);
+    }
+    let store = read_json(file)?;
+    Some(
+        store
+            .get("providers")
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.values().any(Value::is_object)),
+    )
 }
 
 /// The `openclaw.json` `openclaw onboard` writes: `$OPENCLAW_CONFIG_PATH`, else
@@ -541,6 +763,49 @@ fn providers_where(file: &Path, counts: impl Fn(&str) -> bool) -> Option<(Auth, 
         let what = if count == 1 { "1 provider".to_owned() } else { format!("{count} providers") };
         signed_in(format!("{} signs in {what}", file.display()))
     })
+}
+
+/// `dsh web` saves its browser account sign-in in `$DSH_HOME/.credentials.yaml` under
+/// `records:` as `deepseek-account-platform/<profile>:` with a non-empty `token:` field;
+/// `deepseek-account-platform/device:` holds only a device id written before sign-in.
+fn dsh_credentials_signed_in(file: &Path) -> Option<(Auth, Option<String>)> {
+    let meta = std::fs::metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > JSON_CAP {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut in_account_record = false;
+    let mut record_indent = 0usize;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        if in_account_record && indent <= record_indent {
+            in_account_record = false;
+        }
+        if !in_account_record {
+            if let Some(key) = trimmed.strip_suffix(':') {
+                let key = key.trim_matches(|c| c == '"' || c == '\'');
+                if key.starts_with("deepseek-account-platform/")
+                    && key != "deepseek-account-platform/device"
+                {
+                    in_account_record = true;
+                    record_indent = indent;
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("token:") {
+            let value = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+            if !value.is_empty() && value != "null" && value != "~" {
+                return Some(signed_in(format!(
+                    "{} holds a DeepSeek account sign-in",
+                    file.display()
+                )));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

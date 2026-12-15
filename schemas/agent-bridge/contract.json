@@ -227,6 +227,7 @@
     "quick.startInBackground": "quick.startInBackground",
     "readAloud.speak": "readAloud.speak",
     "readAloud.stop": "readAloud.stop",
+    "render.load": "render.load",
     "renderAction.openUrl": "renderAction.openUrl",
     "renderAction.runCommand": "renderAction.runCommand",
     "repo.clone": "repo.clone",
@@ -348,6 +349,9 @@
     "pr.inspect": [
       "cached",
       "url"
+    ],
+    "render.load": [
+      "path"
     ],
     "video.frames": [
       "src",

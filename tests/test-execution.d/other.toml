@@ -60,6 +60,11 @@ path = "tests/test_agent_pane_live_state.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_preflight.py"
+lane = "manual"
+reason = "Runs automatically via python-tests-reading-changes when agent-preflight files change; run locally with python3 tests/test_agent_preflight.py"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "linux-guard"
 
@@ -1001,6 +1006,10 @@ path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
 
 [[test]]
+path = "tests/test_onboarding_splash_lead_in_parity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_one_agent_cursor.py"
 lane = "linux-guard"
 
@@ -1196,6 +1205,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
 lane = "linux-guard"
 
 [[test]]

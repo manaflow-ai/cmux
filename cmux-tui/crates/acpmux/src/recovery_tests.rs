@@ -431,8 +431,18 @@ fn each_agents_signed_out_refusal_is_its_own_sign_in() {
              (code -32000)",
         ),
         ("muse", "log in to Muse before opening a session (code -32000)"),
+        (
+            "github-copilot",
+            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`.",
+        ),
+        (
+            "github-copilot-cli",
+            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`.",
+        ),
     ] {
         assert!(probe_needs_person(message), "{agent} is retried as Checking: {message}");
         assert!(probe_wants_sign_in(message), "{agent} offers no Sign In: {message}");
     }
+    assert!(probe_needs_person("Connect OpenRouter in Models"));
+    assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
 }
