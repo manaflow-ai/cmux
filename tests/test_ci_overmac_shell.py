@@ -69,6 +69,29 @@ class OvermacShell(unittest.TestCase):
             self.assertEqual(overmac_shell.main(["step.sh"]), 5)
         hw.assert_called_once_with(os.path.abspath("step.sh"))
 
+    def test_explicit_fallback_policy_never_silently_runs_direct(self):
+        cases = ((None, 3, 1, 0), ("", 3, 1, 0), ("  ", 3, 1, 0),
+                 ("direct", 3, 1, 0), (" HOST-WORLD ", 5, 0, 1),
+                 ("fail", 1, 0, 0), ("host_world", 2, 0, 0), ("auto", 2, 0, 0))
+        for raw, status, direct_calls, host_calls in cases:
+            with self.subTest(fallback=raw), mock.patch.dict(os.environ, {
+                "CMUX_GUI_BACKEND": "overmac",
+                "CMUX_OVERMAC_EXEC": "1",
+            }, clear=True):
+                if raw is not None:
+                    os.environ["CMUX_GUI_BACKEND_FALLBACK"] = raw
+                with mock.patch.object(overmac_shell, "call", side_effect=FileNotFoundError("missing")), \
+                        mock.patch.object(overmac_shell, "direct", return_value=3) as direct, \
+                        mock.patch.object(overmac_shell, "host_world", return_value=5) as host, \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(overmac_shell.main(["step.sh"]), status)
+                    self.assertEqual(direct.call_count, direct_calls)
+                    self.assertEqual(host.call_count, host_calls)
+                    if status == 2:
+                        self.assertIn("unsupported CMUX_GUI_BACKEND_FALLBACK", stderr.getvalue())
+                    elif status == 1:
+                        self.assertIn("fallback disabled", stderr.getvalue())
+
     def test_host_world_backend_isolates_home_and_cleans_up(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,6 +105,37 @@ class OvermacShell(unittest.TestCase):
             self.assertTrue(home.startswith(world + os.sep))
             self.assertTrue(tmpdir.startswith(home + os.sep))
             self.assertFalse(Path(world).exists(), "host-world dir must be removed after step exits")
+
+    def test_host_world_overrides_inherited_writable_xdg_dirs(self):
+        import tempfile
+        keys = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+                "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inherited = {key: str(root / "parent" / key) for key in keys}
+            for path in inherited.values():
+                Path(path).mkdir(parents=True)
+            output = root / "xdg.txt"
+            script = root / "step.sh"
+            script.write_text(
+                'for key in ' + ' '.join(keys) + '; do\n'
+                '  dir="${!key}"\n'
+                '  test -d "$dir" || exit 11\n'
+                '  printf "%s\\n" "$dir"\n'
+                '  printf probe > "$dir/probe" || exit 12\n'
+                'done > "$HOST_WORLD_TEST_OUTPUT"\n'
+                'printf "%s\\n" "$CMUX_GUI_WORLD_DIR" >> "$HOST_WORLD_TEST_OUTPUT"\n'
+            )
+            with mock.patch.dict(os.environ, {**inherited, "HOST_WORLD_TEST_OUTPUT": str(output)}):
+                self.assertEqual(overmac_shell.main(["--backend", "host-world", str(script)]), 0)
+            *dirs, world = output.read_text().splitlines()
+            self.assertEqual(len(dirs), len(keys))
+            self.assertEqual(len(set(dirs)), len(keys))
+            for key, path in zip(keys, dirs):
+                self.assertNotEqual(path, inherited[key])
+                self.assertTrue(Path(world) in Path(path).parents, f"{key}: {path}")
+                self.assertEqual(list(Path(inherited[key]).iterdir()), [], key)
+            self.assertFalse(Path(world).exists())
 
     def test_workflow_routes_each_gui_job_before_side_fallback(self):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()

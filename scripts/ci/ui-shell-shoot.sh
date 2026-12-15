@@ -392,11 +392,13 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
 shoot_s = round(time.monotonic() - t0, 2)
 
 shots, total_ms, exit_code = [], 0.0, 0
+errors = []
 for prod, folder, rc in results:
     if rc != 0 and exit_code == 0:
         exit_code = rc
     receipt = os.path.join(folder, "receipt.json")
-    if not os.path.exists(receipt):
+    if not os.path.isfile(receipt):
+        errors.append(f"{prod}: the host wrote no receipt")
         shots.append({"product": prod, "error": "the host wrote no receipt"})
         shutil.rmtree(folder, ignore_errors=True)
         continue
@@ -404,12 +406,27 @@ for prod, folder, rc in results:
     total_ms += data.get("totalMs", 0)
     for shot in data.get("shots", []):
         shot["product"] = prod
+        published, missing = [], []
         for name in shot.get("files", []):
             src = os.path.join(folder, name)
-            if os.path.exists(src):
+            if os.path.isfile(src):
                 shutil.move(src, os.path.join(out, name))
+                published.append(name)
+            else:
+                missing.append(name)
+        shot["files"] = published
+        if missing:
+            shot["missing_files"] = missing
+            errors.append(f"{prod}: declared files missing: {', '.join(missing)}")
         shots.append(shot)
     shutil.rmtree(folder, ignore_errors=True)
+
+if not any(shot.get("files") for shot in shots):
+    errors.append("no scene images produced")
+if errors:
+    exit_code = exit_code or 1
+    for error in errors:
+        print(f"ui-shell-shoot: {error}", file=sys.stderr)
 
 report = {
     "scenes": scene_list, "variant": variant or None, "appearances": [a for a in appearance.split(",") if a],
@@ -417,6 +434,8 @@ report = {
     "jobs": max_workers, "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
     "files": [f for shot in shots for f in shot.get("files", [])], "shots": shots,
 }
+if errors:
+    report["errors"] = errors
 json.dump(report, open(os.path.join(out, "receipt.json"), "w", encoding="utf-8"), indent=2, sort_keys=True)
 summary = {k: report[k] for k in ("scenes", "variant", "appearances", "products", "build_s", "shoot_s", "files")}
 print("ui-shell-shoot:", json.dumps(summary, sort_keys=True))

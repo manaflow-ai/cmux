@@ -7,7 +7,8 @@ Backends (selected via ``--backend`` or ``CMUX_GUI_BACKEND``):
 - ``auto`` (default): use ``overmac`` when ``CMUX_OVERMAC_EXEC=1``, else ``direct``.
 - ``overmac``: lease an isolated HOME via ``overmacd`` (default ``home_quota_gb=0``,
   a plain directory instead of a 4 GB hdiutil sparseimage), falling back cleanly if
-  the socket is missing, refused, or unreadable.
+  the socket is missing, refused, or unreadable. Set CMUX_GUI_BACKEND_FALLBACK
+  to direct (default), host-world, or fail to require a working lease.
 - ``host-world``: zero-VM, zero-overmacd, zero-hdiutil isolated ephemeral HOME/TMPDIR/XDG
   world with process-group teardown on exit.
 - ``direct``: run ``/bin/bash SCRIPT`` directly.
@@ -68,17 +69,23 @@ def host_world(script: str) -> int:
     world = tempfile.mkdtemp(prefix="cmux-host-world-")
     home = os.path.join(world, "home")
     tmpdir = os.path.join(home, "tmp")
-    xdg_config = os.path.join(home, ".config")
-    xdg_cache = os.path.join(home, ".cache")
-    for path in (home, tmpdir, xdg_config, xdg_cache):
+    # All per-user writable XDG roots must belong to this world, including
+    # inherited runtime/data/state overrides from the CI worker.
+    xdg_dirs = {
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
+        "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
+        "XDG_RUNTIME_DIR": os.path.join(world, "run"),
+    }
+    for path in (home, tmpdir, *xdg_dirs.values()):
         os.makedirs(path, mode=0o700, exist_ok=True)
     env = dict(os.environ)
     env.update({
         "HOME": home,
         "TMPDIR": tmpdir + "/",
-        "XDG_CONFIG_HOME": xdg_config,
-        "XDG_CACHE_HOME": xdg_cache,
         "CMUX_GUI_WORLD_DIR": world,
+        **xdg_dirs,
     })
     proc = None
     try:
@@ -132,12 +139,18 @@ def resolve_backend(cli_backend: str | None) -> str:
 
 
 def fallback_step(script: str, reason: str) -> int:
-    fb = os.environ.get("CMUX_GUI_BACKEND_FALLBACK", "direct").strip().lower()
+    fb = os.environ.get("CMUX_GUI_BACKEND_FALLBACK", "").strip().lower() or "direct"
     if fb == "host-world":
         print(f"overmac-shell: {reason}; running the step in an isolated host-world", file=sys.stderr)
         return host_world(script)
-    print(f"overmac-shell: {reason}; running the step directly", file=sys.stderr)
-    return direct(script)
+    if fb == "direct":
+        print(f"overmac-shell: {reason}; running the step directly", file=sys.stderr)
+        return direct(script)
+    if fb == "fail":
+        print(f"overmac-shell: {reason}; fallback disabled", file=sys.stderr)
+        return 1
+    print(f"overmac-shell: unsupported CMUX_GUI_BACKEND_FALLBACK {fb!r} (want direct, host-world or fail)", file=sys.stderr)
+    return 2
 
 
 def main(argv: list[str]) -> int:

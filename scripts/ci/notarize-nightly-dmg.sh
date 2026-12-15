@@ -36,6 +36,15 @@ VERIFY_METADATA_TOOL="${CMUX_VERIFY_METADATA_TOOL:-$ROOT_DIR/scripts/verify-app-
 # them in a separate job that holds no secrets (scripts/ci/smoke-dmg.sh on the
 # final DMG), so no bundle code runs in a job that signs, notarizes or publishes.
 DEFER_LAUNCH_SMOKES="${CMUX_DEFER_LAUNCH_SMOKES:-false}"
+# CMUX_DEFER_DMG_VERIFY=true: after stapling and validating the DMG ticket,
+# defer the mounted-DMG attach/Gatekeeper/metadata/license/unreadable-entry pass
+# to verify-dmg-artifact.sh (which mounts the same final DMG immediately after
+# notarization in nightly.yml). Default false preserves standalone callers.
+DEFER_DMG_VERIFY="${CMUX_DEFER_DMG_VERIFY:-false}"
+case "$DEFER_DMG_VERIFY" in
+  true|false) ;;
+  *) echo "CMUX_DEFER_DMG_VERIFY must be true or false, got: $DEFER_DMG_VERIFY" >&2; exit 2 ;;
+esac
 launch_smokes() {
   if [ "$DEFER_LAUNCH_SMOKES" = true ]; then
     echo "Launch smokes for $1 run in the secret-free verify job"
@@ -818,6 +827,9 @@ fi
 staple_with_retry "$XCRUN_TOOL" "$FINAL_DMG"
 "$XCRUN_TOOL" stapler validate "$FINAL_DMG"
 
+if [ "$DEFER_DMG_VERIFY" = true ]; then
+  echo "Mounted DMG verification for $FINAL_DMG deferred to verify-dmg-artifact.sh"
+else
 # Validate the delivered app inside the final stapled DMG, not only the source
 # bundle that create-dmg consumed.
 if [ -n "${CMUX_NIGHTLY_MOUNT_DIR:-}" ]; then
@@ -908,6 +920,7 @@ if [ "$verify_failed" = true ]; then
 fi
 launch_smokes "$MOUNTED_APP"
 detach_mounted_dmg
+fi
 
 if [ "$FINAL_DMG" != "$DMG_RELEASE" ]; then
   /bin/mv -f "$FINAL_DMG" "$DMG_RELEASE"

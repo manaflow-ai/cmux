@@ -430,7 +430,9 @@ if [[ "${CMUX_WEB_TEST_JOBS:-}" =~ ^[1-9][0-9]*$ && "$browser_jobs$dev_jobs" =~ 
 # every shard of run 44249075431 into its 40 min timeout.
 sized_for="${CMUX_WEB_TEST_SIZED_FOR_VCPU:-}"
 if [[ "$sized_for" =~ ^[1-9][0-9]*$ && "$default_jobs" =~ ^[1-9][0-9]*$ ]] && [ "$default_jobs" -lt "$sized_for" ]; then
-  fit_width() { local width=$(( $1 * default_jobs / sized_for )); echo $(( width > 0 ? width : 1 )); }
+  # Round to nearest integer so PR shards (dev_jobs=6, sized_for=16) on 4-vCPU runners run 2 dev-server
+  # files at once (1.5 -> 2) instead of truncating to 1 and serializing 25+ browser files per shard.
+  fit_width() { local width=$(( ($1 * default_jobs + sized_for / 2) / sized_for )); echo $(( width > 0 ? width : 1 )); }
   jobs="$(fit_width "$jobs")" dev_jobs="$(fit_width "$dev_jobs")" browser_jobs="$(fit_width "$browser_jobs")"
   if [ "$browser_jobs" -gt "$jobs" ]; then browser_jobs="$jobs"; fi
   plain_jobs=$((jobs - browser_jobs))
@@ -606,7 +608,7 @@ warm_transforms() {
 # no CSS minify): the shipped CSS lowers light-dark() and reorders rules, and the scans' baselines were
 # read from the dev server's. A build that fails or runs out of time leaves the dev servers, as before.
 # A later call (the serial phase, the retries) reuses the folder.
-gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces'
+gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces|galleryStageServer'
 gallery_stages() {
   local build="$results/gallery-build"
   if [ ! -e "$results/gallery-tried" ]; then

@@ -1776,3 +1776,71 @@ if [ -e "$IMMUTABLE" ] || ! grep -q "simulated mounted license check failure" "$
   exit 1
 fi
 echo "PASS: parallel mounted-DMG verification checks fail closed and surface errors"
+
+# CMUX_DEFER_DMG_VERIFY=true skips the duplicate hdiutil attach/verify/detach
+# while still stapling & validating the DMG ticket and writing both DMGs.
+cat > "$FAKE_BIN/licenses" <<'EOF'
+#!/usr/bin/env bash
+printf 'licenses %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+EOF
+chmod +x "$FAKE_BIN/licenses"
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if ! CMUX_DEFER_LAUNCH_SMOKES=true CMUX_DEFER_DMG_VERIFY=true run_helper >/dev/null 2>"$TMP_DIR/defer-dmg.err"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true should succeed" >&2
+  cat "$TMP_DIR/defer-dmg.err" >&2
+  exit 1
+fi
+if [ ! -f "$DMG" ] || [ ! -f "$IMMUTABLE" ]; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must still produce both release and immutable DMGs" >&2
+  exit 1
+fi
+if ! grep -q '^xcrun stapler validate .*cmux-nightly-macos\.dmg$' "$LOG" && ! grep -q '^xcrun stapler validate ' "$LOG"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must still validate the stapled DMG ticket" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+if grep -q '^hdiutil attach ' "$LOG"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must not mount the final DMG redundantly" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+echo "PASS: CMUX_DEFER_DMG_VERIFY=true staples/validates DMG and skips duplicate mount"
+
+# verify-dmg-artifact.sh rejects owner-only unreadable entries inside the mounted app.
+UNREADABLE_MOUNT="$TMP_DIR/unreadable-mount"
+mkdir -p "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS"
+printf 'secret\n' > "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+chmod 600 "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+cat > "$FAKE_BIN/hdiutil-unreadable" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  attach)
+    shift
+    mp=""
+    while [ "\$#" -gt 0 ]; do
+      if [ "\$1" = "-mountpoint" ]; then mp="\$2"; shift 2; else shift; fi
+    done
+    cp -R "$UNREADABLE_MOUNT/cmux NIGHTLY.app" "\$mp/"
+    chmod 600 "\$mp/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+    ;;
+  detach) ;;
+esac
+EOF
+chmod +x "$FAKE_BIN/hdiutil-unreadable"
+if CMUX_TEST_CALL_LOG="$LOG" \
+  CMUX_HDIUTIL_TOOL="$FAKE_BIN/hdiutil-unreadable" \
+  CMUX_SPCTL_TOOL="$FAKE_BIN/spctl" \
+  CMUX_XCRUN_TOOL="$FAKE_BIN/xcrun" \
+  CMUX_VERIFY_METADATA_TOOL="$FAKE_BIN/metadata" \
+  CMUX_VERIFY_LICENSES_TOOL="$FAKE_BIN/licenses" \
+  "$ROOT_DIR/scripts/ci/verify-dmg-artifact.sh" "$DMG" nightly --require-stapled-app >/dev/null 2>"$TMP_DIR/unreadable.err"; then
+  echo "FAIL: verify-dmg-artifact.sh accepted owner-only file in mounted app" >&2
+  exit 1
+fi
+if ! grep -q "entries other users cannot read" "$TMP_DIR/unreadable.err"; then
+  echo "FAIL: verify-dmg-artifact.sh did not report unreadable entry" >&2
+  cat "$TMP_DIR/unreadable.err" >&2
+  exit 1
+fi
+echo "PASS: verify-dmg-artifact.sh checks unreadable entries alongside concurrent checks"

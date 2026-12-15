@@ -84,23 +84,86 @@ else
   APP="$(find "$MOUNT_DIR" -maxdepth 1 -name '*.app' -type d -print -quit)"
 fi
 [ -n "$APP" ] || { echo "No app found in $DMG" >&2; exit 1; }
-if [ -n "$STAPLED_APP_FALLBACK_ID" ]; then
-  if ! "$XCRUN_TOOL" stapler validate "$APP"; then
-    echo "::warning title=App without its own ticket::the fallback ships the first DMG; stapled-app submission $STAPLED_APP_FALLBACK_ID is not accepted"
+# Run independent read-only checks on the mounted app concurrently so spctl,
+# stapler, metadata, license notices, and readability overlap on the DMG volume.
+verify_tmp="$(mktemp -d)"
+verify_pids=()
+verify_logs=()
+cleanup_verify() {
+  local pid
+  for pid in ${verify_pids[@]+"${verify_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
+  rm -rf "$verify_tmp"
+  detach
+}
+trap cleanup_verify EXIT
+
+start_verify_check() {
+  local name="$1" log="$verify_tmp/$1.log"
+  shift
+  verify_logs+=("$log")
+  "$@" >"$log" 2>&1 &
+  verify_pids+=("$!")
+}
+
+check_app_readable() {
+  local unreadable
+  unreadable="$(find "$APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
+  if [ -n "$unreadable" ]; then
+    printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
+    return 1
   fi
-elif [ "$REQUIRE_STAPLED_APP" = true ]; then
-  "$XCRUN_TOOL" stapler validate "$APP"
+}
+
+check_app_staple() {
+  if [ -n "$STAPLED_APP_FALLBACK_ID" ]; then
+    if ! "$XCRUN_TOOL" stapler validate "$APP"; then
+      echo "::warning title=App without its own ticket::the fallback ships the first DMG; stapled-app submission $STAPLED_APP_FALLBACK_ID is not accepted"
+    fi
+  elif [ "$REQUIRE_STAPLED_APP" = true ]; then
+    "$XCRUN_TOOL" stapler validate "$APP"
+  fi
+}
+
+check_app_gatekeeper() {
+  local assessment
+  if [ "$REQUIRE_STAPLED_APP" = online ]; then
+    assessment="$("$SPCTL_TOOL" -a -vv --type execute "$APP" 2>&1)" || { printf '%s\n' "$assessment"; return 1; }
+    printf '%s\n' "$assessment"
+    grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment") \
+      || { echo "Gatekeeper accepted $APP, but not as notarized (an app without its own ticket must be)" >&2; return 1; }
+  else
+    "$SPCTL_TOOL" -a -vv --type execute "$APP"
+  fi
+}
+
+start_verify_check readable check_app_readable
+if [ -n "$STAPLED_APP_FALLBACK_ID" ] || [ "$REQUIRE_STAPLED_APP" = true ]; then
+  start_verify_check stapler check_app_staple
 fi
-if [ "$REQUIRE_STAPLED_APP" = online ]; then
-  assessment="$("$SPCTL_TOOL" -a -vv --type execute "$APP" 2>&1)" || { printf '%s\n' "$assessment"; exit 1; }
-  printf '%s\n' "$assessment"
-  grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment") \
-    || { echo "Gatekeeper accepted $APP, but not as notarized (an app without its own ticket must be)" >&2; exit 1; }
-else
-  "$SPCTL_TOOL" -a -vv --type execute "$APP"
+start_verify_check gatekeeper check_app_gatekeeper
+start_verify_check metadata "$VERIFY_METADATA_TOOL" "$APP" "$CHANNEL"
+start_verify_check licenses "$VERIFY_LICENSES_TOOL" "$APP"
+
+verify_failed=false
+for verify_idx in "${!verify_pids[@]}"; do
+  set +e
+  wait "${verify_pids[$verify_idx]}"
+  verify_rc=$?
+  set -e
+  cat "${verify_logs[$verify_idx]}" || true
+  if [ "$verify_rc" -ne 0 ]; then
+    verify_failed=true
+  fi
+done
+verify_pids=()
+rm -rf "$verify_tmp"
+if [ "$verify_failed" = true ]; then
+  detach
+  trap - EXIT
+  exit 1
 fi
-"$VERIFY_METADATA_TOOL" "$APP" "$CHANNEL"
-"$VERIFY_LICENSES_TOOL" "$APP"
 detach
 trap - EXIT
 

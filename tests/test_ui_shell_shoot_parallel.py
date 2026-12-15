@@ -151,6 +151,49 @@ except FileNotFoundError:
             self.assertTrue(all(h != os.environ.get("HOME") for h in homes))
             self.assertIn("ui-shell-shoot:", proc.stdout)
 
+    def test_explicit_scene_requires_receipt_and_declared_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            script, bin_dir, _, _ = self.make_fixture(tmp)
+            write_exec(tmp / "built-bin" / "cmux-ui-layer", """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--shoot") + 1])
+mode = os.environ["STUB_RESULT"]
+if mode == "no-receipt":
+    sys.exit(0)
+files = [] if mode == "empty" else ["tabs-dark.png"]
+if mode == "partial":
+    files.append("missing.png")
+if files:
+    (out / files[0]).write_bytes(b"fixture")
+(out / "receipt.json").write_text(json.dumps({
+    "shots": [{"scene": "tabs", "files": files}], "totalMs": 1
+}))
+""")
+            for mode in ("ok", "no-receipt", "empty", "partial"):
+                with self.subTest(mode=mode):
+                    out_dir = tmp / ("out-" + mode)
+                    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                           "CMUX_CI_STEP_KEY": "", "STUB_RESULT": mode}
+                    proc = subprocess.run(
+                        ["bash", str(script), "--scene", "tabs", "--out", str(out_dir), "--jobs", "1"],
+                        env=env, capture_output=True, text=True, timeout=60,
+                    )
+                    receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+                    self.assertEqual(proc.returncode, 0 if mode == "ok" else 1, proc.stderr)
+                    if mode in ("ok", "partial"):
+                        self.assertEqual(receipt["files"], ["tabs-dark.png"])
+                        self.assertTrue((out_dir / "tabs-dark.png").is_file())
+                    else:
+                        self.assertEqual(receipt["files"], [])
+                    if mode == "ok":
+                        self.assertNotIn("errors", receipt)
+                    else:
+                        self.assertTrue(receipt["errors"])
+                    if mode == "partial":
+                        self.assertEqual(receipt["shots"][0]["missing_files"], ["missing.png"])
+
     def test_parallel_gallery_sharding_merges_all_pngs_and_gallery_json(self):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
