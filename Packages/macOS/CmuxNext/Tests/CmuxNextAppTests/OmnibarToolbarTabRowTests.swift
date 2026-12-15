@@ -41,7 +41,9 @@ import Testing
         // The pane withdraws its row: the field goes back to the row's end.
         #expect(row.takeTabRowField(nil, from: pane) == nil)
         row.layoutSubtreeIfNeeded()
-        #expect(row.addressBar.frame.maxX == 1400 - OmnibarStyle.toolbarInset)
+        // On the 2x window pixel grid: the inset is fractional (2.3 pt at Default), so the field ends on
+        // the nearest half point.
+        #expect(row.addressBar.frame.maxX == ((1400 - OmnibarStyle.toolbarInset) * 2).rounded() / 2)
         #expect(!BrowserTabRowField.isInTabRow(row.addressBar))
         #expect(row.preferredHeight == OmnibarStyle.toolbarHeight(scale: OmnibarStyle.scale(of: row)))
     }

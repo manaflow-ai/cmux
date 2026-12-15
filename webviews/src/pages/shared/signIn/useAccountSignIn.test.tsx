@@ -175,3 +175,40 @@ test("a host that ran the terminal sign-in itself gets no second one from the pa
   expect(terminals).toBe(1);
   expect(fallback).toEqual([]);
 });
+
+test("Try Again after Claude browser approval fails repeats the original account request", async () => {
+  const starts: AccountRunParams[] = [];
+  const seen = await mount({
+    run: async (params) => {
+      if (params.action !== "signInStart") return { ok: false, error: { reason: "failed" } };
+      starts.push(params);
+      return {
+        ok: true,
+        value: {
+          signIn: {
+            account: params.account ?? "claude-temporary",
+            loginId: `login-${starts.length}`,
+            url: "https://claude.ai/oauth/authorize",
+            autoUrl: "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback",
+            callbackPort: 54545,
+            needsCode: true,
+            added: !params.account,
+            expiresAtMs: Date.now() + 60_000,
+          },
+        },
+      };
+    },
+  });
+  for (const account of [null, "claude-existing"]) {
+    await act(async () => seen.now!.start("claude", account, "Work", undefined, "browser"));
+    await settle();
+    expect(seen.now!.running?.view.state).toBe("failed");
+    await act(async () => seen.now!.card.onRetry?.());
+    await settle();
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toEqual(starts[0]);
+    expect(starts[1]?.account).toBe(account ?? undefined);
+    expect(starts[1]?.name).toBe(account ? undefined : "Work");
+    starts.length = 0;
+  }
+});

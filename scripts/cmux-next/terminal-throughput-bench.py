@@ -20,12 +20,18 @@ the row is the median.
 Rows (report.json `rows`, perf-cron.py kind budgets; reporting only, perf-cron.py judges no terminal.throughput row):
   terminal.throughput.next_mb_s, terminal.throughput.ghostty_mb_s (MB/s), terminal.throughput.ratio (x, NEXT/Ghostty).
   With --payload sgr the same three rows are named terminal.throughput_sgr.*; with --payload redraw,
-  terminal.throughput_redraw.*, plus terminal.throughput_redraw.next_fps and .ghostty_fps (frames/s).
+  terminal.throughput_redraw.*, plus terminal.throughput_redraw.next_fps and .ghostty_fps (frames/s). With --payload
+  kitty, terminal.throughput_kitty.* and .next_fps/.ghostty_fps.
 Prints TERMINAL-THROUGHPUT lines. Exits 1 when a terminal gave no timed burst (the report says why in `missing`).
 
   terminal-throughput-bench.py (--app "<cmux DEV tag.app>" | --installed APP) --out DIR [--json FILE] [--mb 200] [--runs 3]
       [--warmup-mb 16] [--timeout 240] [--ghostty-app PATH] [--no-ghostty] [--breakdown] [--trace]
-      [--payload mixed|sgr|redraw]
+      [--payload mixed|sgr|redraw|kitty]
+
+--payload kitty: Kitty graphics frames the way doom-kitty draws (cmux#83876): each frame homes the cursor and sends a
+KITTY_W x KITTY_H 24-bit RGB image as `a=T,i=1,p=1,q=2,C=1` in 4096-byte base64 chunks, so every frame replaces the
+last image and placement. Eight distinct frames cycle; the payload is whole frames. Frames/s = bytes/s over a frame's
+bytes. Run it with --interrupt-runs 0 (a ^C mid-upload measures nothing here).
 
 --payload sgr: every printable character carries its own 256-color SGR change (ESC[38;5;Nm), the escape-heavy output
 that per-run renderers fall over on (termbench's color arm). The default mixed payload has SGR runs per word, so a
@@ -516,8 +522,46 @@ def mean_frame_bytes(seed=571):
     return sum(map(len, frames)) / len(frames)
 
 
-PAYLOADS = {"mixed": payload_block, "sgr": sgr_payload_block, "redraw": redraw_payload_block}
-ROW_PREFIX = {"mixed": "terminal.throughput", "sgr": "terminal.throughput_sgr", "redraw": "terminal.throughput_redraw"}
+KITTY_W, KITTY_H = 320, 200  # doom-kitty's frame
+
+
+def kitty_frames(frames=8, width=KITTY_W, height=KITTY_H):
+    """Whole Kitty graphics frames, each replacing image 1 placement 1 (pure)."""
+    import base64
+    out = []
+    for k in range(frames):
+        row = bytes(((x * 7 + k * 32) & 255) for x in range(width * 3))
+        pixels = b"".join(row[(y * 3 + k) % 48:] + row[:(y * 3 + k) % 48] for y in range(height))
+        b64 = base64.b64encode(pixels)
+        parts = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
+        frame = [b"\x1b[H"]
+        for n, part in enumerate(parts):
+            more = b"1" if n + 1 < len(parts) else b"0"
+            control = (b"a=T,f=24,s=%d,v=%d,i=1,p=1,q=2,C=1,m=" % (width, height) + more) if n == 0 else b"m=" + more
+            frame.append(b"\x1b_G" + control + b";" + part + b"\x1b\\")
+        out.append(b"".join(frame))
+    return out
+
+
+def kitty_payload_block(size=1 << 20):
+    """Whole Kitty frames, at least `size` bytes (pure): write_payload repeats it whole, never cutting a frame."""
+    frames, out, total = kitty_frames(), [], 0
+    while total < size:
+        f = frames[len(out) % len(frames)]
+        out.append(f)
+        total += len(f)
+    return b"".join(out)
+
+
+def kitty_frame_bytes():
+    frames = kitty_frames()
+    return sum(map(len, frames)) / len(frames)
+
+
+PAYLOADS = {"mixed": payload_block, "sgr": sgr_payload_block, "redraw": redraw_payload_block,
+            "kitty": kitty_payload_block}
+ROW_PREFIX = {"mixed": "terminal.throughput", "sgr": "terminal.throughput_sgr", "redraw": "terminal.throughput_redraw",
+              "kitty": "terminal.throughput_kitty"}
 
 
 def fps_rows(next_mb_s, ghostty_mb_s, frame_bytes, prefix="terminal.throughput_redraw"):
@@ -533,6 +577,8 @@ def fps_rows(next_mb_s, ghostty_mb_s, frame_bytes, prefix="terminal.throughput_r
 
 def write_payload(path, mb, kind="mixed"):
     block, want = PAYLOADS[kind](), mb * MB
+    if kind == "kitty":  # whole frames only: a cut upload would leave the terminal inside an APC
+        want = -(-want // len(block)) * len(block)
     with open(path, "wb") as f:
         left = want
         while left > 0:
@@ -966,6 +1012,10 @@ def main(argv=None):
         if opts.payload == "redraw":
             report["frame_bytes"] = round(mean_frame_bytes(), 1)
             report["frame_grid"] = [REDRAW_COLS, REDRAW_ROWS]
+            report["rows"] += fps_rows(next_mb_s, ghostty_mb_s, report["frame_bytes"], prefix)
+        if opts.payload == "kitty":
+            report["frame_bytes"] = round(kitty_frame_bytes(), 1)
+            report["frame_pixels"] = [KITTY_W, KITTY_H]
             report["rows"] += fps_rows(next_mb_s, ghostty_mb_s, report["frame_bytes"], prefix)
         if opts.interrupt_runs > 0 and not any(r["name"].startswith("terminal.interrupt.") for r in report["rows"]):
             report["missing"].append({"name": "terminal.interrupt.key_to_signal_ms",

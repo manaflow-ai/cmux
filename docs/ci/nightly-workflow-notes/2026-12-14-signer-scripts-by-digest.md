@@ -20,3 +20,6 @@ declares no git token, so the signer holds none.
 The scripts are the workflow commit's (`github.sha`), the same rule `.publish-tooling` already used, not the build
 ref's. Both jobs unpack into `$GITHUB_WORKSPACE` (relative `./scripts/ci/...` callers) and `.publish-tooling`.
 To give a signer job more scripts, add their paths to the `scripts-pack` archive list.
+The anchor's expected digest is `join(needs.*.outputs.scripts_sha256, '')`, the one producer among the job's needs,
+so `sign-live-code-variant` and `recover-nightly-next-notarization` reuse it with their own pool producers
+(2026-12-14-signer-license-facts.md).

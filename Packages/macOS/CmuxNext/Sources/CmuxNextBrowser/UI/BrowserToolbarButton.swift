@@ -77,9 +77,9 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// How early the button hides as the pane narrows (`BrowserToolbarButtonsView.collapse`):
+    /// How early the button hides as the pane narrows (`BrowserToolbarButtonsView.collapse`), unpinned:
     /// design mode and DevTools at level 1, the rest at level 2; More always
-    /// stays and lists the hidden ones.
+    /// stays and lists the hidden ones. A pinned button hides only at ``pinnedCollapseLevel``.
     public var collapseLevel: Int? {
         switch self {
         case .designMode, .devTools: 1
@@ -88,8 +88,21 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// Whether the button is hidden at collapse `level`.
-    public func isCollapsed(at level: Int) -> Bool { collapseLevel.map { $0 <= level } ?? false }
+    /// The level at which a pinned button folds into More, the toolbar's last: a pin is a person's
+    /// explicit choice, so it is the last thing to go as the pane narrows. Before, every button but
+    /// More hid at level 2, pinned or not (Leo saw his switched-on buttons disappear in a narrow pane
+    /// and took it for a broken setting; on keeping pins longest: "idk maybe? im not sure if we really
+    /// care that much about this behaviour... you can argue for it if you want/").
+    public static let pinnedCollapseLevel = 3
+
+    /// The deepest collapse level: every button but More hidden.
+    public static let maxCollapseLevel = pinnedCollapseLevel
+
+    /// Whether the button is hidden at collapse `level`, `pinned` or not.
+    public func isCollapsed(at level: Int, pinned: Bool = false) -> Bool {
+        guard let unpinned = collapseLevel else { return false }
+        return (pinned ? Self.pinnedCollapseLevel : unpinned) <= level
+    }
 
     /// Whether a person can pin or unpin it (a Settings switch, a Show in Toolbar row): the media
     /// hub, Favorites, Downloads, the profile and DevTools. More always shows; zoom shows by itself;
@@ -125,13 +138,14 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// Whether the button shows at collapse `level`, when not collapsed: More always, a pinned
-    /// button always (idle or not), and an unpinned media hub, zoom or Downloads while it has
+    /// Whether the button shows at collapse `level`: More always, a pinned button until level 3
+    /// (idle or not), and, until its own level, an unpinned media hub, zoom or Downloads while it has
     /// something to show.
     public func isShown(at level: Int, _ facts: BrowserToolbarFacts, pinned: Set<BrowserToolbarButton>) -> Bool {
-        guard !isCollapsed(at: level) else { return false }
         if self == .overflow { return true }
-        if isPinnable, pinned.contains(self) { return true }
+        let isPinned = isPinnable && pinned.contains(self)
+        guard !isCollapsed(at: level, pinned: isPinned) else { return false }
+        if isPinned { return true }
         return showsByItself && hasContent(facts)
     }
 

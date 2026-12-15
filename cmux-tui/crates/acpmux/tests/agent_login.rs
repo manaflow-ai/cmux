@@ -29,6 +29,8 @@ use tokio::sync::mpsc;
 /// listener, which `$FAKE_DIR/approve` stands for here. `$FAKE_DIR/no-listener`
 /// leaves the browser out (a CLI with no listener).
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+# A terminal-only Claude launcher refuses the daemon unless asked to exec the CLI.
+[ "$SR2_CLAUDE_WRAPPED" = 1 ] || exit 69
 if [ "$1 $2 $3" = "auth status --json" ]; then
   if [ -f "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then
     printf '{"loggedIn":true,"authMethod":"claude.ai"}\n'
@@ -74,6 +76,7 @@ const FAKE_CODEX: &str = r#"#!/bin/sh
 for v in OPENAI_API_KEY OPENAI_BASE_URL CODEX_API_KEY DISPLAY; do
   eval "x=\${$v-}"; [ -z "$x" ] || { echo "leaked $v" >&2; exit 65; }
 done
+[ -z "${SR2_CLAUDE_WRAPPED-}" ] || exit 69
 [ -d "$CODEX_HOME" ] || exit 66
 case "$*" in
   "login --device-auth")
