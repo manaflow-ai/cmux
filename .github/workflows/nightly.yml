@@ -149,11 +149,18 @@ on:
         required: false
         default: ''
         type: string
-      probe_target_sha:
-        description: Full SHA that directly changes a workflow file for the scratch-tag probe.
+      variants:
+        description: "RC variant(s): auto (split default), all (arm64+x86_64+universal in parallel), split (arm64+x86_64), or single (arm64, x86_64, universal)."
         required: false
-        default: ''
-        type: string
+        default: auto
+        type: choice
+        options:
+          - auto
+          - all
+          - split
+          - arm64
+          - x86_64
+          - universal
       probe_mode:
         description: Scratch-tag permission probe. `off` runs the normal workflow; any other value runs only the probe (no build or publish) with that credential path; run github-token first, then app-token.
         required: false
@@ -235,7 +242,7 @@ jobs:
           ) or inputs.pop("build_only", False) is not True:
               raise SystemExit("Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
           inputs.pop("verify_xcode_27_2")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
+          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default", "variants": "auto"}
           for name, value in inputs.items():
               if value not in (None, "", False, defaults.get(name)):
                   raise SystemExit(f"Xcode verification cannot be combined with {name}")
@@ -552,6 +559,7 @@ jobs:
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
           RC_DRY: ${{ inputs.rc_dry }}
+          RC_VARIANTS: ${{ inputs.variants }}
           SEED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_only && 'true' || 'false' }}
           COLD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cold_cache == 'true' && 'true' || 'false' }}
           PUSH_MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_PUSH_MIN_INTERVAL_HOURS || '2' }}
@@ -772,7 +780,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && !inputs.verify_xcode_27_2 && inputs.rc_dry == '' && !startsWith(github.ref, 'refs/heads/rc') && inputs.nightly_next_restore_notes == '' && (inputs.probe_mode || 'off') != 'off'
     uses: ./.github/workflows/nightly-tag-permission-probe.yml
     with:
-      target_sha: ${{ inputs.probe_target_sha || github.sha }}
+      target_sha: ${{ github.sha }}
       mode: ${{ inputs.probe_mode }}
 
   # Why: jobs/refresh-compilation-caches.md
@@ -3375,6 +3383,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
@@ -6705,6 +6714,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
@@ -7093,7 +7103,20 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      - *x1
+      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      - &inline-helper-reuse
+        name: Find an earlier helper with the same inputs
+        id: reuse
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_HELPER_LOOKUP_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ github.token }}
+          CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '20'
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+        run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
       - name: Cache Zig packages
         if: *same-if-23
@@ -7360,7 +7383,7 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
+      - *inline-helper-reuse
       - *x2
       - *one-zig-kept
       - name: Restore Zig packages

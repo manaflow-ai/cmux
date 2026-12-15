@@ -25,7 +25,21 @@ final class KeyBarLayoutStore {
         }
         #endif
         layout = KeyBarLayout.decoded(defaults.data(forKey: Self.defaultsKey))
+        // DEBUG pair-e2e's terminal leg taps Ctrl-C by its identifier (`-cmux-mobile-terminal-e2e`): the
+        // row starts with it, where a tap reaches it without scrolling the row. Not stored.
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-terminal-e2e") {
+            layout = Self.interruptFirst(layout)
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// `layout` with Ctrl-C as its first key.
+    nonisolated static func interruptFirst(_ layout: KeyBarLayout) -> KeyBarLayout {
+        KeyBarLayout(keys: [.chord("c")] + layout.keys.filter { $0 != .chord("c") })
+    }
+    #endif
 
     func update(_ change: (inout KeyBarLayout) -> Void) {
         var next = layout
