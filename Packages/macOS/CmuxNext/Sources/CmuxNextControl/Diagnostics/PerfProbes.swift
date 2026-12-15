@@ -92,7 +92,10 @@ public final class PerfProbes {
                 methods.append(.mainActor(name) { [self] call in .value(try handle(name, call.params)) })
             }
         }
-        return methods
+        // Each probe records, or posts events that run after its frame: none changes what the control snapshot shows, so
+        // its frame leaves the snapshot fresh. A measurement polls `perf.drive.scroll` every 100 ms; each poll marked it
+        // stale and the next request mapped the whole topology on the main thread (14-20% of main busy time in a scroll).
+        return methods.map { $0.leavingSnapshotFresh() }
     }
 
     /// `{"on": true, "ttl_s": 600}` turns the probes on until `ttl_s` passes; `{"on": false}` turns them off and stops
