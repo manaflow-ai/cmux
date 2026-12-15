@@ -35,7 +35,7 @@ public struct AgentPaneShared {
     /// Follows `computerUseState` and pushes it to every pane's page (one for all the panes).
     public let computerUse: AgentPaneComputerUse
     public let hostMarks: AgentPaneHostMarks?
-    public let personBacks: (@MainActor (TimeInterval) -> Bool)?
+    public let personBacks: (@MainActor (Double) -> Bool)?
     public let projectPalette: (@MainActor () -> PaletteController?)?
     /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
     /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
@@ -48,7 +48,7 @@ public struct AgentPaneShared {
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
                 projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil,
-                personBacks: (@MainActor (TimeInterval) -> Bool)? = nil) {
+                personBacks: (@MainActor (Double) -> Bool)? = nil) {
         self.hostMarks = hostMarks
         self.personBacks = personBacks
         self.viewerAnnotations = viewerAnnotations
