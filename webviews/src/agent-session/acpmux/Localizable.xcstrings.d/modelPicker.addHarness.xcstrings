@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "إضافة أداة تشغيل…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "إضافة وكيل…"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dodaj harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodaj agenta…"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tilføj harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilføj agent…"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness hinzufügen…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent hinzufügen…"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add harness…"
+            "value" : "Add agent…"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Añadir harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añadir agente…"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ajouter un harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajouter un agent…"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aggiungi harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiungi agente…"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ハーネスを追加…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントを追加…"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "បន្ថែម harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្ថែមភ្នាក់ងារ…"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스 추가…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트 추가…"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Legg til harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til agent…"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dodaj harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodaj agenta…"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Adicionar harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar agente…"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Добавить harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить агента…"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "เพิ่ม harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มเอเจนต์…"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness ekle…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan ekle…"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Додати harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Додати агента…"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Thêm harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm tác tử…"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "添加 harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加代理…"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "新增 harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增代理…"
           }
         }
       }

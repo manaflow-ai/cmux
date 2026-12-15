@@ -10009,27 +10009,127 @@
     "onboarding.agents.body": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Sign in to the agent CLIs you use. You can also do this later in Settings."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "سجّل الدخول إلى واجهات سطر أوامر الوكلاء التي تستخدمها. يمكنك أيضًا فعل ذلك لاحقًا في الإعدادات."}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Prijavite se u CLI agente koje koristite. To možete uraditi i kasnije u Postavkama."}},
-        "da": {"stringUnit": {"state": "translated", "value": "Log ind på de agent-CLI'er, du bruger. Du kan også gøre det senere i Indstillinger."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Melde dich bei den Agenten-CLIs an, die du nutzt. Das geht auch später in den Einstellungen."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Inicia sesión en las CLI de agentes que usas. También puedes hacerlo más tarde en Ajustes."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous aux CLI d’agents que vous utilisez. Vous pouvez aussi le faire plus tard dans Réglages."}},
-        "it": {"stringUnit": {"state": "translated", "value": "Accedi alle CLI degli agenti che usi. Puoi farlo anche più tardi in Impostazioni."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "使っているエージェント CLI にサインインします。あとから設定でも行えます。"}},
-        "km": {"stringUnit": {"state": "translated", "value": "ចូលគណនី CLI ភ្នាក់ងារដែលអ្នកប្រើ។ អ្នកក៏អាចធ្វើវានៅពេលក្រោយក្នុងការកំណត់ផងដែរ។"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "사용하는 에이전트 CLI에 로그인하세요. 나중에 설정에서 해도 됩니다."}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Logg på agent-CLI-ene du bruker. Du kan også gjøre dette senere i Innstillinger."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do używanych CLI agentów. Możesz też zrobić to później w Ustawieniach."}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre nas CLIs de agentes que você usa. Você também pode fazer isso depois em Ajustes."}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Войдите в CLI агентов, которыми пользуетесь. Это можно сделать и позже в настройках."}},
-        "th": {"stringUnit": {"state": "translated", "value": "ลงชื่อเข้าใช้ CLI ของเอเจนต์ที่คุณใช้ คุณสามารถทำภายหลังได้ในการตั้งค่า"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Kullandığınız ajan CLI'larında oturum açın. Bunu daha sonra Ayarlar'da da yapabilirsiniz."}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Увійдіть у CLI агентів, якими користуєтеся. Це можна зробити й пізніше в налаштуваннях."}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Đăng nhập vào các CLI tác tử bạn dùng. Bạn cũng có thể làm việc này sau trong Cài đặt."}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "登录你使用的智能体 CLI。你也可以稍后在设置中完成。"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登入你使用的代理程式 CLI。你也可以稍後在設定中完成。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to the agents you use. You can also do this later in Settings."}},
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سجّل الدخول إلى الوكلاء الذين تستخدمهم. يمكنك أيضًا فعل ذلك لاحقًا في الإعدادات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prijavite se u agente koje koristite. To možete uraditi i kasnije u Postavkama."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log ind på de agenter, du bruger. Du kan også gøre det senere i Indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melde dich bei den Agenten an, die du nutzt. Das geht auch später in den Einstellungen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia sesión en los agentes que usas. También puedes hacerlo más tarde en Ajustes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez-vous aux agents que vous utilisez. Vous pouvez aussi le faire plus tard dans Réglages."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accedi agli agenti che usi. Puoi farlo anche più tardi in Impostazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使っているエージェントにサインインします。あとから設定でも行えます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចូលគណនីភ្នាក់ងារដែលអ្នកប្រើ។ អ្នកក៏អាចធ្វើវានៅពេលក្រោយក្នុងការកំណត់ផងដែរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용하는 에이전트에 로그인하세요. 나중에 설정에서 해도 됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg på agentene du bruker. Du kan også gjøre dette senere i Innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się do używanych agentów. Możesz też zrobić to później w Ustawieniach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre nos agentes que você usa. Você também pode fazer isso depois em Ajustes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите в аккаунты агентов, которыми пользуетесь. Это можно сделать и позже в настройках."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้เอเจนต์ที่คุณใช้ คุณสามารถทำภายหลังได้ในการตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kullandığınız ajanlarda oturum açın. Bunu daha sonra Ayarlar'da da yapabilirsiniz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увійдіть в облікові записи агентів, якими користуєтеся. Це можна зробити й пізніше в налаштуваннях."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập vào các tác tử bạn dùng. Bạn cũng có thể làm việc này sau trong Cài đặt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录你使用的智能体。你也可以稍后在设置中完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入你使用的代理程式。你也可以稍後在設定中完成。"
+          }
+        }
       }
     },
     "onboarding.agents.checking": {
