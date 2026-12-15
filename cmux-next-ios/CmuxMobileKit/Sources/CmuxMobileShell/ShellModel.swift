@@ -365,11 +365,6 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
-        // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
-            mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
-            mock.failNextForPerson = true
-        }
         // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
         // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
         let environment = ProcessInfo.processInfo.environment
