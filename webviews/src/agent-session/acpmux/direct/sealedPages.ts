@@ -332,9 +332,15 @@ export class SealedPages {
   }
 
   private touch(key: string, kept: Kept): void {
-    // Most recently used last.
+    // Most recently used last, in `kept` and in its shape's bucket alike: `slice` walks the bucket
+    // and answers from the least recently used page that holds the cursor, as it walked `kept`.
     this.kept.delete(key);
     this.kept.set(key, kept);
+    const bucket = this.byShape.get(kept.shape);
+    if (bucket) {
+      bucket.delete(key);
+      bucket.set(key, kept);
+    }
   }
 
   /// Notes a reply of `sessionId` (any `_acpmux/events` or attach reply naming `lastSeq`), and keeps
