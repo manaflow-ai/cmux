@@ -8,7 +8,7 @@
   flex-direction: column;
   gap: var(--ds-space-2);
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-lg); /* concentric-allow: an aria-hidden window preview, it holds no buttons */
   background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
   border: 1px solid var(--look-line);
 }
