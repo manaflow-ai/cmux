@@ -94,6 +94,14 @@ function normalizeRow(value: SessionListRow): SessionListRow | null {
   return id ? (typeof value.sessionId === "string" ? value : { ...value, sessionId: id }) : null;
 }
 
+/// The keys rows are held under (`normalizeRow` first: a row named by `chatId` alone is held by it).
+const rowKeys = (rows: readonly SessionListRow[]): string[] =>
+  rows.flatMap((row) => {
+    const normalized = normalizeRow(row);
+    return normalized ? [keyOf(normalized)] : [];
+  });
+const pageKeys = (page: Extract<SessionListChange, { kind: "page" }>): string[] => rowKeys(page.rows);
+
 class SidList {
   readonly sid: string;
   private slots = new Map<string, Map<string, undefined>>();
@@ -166,9 +174,10 @@ class SidList {
     this.dirtyQuestions.add(id);
   }
 
-  renameQuestion(from: string, to: string): void {
-    if (from === to) return;
-    const question = this.questions.get(from);
+  /// Renames the question; a page that came before its name is applied now. Returns that page's row
+  /// keys (other sids holding them read the rows it wrote), or none.
+  renameQuestion(from: string, to: string): readonly string[] {
+    const question = from === to ? undefined : this.questions.get(from);
     if (question) {
       this.questions.delete(from);
       this.questionOrder.set(to, this.questionOrder.get(from) ?? this.nextQuestionOrder());
@@ -178,11 +187,11 @@ class SidList {
       this.dirtyQuestions.add(to);
     }
     const pending = this.pendingPages.get(from) ?? this.pendingPages.get(to);
-    if (pending) {
-      this.pendingPages.delete(from);
-      this.pendingPages.delete(to);
-      this.applyPage({ ...pending, id: to });
-    }
+    if (!pending) return [];
+    this.pendingPages.delete(from);
+    this.pendingPages.delete(to);
+    this.applyPage({ ...pending, id: to });
+    return pageKeys(pending);
   }
 
   closeQuestion(id: string): boolean {
@@ -253,6 +262,7 @@ class SidList {
           const question = this.questions.get(change.id);
           if (question) {
             this.questions.set(change.id, { ...question, state: "failed", complete: false, error: change.code });
+            this.dirtyQuestions.add(change.id);
             this.changed = true;
           }
         }
@@ -501,8 +511,26 @@ export class SessionListStore {
     list.questionAsked(id, kind);
   }
 
-  renameQuestion(sid: string, from: string, to: string): void {
-    this.sids.get(sid)?.renameQuestion(from, to);
+  /// Renames a question of `sid`; returns every sid to commit (other sids holding rows a page held
+  /// for the new name wrote).
+  renameQuestion(sid: string, from: string, to: string): readonly string[] {
+    const list = this.sids.get(sid);
+    if (!list) return [];
+    const touched = new Set([sid]);
+    this.refreshHolders(sid, list.renameQuestion(from, to), touched);
+    return [...touched];
+  }
+
+  /// Marks the rows `keys` name dirty in every sid but `sid` that holds one: the shared row map
+  /// changed under them.
+  private refreshHolders(sid: string, keys: readonly string[], touched: Set<string>): void {
+    if (!keys.length) return;
+    for (const [other, list] of this.sids) {
+      if (other !== sid && keys.some((key) => list.holds(key))) {
+        list.refresh(keys);
+        touched.add(other);
+      }
+    }
   }
 
   closeQuestion(sid: string, id: string): boolean {
@@ -517,30 +545,9 @@ export class SessionListStore {
       if (!list) return [];
       list.apply(change);
       const touched = new Set([change.sid]);
-      if (change.kind === "rows") {
-        const keys = [
-          ...change.upserts
-            .map((row) => normalizeRow(row))
-            .filter((row): row is SessionListRow => row !== null)
-            .map(keyOf),
-          ...change.remove.map(refOf),
-        ];
-        for (const [sid, other] of this.sids) {
-          if (sid !== change.sid && keys.some((key) => other.holds(key))) {
-            other.refresh(keys);
-            touched.add(sid);
-          }
-        }
-      }
-      if (change.kind === "page") {
-        const keys = change.rows.map((row) => keyOf(row));
-        for (const [sid, other] of this.sids) {
-          if (sid !== change.sid && keys.some((key) => other.holds(key))) {
-            other.refresh(keys);
-            touched.add(sid);
-          }
-        }
-      }
+      if (change.kind === "rows")
+        this.refreshHolders(change.sid, [...rowKeys(change.upserts), ...change.remove.map(refOf)], touched);
+      if (change.kind === "page") this.refreshHolders(change.sid, pageKeys(change), touched);
       return [...touched];
     }
     const touched: string[] = [];
