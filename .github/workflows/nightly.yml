@@ -1974,10 +1974,6 @@ jobs:
         name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
-        env: &chief-bundle-env
-          # A Chief compiler error on nightly-next records nightly-next/tip-compile-red (nightly_golden.py red).
-          GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
-          BUILD_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - &x35
         name: Read whether the OptChat Chief was rebuilt
@@ -6541,7 +6537,10 @@ jobs:
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
-        env: *chief-bundle-env
+        env: &chief-bundle-env
+          # A Chief compiler error on nightly-next records nightly-next/tip-compile-red (nightly_golden.py red).
+          GH_TOKEN: ${{ github.token }}
+          BUILD_TRACK: *same-decide-track-4
         run: bash scripts/cmux-next/start-nightly-helpers.sh && bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - *x37
       - name: Finish the third-party notices
@@ -7135,7 +7134,11 @@ jobs:
       - *x32
       - *x33
       - *one-release-build
-      - *x34
+      - name: Bundle the OptChat Chief and the iPhone host
+        id: chief-bundle
+        if: *shared-if-7
+        env: *chief-bundle-env
+        run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - *x35
       - *mobile-host-save
       - *x37
