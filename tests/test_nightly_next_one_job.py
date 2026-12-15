@@ -345,6 +345,34 @@ echo provenance > "$2.ref"
                     self.assertIn(message, result.stdout)
                     self.assertEqual("compared compare" in result.stdout, wait == 0)
 
+    def test_signer_shadow_join_is_bounded_and_cleans_up_before_secrets(self) -> None:
+        join = next(step for step in self.job["steps"]
+                    if step.get("name") == "Finish signer shadow upload before secrets")
+        self.assertEqual(join["timeout-minutes"], 2)
+        action = yaml.safe_load((ROOT / join["uses"] / "action.yml").read_text())
+        body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'join'" in step["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "nightly-helper-builds"
+            state.mkdir()
+            (state / "signer-shadow.pid").touch()
+            helper = root / "scripts/ci/background_build.py"
+            helper.parent.mkdir(parents=True)
+            helper.write_text(
+                'import os, sys\n'
+                'print(" ".join(sys.argv[1:]))\n'
+                'sys.exit(int(os.environ["JOIN_EXIT"]) if sys.argv[1] == "join" else 0)\n'
+            )
+            for status in (0, 1):
+                with self.subTest(status=status):
+                    result = subprocess.run(["bash", "-c", body], cwd=root, text=True, capture_output=True,
+                                            env=dict(os.environ, RUNNER_TEMP=tmp, JOIN_EXIT=str(status)), timeout=10)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    expected = [f"join --state {state} --timeout 90 signer-shadow"]
+                    if status:
+                        expected.append(f"stop --state {state} signer-shadow")
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
