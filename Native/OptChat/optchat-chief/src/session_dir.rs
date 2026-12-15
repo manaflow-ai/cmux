@@ -589,7 +589,23 @@ fn pending_denials(dir: &Path) -> Option<Vec<String>> {
 /// that is not Anthropic's (the subrouter), and the subrouter forwards the
 /// tool_reference blocks. `optchat` stays loaded, so a `spawn` turn still
 /// calls spawn first (cx-7ssql: ToolSearch before spawn cost 2.5 s).
-pub const TURN_SETTINGS_ENV: [(&str, &str); 1] = [("ENABLE_TOOL_SEARCH", "true")];
+/// And the auto-compaction window ([`TURN_COMPACT_WINDOW`]).
+pub const TURN_SETTINGS_ENV: [(&str, &str); 2] = [
+    ("ENABLE_TOOL_SEARCH", "true"),
+    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", TURN_COMPACT_WINDOW),
+];
+
+/// A turn session's auto-compaction window, in tokens. A turn's first
+/// request is the system prompt and the view (115-151k on Leo's Chief,
+/// Dec 7-13), and Claude Code's tuned `auto` window compacted 25 of 42 turn
+/// sessions mid-turn, 15-40 s each; the summary dropped what the turn had
+/// just read, so it looked it up again. A kept session is prompted again
+/// only below `KEEP_MAX_TOKENS` (160k, brain/turns.rs, which asserts it is
+/// below this), and a longer turn starts fresh from the view, so a turn
+/// rarely needs compaction at all. The variable takes precedence over the
+/// user's `autoCompactWindow` setting; Claude Code caps it to the model's
+/// own context limit.
+pub const TURN_COMPACT_WINDOW: &str = "200000";
 
 /// Days a turn session's transcript is kept (the memory is the record;
 /// these only help debugging): Claude Code's retention in the isolated

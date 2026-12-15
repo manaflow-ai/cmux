@@ -353,13 +353,20 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
       let target: Element | null;
       if (
         cachedWheel &&
-        cachedWheel.target === wheel.target &&
         cachedWheel.axis === axis &&
-        t - cachedWheel.at < 50 &&
-        (cachedWheel.scroller === null ||
-          (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE)))
+        t - cachedWheel.at < 200 &&
+        (cachedWheel.target === wheel.target
+          ? cachedWheel.scroller === null ||
+            (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE))
+          : cachedWheel.scroller !== null &&
+            cachedWheel.scroller.isConnected &&
+            cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE) &&
+            lastScrolled.get(document) === cachedWheel.scroller &&
+            typeof (wheel.target as Node | null)?.nodeType === "number" &&
+            cachedWheel.scroller.contains(wheel.target as Node))
       ) {
         target = cachedWheel.scroller;
+        cachedWheel.at = t;
       } else {
         target = wheelTarget(wheel);
         cachedWheel = { target: wheel.target, axis, scroller: target, at: t };
@@ -442,20 +449,19 @@ export function thumbShown(element: Element): boolean {
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
-/** `element`'s border widths in px (its scrollbars sit inside them). */
-function borders(element: Element): Box {
-  const style = element.ownerDocument.defaultView?.getComputedStyle(element) as unknown as
-    | Record<string, string>
-    | undefined;
-  const width = (side: string) => Number.parseFloat(style?.[`border${side}Width`] ?? "") || 0;
+/** `element`'s border widths in px from an already-read computed style (its scrollbars sit inside them). */
+function bordersFromStyle(style: CSSStyleDeclaration | undefined): Box {
+  const record = style as unknown as Record<string, string | undefined> | undefined;
+  const width = (side: string) => Number.parseFloat(record?.[`border${side}Width`] ?? "") || 0;
   return { left: width("Left"), right: width("Right"), top: width("Top"), bottom: width("Bottom") };
 }
 
-/**
- * Thickness in px of `element`'s own scrollbar on `axis` (`y`: width, `x`: height): the lane the
- * engine draws and hit-tests. 0 for an overlay scrollbar, which takes no layout.
- */
-export function scrollbarLane(element: Element, axis: "x" | "y"): number {
+/** `element`'s border widths in px (its scrollbars sit inside them). */
+function borders(element: Element): Box {
+  return bordersFromStyle(element.ownerDocument.defaultView?.getComputedStyle(element));
+}
+
+function scrollbarLaneWithBorders(element: Element, axis: "x" | "y", border: Box | undefined): number {
   const document = element.ownerDocument;
   const view = document.defaultView;
   const box = element as HTMLElement;
@@ -463,13 +469,21 @@ export function scrollbarLane(element: Element, axis: "x" | "y"): number {
     return view
       ? Math.max(0, axis === "y" ? view.innerWidth - box.clientWidth : view.innerHeight - box.clientHeight)
       : 0;
-  const border = borders(element);
+  const b = border ?? borders(element);
   return Math.max(
     0,
     axis === "y"
-      ? box.offsetWidth - box.clientWidth - border.left - border.right
-      : box.offsetHeight - box.clientHeight - border.top - border.bottom,
+      ? box.offsetWidth - box.clientWidth - b.left - b.right
+      : box.offsetHeight - box.clientHeight - b.top - b.bottom,
   );
+}
+
+/**
+ * Thickness in px of `element`'s own scrollbar on `axis` (`y`: width, `x`: height): the lane the
+ * engine draws and hit-tests. 0 for an overlay scrollbar, which takes no layout.
+ */
+export function scrollbarLane(element: Element, axis: "x" | "y"): number {
+  return scrollbarLaneWithBorders(element, axis, undefined);
 }
 
 /** Whether `x`, `y` is over the sideways bar of a box whose inside is `rect`: its bottom `lane` px. Half-open. */
@@ -483,16 +497,14 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
 }
 
 // The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
-// out. Under a streaming transcript that layout was a forced one every frame for each element on the
-// pointer's path (Leo: "we should be abel to get a buttry 120hz even when stuff's going terribly");
-// most elements are not scrollers and now cost no layout at all.
-function overflows(element: Element, axis: "x" | "y"): boolean {
-  const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-  if (!style) return false;
+// out. Reuses a single `getComputedStyle(element)` across both axes and border widths.
+function overflowsWithStyle(element: Element, style: CSSStyleDeclaration, axis: "x" | "y"): boolean {
   const value = axis === "y" ? style.overflowY : style.overflowX;
   const root = element === element.ownerDocument.documentElement;
-  const scrolls = root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
-  if (!scrolls) return false;
+  const scrollable = root
+    ? value !== "hidden" && value !== "clip"
+    : value === "auto" || value === "scroll" || value === "overlay";
+  if (!scrollable) return false;
   return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
 }
 
@@ -511,18 +523,21 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 /** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
 function laneHolds(node: EventTarget, x: number, y: number): boolean {
   const element = node as Element;
-  // Avoid invoking the `scrollHeight` getter before `overflows()` checks computed overflow style.
+  // Avoid invoking the `scrollHeight` getter before checking computed overflow style.
   if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return false;
-  const vertical = overflows(element, "y");
-  const sideways = overflows(element, "x");
-  if (!vertical && !sideways) return false;
   const view = element.ownerDocument.defaultView;
+  const style = view?.getComputedStyle(element);
+  if (!style) return false;
+  const vertical = overflowsWithStyle(element, style, "y");
+  const sideways = overflowsWithStyle(element, style, "x");
+  if (!vertical && !sideways) return false;
   let inside: Box;
+  let border: Box | undefined;
   if (element === element.ownerDocument.documentElement && view) {
     inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
   } else {
     const rect = element.getBoundingClientRect();
-    const border = borders(element);
+    border = bordersFromStyle(style);
     inside = {
       left: rect.left + border.left,
       right: rect.right - border.right,
@@ -531,8 +546,8 @@ function laneHolds(node: EventTarget, x: number, y: number): boolean {
     };
   }
   return (
-    (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
-    (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
+    (vertical && nearTrailingEdge(inside, x, y, scrollbarLaneWithBorders(element, "y", border))) ||
+    (sideways && nearBottomEdge(inside, x, y, scrollbarLaneWithBorders(element, "x", border)))
   );
 }
 
@@ -603,9 +618,33 @@ export function installScrollerProximity(document: Document): void {
     };
     channel.port2.postMessage(null);
   };
+  // Cheap attribute-only signature of which elements on `pointer.path` currently have a shown thumb.
+  // When the pointer is stationary during a 120Hz wheel/scroll fling and `marked === null`, if no
+  // element on `pointer.path` changed `thumbShown` since the last evaluation at this exact pointer
+  // position, re-running `getBoundingClientRect` / `getComputedStyle` every frame cannot change the
+  // proximity result.
+  let lastCheckedPointer: { path: EventTarget[]; x: number; y: number } | null = null;
+  let lastShownMask: number[] = [];
+  const shownMask = (path: EventTarget[]): number[] => {
+    const mask: number[] = [];
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i] as Element;
+      if (node && typeof node.hasAttribute === "function" && (node === marked || thumbShown(node))) {
+        mask.push(i);
+      }
+    }
+    return mask;
+  };
+  const sameMask = (a: number[], b: number[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
   const near = () => {
     frame = 0;
     if (held || !pointer) return;
+    lastCheckedPointer = pointer;
+    lastShownMask = shownMask(pointer.path);
     // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
     // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
     // near, are read: with neither on the path the answer is none, from attributes alone.
@@ -615,6 +654,11 @@ export function installScrollerProximity(document: Document): void {
     if (frame || held || !pointer) return;
     // Nonzero from the request until the read: one read per frame however many events.
     frame = view.requestAnimationFrame(() => afterFrame(near));
+  };
+  const readOnScroll = () => {
+    if (frame || held || !pointer) return;
+    if (marked === null && lastCheckedPointer === pointer && sameMask(shownMask(pointer.path), lastShownMask)) return;
+    read();
   };
   document.addEventListener(
     "pointermove",
@@ -628,9 +672,12 @@ export function installScrollerProximity(document: Document): void {
     { capture: true, passive: true },
   );
   // After installScrollingMarks' listeners (installScrollers installs them first), so the scrolling mark is set by this frame.
-  for (const type of ["wheel", "scroll"]) document.addEventListener(type, read, { capture: true, passive: true });
+  for (const type of ["wheel", "scroll"])
+    document.addEventListener(type, readOnScroll, { capture: true, passive: true });
   const leave = () => {
     pointer = null;
+    lastCheckedPointer = null;
+    lastShownMask = [];
     mark(null);
   };
   document.documentElement.addEventListener("pointerleave", leave, { passive: true });

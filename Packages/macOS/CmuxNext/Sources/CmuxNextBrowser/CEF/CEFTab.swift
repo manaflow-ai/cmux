@@ -906,6 +906,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         }
         guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
+        // Shown again after a hide: the page window may come back without the see-through switch (`SeeThroughReassert`).
+        if visible { reassertSeeThrough(.shown) }
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
         // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
         if !visible, CEFPageRendererGC.isCmuxPage(state.url) {
@@ -933,22 +935,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func setZoom(_ zoom: Double) {
         machine.apply(.zoomChanged(zoom))
-        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
-    }
-
-    /// A main-frame document committed at `url`: Chromium applied the level it stores for the host by
-    /// itself, and hears the tab's own now (``CEFZoomSync``).
-    func zoomDocumentCommitted(_ url: URL?) {
-        guard let browserID, let level = zoomSync.documentCommitted(url, zoom: state.zoom) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
-    }
-
-    /// Chromium's load ended: a zoom that waited for a commit that never came applies if the tab is back on the
-    /// committed document's site.
-    func zoomLoadEnded() {
-        let back = CEFZoomSync.siteKey(state.url) == CEFZoomSync.siteKey(committedURL)
-        guard let browserID, let level = zoomSync.loadEnded(zoom: state.zoom, onCommittedSite: back) else { return }
+        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional, site: CEFZoomSync.siteKey(state.url)) else { return }
         runtime.shim?.setZoomLevel(browserID, level)
     }
 

@@ -285,17 +285,17 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
-    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToLatestTestFlight() {
-        #expect(ImmersiveOnboardingQRCode.mobileTestFlightURL == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(OnboardingFeatureFlags().mobileQRURL == "https://testflight.apple.com/join/FFa4a52f")
+    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToAppStore() {
+        #expect(ImmersiveOnboardingQRCode.mobileAppStoreURL == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(OnboardingFeatureFlags().mobileQRURL == "https://apps.apple.com/us/app/cmux/id6783338052")
         #expect(
-            ImmersiveOnboardingQRCode.validatedURL("https://testflight.apple.com/join/NextLink")
-                == "https://testflight.apple.com/join/NextLink"
+            ImmersiveOnboardingQRCode.validatedURL("https://apps.apple.com/us/app/cmux/id9999999999")
+                == "https://apps.apple.com/us/app/cmux/id9999999999"
         )
-        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://apps.apple.com/us/app/cmux/id6783338052")
     }
 
     @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {
@@ -422,9 +422,17 @@ struct FirstLaunchOnboardingTests {
         #expect(overlay.rootLayer.isHidden)
         #expect(overlay.currentCircle == nil)
 
-        // Beat 4 Next stays gated after workspace reveal until spotlight finishes.
+        // Reduced-motion spotlight invokes the bloom sound hook immediately.
+        var bloomed = 0
+        overlay.present(circle: circle, in: bounds, reduceMotion: true, autoDismiss: false) { bloomed += 1 }
+        #expect(bloomed == 1)
+        overlay.dismiss(animated: false)
+
+        // Beat 4 Next stays gated after workspace reveal until spotlight finishes, and Tour advances past Agents straight to Permissions.
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
         let state = ImmersiveOnboardingState(model: model, host: nil)
+        #expect(!state.activeStages.contains(.agents))
+        #expect(state.nextActiveStage(after: .tour) == .permissions)
         state.goTo(stage: .tour, beat: .jumpBack)
         #expect(!state.isBeat4WorkspaceRevealed)
         #expect(!state.tourBeatInteractiveComplete)
