@@ -97,7 +97,6 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
 } from "./cmuxCommands";
-import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -2411,13 +2410,9 @@ function ComposerFrame({
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
-    // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
+    // `/customize …` goes as the ask it stands for (customizeCommand.ts).
     const taken = onSend(
-      withAnnotations(
-        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
-        sentAnnotations,
-        sessionId,
-      ),
+      withAnnotations(customizeMessage(marked.text) ?? marked.text, sentAnnotations, sessionId),
       sent,
       steer,
       kept,

@@ -80,7 +80,6 @@ import {
 } from "../attachments";
 import { composerCommand } from "../cmuxCommands";
 import { shownResumeReference } from "../resumeCommand";
-import { appTryMessage } from "../appTryCommand";
 import { customizeMessage, newChatRunsElsewhere } from "../customizeCommand";
 import type { UploadResult } from "../cloudUploads";
 import { AttachmentStrip } from "../composer/attachmentIntake";
@@ -1169,7 +1168,7 @@ export function NewTabScreen(props: Props) {
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
     const sent = isCommand
       ? {
-          text: customizeMessage(words) ?? appTryMessage(words) ?? words,
+          text: customizeMessage(words) ?? words,
           attachments: attachments.map(({ inline: _, ...attachment }) => attachment),
         }
       : inText;

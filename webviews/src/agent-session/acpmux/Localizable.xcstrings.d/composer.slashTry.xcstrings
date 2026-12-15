@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "composer.slashTry" : {
-      "comment" : "Agent pane: the slash menu's description of /try, which asks the chat's agent to run another build of cmux (a pull request, branch or commit) in this app or another copy on this Mac with `cmux app try` (appTryCommand.ts)",
+      "comment" : "Agent pane: the slash menu's description of /try, which runs another build of cmux (a pull request, branch or commit) in a copy beside this cmux or in another copy on this Mac with `cmux try` (tryCommand.ts)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

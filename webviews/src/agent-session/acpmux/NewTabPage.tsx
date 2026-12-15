@@ -39,7 +39,6 @@ import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentI
 import { reordered } from "./composer/stripReorder";
 import { DropOverlay } from "./composer/DropOverlay";
 import { useHarnessesListed } from "./catalog";
-import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import { useNewTabCommand, type NewTabCommandActions } from "./newtab/useNewTabCommand";
 import { reportInputReadyWhenFocused } from "./newtab/inputReady";
@@ -249,7 +248,8 @@ export function NewTabPage({
       : (firstProject(started, home, knownProjects) ?? newestProject ?? cwd));
   // Where the chips' picks start the chat: an explicit pick (including confirmed `/` or `~`)
   // always wins; otherwise never the tab's inherited `~` or agent-home folder by itself (cmux#40938).
-  const chatCwd = picked !== undefined ? picked : projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
+  const chatCwd =
+    picked !== undefined ? picked : projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
   // Agent's harness and model before a pick, as the New Tab screen reads them (newTabStart): the
   // chips pick on this snapshot, and Return starts the chat on the same harness and model.
   const remembered = useLastPick(projectCwd);
@@ -297,7 +297,7 @@ export function NewTabPage({
     if (next === "agent" && command.intercept(value, harness, attachments.length)) return;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts). Here, the one place every
     // way of starting a chat passes: Enter on the field, Enter on the Ask row, a click on that row.
-    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? appTryMessage(value.trim()) ?? value) : value;
+    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? value) : value;
     const result = onSubmit(next, sent, folder, attachments.length ? attachments : undefined, chat);
     // The suggestions float over the note: they close until the next edit, so it shows.
     if (result)
