@@ -7088,7 +7088,7 @@ jobs:
   signer-shadow-compare:
     needs: [decide, nightly-next-one]
     if: always() && !cancelled() && vars.NIGHTLY_SIGNER_SHADOW == 'on' && needs.nightly-next-one.outputs.shadow_step != '' && needs.nightly-next-one.outputs.shadow_live != ''
-    runs-on: *nightly-own-linux-runner
+    runs-on: *nightly-control-runner
     timeout-minutes: 25
     continue-on-error: true
     permissions:

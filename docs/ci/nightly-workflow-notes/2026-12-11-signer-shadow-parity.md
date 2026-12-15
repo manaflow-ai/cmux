@@ -13,7 +13,8 @@ the signer, and the nightly compares it with the app its live step signed. Every
 - "Record the live signed app for the signer shadow compare" (`mode: record`, after the signed app is restored)
   waits for nothing: it writes the submitted shadow step's id and the live app's manifest
   (`signed-app-manifest.py manifest --encode`, about 2 KB) to the job's outputs `shadow_step` and `shadow_live`.
-- The job `signer-shadow-compare` (`mode: compare`, on the nightly's own Linux runner, not the signer) waits up to
+- The job `signer-shadow-compare` (`mode: compare`, on the nightly-only pool like `decide`, not the signer; its
+  `id-token: write` reaches the controller's public route, so it is a credentialed control) waits up to
   20 minutes for the shadow step, then compares its manifest with the live one and writes match or MISMATCH to its
   job summary. The fields compared, for each Mach-O, are the identifier, the Team ID, the entitlements and the
   designated requirement. CDHashes and timestamps differ between two signings by design. A step still queued or
