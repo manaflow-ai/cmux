@@ -229,7 +229,7 @@ pub(super) fn turn_records_with(
         done.set("toolCallId", json!(tool.id));
         out.push(record("in", "tool_call_update", update(done), tool.ended_at.or(start)));
         if let Some(after) = after {
-            let kind = match after["sessionUpdate"].as_str() {
+            let kind = match after.get("sessionUpdate").and_then(Value::as_str) {
                 Some("subagent_progress") => "subagent_progress",
                 _ => "subagent_state_update",
             };

@@ -141,7 +141,7 @@ pub fn records(tool: &PastTool, chat: &str, files: &AgentFiles) -> Option<(Value
     }
     // A call whose result came: a result's content always comes with it (`claude_tool_results`).
     let settled = tool.done.get("content").is_some();
-    let failed = settled && tool.done["status"] == "failed";
+    let failed = settled && tool.done.get("status").and_then(Value::as_str) == Some("failed");
     let finished = file.and_then(|f| f.finished) == Some(true);
     let state = if failed {
         Some("failed")
