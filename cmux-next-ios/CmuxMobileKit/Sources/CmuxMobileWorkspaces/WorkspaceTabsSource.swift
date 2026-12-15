@@ -1643,7 +1643,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// in its first frames. A tab that shows its chat face needs no terminal attach.
     public func warmAhead(_ id: TabsKitTab.ID) {
         // A browser neighbour still waiting for its web view builds it now, ahead of the landing.
-        if workspaceTab(id)?.kind == .browser { return buildNeighbourWebView(id) }
+        // Not from the grid: a card's touch is the start of its zoom, and the first web view of a
+        // launch held the main thread 280 ms between the finger and the zoom's first frame
+        // (2026-12-14). The card zooms as its picture and the page, web view included, is built
+        // once the zoom has landed (TabsKit's `LandingPage`).
+        if workspaceTab(id)?.kind == .browser {
+            if !freezesStreams { buildNeighbourWebView(id) }
+            return
+        }
         guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
               !showsChatFace(tab, in: workspace) else { return }
         terminal.attachAhead(for: tab, in: workspace)

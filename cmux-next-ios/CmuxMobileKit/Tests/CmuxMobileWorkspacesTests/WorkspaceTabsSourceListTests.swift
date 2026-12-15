@@ -221,6 +221,32 @@ import SwiftUI
         #expect(!source.showStaticCard(for: agents[1].id))
     }
 
+    /// A card touched on the grid is the start of its zoom: a browser tab's web view is not made
+    /// there (the first one of a launch held the main thread 280 ms before the zoom's first
+    /// frame, 2026-12-14). Off the grid (a toolbar swipe heading to the tab) it still is.
+    @Test func aBrowserCardTouchedOnTheGridMakesNoWebView() throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        store.workspaces = store.workspaces.map { ws in
+            var ws = ws
+            if ws.id == "ws-cmux" {
+                ws.tabs.append(WorkspaceTab(id: "t-web", kind: .browser, title: "Docs", subtitle: "example.com", url: URL(string: "https://example.com/")))
+            }
+            return ws
+        }
+        let source = Self.source(store)
+        let agent = try #require(source.tabs.first { $0.kind == TabsKitTabKind("agent") })
+        source.activate(agent.id)
+        let web = try #require(source.workspaceTab("t-web"))
+        try #require(source.defersWebView(web), "the tab's page waits for its web view")
+        source.overviewWillAppear()
+        source.overviewVisibilityChanged(true)
+        source.warmAhead("t-web")
+        #expect(source.existingBrowser("t-web") == nil, "the card's touch made no web view")
+        source.overviewVisibilityChanged(false)
+        source.warmAhead("t-web")
+        #expect(source.existingBrowser("t-web") != nil, "off the grid, a touch heading to the tab warms it")
+    }
+
     /// Round 2 (1): a card's copy changes only on `catchUp()` (the source's
     /// once-a-second follow while the grid rests), never per streamed change.
     @Test func cardFeedCopiesOnlyOnCatchUp() async throws {

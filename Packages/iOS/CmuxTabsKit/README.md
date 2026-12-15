@@ -43,6 +43,16 @@ transport or models.
   `showStaticCard(for:)` after pausing the content on its last frame and
   putting that frame in its card; `resumeLiveContent(_:)` restarts it when
   the grid is left, so the zoom still starts from the same pixels.
+  A card opened from the grid whose live page is not mounted (any card but
+  the tab the grid was opened from) zooms as its card, the way Safari grows a
+  tab's snapshot: the tap's frame builds no page and takes none down, so the
+  zoom moves at once. When it lands, your `content(for:)` is built under the
+  card and the card dissolves into it in 90 ms (`LandingPage`). The page the
+  grid was opened from stays mounted, unseen, until then; a zoom turned back
+  to the grid keeps both as they are. `overviewLeavingChanged(_:)` says when
+  a zoom heads from the grid to a page (and when it is turned back): let go
+  there of what a page holds still for the grid, as Safari shows the live
+  page again within 100 ms of the zoom's start.
   `overviewVisibilityChanged(_:)` and `overviewScrollingChanged(_:)` tell
   you when to stop or hold card updates, and `overviewIdleChanged(_:)` when
   the grid rests (settled, not scrolling): the time to draw a costly card
@@ -109,7 +119,9 @@ transport or models.
   opens the grid, the page following the finger. A swipe never triggers the
   button it started on.
 - **Status bar.** The style follows each tab's `statusBarStyle`.
-- **Reduce Motion.** Spatial animations become short crossfades.
+- **Reduce Motion.** Spatial animations become short crossfades. The tab
+  zoom is Safari's: no flight, the screen dissolves between the page and the
+  grid in 100 ms (`ScreenDissolve`).
 
 ## Install
 
