@@ -236,7 +236,8 @@ test("a failed row is one red line: no mark, its Try Again on hover", async () =
   await act(async () => view.calls[0]!.resolve({ ok: false, error: "npm error code EACCES" }));
   const failed = view.rowOf("codex")!;
   expect(failed.getAttribute("data-phase")).toBe("failed");
-  expect(failed.querySelector("svg")).toBeNull();
+  // No agent mark (the row's close X is its only drawing).
+  expect(failed.querySelector(".agent-mark:not(.agent-mark-empty)")).toBeNull();
   expect(failed.querySelector(".agent-mark-empty")).not.toBeNull();
   expect(failed.textContent).toBe("Couldn't update Codex.Try Again");
   expect(failed.querySelector(".acpmux-harness-update-run")!.hasAttribute("data-reveal")).toBe(true);

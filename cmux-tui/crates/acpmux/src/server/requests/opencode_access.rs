@@ -22,8 +22,11 @@ pub(super) async fn apply(
         return Err(crate::hub::person::person_required("changing OpenCode permissions"));
     }
     let meta = session.meta();
-    if crate::web_modes::family_of(&meta) != "opencode" || meta.remote_origin || meta.restricted {
-        return Err(RpcError::invalid_params("expected a local OpenCode chat"));
+    if !crate::web_modes::policy_access::family_has_access(&crate::web_modes::family_of(&meta))
+        || meta.remote_origin
+        || meta.restricted
+    {
+        return Err(RpcError::invalid_params("expected a local OpenCode or DeepSeek chat"));
     }
     // Neither a stale menu nor a hand-written request can replace a locked or
     // intermediate policy with one of the two composer choices.

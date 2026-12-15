@@ -516,3 +516,5 @@ pub(crate) fn is_full_access(mode: &str) -> bool {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "web_modes_remote_start_tests.rs"]
 mod remote_start_tests;
+#[path = "web_modes_policy_access.rs"]
+pub(crate) mod policy_access;

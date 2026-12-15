@@ -118,12 +118,15 @@ pub(super) fn run_for(
     }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
-    for pipe in [
+    // Indexed so stdout reads first however the pipes close: a version on stdout wins over a
+    // number in a stderr warning (OpenClaw's Node notice named Node's own version, 2026-12-14).
+    for (index, pipe) in [
         child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
         child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
     ]
     .into_iter()
-    .flatten()
+    .enumerate()
+    .filter_map(|(index, pipe)| pipe.map(|pipe| (index, pipe)))
     {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -132,7 +135,7 @@ pub(super) fn run_for(
             // Keep the first 64 KiB, and keep reading so the program never waits on a full pipe.
             let _ = (&mut pipe).take(64 * 1024).read_to_end(&mut out);
             let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-            let _ = tx.send(out);
+            let _ = tx.send((index, out));
         });
     }
     drop(tx);
@@ -147,17 +150,10 @@ pub(super) fn run_for(
         }
         Err(e) => return Err(e.to_string()),
     };
-    let mut text = Vec::new();
+    let mut parts: [Option<Vec<u8>>; 2] = [None, None];
     for _ in 0..2 {
         match rx.recv_timeout(limit.saturating_sub(started.elapsed())) {
-            Ok(part) => {
-                // Each pipe is its own stream: end a control the first left open (ST) so it does
-                // not hide the second's lines from the cleaned answer.
-                if !text.is_empty() {
-                    text.extend_from_slice(b"\x1b\\\n");
-                }
-                text.extend(part);
-            }
+            Ok((index, part)) => parts[index] = Some(part),
             // Both pipes closed.
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             // Something it started still holds the output.
@@ -166,6 +162,15 @@ pub(super) fn run_for(
                 return Err(did_not_finish());
             }
         }
+    }
+    let mut text = Vec::new();
+    for part in parts.into_iter().flatten() {
+        // Each pipe is its own stream: end a control the first left open (ST) so it does not hide
+        // the second's lines from the cleaned answer.
+        if !text.is_empty() {
+            text.extend_from_slice(b"\x1b\\\n");
+        }
+        text.extend(part);
     }
     Ok((status.success(), String::from_utf8_lossy(&text).into_owned()))
 }
@@ -304,5 +309,22 @@ mod pipe_tests {
             .filter(|l| !l.is_empty())
             .collect();
         assert_eq!(lines, vec!["error: not found"], "{text:?}");
+    }
+
+    /// OpenClaw 2026.12.11 prints its version on stdout and a Node security warning naming Node's
+    /// own version on stderr ("Node.js 26.9.0 is below…"). The stream that closed first was read
+    /// first, so health took Node's 26.9.0 as OpenClaw's and offered an Update forever (the
+    /// person's Nightly, 2026-12-14). stdout is read first however the pipes close.
+    #[test]
+    fn a_version_on_stdout_wins_over_a_number_in_a_stderr_warning_that_closed_first() {
+        let script = "printf 'openclaw: SECURITY WARNING: Node.js 26.9.0 is below the patch level\\n' >&2; \
+                      exec 2>&-; sleep 0.3; printf 'OpenClaw 2026.12.11 (15f856a)\\n'";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("openclaw");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let version = super::installed_version(path.to_str().unwrap()).unwrap();
+        assert_eq!(version, "2026.12.11");
     }
 }

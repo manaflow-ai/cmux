@@ -172,6 +172,40 @@ test("OpenCode exposes its permission policy in the access menu", async () => {
   expect(host.querySelector("[data-menu=options]")?.textContent).toContain("Session Mode: Build");
 });
 
+// The person, 2026-12-14, on a DeepSeek chat with no permission chip: "does the deepseek harness not
+// have perms, is that right? no allow access and stuff like that". DeepSeek (`dsh --profile acp`)
+// offers no mode over ACP but asks through `session/request_permission`, so, as OpenCode, its chat
+// takes cmux's own policy picks (acpmux `hub/policy_access.rs`).
+test("DeepSeek exposes its permission policy in the access menu", async () => {
+  const picked: string[] = [];
+  await render(
+    {
+      sessionId: "deepseek-session",
+      harness: "deepseek",
+      model: "deepseek-v4-flash",
+      openCodeAccess: true,
+      enforcement: { policy: "ask" },
+      turnCount: 1,
+      configOptions: [option("reasoning_effort", ["off", "low", "high", "max"], { category: "thought_level" })],
+    },
+    [],
+    {},
+    (modeId) => picked.push(modeId),
+  );
+  const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
+  await act(async () => void openPicker("Mode"));
+  const text = dom.window.document.body.textContent ?? "";
+  expect(text).toContain("Ask for approval");
+  expect(text).toContain("Ask when DeepSeek requests permission");
+  expect(text).not.toContain("OpenCode");
+  const full = [...dom.window.document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((row) =>
+    row.textContent?.includes("Full access"),
+  );
+  expect(full).toBeDefined();
+  await act(async () => full!.click());
+  expect(picked).toEqual(["cmux-opencode-full-access"]);
+});
+
 test("OpenCode hides unavailable approval controls", async () => {
   const chat = { sessionId: "s1", harness: "opencode", turnCount: 1, enforcement: { policy: "ask" } };
   await render(chat, []);
