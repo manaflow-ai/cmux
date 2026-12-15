@@ -662,6 +662,12 @@ compile_reds() { # <sha>
   if [[ -n "${GH_TICK_CACHE:-}" ]]; then
     memo="$GH_TICK_CACHE/compile-reds/$1"
     if [[ -s "$memo" ]]; then cat "$memo"; return 0; fi
+    # The tick read the walk's statuses in one go (status/<sha>.json); a first-parent commit outside the walk (a merged
+    # line without nightly-next) counts as no verdict rather than a REST read each. nightly-next itself is read.
+    if [[ -d "$GH_TICK_CACHE/status" && ! -s "$GH_TICK_CACHE/status/$1.json" && "$1" != "${promoted:-}" ]]; then
+      printf '\037\037\n'
+      return 0
+    fi
   fi
   out="$(gh api "repos/$repo/commits/$1/statuses?per_page=100" --jq '([.[] | select(.context == "nightly-golden/compile")][0] // {}) as $g | ([.[] | select(.context == "'"$TIP_RED_CONTEXT"'")][0] // {}) as $t | [($g.state // ""), ($t.state // ""), (if ($t.state // "") == "failure" then ($t.description // "") elif ($g.state // "") == "failure" then ($g.description // "") else "" end)] | join("\u001f")' 2>/dev/null)" || return 1
   if [[ -n "$memo" ]]; then mkdir -p "${memo%/*}" && printf '%s\n' "$out" > "$memo"; fi

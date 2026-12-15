@@ -132,10 +132,26 @@ class RedAncestorHoldTest(unittest.TestCase):
         self.status(red, "nightly-golden/compile", "failure", "Packages/CEFShim/src/browser_host_main.mm:1:1: error: x")
         walk = [commit(self.repo, f"docs/{i}.md", "x\n") for i in range(6)]
         cache = Path(self.tmp.name) / "cache"
+        # The tick's one read of the walk (promoted..tip) leaves status/<sha>.json for each walked commit.
+        (cache / "status").mkdir(parents=True)
+        for sha in git(self.repo, "rev-list", f"{promoted}..HEAD").split():
+            (cache / "status" / f"{sha}.json").write_text("[]")
         for sha in reversed(walk):  # the tick walks newest first
             self.assertTrue(self.holds(sha, promoted, cache)[0])
         reads = (self.statuses / "reads").read_text().split()
         self.assertEqual(len(reads), len(set(reads)), reads)
+
+    def test_a_tick_does_not_read_commits_outside_its_walk(self) -> None:
+        promoted = git(self.repo, "rev-parse", "HEAD")
+        red = commit(self.repo, "docs/a.md", "a\n")
+        self.status(red, "nightly-golden/compile", "failure", "Packages/CEFShim/src/browser_host_main.mm:1:1: error: x")
+        tip = commit(self.repo, "docs/b.md", "b\n")
+        cache = Path(self.tmp.name) / "cache"
+        (cache / "status").mkdir(parents=True)
+        (cache / "status" / f"{tip}.json").write_text("[]")
+        # red is not in the walk's read: no REST read, no verdict, so nothing holds tip.
+        self.assertFalse(self.holds(tip, promoted, cache)[0])
+        self.assertNotIn(red, (self.statuses / "reads").read_text().split())
 
     def test_off_switch(self) -> None:
         promoted = commit(self.repo, "docs/a.md", "a\n")
