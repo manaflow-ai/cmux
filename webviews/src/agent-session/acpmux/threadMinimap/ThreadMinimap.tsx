@@ -53,7 +53,7 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
 import { drawTicksAfterPaint } from "./ticksFrame";
 import { showsChatSnapshot } from "../chatSnapshot/live";
-import { RailRows, tickRows, turnRows } from "./railRows";
+import { isPendingRailRow, RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
 import { RAIL_SHOWS } from "./railShow";
@@ -2262,6 +2262,19 @@ const TickList = memo(function TickList({
 
   function tickAt(index: number) {
     const tick = ticks.at(index)!;
+    // Count-only history keeps its pitch while the index/page is loading, but it must not paint a
+    // second resting tick underneath the loaded row when that page lands. The spacer geometry still
+    // reserves the row, and the real prompt owns the visual tick once it is named.
+    if (isPendingRailRow(tick)) {
+      return (
+        <li
+          key={tick.key}
+          className="acpmux-minimap__entry acpmux-minimap__entry--pending"
+          aria-hidden="true"
+          style={{ height: rowPitch }}
+        />
+      );
+    }
     const marked = marks.has(tick);
     // A list item naming its place among every prompt, drawn or not; draws no box.
     return (
