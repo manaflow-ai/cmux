@@ -7,7 +7,14 @@ import Foundation
 /// hook events and the on-disk hook session stores.
 @MainActor
 final class AgentChatSessionRegistry {
-    private var records: [String: AgentChatSessionRecord] = [:]
+    private var records: [String: AgentChatSessionRecord] = [:] {
+        didSet { recordsByRecencyCache = nil }
+    }
+    /// `records` sorted most recent first, rebuilt lazily after a mutation.
+    /// The custom sidebar reads the full list once per workspace on every
+    /// rebuild, and ended sessions are kept as history, so re-sorting on each
+    /// read made that cost grow with every session ever seen.
+    private var recordsByRecencyCache: [AgentChatSessionRecord]?
     private var sessionSurfaceIndex = ChatSessionSurfaceIndex<String>()
     private var liveSessionIDBySurfaceID: [String: String] = [:]
     private var liveClaudeSessionIDsBySurfaceID: [String: Set<String>] = [:]
@@ -74,9 +81,15 @@ final class AgentChatSessionRegistry {
     /// - Parameter workspaceID: Workspace UUID string filter, or `nil`.
     /// - Returns: Matching records.
     func sessions(workspaceID: String?) -> [AgentChatSessionRecord] {
-        return records.values
-            .filter { workspaceID == nil || $0.workspaceID == workspaceID }
-            .sorted { $0.lastActivityAt > $1.lastActivityAt }
+        let sorted: [AgentChatSessionRecord]
+        if let cached = recordsByRecencyCache {
+            sorted = cached
+        } else {
+            sorted = records.values.sorted { $0.lastActivityAt > $1.lastActivityAt }
+            recordsByRecencyCache = sorted
+        }
+        guard let workspaceID else { return sorted }
+        return sorted.filter { $0.workspaceID == workspaceID }
     }
 
     /// Reconciles the session's exit watcher with its current pid. Called from

@@ -482,6 +482,18 @@ import Testing
         #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "") == nil)
     }
 
+    @Test func pastePaneCommandsRejectLineBreaksIncludingCRLFAndNul() throws {
+        // Swift treats "\r\n" as one Character grapheme cluster (neither "\r" nor "\n");
+        // CRLF text must still be rejected from one-line tmux control commands (#82803).
+        #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "a\r\nb\r\nc") == nil)
+        #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "\r\n") == nil)
+        #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "a\nb") == nil)
+        #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "a\rb") == nil)
+        #expect(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "a\0b") == nil)
+        let tabbed = try #require(RemoteTmuxControlConnection.pastePaneCommands(paneId: 7, text: "a\tb"))
+        #expect(tabbed.setBuffer == "set-buffer -b cmux-paste-7 -- 'a\tb'")
+    }
+
     // MARK: - Interactive auth invocation (what `cmux ssh-tmux` runs in the tty)
 
     @Test func interactiveAuthInvocationShape() {
