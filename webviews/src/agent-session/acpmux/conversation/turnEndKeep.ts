@@ -140,6 +140,16 @@ export function withoutTurnEndHidden(
     // Kept in its turn at zero height, not dropped: the turn's fold, and the header the live turn
     // drew over it, stay where they were.
     if (hidden.has(row.id)) {
+      const previous = out.at(-1);
+      if (
+        row.foldId !== undefined &&
+        previous?.kind === "activity" &&
+        previous.foldId === row.foldId &&
+        !previous.turnEndHidden &&
+        row.items?.length &&
+        row.items.every((item) => item.tool && cut.has(item.tool.id))
+      )
+        continue;
       out.push({ ...row, turnEndHidden: true, version: row.version + CUT_VERSION });
       continue;
     }
