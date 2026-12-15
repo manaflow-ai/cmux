@@ -70,7 +70,7 @@ impl Xorshift64 {
 }
 
 fn template_frame() -> SurfaceRenderFrame {
-    let mut term = Terminal::new(8, 2, 0, ghostty_vt::Callbacks::default()).expect("tiny terminal");
+    let mut term = Terminal::new(8, 2, 0, Callbacks::default()).expect("tiny terminal");
     let mut state = RenderState::new().expect("render state");
     state.update(&mut term).expect("render state update");
     let frame = state.build_frame().expect("build frame");
@@ -299,7 +299,7 @@ fn adversarial_worst_case_coalesce_bounded_memory_and_no_cliff() {
             .map(|i| {
                 let mut rows = Vec::with_capacity(32);
                 for k in (0..32u16).rev() {
-                    rows.push(((k * 13 + i as u16 * 7) % height) as u16);
+                    rows.push((k * 13 + i as u16 * 7) % height);
                 }
                 make_frame(&template, i + 1, (120, height), Dirty::Partial, rows)
             })
