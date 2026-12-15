@@ -316,14 +316,7 @@ if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 jobs="${CMUX_WEB_TEST_JOBS:-$default_jobs}"
 results="$(mktemp -d)"
-shared_servers_pid=""
-stop_shared_servers() {
-  if [ -n "$shared_servers_pid" ]; then
-    kill "$shared_servers_pid" 2> /dev/null || true
-    wait "$shared_servers_pid" 2> /dev/null || true
-  fi
-}
-trap 'stop_shared_servers; rm -rf "$results"' EXIT
+trap 'rm -rf "$results"' EXIT
 # One React Compiler output cache for every file of this run (webviews/reactCompiler.mjs): without it
 # each dev server file compiled the agent pane again in its own Vite (App.tsx alone took 33 s), and
 # that start put dev server files past their limits on a busy shard.
@@ -545,31 +538,6 @@ echo "running $count webviews test files${shard_note}, $pool_note ($serial dev s
 : > "$results/summary"
 : > "$results/not-run"
 : > "$results/ran-none"
-# CMUX_WEB_TEST_SHARED_SERVERS: one Chromium and one Vite dev server per config for the whole run, in place of
-# each browser file's own (webviews/test/support/sharedServers.ts says which launches and servers share, and why).
-# About 950 files launched a Chromium of their own and 750 started and warmed a dev server of their own. The
-# broker starts each on its first ask and stops with the run; 0 turns the sharing off, and a URL names a
-# broker already running. Each file still runs in its own process and gets browser contexts of its own.
-if [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ -z "${CMUX_WEB_TEST_SHARED_SERVERS:-}" ] &&
-  [ -f test/support/sharedServers.serve.ts ] && { [ -s "$results/browser" ] || [ -s "$results/serial" ]; }; then
-  bun test/support/sharedServers.serve.ts > "$results/shared-servers.out" 2> "$results/shared-servers.log" < /dev/null &
-  shared_servers_pid=$!
-  for _ in $(seq 1 300); do
-    grep -q '^CMUX_WEB_TEST_SHARED_SERVERS=' "$results/shared-servers.out" 2> /dev/null && break
-    kill -0 "$shared_servers_pid" 2> /dev/null || break
-    sleep 0.1
-  done
-  shared_line="$(grep -m1 '^CMUX_WEB_TEST_SHARED_SERVERS=' "$results/shared-servers.out" 2> /dev/null || true)"
-  if [ -n "$shared_line" ]; then
-    export CMUX_WEB_TEST_SHARED_SERVERS="${shared_line#CMUX_WEB_TEST_SHARED_SERVERS=}"
-    echo "shared servers: one Chromium and one Vite dev server per config for this run ($CMUX_WEB_TEST_SHARED_SERVERS)"
-  else
-    echo "::warning::shared servers did not start; each browser file launches its own"
-    tail -n 20 "$results/shared-servers.log" 2> /dev/null || true
-    stop_shared_servers
-    shared_servers_pid=""
-  fi
-fi
 # prep_limit DEFAULT: the seconds a once-per-run preparation (the warm below, the gallery build) may take. Under
 # CMUX_WEB_TEST_STOP_AT it takes at most half of what is left, so the files it prepares for always get the other half:
 # react-apps-base-check's first replay is guaranteed one file's time (webviews_test_results.py
