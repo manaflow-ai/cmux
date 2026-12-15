@@ -3632,7 +3632,6 @@ name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
  "cmux-felt",
- "memchr",
 ]
 
 [[package]]
