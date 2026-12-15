@@ -94,8 +94,6 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.red-checks-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: ".red-checks-src/scripts/ci"
       - name: Save the base comment source
         if: ${{ !cancelled() && steps.red-checks-cache.outputs.cache-hit != 'true' }}

@@ -42,7 +42,8 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
         "pi" => &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")],
-        "deepseek" => &[("dsh", "@deepseek-ai/dsh")],
+        // Every dsh release is a prerelease: only its dist-tag names one (npm's `*` matches none).
+        "deepseek" => &[("dsh", "@deepseek-ai/dsh@latest")],
         "openclaw" => &[("openclaw", "openclaw")],
         _ => &[],
     }
@@ -66,8 +67,10 @@ const MUSE_INSTALLER: &str = "https://dev.meta.ai/install.sh";
 /// Kiro CLI's official installer: verifies checksums and puts `kiro-cli` in `~/.local/bin`
 /// (downloads from `prod.download.cli.kiro.dev`). Answers 200 itself, no redirect.
 const KIRO_INSTALLER: &str = "https://cli.kiro.dev/install";
-/// Claude's installer downloads a native build: bounded so a stalled download fails with a reason.
-const CLAUDE_INSTALL_LIMIT: Duration = Duration::from_secs(600);
+/// An installer downloads a native build (and Hermes a Python runtime and its tools): bounded so a
+/// stalled download fails with a reason. A full Hermes install took 570 s (install sweep,
+/// 2026-12-13), so the bound leaves room past that: 20 minutes.
+const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// `ID`'s display name and install page, or the error that names the ids this command installs.
 pub fn agent(id: &str) -> Result<(&'static str, &'static str)> {
@@ -85,7 +88,7 @@ pub fn agent(id: &str) -> Result<(&'static str, &'static str)> {
 pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result<Value> {
     let (name, page) = agent(id)?;
     let fail = |what: String| anyhow!("{name} did not install: {what}. Install it from {page}");
-    let result = match id {
+    match id {
         "claude" => {
             if let Some(path) = claude_path() {
                 step(
@@ -209,8 +212,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
         }
         // agent() admits only AGENTS, so no other id gets here.
         other => bail!("acpmux harness install has no installer for `{other}`"),
-    };
-    result
+    }
 }
 
 fn result_line(id: &str, path: &Path) -> Result<Value> {
@@ -382,14 +384,14 @@ async fn run_bounded(
         }
         anyhow::Ok(child.wait_with_output().await?)
     };
-    let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, run).await {
+    let out = match tokio::time::timeout(INSTALL_LIMIT, run).await {
         Ok(out) => out?,
         Err(_) => {
             if let Some(group) = group {
                 // SAFETY: killpg signals only the group this function started (process_group(0)).
                 unsafe { libc::killpg(group as i32, libc::SIGKILL) };
             }
-            bail!("{label} did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
+            bail!("{label} did not finish in {} s", INSTALL_LIMIT.as_secs())
         }
     };
     if !out.status.success() {

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "generate-nightly-deltas",
-  "step": "Select Xcode",
-  "plumbing": true
-}
