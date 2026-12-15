@@ -94,7 +94,8 @@ pub struct FakeTransport<T> {
 }
 
 impl<T: Clone> FakeTransport<T> {
-    /// A transport that answers with `script`, in order, then its last reply again and again.
+    /// A transport that answers with `script`, in order, then its last reply again and again
+    /// (an empty script answers `Offline`).
     pub fn new(script: impl IntoIterator<Item = Canned<T>>) -> Self {
         Self { script: script.into_iter().collect(), last: None, requests: Vec::new() }
     }
@@ -109,10 +110,8 @@ impl<T: Clone> FakeTransport<T> {
     /// and the reply comes back without it.
     pub fn request(&mut self, clock: &mut VirtualClock) -> Canned<T> {
         self.requests.push(clock.now());
-        let next = self.script.pop_front().or_else(|| self.last.clone());
-        let Some(next) = next else {
-            panic!("FakeTransport: request {} has no scripted reply", self.requests.len());
-        };
+        // An empty script is a transport that never reached anyone: it reads as offline.
+        let next = self.script.pop_front().or_else(|| self.last.clone()).unwrap_or(Canned::Offline);
         self.last = Some(next.clone());
         let (delay, answer) = next.settle();
         clock.advance(delay);
