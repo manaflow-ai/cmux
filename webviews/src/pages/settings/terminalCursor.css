@@ -256,7 +256,7 @@
   gap: var(--ds-space-3);
   min-height: var(--ds-control-row);
   padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-md); /* concentric-allow: a settings row card holding a capsule switch, not buttons; matches the other row cards */
   background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
   border: 1px solid var(--look-line);
   transition:
