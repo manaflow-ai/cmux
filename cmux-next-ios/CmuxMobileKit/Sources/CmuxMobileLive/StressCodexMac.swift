@@ -874,6 +874,16 @@ public enum StressCodexLink {
         let hub = AcpmuxHub()
         self.hub = hub
         await hub.bind(mac.channel())
+        // `CMUX_MOBILE_STRESS_DROP_AFTER_S=N` (DEBUG): the stress Mac goes out of reach N seconds after it
+        // bound, as a Mac that sleeps or loses its network does: an open chat shows the app's own
+        // disconnected state, and its older history the "needs the Mac" line (the chat bench's error state).
+        if let seconds = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_DROP_AFTER_S"].flatMap(Double.init), seconds >= 0 {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(seconds))
+                guard StressCodexLink.hub === hub else { return }
+                await hub.bind(nil)
+            }
+        }
     }
 }
 #endif
