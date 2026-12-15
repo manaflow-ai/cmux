@@ -340,7 +340,6 @@
     "title": "cmux iOS",
     "tagline": "ターミナルを、ポケットに。",
     "subtitle": "cmux iOS アプリは、Mac のターミナルを iPhone と iPad にリアルタイムでミラーリングします。自分の Tailscale やローカルネットワーク経由で、どこからでもコーディングエージェントの操作、ビルドの確認、ワークスペースの切り替えができます。",
-    "ctaBeta": "TestFlight でダウンロード",
     "ctaDocs": "iOS ドキュメントを読む",
     "chiefAlt": "Mac 上のプロジェクトについて Chief とチャットする画面",
     "workspacesAlt": "iPhone の cmux に表示された Mac のワークスペース一覧",

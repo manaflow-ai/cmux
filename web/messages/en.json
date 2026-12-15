@@ -340,7 +340,6 @@
     "title": "cmux iOS",
     "tagline": "Your terminals, in your pocket.",
     "subtitle": "The cmux iOS app mirrors your Mac terminals to iPhone and iPad in realtime. Drive your coding agents, watch builds, and switch workspaces from anywhere, over your own Tailscale or local network.",
-    "ctaBeta": "Download on TestFlight",
     "ctaDocs": "Read the iOS docs",
     "chiefAlt": "Chat with Chief about projects on the Mac",
     "workspacesAlt": "List of Mac workspaces in cmux on iPhone",

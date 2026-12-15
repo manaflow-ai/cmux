@@ -1,5 +1,4 @@
 import { useLocale, useTranslations } from "next-intl";
-import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { RevealImage } from "@/app/[locale]/components/reveal-image";
@@ -13,6 +12,8 @@ import {
   ctaButtonDefaultSize,
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
+const APP_STORE_URL = "https://apps.apple.com/us/app/cmux/id6783338052";
+
 // The terminal sessions and finished browser capture are identical across languages.
 const screenshotLocales = new Set(["en", "de", "es", "fr", "ja", "ko", "ar", "zh-CN", "zh-TW"]);
 const assetRoot = "/ios/1.0.1";
@@ -83,6 +84,7 @@ export async function generateMetadata({
 
 export default function IosLanding() {
   const t = useTranslations("ios");
+  const common = useTranslations("common");
   const locale = useLocale();
   const language = screenshotLocales.has(locale) ? locale : "en";
   const gallery = [
@@ -142,12 +144,12 @@ export default function IosLanding() {
           style={{ marginTop: 21, marginBottom: 16 }}
         >
           <a
-            href={PRO_CHECKOUT_URL}
+            href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {t("ctaBeta")}
+            {common("download")}
           </a>
           <GitHubButton />
         </div>
@@ -220,12 +222,12 @@ export default function IosLanding() {
           data-dev="ios-cta-bottom"
         >
           <a
-            href={PRO_CHECKOUT_URL}
+            href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {t("ctaBeta")}
+            {common("download")}
           </a>
           <GitHubButton location="ios-bottom" />
         </div>
