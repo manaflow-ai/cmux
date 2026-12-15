@@ -9,6 +9,7 @@
 //!   `hasSameShape(as: other)`, `node(for: split)`, `equalizedRatio(for: split)`, and
 //!   `replacingLeaf(pane)` with a split `newSplit` of `pane` and a new leaf `newPane` at 0.5)
 //! - `layout_model_even_split` `{root, pane, axis}` -> `{changes}` (`EvenSplitRatios.changes(splitting:)`)
+//! - `layout_model_equalize_chain` `{top, axis}` -> `{changes}` (`EvenSplitRatios.changes(equalizing:)`)
 //! - `layout_model_split_sizing` `{layout, pane, axis, removing?, even}` -> `{changes}`
 //! - `layout_model_equalize` `{layout, zoomed, visiblePanes, viewportWidth?, gap, minimumWidths}`
 //!   -> `{outcome: "nothingToEqualize" | "equalized", values: [{split, ratio} | {column, width}]}`
@@ -30,6 +31,7 @@
 //! to `{x, y, width, height}`; `minimumWidths` maps a column to its minimum width in points.
 
 use crate::ERR_INVALID;
+use cmux_layout_reducer::pane_close::equalizing;
 use cmux_layout_reducer::layout_model::{
     ChatColumnPlacement, ColumnEqualizer, EqualizeOutcome, EqualizeScreen, Frame, MainPaneOverride,
     NewColumnWidthMode, NewPanePlacement, auto_split, chat_columns, dock_pick, equalize,
@@ -66,6 +68,12 @@ struct TreeRequest {
 struct EvenSplitRequest {
     root: Node,
     pane: String,
+    axis: Axis,
+}
+
+#[derive(Deserialize)]
+struct EqualizeChainRequest {
+    top: Node,
     axis: Axis,
 }
 
@@ -198,6 +206,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"layout_model_even_split" => {
             let r: EvenSplitRequest = parse(request)?;
             json!({"changes": even_split_changes(&r.pane, r.axis, &r.root)})
+        }
+        b"layout_model_equalize_chain" => {
+            let r: EqualizeChainRequest = parse(request)?;
+            json!({"changes": equalizing(&r.top, r.axis)})
         }
         b"layout_model_split_sizing" => {
             let r: SplitSizingRequest = parse(request)?;

@@ -58,3 +58,34 @@ fn an_unknown_op_or_bad_request_is_invalid() {
         ERR_INVALID
     );
 }
+
+#[test]
+fn equalize_chain_answers_nested_same_axis_splits() {
+    let request = serde_json::json!({
+        "top": {
+            "a": {
+                "a": {"pane": "a"},
+                "axis": "horizontal",
+                "b": {"pane": "b"},
+                "ratio": 0.8,
+                "split": "inner"
+            },
+            "axis": "horizontal",
+            "b": {"pane": "c"},
+            "ratio": 0.25,
+            "split": "outer"
+        },
+        "axis": "horizontal"
+    });
+    let (code, body) = call("layout_model_equalize_chain", &serde_json::to_vec(&request).unwrap());
+    assert_eq!(code, OK);
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "changes": [
+                {"ratio": 2.0 / 3.0, "split": "outer"},
+                {"ratio": 0.5, "split": "inner"}
+            ]
+        })
+    );
+}
