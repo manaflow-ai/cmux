@@ -20,7 +20,7 @@ from nightly_workflow_text import expand  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-SIGNER = "glaeda-trusted-next-signing"
+SIGNER = "mac-trusted-signing"
 SHARED = ("nightly-only", "CI_NIGHTLY_ONLY_RUNNER", "blacksmith", "cmux-need", "ubuntu", "CI_SIDE_LANE_RUNNER",
           "glaeda-std", "MACOS_RUNNER", "RUNNER_POOLS")
 SPARKLE_KEY = re.compile(r"secrets\.[A-Z0-9_]*SPARKLE[A-Z0-9_]*(?:PRIVATE_KEY|_KEY)\b")

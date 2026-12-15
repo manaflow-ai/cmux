@@ -555,6 +555,12 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
+    "mac-trusted-signing": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
     "cmux-macos-vm-1": {
       "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
       "after_minutes": 10,
@@ -690,6 +696,7 @@
     },
     "nightly.yml:find-nightly-next-recovery.sign_owned": {
       "labels": [
+        "mac-trusted-signing",
         "glaeda-trusted-next-signing"
       ],
       "array_pin": "glaeda-runner-",
