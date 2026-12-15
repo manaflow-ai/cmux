@@ -683,7 +683,7 @@
           },
           "summary": {
             "key": "settings.app.backgroundReady.summary",
-            "text": "Runs hidden after Quit to open instantly, at a memory cost"
+            "text": "Runs hidden after Quit to open instantly, using more memory"
           },
           "kind": "choice",
           "choices": [

@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runs hidden after Quit to open instantly, at a memory cost"
+            "value" : "Runs hidden after Quit to open instantly, using more memory"
           }
         },
         "es" : {
