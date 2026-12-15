@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49553065538",
+  "recorded_at": "2026-12-15T13:49:48Z",
+  "reason": "cmux-tui d25a261df232 changes the image's cmux-tui (pinned 5acf96bc5f80)",
+  "dry_run": false,
+  "cmux_tui": "d25a261df2321c02e0aae199f84b414b5b266ab6",
+  "fixes": [
+    {
+      "sha": "4866a89f14180a6e416c2ab5db5a40c7f7cc347b",
+      "mergedAt": "2026-12-15T13:05:04Z",
+      "subject": "acpmux: the chat store budget never tells the chat; its size is a quiet Session Info status (#84513)"
+    },
+    {
+      "sha": "97f8125f1703570562a689d679b14ee745919f2b",
+      "mergedAt": "2026-12-15T05:04:20-08:00",
+      "subject": "fix(cmux-git): blob fingerprints trim a trailing vertical tab again (#84494)"
+    },
+    {
+      "sha": "7641f66e9b2d45b17f88c6fb4c3bd009497617a6",
+      "mergedAt": "2026-12-15T13:02:58Z",
+      "subject": "perf(acpmux): stream bounded patch ring in rows::catch_up and skip dead patch clones in RowTable::fold (#84130)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T13:49:48Z",
+    "snapshot_id": "sh-a57657d647f7495a9f2b97a93ff3857a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49553065538): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "dba2360c90cbf49fe7ce2176bdedd5ffa81a563e",
+    "image": "cloud-native-auto-d25a261d-49553065538-1",
+    "revision": "ci-49553065538-1",
+    "at": "2026-12-15T13:49:48Z"
+  },
+  "rolled_back": false
+}
