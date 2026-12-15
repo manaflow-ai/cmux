@@ -298,6 +298,7 @@ fn serving_socket_during_retry_keeps_launch_and_backoff() -> Result<(), crate::o
     let observed = call("launch_gate_end", &json!({ "gate": retry["gate"], "served": true }))?;
     let concurrent = call("launch_gate_admit", &json!({ "gate": observed, "nowMs": 1_011 }))?;
     assert_eq!(concurrent["admit"], json!({ "decision": "join" }));
+    assert_eq!(concurrent["gate"]["launches"], json!(2), "joining starts no additional launch");
 
     let failed_again = call(
         "launch_gate_end",
