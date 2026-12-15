@@ -23,7 +23,6 @@ struct TerminalComposer: View {
     /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
     @State private var fieldPress = ComposerFieldPress()
     @Environment(\.layoutDirection) private var layoutDirection
-    private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -40,8 +39,15 @@ struct TerminalComposer: View {
             } else {
                 GlassEffectContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
-                        if model.attachmentsAvailable { attachMenu }
-                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        // Each its own view: the composer redraws with every letter typed and every
+                        // change to the send circle, and the voice button follows the tab's agent
+                        // (its status and animated title, many times a second while it works).
+                        // The attach menu is built once (`TerminalAttachMenu`): a menu rebuilt while
+                        // it is open drops the finger's highlight, so its rows could not be picked.
+                        if model.attachmentsAvailable {
+                            TerminalAttachMenu(model: model, paste: { pasteFromClipboard() }).equatable()
+                        }
+                        TerminalComposerVoiceButton(model: model)
                         fieldContainer
                     }
                 }
@@ -91,53 +97,6 @@ struct TerminalComposer: View {
             guard case .success(let urls) = result else { return }
             Task { await loadFiles(urls) }
         }
-    }
-
-    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
-    /// which cmux NEXT offers as well.
-    private var attachMenu: some View {
-        #if DEBUG
-        TerminalAttachMenuProbe.builds += 1
-        #endif
-        return Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-            Section {
-                if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { model.showCamera = true }
-                } else {
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
-                }
-            }
-        } label: {
-            ComposerCircleLabel(systemImage: "paperclip")
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Add Attachment")
-        .accessibilityIdentifier("terminal.composer.attach")
-    }
-
-    /// Voice mode on this terminal's agent (replaces classic's dictation
-    /// mic): its replies read aloud, the user's speech typed in as prompts.
-    /// Filled and moving while it runs here; a tap ends it.
-    private func voiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            ComposerCircleLabel(systemImage: "waveform",
-                                foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
-                                tint: active ? Color.cmuxMobileAccent : nil)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
     }
 
     /// The text's inset from the field's leading edge.
@@ -345,6 +304,73 @@ struct TerminalComposer: View {
     static var builds = 0
 }
 #endif
+
+/// The composer's paperclip menu, classic's order: Photo Library, Choose Files, Paste; then
+/// Camera, which cmux NEXT offers as well. Its rows never change while the page is open, so it
+/// is equal to any other for the same page and SwiftUI builds it once: the composer around it
+/// redraws often (typing, the send circle), and a menu rebuilt while it is open drops the
+/// finger's highlight and the tap with it. Its body reads nothing observed; the rows read the
+/// model when tapped.
+struct TerminalAttachMenu: View, Equatable {
+    let model: TerminalModel
+    /// The composer's Paste (it reads the pasteboard on the person's own tap).
+    let paste: @MainActor () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model }
+
+    var body: some View {
+        #if DEBUG
+        TerminalAttachMenuProbe.builds += 1
+        #endif
+        return Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+            Section {
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
+                }
+            }
+        } label: {
+            ComposerCircleLabel(systemImage: "paperclip")
+        }
+        .buttonStyle(.cmuxPressFill)
+        .accessibilityLabel("Add Attachment")
+        .accessibilityIdentifier("terminal.composer.attach")
+    }
+}
+
+/// Voice mode on this terminal's agent (replaces classic's dictation mic): its replies read
+/// aloud, the user's speech typed in as prompts. Shown only while an agent runs in the tab, which
+/// it reads from the shell's tab list; that read is here, so its changes redraw this button
+/// alone. Filled and moving while it runs here; a tap ends it.
+struct TerminalComposerVoiceButton: View {
+    let model: TerminalModel
+    private let voice = AgentVoiceLauncher.shared
+
+    var body: some View {
+        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable {
+            let active = voice.isActive(source.voiceSourceID)
+            Button {
+                voice.toggle(source)
+            } label: {
+                ComposerCircleLabel(systemImage: "waveform",
+                                    foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                    tint: active ? Color.cmuxMobileAccent : nil)
+                    .symbolEffect(.variableColor.iterative, isActive: active)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+            .accessibilityIdentifier("terminal.composer.voice")
+        }
+    }
+}
 
 /// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
 struct ComposerCircleLabel: View {
