@@ -127,9 +127,13 @@ pub enum MuxEvent {
         mutation_id: String,
     },
     /// The home session's personal state (rooms, sessions, personal groups
-    /// and order; `profiles-v1`) changed. Consumers refetch `list-personal`.
+    /// and order; `profiles-v1`) changed. Consumers refetch `list-personal`,
+    /// or apply `delta`: the rows that changed since the state the previous
+    /// `personal-changed` stated (`mux/personal/delta.rs`); none when the
+    /// change is too big or no state was stated yet.
     PersonalChanged {
         personal_revision: u64,
+        delta: Option<Arc<Value>>,
     },
     BookmarksChanged(personal::BookmarksChange),
     /// The history module committed a change (`history-v1`): the history

@@ -56,7 +56,7 @@ final class DaemonSidebarLayoutRemote: SidebarLayoutRemote {
     private var daemon: DaemonService { services.machines.local }
 
     var isAvailable: Bool { daemon.connection != nil && daemon.supports(DaemonCapabilities.sidebarLayout) }
-    var changeToken: UInt64 { daemon.store.personal.revision }
+    var changeToken: UInt64 { daemon.store.personal.layoutRevision }
 
     var legacyPins: [LegacyPins] {
         let refs = WorkspaceLayoutRefs(machines: services.machines)

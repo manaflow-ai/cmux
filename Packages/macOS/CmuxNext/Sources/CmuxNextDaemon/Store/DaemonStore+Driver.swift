@@ -269,7 +269,10 @@ extension DaemonStore {
             // A snapshot that landed or is landing holds this personal state or a newer one; a change after
             // its barrier is fetched once it lands (`snapshotCoveredPersonal`, or `again` below).
             if !isResyncing, snapshotBarrier == barrier, personalRefetch.pending != nil {
-                withOverlayLifted(writer: "personal refetch") { applyPersonal(state) }
+                // A reply older than the rows deltas applied meanwhile would step the store back.
+                if !personalRefetch.isStale(state.revision) {
+                    withOverlayLifted(writer: "personal refetch") { applyPersonal(state) }
+                }
                 advanceAppliedSequence(to: personalRefetch.landed(covering: covering))
             }
             if personalRefetch.again {

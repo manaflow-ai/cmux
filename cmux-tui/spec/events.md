@@ -408,9 +408,21 @@ advance `workspace_revision`.
 
 Published after a personal-state command (commands.md, `list-personal` and
 the commands after it) commits a change. The payload is
-`{event:"personal-changed", personal_revision:uint64}`; interested frontends
-refetch `list-personal`. An unchanged retry publishes nothing. Personal state
-does not advance `workspace_revision`.
+`{event:"personal-changed", personal_revision:uint64, delta?:object}`;
+interested frontends refetch `list-personal`, or apply `delta` when they hold
+the state it names. An unchanged retry publishes nothing. Personal state does
+not advance `workspace_revision`.
+
+`delta` carries the rows that changed since the state the previous
+`personal-changed` stated: `{base_revision:uint64, <list>?:{at, remove,
+insert}}`, one splice per `list-personal` list that changed (`sessions`,
+`profiles`, `pins`, `groups`, `workspaces`, `terminals`, `browser_profiles`).
+A splice replaces `remove` rows from position `at` with `insert`, rows in
+`list-personal`'s shape. A workspace's `index` is its position: after the
+splices a frontend sets each workspace's `index` from its position again. A
+frontend applies the delta only to the state at `base_revision`; otherwise,
+and for an event without `delta` (an older daemon, the first event, a list
+that changed by more than 256 rows), it refetches `list-personal`.
 
 ### bookmarks-changed
 

@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
+IR_SHA256 = '5797f456c4f932af4daa6e4f5f61841df4e37134f90c20cc2972bdce929d263d'
 
 
 @dataclass(frozen=True)

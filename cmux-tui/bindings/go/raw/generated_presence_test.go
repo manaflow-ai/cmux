@@ -49185,6 +49185,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "avatar", true, "{\"value\":true}")
 	})
+	t.Run("PersonalChangedEvent.Delta", func(t *testing.T) {
+		var missing PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Delta.IsAbsent() {
+			t.Fatal("Delta did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "delta", false, "")
+		var nullValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"delta\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Delta.IsNull() {
+			t.Fatal("Delta did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "delta", true, "null")
+		var presentValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"delta\":{\"value\":true}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Delta.Get(); !ok {
+			t.Fatal("Delta did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "delta", true, "{\"value\":true}")
+	})
 	t.Run("ProgramStatusChangedEvent.ProgramStatus", func(t *testing.T) {
 		var missing ProgramStatusChangedEvent
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err == nil {
@@ -71755,8 +71781,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2025
-	generatedOptionalNullableFieldCount    = 1402
+	generatedFieldShapeCount               = 2026
+	generatedOptionalNullableFieldCount    = 1403
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 442
 	generatedRequiredFieldCount            = 1685

@@ -58,7 +58,7 @@ impl Mux {
         // `personal-changed` readers refetch on this event.
         let personal_after = self.read_registry_state(personal_revision)?;
         if personal_after != personal_before {
-            self.emit(MuxEvent::PersonalChanged { personal_revision: personal_after });
+            self.emit_personal_changed(personal_after);
         }
         Ok(EnsuredHome { workspace_id, revision: commit.revision, replayed: commit.replayed })
     }

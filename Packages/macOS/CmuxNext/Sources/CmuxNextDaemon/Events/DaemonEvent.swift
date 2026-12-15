@@ -41,9 +41,10 @@ public enum DaemonEvent: Sendable, Hashable {
     case selectionChanged(SelectionDelta)
     /// One workspace's entity after its title, color or icon changed (`tree-selection-deltas-v1`, #32408).
     case workspacePresentationChanged(WorkspacePresentationDelta)
-    /// Personal state (`profiles-v1`) changed: the store refetches `list-personal` alone, never the
-    /// tree (a sidebar group's fold writes `personal_groups`; plans/cmux-next/state-ownership-DESIGN.md).
-    case personalChanged
+    /// Personal state (`profiles-v1`) changed: the store applies the rows it carries (``PersonalDelta``), or
+    /// refetches `list-personal` alone, never the tree (a sidebar group's fold writes `personal_groups`;
+    /// plans/cmux-next/state-ownership-DESIGN.md).
+    case personalChanged(PersonalDelta?)
     /// Pane geometry changed on a screen. With `layout-delta-v1` it carries
     /// the screen's new layout, which patches that screen; without one
     /// (an older daemon) the store refetches.

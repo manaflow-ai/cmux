@@ -22,7 +22,7 @@ fn subscribed_event_name_matches_the_wire_event() {
         MuxEvent::ScrollChanged { surface: 1, offset: 0, at_bottom: true },
         MuxEvent::TreeChanged,
         MuxEvent::TreeSelectionChanged(None),
-        MuxEvent::PersonalChanged { personal_revision: 1 },
+        MuxEvent::PersonalChanged { personal_revision: 1, delta: None },
         MuxEvent::StashChanged { revision: 1 },
         MuxEvent::HistoryChanged { revision: 1, kinds: vec![] },
         MuxEvent::FeedViewChanged { revision: 1, changed: Arc::from(vec!["a".to_string()]) },
