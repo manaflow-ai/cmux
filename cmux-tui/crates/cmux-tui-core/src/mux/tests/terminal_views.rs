@@ -293,7 +293,7 @@ fn a_tab_resolves_to_its_slot_its_terminal_and_the_tabs_that_show_it() {
     let shared = mux.terminal_of_tab(&second).expect("the second view's tab");
     assert_eq!(shared.surface, projected.id);
     assert_eq!(shared.terminal, public_id.as_str());
-    let mut tabs = shared.tabs.clone();
+    let mut tabs = shared.tabs;
     tabs.sort();
     let mut both = vec![tab, second];
     both.sort();
