@@ -9,6 +9,9 @@ import {
   LEGACY_PRICE_LOOKUP_KEYS,
   MAX_BILLING_INTERVALS,
   MAX_PRICING_USD,
+  NEXT_MAX_PRICING_USD,
+  NEXT_PLUS_PRICING_USD,
+  NEXT_PRO_PRICING_USD,
   GO_PRICING_USD,
   PRO_PRICING_USD,
   TEAM_PRICING_USD,
@@ -74,13 +77,18 @@ describe("pricing plans", () => {
       PRO_PRICING_USD.year,
       MAX_PRICING_USD.month,
       TEAM_PRICING_USD.month,
+      NEXT_PLUS_PRICING_USD.month,
+      NEXT_PRO_PRICING_USD.month,
+      NEXT_MAX_PRICING_USD.month,
     ];
     for (const price of current) {
-      expect(price.lookupKey.endsWith(`-${price.billedAmount}`)).toBe(true);
+      expect(price.lookupKey).toMatch(new RegExp(`-${price.billedAmount}(?:-v\\d+)?$`));
       expect(LEGACY_PRICE_LOOKUP_KEYS).not.toContain(price.lookupKey);
     }
     expect(LEGACY_PRICE_LOOKUP_KEYS).toEqual([
       "cmux-starter-monthly-20",
+      "cmux-next-plus-monthly-20",
+      "cmux-next-plus-monthly-10",
       "cmux-go-monthly-10",
       "cmux-pro-monthly",
       "cmux-pro-yearly",
