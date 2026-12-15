@@ -1976,7 +1976,7 @@ jobs:
         if: *shared-if-7
         env: &chief-bundle-env
           # A Chief compiler error on nightly-next records nightly-next/tip-compile-red (nightly_golden.py red).
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
           BUILD_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - &x35

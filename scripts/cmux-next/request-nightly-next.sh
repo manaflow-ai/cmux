@@ -680,7 +680,7 @@ red_unfixed() { # <red sha> <sha> <line> <what>
   while read -r p; do
     [[ -n "$p" ]] && git cat-file -e "$1:$p" 2>/dev/null || continue
     dirs="$dirs${dirs:+ }$(dirname "$p")"
-  done < <(grep -oE '(^|[[:space:]])[A-Za-z0-9_.+-][A-Za-z0-9_./+-]*\.[A-Za-z0-9]+:[0-9]+' <<<"$3" | sed -E 's/^[[:space:]]+//; s/:[0-9]+$//')
+  done < <(printf '%s\n' "$3" | grep -oE '(^|[[:space:]])[A-Za-z0-9_.+-][A-Za-z0-9_./+-]*\.[A-Za-z0-9]+:[0-9]+' | sed -E 's/^[[:space:]]+//; s/:[0-9]+$//')
   [[ -n "$dirs" ]] || return 1
   # shellcheck disable=SC2086 # the directories are repo paths without spaces (the pattern above)
   [[ -z "$(git log -1 --format=%H "$1..$2" -- $dirs 2>/dev/null)" ]] || return 1
