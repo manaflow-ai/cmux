@@ -1334,14 +1334,31 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         jumpRowShown = shown
         JumpPillRise.set(pill, shown: shown)
         #if DEBUG
-        // Probe (scratch): what the pill's own change costs, apart from its row's.
-        if CommandLine.arguments.contains("-CmuxMobileJumpPillProbe") {
+        // Probe (scratch): which views wait for a layout when the pill shows, and what each costs.
+        if CommandLine.arguments.contains("-CmuxMobileJumpPillProbe"), let window = view.window {
+            var dirty: [UIView] = []
+            func walk(_ v: UIView) {
+                if v.layer.needsLayout() { dirty.append(v) }
+                v.subviews.forEach(walk)
+            }
+            walk(window)
+            var lines: [String] = []
+            for v in dirty {
+                let s0 = CACurrentMediaTime()
+                v.layer.layoutSublayers()
+                let ms = (CACurrentMediaTime() - s0) * 1000
+                var depth = 0
+                var up = v.superview
+                while let u = up { depth += 1; up = u.superview }
+                lines.append(String(format: "%.1f ms d%d ", ms, depth) + String(String(describing: type(of: v)).prefix(150)))
+            }
             let start = CACurrentMediaTime()
             view.layoutIfNeeded()
             let a = CACurrentMediaTime()
             CATransaction.flush()
             let b = CACurrentMediaTime()
-            sizingLog.notice("jump pill probe: shown=\(shown, privacy: .public) layout \(String(format: "%.1f", (a - start) * 1000), privacy: .public) ms flush \(String(format: "%.1f", (b - a) * 1000), privacy: .public) ms")
+            sizingLog.notice("jump pill probe: shown=\(shown, privacy: .public) dirty \(dirty.count, privacy: .public), then layout \(String(format: "%.1f", (a - start) * 1000), privacy: .public) ms flush \(String(format: "%.1f", (b - a) * 1000), privacy: .public) ms")
+            for line in lines { sizingLog.notice("jump pill probe: dirty \(line, privacy: .public)") }
         }
         #endif
     }
