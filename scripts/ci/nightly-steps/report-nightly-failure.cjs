@@ -80,7 +80,17 @@ module.exports = async ({github, context, core}) => {
   // published build is more than 3 h older than feat-cmux-next's tip.
   const cause = tagStale ? null : await require('./nightly-cause.cjs').cause({ github, core, owner, repo, runId: context.runId });
   const stale = await require('./nightly-cause.cjs').staleHours({ github, core, owner, repo });
-  const causeLine = cause ? `Cause: **${cause.klass}**, ${cause.job} / ${cause.step || '(no step)'}${cause.errors.length ? `:\n\n\`\`\`\n${cause.errors.join('\n')}\n\`\`\`` : '.'}` : '';
+  // Loud on the run page itself (Leo, 2026-12-15: "accelerate our checks to fail fast and loud"): one error annotation
+  // and the summary's first line name the class, so a reader never opens a log to learn it was a lost runner.
+  if (cause) {
+    const reason = `${cause.job} / ${cause.step || '(no step)'}${cause.errors.length ? `: ${cause.errors[0]}` : ''}`;
+    if (typeof core.error === 'function') core.error(`${appName} failed: ${cause.kind} (${cause.klass}). ${reason}`, { title: `nightly ${cause.kind}` });
+    if (core.summary && typeof core.summary.addRaw === 'function') {
+      // the issue below matters more than the summary: a summary write that fails only warns
+      await core.summary.addRaw(`## ${appName} failed: ${cause.kind}\n\n${reason}\n\nClass ${cause.klass}; classes: scripts/ci/nightly-steps/nightly-cause-classes.json (kinds).\n`, true).write().catch((e) => core.warning(`run summary: ${e.message}`));
+    }
+  }
+  const causeLine = cause ? `Cause: **${cause.kind}** (${cause.klass}), ${cause.job} / ${cause.step || '(no step)'}${cause.errors.length ? `:\n\n\`\`\`\n${cause.errors.join('\n')}\n\`\`\`` : '.'}` : '';
   const staleLine = stale !== null && stale > 3 ? `The published nightly is ${stale.toFixed(1)} h behind feat-cmux-next.` : '';
   const marker = cause ? `<!-- nightly-cause: ${cause.key} -->` : '';
   const body = `${publicationLine}\n\n${failedLine}${causeLine ? `\n\n${causeLine}` : ''}${staleLine ? `\n\n${staleLine}` : ''}${named ? `\n\n${named}` : ''}\n\nThe next successful publication will update this incident. Run: ${runUrl}${marker ? `\n${marker}` : ''}`;

@@ -3,12 +3,25 @@
 const fs = require('fs');
 const path = require('path');
 
+function table() {
+  const file = path.join(__dirname, 'nightly-cause-classes.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+}
+
 function rules() {
-  for (const dir of [__dirname]) {
-    const file = path.join(dir, 'nightly-cause-classes.json');
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8')).rules;
-  }
-  return [];
+  return table().rules || [];
+}
+
+function matches(rule, job, step, text) {
+  return !(rule.job && !new RegExp(rule.job, 'i').test(job || ''))
+    && !(rule.step && !new RegExp(rule.step, 'i').test(step || ''))
+    && !(rule.text && !new RegExp(rule.text, 'i').test(text || ''));
+}
+
+// The failure class a person reads first (npm-proxy, runner-lost, disk-full, ...): the table's `kinds`, first match wins.
+function kindOf(job, step, text, list = table().kinds || []) {
+  const rule = list.find((r) => matches(r, job, step, text));
+  return rule ? rule.kind : 'other';
 }
 
 function classify(job, step, text, list = rules()) {
@@ -50,8 +63,25 @@ async function cause({ github, core, owner, repo, runId }) {
     } catch (error) {
       core.warning(`could not read ${job.name}'s log (${error.message}); classifying by its step`);
     }
-    const klass = classify(job.name, step, errors.join('\n'));
-    return { job: job.name, step, klass, errors, key: `${klass}|${job.name}|${step}` };
+    // A lost runner leaves no log, only the job's annotation: read it so the class names the host, not the step.
+    let notes = [];
+    try {
+      const { data } = await github.rest.checks.listAnnotations({ owner, repo, check_run_id: job.id, per_page: 50 });
+      notes = (data || []).filter((a) => a.annotation_level === 'failure').map((a) => String(a.message || '').slice(0, 300));
+    } catch (error) {
+      core.warning(`could not read ${job.name}'s annotations (${error.message})`);
+    }
+    // The lost-runner shape needs no annotation read (the report job has no checks: read): the job ended while one of
+    // its steps never did (cmuxterm-hq docs/handbook/runner-lost-mid-step.md).
+    const open = (job.steps || []).find((s) => s.started_at && !s.completed_at);
+    if (open && !notes.some((n) => /lost communication|shutdown signal/i.test(n))) {
+      notes.push(`The self-hosted runner lost communication with the server (${job.runner_name || 'its runner'} stopped in step ${open.name}).`);
+    }
+    const text = errors.concat(notes).join('\n');
+    const klass = classify(job.name, step, text);
+    const kind = kindOf(job.name, step, text);
+    if (!errors.length) errors = notes.filter((n) => !/^Process completed with exit code/.test(n)).slice(0, 4);
+    return { job: job.name, step, klass, kind, errors, key: `${klass}|${job.name}|${step}` };
   } catch (error) {
     core.warning(`could not classify this run's failure (${error.message})`);
     return null;
@@ -72,4 +102,4 @@ async function staleHours({ github, core, owner, repo }) {
   }
 }
 
-module.exports = { cause, staleHours, classify, errorLines };
+module.exports = { cause, staleHours, classify, kindOf, errorLines };

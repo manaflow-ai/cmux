@@ -179,6 +179,45 @@ class Lint(unittest.TestCase):
         self.assertEqual(len([l for l in out.splitlines() if "could not run" in l]), 1)
 
 
+    def test_fast_token_env_short_circuit_and_prefilter_match_unfiltered_scan(self):
+        """Differential equivalence: env short-circuit + CSafeLoader + prefilter match full scan on
+        no-token steps, own-token polling/spending steps, and unterminated expressions."""
+        from unittest import mock
+        import yaml
+        import github_token_polling as poll
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "noop.yml").write_text(
+                "name: noop\njobs:\n  j:\n    steps:\n      - name: Plain\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            (wf / "poll.yml").write_text(
+                "name: poll\njobs:\n  j:\n    steps:\n      - name: Poll\n        env:\n"
+                "          GH_TOKEN: ${{ github.token }}\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            (wf / "unterm.yml").write_text(
+                "name: unterm\njobs:\n  j:\n    steps:\n      - name: Unterm\n        env:\n"
+                "          GH_TOKEN: \"${{ broken\"\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            fast_poll = poll.polling_steps(wf)
+            fast_spend = lint.spending_steps(wf)
+            with mock.patch.object(poll, "_workflow_may_poll_own_token", return_value=True), \
+                 mock.patch.object(poll, "env_can_use_own_token", return_value=True), \
+                 mock.patch.object(lint, "_env_may_hand_own_token", return_value=True), \
+                 mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load):
+                ref_poll = poll.polling_steps(wf)
+                ref_spend = lint.spending_steps(wf)
+            self.assertEqual(fast_poll, ref_poll)
+            self.assertEqual(fast_spend, ref_spend)
+            self.assertEqual(sorted(fast_poll), ["poll.yml: Poll", "unterm.yml: Unterm"])
+            self.assertEqual(fast_spend, ["poll.yml: Poll", "unterm.yml: Unterm"])
+
 class Repository(unittest.TestCase):
     def test_the_budget_file_parses_and_every_line_has_a_reason(self):
         budget = lint.load_budget(lint.BUDGET)

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from functools import lru_cache
 import json
 import sys
 from pathlib import Path
@@ -40,7 +41,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_token_polling import (  # noqa: E402
-    JS_API, OWN_TOKEN, Scripts, api_url_names, api_url_pattern, calls_with_own_token, heredoc_effects, js_code,
+    JS_API, OWN_TOKEN, Scripts, api_url_names, api_url_pattern, calls_with_own_token, env_can_use_own_token, heredoc_effects, js_code, load_yaml,
     python_aliases, python_effects, python_http_call, script_paths, shell_api, shell_words,
 )
 
@@ -73,6 +74,21 @@ def env_scopes(step: dict, job: dict, workflow: dict) -> tuple[dict, dict, dict]
     return step.get("env") or {}, job.get("env") or {}, workflow.get("env") or {}
 
 
+def _env_may_hand_own_token(step: dict, job: dict, workflow: dict) -> bool:
+    """Fast check independent of script text: False implies hands_own_token() is False for every script."""
+    if env_can_use_own_token(step, job, workflow):
+        return True
+    seen: set[str] = set()
+    for scope in env_scopes(step, job, workflow):
+        for name, value in scope.items():
+            if name in seen:
+                continue
+            seen.add(name)
+            if name not in ("GH_TOKEN", "GITHUB_TOKEN") and OWN_TOKEN.search(str(value or "")):
+                return True
+    return False
+
+
 def hands_own_token(step: dict, job: dict, workflow: dict, text: str) -> bool:
     """Whether the step's scripts can call the API with github.token (see the module docstring)."""
     if calls_with_own_token(step, job, workflow, text):
@@ -88,6 +104,7 @@ def hands_own_token(step: dict, job: dict, workflow: dict, text: str) -> bool:
     return False
 
 
+@lru_cache(maxsize=2048)
 def python_calls(text: str) -> bool:
     """Whether Python code calls the API, directly or through a callable bound to urlopen or a gh helper
     (`opener=urllib.request.urlopen`): python_effects plus the aliases python_polls follows."""
@@ -126,6 +143,8 @@ def run_spends(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
     script = str(step.get("run", "") or "")
     if not script:
         return False
+    if not _env_may_hand_own_token(step, job, workflow):
+        return False
     shell = str(step.get("shell") or ((job.get("defaults") or {}).get("run") or {}).get("shell")
                 or ((workflow.get("defaults") or {}).get("run") or {}).get("shell") or "")
     if shell.startswith("python"):
@@ -158,7 +177,7 @@ def spending_steps(workflows: Path) -> list[str]:
     found: set[str] = set()
     scripts = Scripts(workflows.parent.parent)
     for path in sorted(workflows.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = load_yaml(path.read_text(encoding="utf-8"))
         if not isinstance(workflow, dict):
             continue
         for job in (workflow.get("jobs") or {}).values():
