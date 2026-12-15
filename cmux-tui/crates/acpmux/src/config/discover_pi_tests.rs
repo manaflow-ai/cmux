@@ -30,12 +30,16 @@ fn native_copilot_uses_its_own_login_even_with_opencode_present() {
     let id = "github-copilot-cli";
     let cli = found.get(id).expect("native Copilot CLI");
     assert_eq!(cli.argv, ["/opt/bin/copilot", "--acp"]);
-    assert_eq!(crate::registry::copilot_login_argv(id, &cli.argv).unwrap(), ["/opt/bin/copilot", "login"]);
+    assert_eq!(
+        crate::registry::copilot_login_argv(id, &cli.argv).unwrap(),
+        ["/opt/bin/copilot", "login"]
+    );
     assert_eq!(found.get("github-copilot").unwrap().argv, ["/opt/bin/opencode", "acp"]);
 }
 
 /// Cursor's installer (2026.12.10) re-points `~/.local/bin/agent` from Grok's `agent-host` to its
 /// own `cursor-agent`. Grok is discovered by `grok` alone, so it stays a harness beside Cursor.
+#[cfg(unix)]
 #[test]
 fn grok_stays_discovered_when_agent_points_at_cursor() {
     let dir = std::env::temp_dir().join(format!("cmux-agent-cursor-{}", std::process::id()));

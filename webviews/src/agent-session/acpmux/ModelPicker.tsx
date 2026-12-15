@@ -168,6 +168,11 @@ function quickSections(
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
+/// Whether `entry` lists no model the picker can show (acpmux's "default" placeholder is none).
+const listsNoModels = (entry: HarnessChoice) => {
+  const sections = sectionsFor(entry);
+  return sections.latest.length === 0 && sections.older.length === 0;
+};
 /// Rows the picker's order never moves: the agent's Default and models the person can't pick.
 const fixedChoice = (choice: ModelChoice) =>
   !!choice.unavailable || !!choice.defaultChoice || !!choice.included || isDefaultChoice(choice);
@@ -338,7 +343,16 @@ function railByHarness(
     );
     const currentName =
       names.find((profile) => profile.id === family.id)?.name ?? launchName(family.name, family.name, family.id);
-    const alternate = launchSuffix(family.id) && family.id !== running && !hasModels(family) && !family.logInLabel;
+    // Only a launch setup of another harness's family (`claude-work`, `codex-acp`) is one: an agent of
+    // its own family whose id merely reads as a brand and a word (the ACP Registry's `factory-droid`,
+    // `qwen-code`, `muse-code`) is a harness, and its tab shows its sign-in or models, never closing
+    // the menu on a click.
+    const alternate =
+      launchSuffix(family.id) &&
+      family.accountFamily !== family.id &&
+      family.id !== running &&
+      !hasModels(family) &&
+      !family.logInLabel;
     // A launch tab starts its harness and lists no rows (stale failed-probe ones included), so arrow
     // keys never reach a row that can't start a model.
     const own = {
@@ -412,7 +426,7 @@ function launchName(brand: string, configured: string, id: string): string {
   const canonical = agentDisplayName(id);
   if (configured !== canonical && configured !== id) return configured;
   const suffix = launchSuffix(id);
-  if (suffix) return `${brand} (${suffix})`;
+  if (suffix && !brand.toLowerCase().endsWith(` ${suffix.toLowerCase()}`)) return `${brand} (${suffix})`;
   return configured === id && base ? brand : configured;
 }
 
@@ -779,6 +793,21 @@ export function ModelPicker(given: ModelPickerProps) {
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
     [pickerState],
   );
+  /// Whether `entry` may be signed in here: acpmux's harness health has no row for it (nothing
+  /// checked its sign-in), or says signed in, or the chat runs it on a verified sign-in.
+  const sessionAuth = props.sessionAuth;
+  const signedInEvidence = useCallback(
+    (entry: HarnessChoice) => {
+      const id = entry.acpmuxHarness ?? entry.id;
+      const keys = [id, ...entry.ids, ...(entry.family ? [entry.family] : [])];
+      const health = keys.map((key) => signInCtx?.harnessAuth?.[key]).filter((state) => state !== undefined);
+      if (health.length === 0 || health.includes("signedIn")) return true;
+      return (
+        !!harness && entry.ids.includes(harness) && (sessionAuth?.state === "ready" || Boolean(sessionAuth?.routeId))
+      );
+    },
+    [signInCtx?.harnessAuth, harness, sessionAuth],
+  );
   /// The local login command; Cloud readiness replaces local install and sign-in when known.
   const loginFor = useCallback(
     (entry: HarnessChoice) => {
@@ -806,6 +835,24 @@ export function ModelPicker(given: ModelPickerProps) {
         return fallback();
       if (fixedOwn) return undefined;
       if (entry.signInRefusal) return fallback();
+      // Any installed harness that lists no model of its own, whose sign-in acpmux's health checked
+      // and found none (no bound account route, no verified sign-in of the chat's), waits on its sign-in
+      // (Muse Code, Factory Droid, …): its tab offers Log In, never "No models yet" over a "CLI login"
+      // no one signed in to. A probe acpmux is retrying (`checking`) counts too: an agent waiting on
+      // its login often hangs until each try times out, so it read "Checking…" for minutes when only
+      // a sign-in could help; "Checking…" stays for one health says is signed in. A failed probe
+      // (`unavailable`) and the Chief, which picks its own model, keep their own state.
+      if (
+        !coveredByRoute &&
+        !entry.unavailable &&
+        !picksOwnModel(entry.family) &&
+        !signedInEvidence(entry) &&
+        // Last: it reads the harness's models, which a closed picker never loads.
+        listsNoModels(entry)
+      ) {
+        const login = fallback();
+        if (login) return login;
+      }
       if (!entry.unavailable) return undefined;
       // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
       if (
@@ -824,6 +871,7 @@ export function ModelPicker(given: ModelPickerProps) {
       catalog,
       props.harnessFixed,
       harness,
+      signedInEvidence,
     ],
   );
   const needsSetup = useCallback(
@@ -2401,7 +2449,9 @@ export function ModelPicker(given: ModelPickerProps) {
                       },
                     }
                   : {}),
-                ...(!cloudServed && update && updateText ? { update: { text: updateText, run: update.update } } : {}),
+                ...(!cloudServed && update && updateText
+                  ? { update: { text: updateText, run: update.update, skip: update.skip } }
+                  : {}),
                 ...(!cloudServed && updates ? { updates } : {}),
                 // This harness's top models, including the running one; a signed-out harness lists none.
                 models:

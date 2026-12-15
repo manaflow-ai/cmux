@@ -3,4 +3,4 @@ category: fixed
 platforms: ios
 docs: https://cmux.com/docs/ios
 
-In a long Chief conversation on iPhone, the scroll bar shows where you are in the whole conversation and no longer jumps as older messages load. Hold it and drag to move through the history.
+In long Chief conversations on iPhone, the scroll bar gets shorter as you load older messages and keeps your place when they leave memory. Touch and hold the bar, then drag it to scroll.

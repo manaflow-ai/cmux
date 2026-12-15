@@ -251,6 +251,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
     /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
+    /// The terminal tabs opened lately, by durable terminal id: a relaunch attaches the tab it
+    /// restores from it before the Mac's list is read (`terminalSession(tabID:programName:macID:)`).
+    @ObservationIgnored public var keptTerminals: KeptTerminals = .standard
     /// Where each open chat's older pages are kept ahead (`ChatPagePrefetcher`); nil keeps none
     /// (tests, and after sign-out).
     @ObservationIgnored public var pageCache: AgentChatPageCache? = .standard
