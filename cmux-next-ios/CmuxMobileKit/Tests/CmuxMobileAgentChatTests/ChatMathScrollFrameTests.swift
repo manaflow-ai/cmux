@@ -298,6 +298,7 @@ import UIKit
         return (frames.map { var f = $0; f.workMs = f.instructions.map { Double($0) / rate } ?? f.cpuMs; return f }, rate)
     }
 
+    // Second green sample (proof only).
     /// Proof twins, off here: `stallTwin` burns 200 ms of main-thread CPU in each settle pass that has bodies to
     /// fill (the budget must catch it); `hogTwin` keeps every core busy beside the run, a starved host (the budget
     /// must not count it as the app's work).
