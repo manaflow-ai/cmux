@@ -4656,6 +4656,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-stack-auth", "c
 dependents = ["acpmux", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-startup-timings"
+paths = ["cmux-tui/crates/cmux-startup-timings/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-startup-timings", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-core"]
+dependents = ["cmux-tui-core"]
+
+[[unit]]
 name = "rust:cmux-supervise-core"
 paths = ["cmux-tui/crates/cmux-supervise-core/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-supervise-core", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-host -p cmux-tui-core"]
@@ -6010,6 +6016,10 @@ paths = ["scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/**"]
 tests = ["swift test --package-path scripts/ci/pr-media-ocr-tests --filter PRMediaOCRTests"]
 
 [[unit]]
+name = "scripts:cmux-doctor"
+paths = ["scripts/cmux-doctor/**"]
+
+[[unit]]
 name = "scripts:cmux-next"
 paths = ["scripts/cmux-next/**"]
 
@@ -6026,6 +6036,7 @@ tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.t
 [[unit]]
 name = "scripts:code-index"
 paths = ["scripts/code-index/**"]
+tests = ["python3 tests/test_code_index_module_maps.py", "python3 tests/test_code_index_swift_scip.py"]
 
 [[unit]]
 name = "scripts:dev"

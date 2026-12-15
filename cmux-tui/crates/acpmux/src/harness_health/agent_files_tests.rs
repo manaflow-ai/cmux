@@ -30,9 +30,7 @@ fn nothing_found_is_unknown_not_signed_out() {
     for (family, program) in [
         ("gemini", "gemini"),
         ("opencode", "opencode"),
-        ("pi", "pi-acp"),
         ("cursor", "cursor-agent"),
-        ("grok", "grok"),
         ("antigravity", "agy_acp_server.par"),
         ("antigravity", "agy"),
         ("prime", "prime-agent"),
@@ -43,6 +41,10 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("muse", "muse-acp"),
         ("muse", "muse"),
         ("muse-code", "muse"),
+        ("omp", "omp"),
+        ("kiro", "kiro-cli"),
+        ("pi", "pi-acp"),
+        ("grok", "grok"),
         ("deepseek", "dsh"),
         ("hermes", "hermes"),
     ] {
@@ -93,7 +95,7 @@ fn login_files_prove_a_sign_in() {
     write(&dir.join(".local/share/opencode/auth.json"), r#"{"anthropic":{"type":"oauth"}}"#);
     assert_eq!(auth("opencode", "opencode", &env), Some(Auth::SignedIn));
     write(&dir.join(".pi/agent/auth.json"), "{}");
-    assert_eq!(auth("pi", "pi-acp", &env), None, "no provider is no sign-in proven");
+    assert_eq!(auth("pi", "pi-acp", &env), Some(Auth::SignedOut), "no provider is signed out");
     write(
         &dir.join(".pi/agent/auth.json"),
         r#"{"anthropic":{"type":"api_key"},"openai":{"type":"oauth"}}"#,
@@ -110,7 +112,7 @@ fn login_files_prove_a_sign_in() {
     );
     assert_eq!(auth("copilot", "copilot", &env), Some(Auth::SignedIn));
     write(&dir.join(".grok/user-settings.json"), r#"{"apiKey":""}"#);
-    assert_eq!(auth("grok", "grok", &env), None);
+    assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedOut));
     write(&dir.join(".grok/user-settings.json"), r#"{"apiKey":"xai-1"}"#);
     assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedIn));
     let _ = std::fs::remove_dir_all(&dir);
@@ -121,7 +123,7 @@ fn a_grok_login_session_is_a_sign_in() {
     let dir = home("grok-login");
     let env = env(&dir, &[]);
     write(&dir.join(".grok/auth.json"), "{}");
-    assert_eq!(auth("grok", "grok", &env), None, "an empty file proves nothing");
+    assert_eq!(auth("grok", "grok", &env), Some(Auth::SignedOut), "an empty file is signed out");
     write(&dir.join(".grok/auth.json"), r#"{"access_token":"x","refresh_token":"y"}"#);
     let (auth, detail) = file_auth("grok", "grok", &env).unwrap();
     assert_eq!(auth, Auth::SignedIn);
@@ -159,7 +161,7 @@ fn folder_variables_move_the_login_files() {
         auth("prime", "prime-agent", &env(&dir, &[("PRIME_AGENT_CODING_AGENT_DIR", &moved)])),
         Some(Auth::SignedIn)
     );
-    assert_eq!(auth("hermes", "hermes", &env(&dir, &[])), None);
+    assert_eq!(auth("hermes", "hermes", &env(&dir, &[])), Some(Auth::SignedOut));
     assert_eq!(
         auth("hermes", "hermes", &env(&dir, &[("HERMES_HOME", &moved)])),
         Some(Auth::SignedIn)
@@ -365,7 +367,11 @@ fn a_deepseek_web_credentials_file_is_a_sign_in_and_watched_for_the_next_probe()
         &creds,
         "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n",
     );
-    assert_eq!(auth("deepseek", "dsh", &plain), None, "device id alone is no sign-in");
+    assert_eq!(
+        auth("deepseek", "dsh", &plain),
+        Some(Auth::SignedOut),
+        "device id alone is no sign-in"
+    );
     write(
         &creds,
         "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n  deepseek-account-platform/default:\n    kind: json\n    payload:\n      version: 1\n      token: \"ds-secret-token\"\n      issuer: https://platform.deepseek.com\n",
@@ -541,7 +547,8 @@ fn muse_and_deepseek_with_no_sign_in_are_signed_out() {
     let dir = home("signed-out-84290");
     let plain = env(&dir, &[]);
     for (family, program) in [("muse", "muse"), ("muse", "muse-acp"), ("deepseek", "dsh")] {
-        let (found, detail) = file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
+        let (found, detail) =
+            file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
         assert_eq!(found, Auth::SignedOut, "{family}");
         assert!(detail.is_some(), "{family} says where it looked");
     }
@@ -556,5 +563,175 @@ fn muse_and_deepseek_with_no_sign_in_are_signed_out() {
     assert_eq!(auth("muse", "muse", &plain), None);
     // A wrapper may sign it in elsewhere: no answer.
     assert_eq!(auth("deepseek", "my-dsh-wrapper", &plain), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remaining_file_backed_harnesses_report_signed_out_without_cli_login() {
+    let dir = home("file-backed-signed-out");
+    let clean = env(
+        &dir,
+        &[
+            ("XDG_CONFIG_HOME", dir.join(".config").to_str().unwrap()),
+            ("XDG_DATA_HOME", dir.join(".local/share").to_str().unwrap()),
+        ],
+    );
+    for (family, program) in
+        [("omp", "omp"), ("kiro", "kiro-cli"), ("pi", "pi"), ("pi", "pi-acp"), ("grok", "grok")]
+    {
+        let got = file_auth(family, program, &clean);
+        assert!(
+            matches!(got, Some((Auth::SignedOut, Some(_)))),
+            "expected SignedOut for {family}/{program}, got {got:?}"
+        );
+    }
+    // Keychain-backed or keyless-free-model harnesses still stay Unknown when absent.
+    for (family, program) in [
+        ("gemini", "gemini"),
+        ("cursor", "cursor-agent"),
+        ("antigravity", "agy"),
+        ("antigravity", "agy_acp_server.par"),
+        ("opencode", "opencode"),
+        ("opencode-v2", "opencode2"),
+    ] {
+        assert_eq!(auth(family, program, &clean), None, "must stay unknown for {family}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn omp_agent_db_and_env_distinguish_signed_out_from_signed_in() {
+    let dir = home("omp-auth");
+    let clean = env(&dir, &[]);
+    let db_path = dir.join(".omp/agent/agent.db");
+    assert_eq!(auth("omp", "omp", &clean), Some(Auth::SignedOut));
+
+    std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE auth_credentials (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            credential_type TEXT NOT NULL,
+            data TEXT NOT NULL,
+            disabled_cause TEXT DEFAULT NULL
+        );",
+    )
+    .unwrap();
+    assert_eq!(auth("omp", "omp", &clean), Some(Auth::SignedOut), "empty table is signed out");
+
+    conn.execute(
+        "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause) \
+         VALUES ('anthropic', 'oauth', '{}', 'revoked')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        auth("omp", "omp", &clean),
+        Some(Auth::SignedOut),
+        "disabled credential is signed out"
+    );
+
+    conn.execute(
+        "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause) \
+         VALUES ('anthropic', 'oauth', '{}', NULL)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(auth("omp", "omp", &clean), Some(Auth::SignedIn));
+
+    // A non-SQLite corrupt file fails safe to Unknown rather than falsely reporting SignedOut.
+    write(&db_path, "not a sqlite file");
+    assert_eq!(auth("omp", "omp", &clean), None);
+
+    // Custom models.json provider or provider API key env var counts as SignedIn.
+    let _ = std::fs::remove_file(&db_path);
+    write(&dir.join(".omp/agent/models.json"), r#"{"providers":{"ollama":{"models":[]}}}"#);
+    assert_eq!(auth("omp", "omp", &clean), Some(Auth::SignedIn));
+    let _ = std::fs::remove_file(dir.join(".omp/agent/models.json"));
+
+    let (state, detail) =
+        file_auth("omp", "omp", &env(&dir, &[("ANTHROPIC_API_KEY", "sk-omp-secret")])).unwrap();
+    assert_eq!(state, Auth::SignedIn);
+    assert!(!detail.unwrap_or_default().contains("sk-omp-secret"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kiro_sqlite_and_api_key_distinguish_signed_out_from_signed_in_and_watch_fingerprint() {
+    let dir = home("kiro-auth");
+    let xdg = dir.join(".local/share");
+    let clean = env(&dir, &[("XDG_DATA_HOME", xdg.to_str().unwrap())]);
+    assert_eq!(auth("kiro", "kiro-cli", &clean), Some(Auth::SignedOut));
+    let before = auth_fingerprint("kiro", &clean).expect("kiro fingerprint");
+
+    let db_path = if cfg!(target_os = "macos") {
+        dir.join("Library/Application Support/kiro-cli/data.sqlite3")
+    } else {
+        xdg.join("kiro-cli/data.sqlite3")
+    };
+    std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch("CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);").unwrap();
+    assert_eq!(auth("kiro", "kiro-cli", &clean), Some(Auth::SignedOut));
+
+    conn.execute(
+        "INSERT INTO auth_kv (key, value) VALUES ('kirocli:social:token', '{\"access\":\"tok\"}')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let (state, detail) = file_auth("kiro", "kiro-cli", &clean).unwrap();
+    assert_eq!(state, Auth::SignedIn);
+    assert!(!detail.unwrap_or_default().contains("tok"));
+    assert_ne!(auth_fingerprint("kiro", &clean).unwrap(), before);
+
+    // KIRO_API_KEY signs in even without data.sqlite3 and changes fingerprint.
+    let _ = std::fs::remove_file(&db_path);
+    let no_key_fp = auth_fingerprint("kiro", &clean).unwrap();
+    let with_key =
+        env(&dir, &[("XDG_DATA_HOME", xdg.to_str().unwrap()), ("KIRO_API_KEY", "kiro-secret")]);
+    let (state, detail) = file_auth("kiro", "kiro-cli", &with_key).unwrap();
+    assert_eq!(state, Auth::SignedIn);
+    assert!(!detail.unwrap_or_default().contains("kiro-secret"));
+    assert_ne!(auth_fingerprint("kiro", &with_key).unwrap(), no_key_fp);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gemini_google_accounts_reports_signed_in_when_active_and_signed_out_when_cleared() {
+    let dir = home("gemini-accounts");
+    let clean = env(&dir, &[]);
+    let accounts = dir.join(".gemini/google_accounts.json");
+    assert_eq!(auth("gemini", "gemini", &clean), None, "absent file stays unknown");
+    write(&accounts, r#"{"active": "user@example.com", "old": []}"#);
+    assert_eq!(auth("gemini", "gemini", &clean), Some(Auth::SignedIn));
+    write(&accounts, r#"{"active": null, "old": ["user@example.com"]}"#);
+    assert_eq!(auth("gemini", "gemini", &clean), Some(Auth::SignedOut));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opencode_v2_grok_build_and_pi_multi_provider_detect_cli_auth() {
+    let dir = home("opencode2-grok-pi");
+    let clean = env(&dir, &[]);
+    assert_eq!(auth("opencode-v2", "opencode2", &clean), None);
+    write(&dir.join(".local/share/opencode/auth.json"), r#"{"anthropic":{"type":"oauth"}}"#);
+    assert_eq!(auth("opencode-v2", "opencode2", &clean), Some(Auth::SignedIn));
+
+    let no_grok_fp = auth_fingerprint("grok", &clean).unwrap();
+    let with_grok = env(&dir, &[("GROK_BUILD_API_KEY", "xai-build-secret")]);
+    let (state, detail) = file_auth("grok", "grok", &with_grok).unwrap();
+    assert_eq!(state, Auth::SignedIn);
+    assert!(!detail.unwrap_or_default().contains("xai-build-secret"));
+    assert_ne!(auth_fingerprint("grok", &with_grok).unwrap(), no_grok_fp);
+
+    let with_provider = env(&dir, &[("ANTHROPIC_API_KEY", "sk-provider-secret")]);
+    let (state, detail) = file_auth("pi", "pi-acp", &with_provider).unwrap();
+    assert_eq!(state, Auth::SignedIn);
+    assert!(!detail.unwrap_or_default().contains("sk-provider-secret"));
+    write(&dir.join(".pi/agent/models.json"), r#"{"providers":{"ollama":{"models":[]}}}"#);
+    assert_eq!(auth("pi", "pi-acp", &clean), Some(Auth::SignedIn));
     let _ = std::fs::remove_dir_all(&dir);
 }
