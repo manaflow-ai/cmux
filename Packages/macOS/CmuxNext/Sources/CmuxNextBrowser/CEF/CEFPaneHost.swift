@@ -384,7 +384,13 @@ final class CEFPaneHost {
         inWindowCreated = false
         // Out of OnAfterCreated: CEF attaches Browser* (`SetBrowser`) only after OnAfterCreated returns, so
         // `tabWindowID`, `tab_add`, and `tab_activate` return 0 inside it and would fail queued tabs.
-        endOfTurn { [weak self, weak tab] in self?.finishWindowCreated(windowTab: tab, browser: browser) }
+        // The runtime is `unowned`: a block that runs after its turn may find it gone (a test's runtime ends with the
+        // test; the app's at quit), and reading it then traps (`swift_abortRetainUnowned`, cmux-next swift test shard 4,
+        // run 49412285673). Every end-of-turn block holds it weakly and does nothing once it is gone.
+        endOfTurn { [weak self, weak tab, weak runtime = self.runtime] in
+            guard runtime != nil else { return }
+            self?.finishWindowCreated(windowTab: tab, browser: browser)
+        }
     }
 
     /// Chromium made the browser of a window request whose tab closed while the window was built
@@ -398,7 +404,10 @@ final class CEFPaneHost {
         window = .none
         let waiting = tabs.filter { $0.browserID == nil && $0.isCreationPending }
         for tab in waiting { tab.isCreationPending = false }
-        endOfTurn { [weak self] in self?.recreateWindow(for: waiting) }
+        endOfTurn { [weak self, weak runtime = self.runtime] in
+            guard runtime != nil else { return }
+            self?.recreateWindow(for: waiting)
+        }
     }
 
     /// `tab` asked for a browser while every browser of this window was closing (`windowIsClosing`): it waits,
@@ -512,7 +521,10 @@ final class CEFPaneHost {
         // Tabs opened while the window closed: its last browser is gone, so they make a new one, at the end of
         // the turn (this runs inside Chromium's OnBeforeClose).
         if !waitingForClosingWindow.isEmpty, !windowIsClosing {
-            endOfTurn { [weak self] in self?.endClosingWindowWait() }
+            endOfTurn { [weak self, weak runtime = self.runtime] in
+                guard runtime != nil else { return }
+                self?.endClosingWindowWait()
+            }
         }
         // A lent tab closed while its window was still being made: the placeholder goes too.
         if isAgentHost { retireIfUnused() }
