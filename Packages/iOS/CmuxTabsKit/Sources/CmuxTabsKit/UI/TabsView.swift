@@ -632,10 +632,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onAppear { cardSwipes.isListed = { [source] id in source.tabs.contains { $0.id == id } } }
         // The pages beside the active one mount once the opened page has settled, one per frame
         // (`StripNeighbourWake`), and again each time the page comes back from the grid.
-        .task(id: livePagesOn) {
-            guard livePagesOn else { neighbourSides = 0; return }
-            await StripNeighbourWake.run { neighbourSides = $0 }
-        }
+        // A method, not a closure: the closure's literal and setter were type-checked with the
+        // whole modifier chain, which a cold build gave up on ("unable to type-check this
+        // expression in reasonable time").
+        .task(id: livePagesOn) { await wakeNeighbours() }
         .onChange(of: zoomState.headingToOverview) { _, heading in
             if let binding = isShowingOverview, binding.wrappedValue != heading { binding.wrappedValue = heading }
             // The page zooms into its card: its keyboard goes with it, as Safari's does. The page
@@ -1558,6 +1558,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// on the settled page with the strip, never while the page zooms or the grid shows.
     private var livePagesOn: Bool {
         showsStrip && zoomState.phase == .page && TabsKitDevSwitch.isOn(liveNeighborsSwitch)
+    }
+
+    /// Mounts the pages beside the active one, one per frame (`StripNeighbourWake`), while
+    /// `livePagesOn`; none otherwise.
+    @MainActor private func wakeNeighbours() async {
+        guard livePagesOn else {
+            neighbourSides = 0
+            return
+        }
+        let setSides: @MainActor (Int) -> Void = { sides in neighbourSides = sides }
+        await StripNeighbourWake.run(setSides)
     }
 
     /// The tabs whose live pages are mounted: the active one, and with `livePagesOn` the ones
