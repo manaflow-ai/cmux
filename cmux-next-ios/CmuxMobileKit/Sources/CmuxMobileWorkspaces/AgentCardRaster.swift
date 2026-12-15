@@ -294,8 +294,9 @@ final class AgentCardRasterizer: NSObject {
 /// chat's empty page, and its rows came in as a cut once the chat was read, one frame at another
 /// scroll position than the picture that followed (2026-12-14, the first grid of a launch: three
 /// cards in a row, about 90 ms apart, well after the zoom had landed). The arrival dissolves in
-/// instead. A card that has rows or a picture when it is built never dissolves: only the change
-/// from nothing to something does.
+/// instead: the card's ground covers the rows in the frame they arrive and clears over `fade`.
+/// A card that has rows or a picture when it is built never dissolves: only the change from
+/// nothing to something does.
 enum AgentCardArrival {
     /// The dissolve's length (seconds).
     static let fade = 0.18
@@ -365,26 +366,33 @@ struct AgentTabCard: View {
     private func onScreen(_ key: AgentCardRasterKey) -> some View {
         let picture = feed.raster.flatMap { key.mayShow($0.key) ? $0.image : nil }
         let filled = AgentCardArrival.filled(turnsEmpty: feed.turns.isEmpty, hasPicture: picture != nil)
+        // One container (a `Group` hands its modifiers to whichever branch is in, so the cover
+        // would start again, clear, when the picture replaces the rows).
         return ZStack {
-            Group {
-                // The picture, also while a newer one waits for the grid to rest:
-                // building a card never lays out a page of transcript then.
-                if let picture {
-                    Image(uiImage: picture)
-                        .resizable()
-                        .frame(width: chatSize.width, height: key.visibleHeight)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .background(Color.cmuxMobileBackground)
-                } else {
-                    AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
-                }
+            // The picture, also while a newer one waits for the grid to rest:
+            // building a card never lays out a page of transcript then.
+            if let picture {
+                Image(uiImage: picture)
+                    .resizable()
+                    .frame(width: chatSize.width, height: key.visibleHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(Color.cmuxMobileBackground)
+            } else {
+                AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
             }
-            // The chat's rows arriving on a card built before them dissolve in (`AgentCardArrival`).
-            .id(filled)
-            .transition(.opacity)
         }
-        .background(Color.cmuxMobileBackground)
-        .animation(.easeOut(duration: AgentCardArrival.fade), value: filled)
+        // The chat's rows arriving on a card built before them dissolve in (`AgentCardArrival`):
+        // the card's ground covers them in the frame they arrive and clears over `fade`. A cover,
+        // not a transition on the rows: their picture replaces the live rows a frame or two
+        // later, and a view that came in then would be at full strength at once.
+        .keyframeAnimator(initialValue: 0.0, trigger: filled) { content, cover in
+            content.overlay { Color.cmuxMobileBackground.opacity(cover).allowsHitTesting(false) }
+        } keyframes: { _ in
+            KeyframeTrack {
+                MoveKeyframe(1.0)
+                LinearKeyframe(0.0, duration: AgentCardArrival.fade, timingCurve: .easeOut)
+            }
+        }
         .onAppear { rasterizer.setShown(feed, true) }
         .onDisappear { rasterizer.setShown(feed, false) }
         // Asked again when its picture is dropped (the cache's oldest goes, or a memory warning).
