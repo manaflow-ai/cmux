@@ -262,8 +262,8 @@ if [[ "$video" == 1 && "$hz" != 0 ]]; then
     vdisplay_pid=$!
     for _ in $(seq 60); do grep -q '^ready\|^error' "$out/vdisplay.out" 2>/dev/null && break; sleep 0.5; done
     line="$(grep -m1 '^ready\|^error' "$out/vdisplay.out" 2>/dev/null)"
-    read -r word id _ main_word _ <<<"$line"
-    if [[ "$word" == ready && "$main_word" == "main=$id" ]]; then
+    read -r -a parts < <(printf '%s\n' "$line")
+    if [[ "${parts[0]:-}" == ready && "${parts[3]:-}" == "main=${parts[1]:-}" ]]; then
       echo "UPL display virtual ${hz} Hz main: $line"
     else
       echo "UPL display: the ${hz} Hz virtual display did not come up as main (${line:-no line}); the look runs on the Mac's own screen"
