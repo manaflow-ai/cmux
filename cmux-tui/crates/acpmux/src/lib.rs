@@ -61,6 +61,7 @@ pub mod acpmux_mcp_names;
 pub mod adopt;
 pub mod adopt_live;
 pub mod adopt_replay;
+pub mod adopt_subagents;
 pub mod adopt_tools;
 pub mod agent;
 pub mod agent_card;
