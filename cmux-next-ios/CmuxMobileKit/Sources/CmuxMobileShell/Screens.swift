@@ -17,8 +17,8 @@ struct SidebarToolbarItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button("Teams", systemImage: "line.3.horizontal") { sidebar.open() }
-                .accessibilityLabel("Teams")
+            Button(MobileNavigationText.teams, systemImage: "line.3.horizontal") { sidebar.open() }
+                .accessibilityLabel(MobileNavigationText.teams)
         }
     }
 }

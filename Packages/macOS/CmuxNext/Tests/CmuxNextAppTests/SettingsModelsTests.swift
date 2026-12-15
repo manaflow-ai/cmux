@@ -576,6 +576,50 @@ import Testing
         ])
     }
 
+    /// The unified Grok CLI (2.x) signs in on Cursor's page with no code; it used to be refused
+    /// as an invalid challenge, after acpmux waited out the link, as "That did not finish".
+    @Test func unifiedGrokSignsInOnItsCursorPageWithNoCode() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        let page = "https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fsurface%3Dgrok-build&force_authkit=1"
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .success(Data(
+                #"{"loginId":"native-attempt","url":"\#(page)","needsCode":false,"expiresAtMs":4102444800000}"#.utf8
+            ))
+            $0[AcpmuxHarnessMethod.claudeLoginFinish.rawValue] = .success(Data(#"{"agent":"grok","signedIn":true}"#.utf8))
+        }
+        daemon.nativeProvider.withLock { $0 = "grok" }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.map(\.absoluteString) == [page])
+        #expect(models.state["chatgptDevice"] == ["phase": "connected", "id": "grok-native-login"])
+    }
+
+    /// A Cursor page is Grok's only: another device provider's challenge still needs its code.
+    @Test func grokCodelessChallengeOnlyOnCursor() {
+        let cursor = URL(string: "https://cursor.com/api/auth/login")!
+        #expect(ModelDeviceProvider.grok.signsInWithoutCode(cursor))
+        #expect(!ModelDeviceProvider.grok.signsInWithoutCode(URL(string: "https://accounts.x.ai/oauth2/device")!))
+        #expect(!ModelDeviceProvider.copilot.signsInWithoutCode(cursor))
+        #expect(!ModelDeviceProvider.copilot.admits(cursor))
+    }
+
+    @Test func grokDeviceNamesAMissingSignInLink() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .failure(
+                AcpmuxRPCError(code: -32603, name: "no_url", message: "grok did not show a sign-in link")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "no_url"])
+    }
+
     @Test func deviceReauthenticationReportsItsTargetWithTheChallenge() async throws {
         let daemon = Daemon()
         daemon.signedInPlan.withLock { $0 = true }
