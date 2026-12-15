@@ -26,8 +26,8 @@ on:
 # merges costs two runs, not one each; a pull request on a skipped commit replays its own files as before. A dispatch
 # or a pull request judges its own commit.
 concurrency:
-  group: webviews-base-verdict-${{ github.event_name == 'push' && 'push' || inputs.sha || github.event.pull_request.base.sha }}
-  cancel-in-progress: false
+  group: webviews-base-verdict-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'push' || inputs.sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
