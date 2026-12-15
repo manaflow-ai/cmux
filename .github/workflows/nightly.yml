@@ -2407,11 +2407,12 @@ jobs:
         continue-on-error: true
         uses: *a-checkout
         timeout-minutes: 20
-        with: &head-ref-depth-64
+        with:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: false
           fetch-depth: 64
+          sparse-checkout: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.head_sha == github.sha && format('.github{0}scripts', fromJSON('"\n"')) || '' }}
       - name: Drop the reused git store after a failed checkout
         if: steps.checkout.outcome == 'failure'
         run: echo "::warning title=Nightly checkout::the reused checkout failed; checking out into a fresh git store" && rm -rf "$GITHUB_WORKSPACE/.git"
@@ -2419,7 +2420,11 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         uses: *a-checkout
         timeout-minutes: 20
-        with: *head-ref-depth-64
+        with:
+          persist-credentials: false
+          ref: ${{ needs.decide.outputs.head_sha }}
+          submodules: false
+          fetch-depth: 64
       - &ensure-gh
         name: Install gh if this runner lacks it
         env:
@@ -2537,7 +2542,13 @@ jobs:
         run: |
           # Why: 2026-12-14-signer-scripts-by-digest.md
           t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" && mkdir -p "${t%/*}"
-          GIT_NO_LAZY_FETCH=1 git archive -o "$t" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py scripts/cmux-next/pkg scripts/import-apple-developer-id-intermediates.sh scripts/apple-developer-id-certs scripts/sparkle_generate_appcast.sh scripts/prebuild_sparkle_deltas.sh scripts/derive_sparkle_public_key.swift
+          # In a partial clone Git can prefetch unrelated blobs to read attributes.
+          # Only use checked-out attributes for the exact tree being archived.
+          attrs=()
+          if [[ "$(git config --bool core.sparseCheckout || :)" == true && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
+            attrs=(--worktree-attributes)
+          fi
+          GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}" -o "$t" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py scripts/cmux-next/pkg scripts/import-apple-developer-id-intermediates.sh scripts/apple-developer-id-certs scripts/sparkle_generate_appcast.sh scripts/prebuild_sparkle_deltas.sh scripts/derive_sparkle_public_key.swift
           echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload this workflow commit's scripts
         if: steps.scripts-pack.outcome == 'success'
@@ -3899,6 +3910,7 @@ jobs:
       attempt: ${{ github.run_attempt }}
       found: ${{ steps.find.outputs.found }}
       candidates: ${{ steps.find.outputs.candidates }}
+      scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
     steps:
       - *github-token-for-git
       - &checkout-default
@@ -3949,6 +3961,39 @@ jobs:
           name: &rkit recovery-node-kit
           path: &rkdir ${{ runner.temp }}/live-code-variant
           retention-days: 1  # retention-class: handoff
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
+        if: *found
+        run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
+      - name: Skip the signer kit when no recovery is pending
+        if: steps.find.outputs.found != 'true'
+        run: echo "SIGNER_PACK=skip" >> "$GITHUB_ENV"
+      - &signer-scripts-pack
+        name: Pack the signer's scripts and license source facts
+        id: scripts-pack
+        if: &signer-pack-if env.SIGNER_PACK != 'skip'
+        shell: bash
+        run: |
+          # Why: 2026-12-14-signer-license-facts.md
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "::error title=Signer scripts::checkout is $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+          ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1 || bash scripts/ci/init-submodule.sh ghostty-next
+          d="$RUNNER_TEMP/signer-kit" && rm -rf "$d" && mkdir -p "$d/.signer" && t="$d/scripts-ci.tar"
+          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
+          GIT_NO_LAZY_FETCH=1 git archive -o "$t" HEAD LICENSE cmux-tui/build-support/notices scripts \
+            ':(exclude)scripts/measure' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' ':(exclude)scripts/gallery-matrix' \
+            ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys' ':(exclude)scripts/**/tests' ':(exclude)scripts/**/test_*'
+          tar -rf "$t" -C "$d" .signer/license-source-facts.env
+          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - &signer-scripts-upload
+        name: Upload the signer's scripts
+        if: *signer-pack-if
+        uses: *a-upload
+        with:
+          name: nightly-signer-scripts-${{ github.sha }}-${{ github.job }}
+          path: ${{ runner.temp }}/signer-kit/scripts-ci.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1  # retention-class: handoff
   # Why: jobs/recover-nightly-next-notarization.md
   recover-nightly-next-notarization:
     environment: ${{ needs.decide.outputs.environment }}
@@ -3976,8 +4021,35 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
     steps:
       - *hold-the-whole-mac
-      - *github-token-for-git
-      - *checkout-default
+      - name: Download the signer's scripts (find-nightly-next-recovery packed them)
+        uses: *a-download
+        with:
+          name: nightly-signer-scripts-${{ github.sha }}-find-nightly-next-recovery
+          path: ${{ runner.temp }}/nightly-scripts
+      - &admit-signer-scripts
+        name: Admit this run's signing scripts by their digest (no checkout, no git token)
+        id: signer-scripts
+        shell: bash
+        env:
+          WANT_SHA256: ${{ join(needs.*.outputs.scripts_sha256, '') }}
+        run: |
+          # Why: 2026-12-14-signer-scripts-by-digest.md
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" from=""
+          if [ -n "$WANT_SHA256" ] && [ -f "$t" ]; then
+            got=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)
+            [ "$got" = "$WANT_SHA256" ] || { echo "::error title=Signer scripts::this run's scripts are sha256 $got, not the $WANT_SHA256 their pack recorded; nothing runs"; exit 1; }
+            from="this run's pack, sha256 $got"
+          else
+            m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git" t="$RUNNER_TEMP/signer-scripts.tar"
+            if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+              git --git-dir="$m" archive -o "$t" "$GITHUB_SHA" scripts && from="the host's git mirror at $GITHUB_SHA"
+            fi
+          fi
+          [ -n "$from" ] || { echo "::error title=Signer scripts::no packed scripts for this run and no ready host mirror holds $GITHUB_SHA"; exit 1; }
+          rm -rf "$ws/.publish-tooling" "$ws/scripts" "$ws/.signer" && mkdir -p "$ws/.publish-tooling"
+          tar -xf "$t" -C "$ws/.publish-tooling" && tar -xf "$t" -C "$ws"
+          echo "signing scripts from $from; github.com git fetches this job: 0"
       - &nightly-step-dup-8
         name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
@@ -3999,9 +4071,6 @@ jobs:
           GH_FALLBACK_TOKEN: ${{ github.token }}
         run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
       - *wait-through-github-api-rate-l
-      - *legacy-route-shared-5
-      - name: Parse signing and notarize scripts with /bin/bash 3.2
-        run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
       - name: Download create-dmg
         uses: *a-download
         with:
@@ -5747,30 +5816,7 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *nightly-scripts-download
-      - &admit-signer-scripts
-        name: Admit this run's signing scripts by their digest (no checkout, no git token)
-        id: signer-scripts
-        shell: bash
-        env:
-          WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.scripts_sha256 }}
-        run: |
-          # Why: 2026-12-14-signer-scripts-by-digest.md
-          set -euo pipefail
-          ws="$GITHUB_WORKSPACE" t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" from=""
-          if [ -n "$WANT_SHA256" ] && [ -f "$t" ]; then
-            got=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)
-            [ "$got" = "$WANT_SHA256" ] || { echo "::error title=Signer scripts::this run's scripts are sha256 $got, not the $WANT_SHA256 their pack recorded; nothing runs"; exit 1; }
-            from="this run's pack, sha256 $got"
-          else
-            m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git" t="$RUNNER_TEMP/signer-scripts.tar"
-            if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
-              git --git-dir="$m" archive -o "$t" "$GITHUB_SHA" scripts && from="the host's git mirror at $GITHUB_SHA"
-            fi
-          fi
-          [ -n "$from" ] || { echo "::error title=Signer scripts::no packed scripts for this run and no ready host mirror holds $GITHUB_SHA"; exit 1; }
-          rm -rf "$ws/.publish-tooling" "$ws/scripts" && mkdir -p "$ws/.publish-tooling"
-          tar -xf "$t" -C "$ws/.publish-tooling" && tar -xf "$t" -C "$ws"
-          echo "signing scripts from $from; github.com git fetches this job: 0"
+      - *admit-signer-scripts
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
@@ -5962,7 +6008,7 @@ jobs:
       needs.resolve-nightly-cmux-tui-client.result == 'success' &&
       needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' &&
       needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'
-    runs-on: *nightly-jit-runs-on
+    runs-on: *need-secret-runner
     concurrency: &nightly-source-admission-queue
       group: nightly-next-source-admission-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
       queue: max
@@ -6652,7 +6698,13 @@ jobs:
       # when the cert enters at x61.
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: mkdir -p prepared-app-handoff && tar -C "$(dirname "$CHANNEL_APP_PATH")" -czf prepared-app-handoff/cmux-prepared-app.tar.gz "$(basename "$CHANNEL_APP_PATH")"
+        run: |
+          set -eo pipefail
+          mkdir -p prepared-app-handoff
+          compressor=(gzip -1)
+          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 4 -6); fi
+          tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
+            "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
       - name: Record unsigned app digest for signer shadow
         if: *same-if-40
         env:
@@ -6739,16 +6791,6 @@ jobs:
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" signed
       - *x73
-      - name: Compare the signer shadow with the live signed app
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          mode: compare
-          deadline: 5s
-          app: ${{ env.CHANNEL_APP_PATH }}
       - *x74
       - *x75
       - *x76
@@ -6791,6 +6833,17 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
+      # Compare the restored app while the mounted DMG verifies. Keep the matrix handoff first.
+      - name: Compare the signer shadow with the live signed app
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          mode: compare
+          deadline: 5s
+          app: ${{ env.CHANNEL_APP_PATH }}
       - name: Finish verifying the final DMG
         if: ${{ !env.LEFT_SLOT }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join
@@ -7805,6 +7858,7 @@ jobs:
       actions: read # the overlay's artifact ZIP, over parallel range requests
     outputs:
       app: ${{ steps.graft.outputs.app }}
+      scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
     env: &live-code-variant-env
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
@@ -7838,6 +7892,8 @@ jobs:
       - *set-up-node
       - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
+      - *signer-scripts-pack
+      - *signer-scripts-upload
       - name: Upload the grafted variant
         uses: *a-upload
         with:
@@ -7869,10 +7925,13 @@ jobs:
     env: *live-code-variant-env
     steps:
       - *hold-the-whole-mac
-      - *github-token-for-git
-      - *checkout-default
+      - name: Download the signer's scripts (prepare-live-code-variant packed them)
+        uses: *a-download
+        with:
+          name: nightly-signer-scripts-${{ github.sha }}-prepare-live-code-variant
+          path: ${{ runner.temp }}/nightly-scripts
+      - *admit-signer-scripts
       - *nightly-step-dup-8
-      - *legacy-route-shared-5
       - name: Download the grafted variant
         uses: *a-download
         with:
