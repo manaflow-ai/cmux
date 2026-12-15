@@ -315,7 +315,10 @@ def main():
             path = os.path.join(OUT, "both-%d.png" % (i + 1))
             subprocess.run(["screencapture", "-C", "-x", path], timeout=30)
             # The worker's own windows are the cursor panels: where they are and whether they show.
-            panels = [w for w in windows() if w.get("pid") == worker.proc.pid]
+            shown = windows()
+            with open(os.path.join(OUT, "windows-%d.jsonl" % (i + 1)), "w") as f:
+                f.write("".join(json.dumps(w) + "\n" for w in shown))
+            panels = [w for w in shown if w.get("pid") == worker.proc.pid]
             note(phase="still", path=path, t_video=round(time.time() - video_t0, 2), panels=panels)
             print("CTC-SETUP still %d panels %s" % (i + 1, json.dumps(panels)), flush=True)
 
