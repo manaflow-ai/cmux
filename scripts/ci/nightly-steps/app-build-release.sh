@@ -241,6 +241,16 @@ elif [[ "$derived_data" != /* ]]; then
   # compile cache with 0 hits in 1200 lookups. Map it to /^dd too so the keys agree.
   read_compilation_cache_settings "" "$PWD/$derived_data"
 fi
+# The host prefix maps can re-read the socket settings. Report the resulting configuration
+# without changing build_cache, which also controls whether the step retries a failure.
+reported_cache="$build_cache"
+if [[ "$reported_cache" != cold ]]; then
+  if [[ " ${fleet_cache_settings[*]} " == *" COMPILATION_CACHE_REMOTE_SERVICE_PATH="* ]]; then
+    reported_cache=fleet
+  else
+    reported_cache=unavailable
+  fi
+fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
 # (spm_artifact_preflight.py). The project's local packages are read from cmux.xcodeproj, since the seeded tree
@@ -325,6 +335,8 @@ run_release_build() (
 # The job summary's build lines (LOG CACHE). They never fail the build, and a tree without the helper (a test
 # harness that copies only the helpers it knows) skips them.
 summarize_release_build() {
+  set -- "$@" "${phase_setup:-unknown}" "${phase_host:-unknown}" "${phase_seed:-unknown}" \
+    "${phase_preflight:-unknown}" "${phase_build:-unknown}" "${phase_retry:-unknown}"
   [[ -f scripts/ci/nightly-steps/release-build-summary.sh ]] && bash scripts/ci/nightly-steps/release-build-summary.sh "$@" || true
 }
 # The host root's products go to this workspace while the lock is still held.
@@ -356,7 +368,7 @@ finalize_release_products() {
       nightly_phase "universal fallback xcodebuild (status $fallback_status)"
       set -e
       [[ "$fallback_status" -eq 0 ]] || { fail_host_build "$fallback_status"; exit "$fallback_status"; }
-      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$build_cache"
+      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$reported_cache"
     fi
   fi
   finish_host_build
@@ -430,10 +442,14 @@ if [[ -n "$release_retry" ]]; then
   fi
   [[ "$retry_status" -eq 0 ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"
   [[ "$retry_status" -eq 0 ]] || { fail_host_build "$retry_status"; exit "$retry_status"; }
-  summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$([[ $build_cache == fleet ]] && echo fallback || echo "$build_cache")"
+  retry_cache="$reported_cache"
+  if [[ "$retry_mode" == 2 ]]; then retry_cache=disabled
+  elif [[ "$reported_cache" == fleet ]]; then retry_cache=fallback
+  fi
+  summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$retry_cache"
   finalize_release_products
 elif [[ "$release_status" -eq 0 ]]; then
-  summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$build_cache"
+  summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$reported_cache"
   finalize_release_products
 else
   fail_host_build "$release_status"

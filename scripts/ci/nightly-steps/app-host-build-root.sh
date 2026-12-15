@@ -24,6 +24,8 @@
 host_root=""
 build_root="$PWD"
 derived_data=build-universal
+# Fixed reasons only. The earlier slot prepare does not identify the host tree used for Release.
+host_fallback=not_enabled
 nightly_host_root_take() {
   local default_root="/Users/Shared/cmux-build-fleet/xcode/nightly-next"
   [[ "${BUILD_TRACK:-}" == rc ]] && default_root="/Users/Shared/cmux-build-fleet/xcode/rc"
@@ -32,12 +34,15 @@ nightly_host_root_take() {
   # A cold measurement run (DECIDE_COLD_CACHE_DISABLE) builds on nothing kept.
   [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_NIGHTLY_HOST_BUILD_ROOT:-}" == 1 && -z "${DECIDE_COLD_CACHE_DISABLE:-}" ]] || return 0
   if ! { mkdir -p "$root" && exec 9>>"$root/lock"; }; then
+    host_fallback=lock_open_failed
     echo "::notice title=nightly host build root::cannot open $root/lock; building in this slot's own tree"
     return 0
   fi
   python3 -I scripts/cmux-next/host_build_lock.py acquire "$root/lock" --fd 9 || status=$?
   if (( status != 0 )); then
     exec 9>&-
+    host_fallback=lock_error
+    if (( status == 1 )); then host_fallback=lock_busy; fi
     echo "::notice title=nightly host build root::$root is busy or unusable (status $status); building in this slot's own tree"
     return 0
   fi
@@ -69,7 +74,12 @@ nightly_host_root_take() {
     echo "nightly host build root: building $head in $build_root into $derived_data"
   else
     exec 9>&-
+    host_fallback=setup_failed
     echo "::warning title=nightly host build root::setting up $root failed; building in this slot's own tree"
   fi
 }
 nightly_host_root_take
+if [[ -z "$host_root" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  if [[ -n "${DECIDE_COLD_CACHE_DISABLE:-}" ]]; then host_fallback=cold_requested; fi
+  echo "::notice title=Nightly Release state::v=1 mode=fallback reason=$host_fallback tree=slot cas_pruned=unknown load1_prepare=unknown cpus=unknown" || true
+fi
