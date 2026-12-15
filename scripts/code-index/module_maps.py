@@ -14,6 +14,10 @@ Maps are generated per commit and never committed: with ~270 merges a day, thous
 constantly. code-index-module-maps.yml generates them for the feat-cmux-next tip and saves them to the NEXT cache
 bucket (namespace code-index, key cmux-module-maps-<sha>, pointer latest/cmux-module-maps-). Every map names its
 commit. The checkout needs history back --days (a blobless shallow fetch is enough). Python 3.9+, stdlib only.
+
+--index takes the precise code index for the same commit (cmux-infra tools/code_index.py: SQLite, .sqlite or
+.sqlite.gz) or a blast_radius json.gz. With the SQLite index a map's entry points are its most-referenced definitions
+(references from other files) and its tests include the test files that reference its code most.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ import gzip
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -490,7 +495,7 @@ def generate(top: str, sha: str, days: int = 30, repo: str = DEFAULT_REPO, ref: 
                         source = f
                         break
         if index:
-            decls = index_decls(index, d, churn) or decls
+            decls = (index["entries"].get(d, []) if "entries" in index else index_decls(index, d, churn)) or decls
         decls.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
         entries[d] = decls
         if not purpose and decls:
@@ -507,7 +512,8 @@ def generate(top: str, sha: str, days: int = 30, repo: str = DEFAULT_REPO, ref: 
         maps[d] = {
             "md": render(d, repo, sha, commit_time, days, purposes, entries.get(d, []), sub_files[d], sub_code[d],
                          sub_hot[d], churn, sub_auth[d], codeowners_for(rules, d), tests_for(d, sub_tests[d],
-                                                                                              tests_all, areas),
+                                                                                              tests_all, areas,
+                                                                                              covering(index, d)),
                          child_of.get(d, []), by_dir.get(d, []), co.get(d)),
             "newest_change": sub_newest.get(d, 0),
         }
@@ -532,11 +538,72 @@ def index_decls(index: dict, d: str, churn) -> list:
     return out
 
 
-def tests_for(d: str, inside: list[str], tests_all: list[str], areas: list[dict]) -> list[str]:
+ENTRY_KINDS = ("fn", "type", "method")  # a module is referenced by every path through it: noise
+ENTRY_MAX = 12  # per directory, before render's cut to 8 names
+COVER_MAX = 3
+
+
+def sqlite_index(path: str | Path) -> dict:
+    """Entry points and covering tests per directory from a code-index SQLite file (cmux-infra tools/code_index.py:
+    files, syms, defs, refs). entries[d]: the definitions in D's own files, the most referenced from other files
+    first. tests[d]: the test files outside D whose references land most on definitions under D (its subtree)."""
+    path = Path(path)
+    if path.suffix == ".gz":
+        raw = path.with_suffix("")
+        if not raw.exists():
+            raw.write_bytes(gzip.decompress(path.read_bytes()))
+        path = raw
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        files = dict(db.execute("SELECT id, path FROM files"))
+        marks = ",".join("?" * len(ENTRY_KINDS))
+        by_dir: dict[str, list] = collections.defaultdict(list)
+        for fid, line, kind, name, refs in db.execute(
+                "SELECT d.file, d.line, s.kind, s.name, (SELECT count(*) FROM refs r WHERE r.sym = d.sym AND "
+                f"r.file != d.file) FROM defs d JOIN syms s ON s.id = d.sym WHERE s.kind IN ({marks})", ENTRY_KINDS):
+            f = files.get(fid, "")
+            if refs and name and not TEST_RE.search(f):
+                by_dir[f.rsplit("/", 1)[0] if "/" in f else ""].append(
+                    (0, -refs, f, line, KIND_WORD.get(kind, kind), name))
+        entries = {d: sorted(x, key=lambda e: (e[1], e[2], e[3]))[:ENTRY_MAX] for d, x in by_dir.items()}
+        db.execute("CREATE TEMP TABLE test_files(id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO test_files VALUES (?)",
+                       [(i,) for i, f in files.items() if TEST_RE.search(f) and ext_of(f) in CODE_EXT])
+        hits: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+        for tid, fid, n in db.execute(
+                "SELECT r.file, d.file, count(*) FROM refs r JOIN test_files t ON t.id = r.file "
+                "JOIN defs d ON d.sym = r.sym WHERE d.file != r.file GROUP BY r.file, d.file"):
+            f = files.get(fid, "")
+            if TEST_RE.search(f):
+                continue
+            for d in parents(f):
+                if not files[tid].startswith(d + "/"):  # tests inside D are listed already, by folder
+                    hits[d][files[tid]] += n
+        tests = {d: [t for t, _ in c.most_common(COVER_MAX)] for d, c in hits.items()}
+    finally:
+        db.close()
+    return {"entries": entries, "tests": tests}
+
+
+KIND_WORD = {"fn": "fn", "type": "type", "method": "method"}
+
+
+def covering(index: dict | None, d: str) -> list[str]:
+    return (index or {}).get("tests", {}).get(d, [])
+
+
+def load_index(path: str) -> dict:
+    if path.endswith((".sqlite", ".sqlite.gz", ".db", ".db.gz")):
+        return sqlite_index(path)
+    return json.loads(gzip.decompress(Path(path).read_bytes()))
+
+
+def tests_for(d: str, inside: list[str], tests_all: list[str], areas: list[dict], by_refs=()) -> list[str]:
     out = []
     if inside:
         dirs = collections.Counter(t.rsplit("/", 1)[0] for t in inside)
         out += [f"{x}/ ({n})" for x, n in dirs.most_common(3)]
+    out += list(by_refs)[:COVER_MAX]
     base = d.rsplit("/", 1)[-1]
     if len(base) >= 4 and base.lower() not in GENERIC:
         b = base.lower()
@@ -631,10 +698,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repo", default=DEFAULT_REPO)
     s.add_argument("--ref", default="")
     s.add_argument("--days", type=int, default=30)
-    s.add_argument("--index", help="a code index (json.gz: files, symbols with d=[[file index, line]]) for entry points")
+    s.add_argument("--index", help="the code index for this commit: tools/code_index.py's SQLite (.sqlite[.gz]) for "
+                   "entry points by references and covering tests, or a json.gz (files, symbols with d=[[fi, line]])")
     s.add_argument("--out", required=True)
     a = p.parse_args(argv)
-    index = json.loads(gzip.decompress(Path(a.index).read_bytes())) if a.index else None
+    index = load_index(a.index) if a.index else None
     data = generate(a.checkout, a.sha, a.days, a.repo, a.ref, index)
     blob = gzip.compress(json.dumps(data, separators=(",", ":")).encode(), 9)
     Path(a.out).write_bytes(blob)
