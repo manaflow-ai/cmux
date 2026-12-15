@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49566192797",
+  "recorded_at": "2026-12-15T14:56:15Z",
+  "reason": "cmux-tui e9746e884662 changes the image's cmux-tui (pinned 09d3417fe024)",
+  "dry_run": false,
+  "cmux_tui": "e9746e884662557e6d302574adc0278c154fde70",
+  "fixes": [
+    {
+      "sha": "c61ddc241e320629a162f0a29fcb6258c4bff676",
+      "mergedAt": "2026-12-15T13:58:41Z",
+      "subject": "feat(acpmux): persistent session-scoped artifact store, RPC endpoints, and cmux artifact CLI (#84055)"
+    },
+    {
+      "sha": "538ef1037f713d61a39587a0f8f009088eaceea8",
+      "mergedAt": "2026-12-15T13:57:00Z",
+      "subject": "acpmux: shard-gate probe_early_options tests (base red on next-acpmux-test-shards) (#84613)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T14:56:15Z",
+    "snapshot_id": "sh-d23d3a7f4286429190b84181c5898a73",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49566192797): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "37f2aff997e73b1eb586426d1d7d9c16144733bc",
+    "image": "cloud-native-auto-e9746e88-49566192797-1",
+    "revision": "ci-49566192797-1",
+    "at": "2026-12-15T14:56:15Z"
+  },
+  "rolled_back": false
+}
