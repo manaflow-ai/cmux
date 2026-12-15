@@ -66,7 +66,10 @@ fn hub() -> Arc<Hub> {
                         "nofork": agent("nofork", json!({"FAKE_NO_FORK": "1"})),
                         "slow": agent("slow", json!({"FAKE_FORK_DELAY_MS": "400"})),
                         "native": {"kind": "claude-stdio", "family": "claude",
-                                   "argv": ["python3", claude]}},
+                                   "argv": ["python3", claude]},
+                        // Not a flavor: Grok Build, whose `ask` mode asks nothing and which has no
+                        // reviewed asking mode (cmux#83986).
+                        "grok": agent("grok", json!({"FAKE_GROK_MODES": "1"}))},
                      // Each fake flavor has a mode that asks, as every real harness does: a switch
                      // never starts a fork that asks less than its chat (`start_mode.rs`).
                      "webAskingModes": {"plain": ["normal", "strict"],
@@ -427,6 +430,42 @@ async fn the_persons_switch_onto_a_harness_that_cannot_ask_runs_and_an_agents_is
     let forked =
         events.iter().find(|e| e.dir == "mux" && e.kind == "forked").expect("a forked record");
     assert_eq!(forked.msg["switch"], true, "the person's switch is marked for the app's line");
+    hub.prompt(&fork, text("TWO"), "test", false).await.unwrap();
+    assert!(replies(&hub, &fork).contains("TWO"));
+}
+
+/// cmux#83986: switching a Claude chat that asks onto Grok in the model menu flashed "Switching to
+/// Grok 4.7…" and left the prompt unsent. Grok offers a mode named `ask` (its question-only mode),
+/// which asks nothing: acpmux tried it, found it asks less, and refused the switch as a harness
+/// whose asking mode failed, not as one that cannot ask, so the person's own switch was refused as
+/// an agent's is. It runs now, as the switch onto any harness that cannot ask does; an agent's
+/// switch onto it is still refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_persons_switch_onto_grok_whose_ask_mode_asks_nothing_runs() {
+    let hub = hub();
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, text("ONE"), "test", false).await.unwrap();
+    let onto = |person| Retarget { harness: "grok".into(), model: None, remote: false, person };
+
+    let before = live(&hub);
+    let refused = hub
+        .fork_to(&parent, onto(false), None, None, Default::default(), None, true)
+        .await
+        .err()
+        .expect("an agent's switch onto Grok is refused");
+    assert!(refused.message.contains("would ask less than this one"), "{}", refused.message);
+    assert_eq!(live(&hub), before, "a refused switch leaves no session");
+
+    let fork = hub
+        .fork_to(&parent, onto(true), None, None, Default::default(), None, true)
+        .await
+        .unwrap_or_else(|e| panic!("the person's switch onto Grok was refused: {}", e.message));
+    assert_eq!(fork.meta().harness, "grok");
+    assert_eq!(fork.meta().parent_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(live(&hub), before + 1);
     hub.prompt(&fork, text("TWO"), "test", false).await.unwrap();
     assert!(replies(&hub, &fork).contains("TWO"));
 }

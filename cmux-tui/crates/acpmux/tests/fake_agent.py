@@ -3019,6 +3019,11 @@ def main():
             # FAKE_FULL_ACCESS=1: a harness that also offers a full-access mode.
             if os.environ.get("FAKE_FULL_ACCESS") == "1" and "modes" in result:
                 result["modes"]["availableModes"].append({"id": "full-access", "name": "Full access"})
+            # FAKE_GROK_MODES=1: Grok Build's ACP modes (grok 2.0.15): "default" (Agent), "plan" and
+            # "ask", its question-only mode, which asks no permission (cmux#83986).
+            if os.environ.get("FAKE_GROK_MODES") == "1":
+                result["modes"] = {"currentModeId": "default", "availableModes": [
+                    {"id": "default", "name": "Agent"}, {"id": "plan", "name": "Plan"}, {"id": "ask", "name": "Ask"}]}
             # FAKE_ASK_MODE=1: the sample harness's one mode, "ask".
             if os.environ.get("FAKE_ASK_MODE") == "1":
                 result["modes"] = {"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}]}
