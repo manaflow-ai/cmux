@@ -324,16 +324,37 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
     # Without this, a /var versus /private/var spelling mismatch makes the
     # base archive empty and turns inherited god-file debt into new failures.
     package_rel="$(pkg_rel "$root" "$repo")"
-    archive_paths=("$package_rel")
-    # cmux-tui is optional in focused fixtures and partial checkouts. A missing
-    # pathspec makes git archive fail before it writes the Swift package, which
-    # leaves base measurements empty and falsely turns inherited debt into new
-    # failures.
-    if git -C "$repo" cat-file -e "$base_commit:cmux-tui" 2>/dev/null; then
-      archive_paths+=(cmux-tui)
+    archive_paths=()
+    if [[ -n "$files" ]]; then
+      # --file: the base side measures only what the head side does, the named files and the
+      # modules of named Swift Sources files, so archive only those. The whole package and
+      # cmux-tui is thousands of blobs a blobless clone (agent-preflight's) fetches before the
+      # first line is counted: no-godfiles "timed out after 12s" (run 49665636337, 2026-12-15).
+      # ls-tree keeps the paths the base has (trees are local): a pathspec git archive cannot
+      # match makes it write nothing. git archive fetches what it lacks in one batch.
+      while IFS= read -r rel; do archive_paths+=("$rel"); done < <(
+        printf '%s' "$files" | while IFS= read -r rel; do
+          printf '%s\n' "$rel"
+          if [[ "$rel" == "$package_rel"/Sources/*.swift ]]; then
+            module="${rel#"$package_rel"/Sources/}"
+            printf '%s\n' "$package_rel/Sources/${module%%/*}"
+          fi
+        done | LC_ALL=C sort -u | tr '\n' '\0' |
+          xargs -0 git -C "$repo" --literal-pathspecs ls-tree --name-only "$base_commit" -- 2>/dev/null || true)
+    else
+      archive_paths=("$package_rel")
+      # cmux-tui is optional in focused fixtures and partial checkouts. A missing
+      # pathspec makes git archive fail before it writes the Swift package, which
+      # leaves base measurements empty and falsely turns inherited debt into new
+      # failures.
+      if git -C "$repo" cat-file -e "$base_commit:cmux-tui" 2>/dev/null; then
+        archive_paths+=(cmux-tui)
+      fi
     fi
-    git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
-      tar -x -C "$base_tree" 2>/dev/null || true
+    if (( ${#archive_paths[@]} )); then
+      git -C "$repo" --literal-pathspecs archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
+        tar -x -C "$base_tree" 2>/dev/null || true
+    fi
     measure "$base_tree/$package_rel" "$base_tree" "$base_commit" > "$base_measurements"
     report="$(evaluate 1)"
   else
@@ -380,11 +401,25 @@ blob_counts() { # stdin: one REV:PATH per line -> one "lines fns" per line, "0 0
     }'
   rm -f "$specs"
 }
+promisor_remote() { # the remote missing blobs come from, by any name; empty in a full clone
+  local name
+  name="$(git -C "$repo" config --get extensions.partialclone 2>/dev/null || true)"
+  if [[ -z "$name" ]]; then
+    name="$(git -C "$repo" config --get-regexp '^remote\..*\.promisor$' 2>/dev/null |
+      awk '$2 == "true" { k = $1; sub(/^remote\./, "", k); sub(/\.promisor$/, "", k); print k; exit }' || true)"
+  fi
+  [[ -n "$name" && "$(git -C "$repo" config --get "remote.$name.promisor" 2>/dev/null)" == true ]] && printf '%s\n' "$name"
+  return 0
+}
 prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless clone lacks in one fetch
   # In a partial clone each blob cat-file --batch lacks is its own lazy fetch, one pack each: 1277 packs/h and
   # 1035 packs in one lane VM's cmux mirror (2026-11-29). Trees are local, so one rev-list per path (lazy
   # fetch off) names the missing blob ids, and one fetch writes one pack. A full clone skips all of it.
-  if [[ "$(git -C "$repo" config --get remote.origin.promisor 2>/dev/null)" != true ]]; then
+  # The promisor remote is whichever remote the blobless fetch came from: origin in a clone,
+  # pr-head in agent-preflight's checkout. Asking for origin alone skipped the prefetch there.
+  local remote
+  remote="$(promisor_remote)"
+  if [[ -z "$remote" ]]; then
     cat > /dev/null
     return 0
   fi
@@ -409,7 +444,7 @@ prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless cl
   [[ -n "$ids" ]] || return 0
   printf '%s\n' "$ids" |
     GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
-      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
+      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin "$remote" \
       2>/dev/null || true
 }
 grower() { # key allowed_lines allowed_fns
