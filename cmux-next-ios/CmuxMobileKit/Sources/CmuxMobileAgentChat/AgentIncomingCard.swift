@@ -18,9 +18,6 @@ struct AgentIncomingCard: View {
     var foldRowID: String? = nil
     @State private var open: Set<Int> = []
 
-    /// The key of a stacked message's long body.
-    static func stackedFoldID(_ rowID: String, _ index: Int) -> String { "\(rowID).\(index)" }
-
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
             chiefBubble(message)
@@ -86,7 +83,11 @@ struct AgentIncomingCard: View {
                 SentAttachments(attachments: attachments)
             }
             if incoming.messages.count == 1 {
-                ChatLongBody(text: incoming.messages[0].text, rowID: foldRowID)
+                if incoming.isNotice {
+                    ChatLongBody(text: incoming.messages[0].text, rowID: foldRowID)
+                } else {
+                    MarkdownView(markdown: incoming.messages[0].text, margin: 0)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(incoming.messages.enumerated()), id: \.offset) { index, message in
@@ -195,7 +196,7 @@ struct AgentIncomingCard: View {
             .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
-                ChatLongBody(text: message.text, rowID: foldRowID.map { Self.stackedFoldID($0, index) })
+                MarkdownView(markdown: message.text, margin: 0)
             }
         }
         .padding(.vertical, 8)

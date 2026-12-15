@@ -2,8 +2,8 @@
 import CmuxMobileMarkdown
 import SwiftUI
 
-/// A message body that folds when it is long (`ChatLongFold`): acpmux's notices and another agent's
-/// messages in their card. Short bodies draw as they are. Folded, the head's first lines fade out over a
+/// A notice's body that folds when it is long (`ChatLongFold`): acpmux's bookkeeping ("Background command
+/// finished …" with its output). An agent's own messages never fold (`AgentIncoming.isNotice`). Short bodies draw as they are. Folded, the head's first lines fade out over a
 /// Show more row; open, the body a chunk at a time with Show more (what is left) and Show less.
 ///
 /// `rowID` keys its state in the transcript's disclosures; with no transcript around it (a preview, a

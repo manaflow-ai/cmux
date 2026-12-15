@@ -112,7 +112,7 @@
       }
     },
     "idle.tallestRowPt": {
-      "max": 900,
+      "max": 12000,
       "regress": {
         "pct": 10,
         "abs": 100
@@ -163,5 +163,5 @@
       }
     }
   },
-  "_ratchet": "2026-12-15: giantstream over100 2->0 and worstCpuMs 80->40, idle.tallestRowPt 2400->900, after the long-body fold and code pieces (verifier 002 on 06e92e49: 0, 21.8 ms, 593 pt)."
+  "_ratchet": "2026-12-15: giantstream over100 2->0 and worstCpuMs 80->40, idle.tallestRowPt 2400->900, after the long-body fold and code pieces (verifier 002 on 06e92e49: 0, 21.8 ms, 593 pt). 2026-12-15 later: idle.tallestRowPt back to 12000: only acpmux notices fold now, and the stress chat's 16 KB agent messages draw whole by design (Aziz: a long, important agent message is kept)."
 }

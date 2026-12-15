@@ -48,6 +48,11 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
     /// transcript draws it as the Chief's blue bubble, never the person's own (CMUX-51). Nil for
     /// every other sender and in older payloads.
     public var chief: String?
+    /// A tool's or acpmux's notice (provenance kind `notice`, "[notice from acpmux] Background command
+    /// finished …"): bookkeeping, so a long one folds behind Show more (`ChatLongBody`). An agent's own
+    /// message is never folded, however long (Aziz, 2026-12-15). Nil in older payloads.
+    public var notice: Bool?
+    public var isNotice: Bool { notice == true }
 
     public init(messages: [Message], harness: String? = nil, messageID: String? = nil, raw: String,
                 unverified: Bool = false, edited: Bool = false, chief: String? = nil) {
@@ -205,8 +210,10 @@ extension AgentIncoming {
             // Links line (the Mac's `noticeBody`).
             guard let name = provenance?["notice"]?["sender"]?.nonEmpty ?? provenance?["fromName"]?.nonEmpty
                 ?? provenance?["from"]?.nonEmpty else { break }
-            return AgentIncoming(messages: [Message(sender: name, text: noticeMarkdown(body, notice: provenance?["notice"]))],
-                                 harness: harness, messageID: relay?.id, raw: text)
+            var card = AgentIncoming(messages: [Message(sender: name, text: noticeMarkdown(body, notice: provenance?["notice"]))],
+                                     harness: harness, messageID: relay?.id, raw: text)
+            card.notice = true
+            return card
         default:
             // A kind this build doesn't know, from an agent's address (`acp:…`, or a named sender). A
             // kind it knows as the person's (`person_message`, `auto_resume`) stays theirs.

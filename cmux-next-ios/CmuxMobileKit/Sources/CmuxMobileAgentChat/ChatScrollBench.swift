@@ -90,8 +90,8 @@ final class ChatScrollBench: NSObject {
     /// Whether `row`'s fold is a `ChatLongBody`, whose Show more and Show less snap in one frame.
     static func snapsFold(_ row: ChatRow) -> Bool {
         switch row.kind {
-        case .incoming: return true
-        case .steer(let message): return message.incoming != nil
+        case .incoming(let incoming, _, _): return incoming.isNotice
+        case .steer(let message): return message.incoming?.isNotice == true
         default: return false
         }
     }
@@ -101,10 +101,10 @@ final class ChatScrollBench: NSObject {
     static func isLongBody(_ row: ChatRow) -> Bool {
         switch row.kind {
         case .prompt(let text, _, _, _): return text.utf8.count > 1_500
-        case .incoming(let incoming, _, _): return incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
+        case .incoming(let incoming, _, _): return incoming.isNotice && incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
         case .steer(let message):
             guard let incoming = message.incoming else { return message.text.utf8.count > 1_500 }
-            return incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
+            return incoming.isNotice && incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
         case .block(_, let block):
             switch block.kind {
             case .paragraph(let text), .quote(let text): return text.utf8.count > 3_000

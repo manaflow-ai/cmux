@@ -3091,17 +3091,11 @@ final class ChatRowLookup {
         return hasher.finalize()
     }
 
-    /// How far each long body of another agent's card is open (`ChatLongBody`): its one message's, or
-    /// each stacked message's.
+    /// How far a notice's long body is open (`ChatLongBody`); only a notice folds.
     private static func combineLongFolds(_ incoming: AgentIncoming, rowID: String, _ disclosures: ChatDisclosures,
                                          into hasher: inout Hasher) {
-        if incoming.messages.count == 1 {
-            hasher.combine(ChatLongFold.level(rowID: rowID, in: disclosures))
-        } else {
-            for index in incoming.messages.indices {
-                hasher.combine(ChatLongFold.level(rowID: AgentIncomingCard.stackedFoldID(rowID, index), in: disclosures))
-            }
-        }
+        guard incoming.isNotice, incoming.messages.count == 1 else { return }
+        hasher.combine(ChatLongFold.level(rowID: rowID, in: disclosures))
     }
 
     /// Drawn natively: a native kind in its resting state (an open tool row, group or thought

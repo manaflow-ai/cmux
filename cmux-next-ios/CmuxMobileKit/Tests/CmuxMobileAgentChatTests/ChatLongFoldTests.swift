@@ -108,4 +108,21 @@ import Testing
         let ticks = AgentIncoming.fencingOutput("Last 1 lines of its output:\n```x```")
         #expect(ticks.hasSuffix("\n````"))
     }
+
+    /// Only a notice folds: an agent's long message is the agent's work and draws whole (Aziz, 2026-12-15).
+    @Test func onlyANoticeFolds() throws {
+        func json(_ string: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(string.utf8)) }
+        let long = notice(lines: 80)
+        let notice = try json(#"{"kind":"notice","from":"acpmux","fromName":"acpmux","notice":{"sender":"acpmux","severity":"info"}}"#)
+        #expect(AgentIncoming.parse(text: long, provenance: notice)?.isNotice == true)
+        let agent = try json(#"{"kind":"agent_message","from":"acp:s-1","fromName":"lane-wg"}"#)
+        let message = AgentIncoming.parse(text: long, provenance: agent)
+        #expect(message != nil)
+        #expect(message?.isNotice == false)
+        // An older payload, decoded without the field, is not a notice.
+        var old = try #require(message)
+        old.notice = nil
+        let decoded = try JSONDecoder().decode(AgentIncoming.self, from: JSONEncoder().encode(old))
+        #expect(!decoded.isNotice)
+    }
 }
