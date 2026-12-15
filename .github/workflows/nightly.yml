@@ -3872,6 +3872,7 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
+          # ok-to-fail: keychain cleanup; the keychain is the runner job's own
           ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
             || security delete-keychain build.keychain >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12

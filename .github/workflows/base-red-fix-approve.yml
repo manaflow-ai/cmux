@@ -240,11 +240,13 @@ jobs:
               if [[ "$mine" == "APPROVED $sha" ]]; then echo "#$n: approved at ${sha:0:12} already"; continue; fi
               gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f commit_id="$sha" \
                 -f body="Base-red fix: qualifies at ${sha:0:12} (scripts/ci/base_red_fix_qualifier.py; $RUN_URL). The land queue merges it on green CI." >/dev/null
+              # ok-to-fail: the label is bookkeeping; the review above is the action and its failure ends the step
               gh api -X POST "repos/$repo/issues/$n/labels" -f "labels[]=$LABEL" >/dev/null || true
               echo "#$n: approved at ${sha:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             elif [[ "$in_scope" != true && "$mine" == APPROVED* && -n "$head" && "${mine#APPROVED }" != "$head" ]]; then
               gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=REQUEST_CHANGES \
                 -f body="The App approved ${mine#APPROVED } as a base-red fix; head ${head:0:12} is no longer one ($RUN_URL). A person's review decides it now." >/dev/null
+              # ok-to-fail: the label is bookkeeping; the review above is the action and its failure ends the step
               gh api -X DELETE "repos/$repo/issues/$n/labels/$LABEL" >/dev/null 2>&1 || true
               echo "#$n: approval retracted at ${head:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
