@@ -352,6 +352,17 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
         self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
 
+    def test_fast_tui_build_carries_the_optional_launch_preread(self):
+        script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
+        self.assertIn('preread="$target_dir/aarch64-apple-darwin/release/cmux-launch-preread"', script)
+        self.assertIn('rm -f "$preread"', script)
+        self.assertIn('if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then', script)
+        self.assertIn(
+            'cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked '
+            '--target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}',
+            script,
+        )
+
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)
         self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
