@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49517668697",
+  "recorded_at": "2026-12-15T10:32:49Z",
+  "reason": "cmux-tui 42fb655f0d88 changes the image's cmux-tui (pinned d55d88529f39)",
+  "dry_run": false,
+  "cmux_tui": "42fb655f0d882ed8a6f0f3753f38d5725d9b41d4",
+  "fixes": [
+    {
+      "sha": "cb06ff84c7bf1210bd2a8833fd107548609b63aa",
+      "mergedAt": "2026-12-15T10:00:18Z",
+      "subject": "test(daemon): preserve launch backoff during a socket health event (#84198)"
+    },
+    {
+      "sha": "73dbc89345428a92797552563320db564eb03611",
+      "mergedAt": "2026-12-15T01:51:43-08:00",
+      "subject": "Accept DeepSeek Harness model pairs when starting and switching chats (#84447)"
+    },
+    {
+      "sha": "13bc37a777c01d732bbd1f18b7da07c9bd0edfca",
+      "mergedAt": "2026-12-15T09:50:48Z",
+      "subject": "perf(terminal-projection): print printable ASCII a row at a time (#84296)"
+    },
+    {
+      "sha": "9e144b7556aa9235459bcba092b2794d69de364c",
+      "mergedAt": "2026-12-15T09:50:45Z",
+      "subject": "perf(message-preview): render into one folded text buffer (#83235)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T10:32:49Z",
+    "snapshot_id": "sh-4aff0cde34454ca4a7871bd8fdff2fd9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49517668697): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7f589585aa38473be8efddc04cf397609dc52689",
+    "image": "cloud-native-auto-42fb655f-49517668697-1",
+    "revision": "ci-49517668697-1",
+    "at": "2026-12-15T10:32:49Z"
+  },
+  "rolled_back": false
+}
