@@ -24,8 +24,9 @@ extension DemoDriver {
         await pause(1.2)
         InlineComposerDemo.post(.send)
         await pause(3.2)
-        // A start the Mac refuses: the draft comes back, with why.
-        shell.mockCreation.failNext = "The Mac couldn't start Claude Code in ~/code/cmux: the folder is not trusted yet."
+        // A start the Mac refuses: the draft comes back, with why (the live Mac's words for a folder
+        // it has no workspace in; a paired phone has Full access, so never a trust question).
+        shell.mockCreation.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
         shell.mockCreation.failNextForPerson = true
         InlineComposerDemo.post(.open)
         await pause(0.8)
