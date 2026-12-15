@@ -5,7 +5,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # shellcheck disable=SC1090
-source <(sed -n '/^record() {/,/^}/p' "$here/../launch-matrix.sh")
+sed -n '/^record() {/,/^}/p' "$here/../launch-matrix.sh" >"$tmp/record.sh"
+source "$tmp/record.sh"
 load1() { echo 1.5; }
 OUT="$tmp" NAME=app KIND=home
 LM_OTHERS="452 " record warm 1 '{"window_on_screen": 600}' '{"prompt_seen": false}' >/dev/null

@@ -522,6 +522,23 @@ def all_slots(hosts: list[str]) -> list[dict]:
     return slots
 
 
+SETUP_DEADLINE_S = 3 * 3600  # a first setup is 15-40 min (2 h on a loaded Mac); past this it is stuck, not "setup"
+
+
+def setup_stalled(s: dict, now: float) -> str | None:
+    """Why a not-ready slot has been in `setup` past SETUP_DEADLINE_S, else None. 2026-12-14: two slots read `setup`
+    for 14 h, one refused at the disk floor and one timed out in a daemon fetch, with nobody alerted: an unfinished
+    setup is an error state (`unhealthy`, which status and the alert path already carry) once the deadline passes,
+    whatever is written (a dead build's busy lock, a failed last run, or no state at all)."""
+    last = s.get("last") if isinstance(s.get("last"), dict) else {}
+    setup = s.get("setup") if isinstance(s.get("setup"), dict) else {}
+    stamps = [x for x in (s.get("busy_since"), last.get("ts"), setup.get("ts")) if isinstance(x, (int, float))]
+    if not stamps or now - max(stamps) < SETUP_DEADLINE_S:
+        return None
+    why = last.get("error") if last.get("ok") is False and last.get("error") else "setup never finished"
+    return f"setup stalled {int((now - max(stamps)) // 3600)} h: {str(why)[:160]}; `loop setup HOST --slot NAME` again"
+
+
 def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     """The one answer to "is this slot free?", read by status, lease and pick alike (2026-12-09: status printed
     `free` for a slot still in setup and lease then refused it with a bare "no free slot"). Returns (phase, detail),
@@ -537,10 +554,15 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     unmet = s.get("unhealthy")
     if unmet or s.get("state") == "unhealthy":
         return "unhealthy", "; ".join(unmet) if isinstance(unmet, list) else str(unmet or "unhealthy")
+    if s.get("state") == NO_CAPTURE:
+        return NO_CAPTURE, str(s.get("no_capture") or "its side app cannot take a screenshot")
     owner = str(s.get("owner") or "")
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
+        stuck = setup_stalled(s, now)
+        if stuck:
+            return "unhealthy", stuck
         if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
@@ -4236,6 +4258,72 @@ def slot_unmet(p, state: dict) -> list[str]:
     return unmet
 
 
+# A slot whose side app holds no Screen Recording grant reads `no-capture`, never free: no lease picks it (every lease
+# takes a first-pixel screenshot and its holder works by looking); a push, which takes none, still may. 2026-12-14,
+# a fleet Mac: both slots read free while `computer-use status` in their app said permissions.screen_capture
+# denied, so a lease got a slot whose every screenshot failed "the screen_capture permission is not granted". The
+# verdict lives on the host (slot-X/capture.json), so every client that reads status sees it. status asks a running
+# app at most every CAPTURE_PROBE_EVERY_S; a stopped app keeps its last verdict, a denial for CAPTURE_DENIED_TTL_S
+# (its next run asks again; a push or an explicit --slot lease runs it).
+NO_CAPTURE = "no-capture"
+CAPTURE_PROBE_EVERY_S = 600
+CAPTURE_DENIED_TTL_S = 6 * 3600
+
+
+def capture_verdict(text: str | None) -> dict | None:
+    """`computer-use status --json` from a slot's app: {"ok", "detail"} for its screen_capture grant, None when it
+    names none (the app is not running, an older CLI)."""
+    got = last_json(text)
+    perms = got.get("permissions") if isinstance(got, dict) else None
+    grant = perms.get("screen_capture") if isinstance(perms, dict) else None
+    if grant == "granted":
+        return {"ok": True, "detail": "screen_capture granted"}
+    if grant == "denied":
+        return {"ok": False, "detail": "its side app's screen_capture permission is denied (computer-use status): "
+                                       "a screenshot of its window fails"}
+    return None
+
+
+def read_capture(p) -> dict | None:
+    try:
+        got = json.loads((p["cache"] / "capture.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) and isinstance(got.get("ok"), bool) else None
+
+
+def write_capture(p, ok: bool, detail: str, now: float | None = None) -> dict:
+    verdict = {"ok": ok, "ts": time.time() if now is None else now, "detail": str(detail)[:300]}
+    try:
+        p["cache"].mkdir(parents=True, exist_ok=True)
+        tmp = p["cache"] / "capture.json.tmp"
+        tmp.write_text(json.dumps(verdict) + "\n")
+        tmp.replace(p["cache"] / "capture.json")
+    except OSError:
+        pass  # an unwritable cache keeps no verdict; status still answers
+    return verdict
+
+
+def capture_probe(p, slot: str) -> dict | None:
+    """Ask the slot's running app for its screen_capture grant (no screenshot, no prompt) and keep the answer."""
+    try:
+        res = side(p, "cli", side_name(slot), "--", "computer-use", "status", "--json", check=False, timeout=30,
+                   touch=False)
+    except Exception:  # noqa: BLE001 - a probe that hangs or fails says nothing; status still answers
+        return None
+    verdict = capture_verdict(res.stdout)
+    return write_capture(p, verdict["ok"], verdict["detail"]) if verdict else None
+
+
+def no_capture(verdict: dict | None, now: float | None = None) -> str | None:
+    """Why this slot cannot screenshot its window, from its kept verdict, else None."""
+    now = time.time() if now is None else now
+    if isinstance(verdict, dict) and verdict.get("ok") is False \
+            and now - float(verdict.get("ts") or 0) < CAPTURE_DENIED_TTL_S:
+        return str(verdict.get("detail") or "its last screenshot failed for want of the screen_capture permission")
+    return None
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
     try:
@@ -4247,8 +4335,12 @@ def shot(p, slot: str, out_png: str) -> dict:
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
-    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2),
-            "detail": "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])}
+    detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
+    if ok:
+        write_capture(p, True, "a screenshot of its window succeeded")
+    elif "screen_capture permission is not granted" in detail:
+        write_capture(p, False, detail)
+    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
 
 
 def app_commit(p, slot: str) -> str | None:
@@ -4671,9 +4763,15 @@ def remote_status(args) -> int:
         state["lease"] = lease
         unmet = slot_unmet(p, state) if state.get("ready") else []
         state["unhealthy"] = unmet or None
+        cap = read_capture(p)
+        if state["running"] and (cap is None or time.time() - float(cap.get("ts") or 0) >= CAPTURE_PROBE_EVERY_S):
+            cap = capture_probe(p, state["slot"]) or cap
+        state["capture"] = cap
+        state["no_capture"] = no_capture(cap)
         # An app that quit while idle (stop_app) is a free slot: a lease or push starts it.
         state["state"] = ("leased" if lease and not lease["lapsed"] else
                           "busy" if state.get("busy") else "unhealthy" if unmet else
+                          NO_CAPTURE if state["no_capture"] and state.get("ready") else
                           "free" if state.get("ready") and (state["running"] is not False or state.get("stopped"))
                           else "down" if state.get("ready") else "setup")
         since = last_use(p, state, lease if lease and not lease["lapsed"] else None)
