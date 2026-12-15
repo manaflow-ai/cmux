@@ -668,8 +668,22 @@ export type MinimapTurns = {
   spare?: MinimapTurn[];
 };
 
-/// For a list the next turns are written into, the list whose first `same` turns it holds.
-const agreed = new WeakMap<readonly MinimapTurn[], { list: readonly MinimapTurn[]; same: number }>();
+/// For a list the next turns are written into, the list whose first `same` turns it holds, and that
+/// list's `rewrites` count when they agreed.
+const agreed = new WeakMap<readonly MinimapTurn[], { list: readonly MinimapTurn[]; same: number; rewrites: number }>();
+/// How many times a list was rewritten in place (the spare list, below). A cache keyed by a turns list
+/// (filterTurns, railShowsOffered) holds only while this count is the one it read: React can drop a
+/// render and retry from the same committed read, writing the same spare list again.
+const rewrites = new WeakMap<readonly MinimapTurn[], number>();
+const rewritesOf = (list: readonly MinimapTurn[]) => rewrites.get(list) ?? 0;
+/// How many leading turns `turns` shares with `read` as it was at rewrite `version`; undefined when
+/// unknown without comparing them (no recorded agreement, or `read` rewritten since).
+function sharedWith(turns: readonly MinimapTurn[], read: readonly MinimapTurn[], version: number): number | undefined {
+  if (rewritesOf(read) !== version) return undefined;
+  if (read === turns) return turns.length;
+  const agree = agreed.get(turns);
+  return agree?.list === read && agree.rewrites === version ? agree.same : undefined;
+}
 
 /// Where a rows snapshot first differs (by object) from the previous, found once per snapshot for all readers (VirtualTranscript's arriving rows): rows before `from` in `rows` are those of `base`.
 export type RowsChange = { base: readonly AcpmuxRow[]; rows: readonly AcpmuxRow[]; from: number };
@@ -870,8 +884,9 @@ export function minimapTurns(
   for (let at = agreement?.list === old ? Math.min(agreement.same, keep) : 0; at < keep; at += 1) list[at] = old[at]!;
   list.length = keep;
   for (const turn of tail) list.push(turn);
-  agreed.set(list, { list: old, same: keep });
-  agreed.set(old, { list, same: keep });
+  rewrites.set(list, rewritesOf(list) + 1);
+  agreed.set(list, { list: old, same: keep, rewrites: rewritesOf(old) });
+  agreed.set(old, { list, same: keep, rewrites: rewritesOf(list) });
   const loaded = sameTicks ? oldTicks! : ticksOf(list, oldTicks);
   return withEarlier(list, loaded, old as MinimapTurn[]);
 }
@@ -1226,13 +1241,14 @@ export function foldIncoming(
 /// only those they did not type (a tick's `others`: agent message, notice, task result).
 export type RailFilter = "all" | "mine" | "agents";
 
-/// The turns and ticks a filter keeps, in order, and the new `loadedStart` (counts earlier indexed
-/// turns kept). Pending ticks are dropped: they have no sender yet (ThreadMinimap).
+/// A filter's kept ticks for one ticks list, and the kept turns it last read with them (`lastTurns` at
+/// rewrite `lastRewrites`).
 type FilteredTicksPlan = {
   indices: Int32Array;
   keptTicks: readonly MinimapTick[];
   loadedStart: number;
   lastTurns?: readonly MinimapTurn[];
+  lastRewrites?: number;
   lastKeptTurns?: readonly MinimapTurn[];
 };
 const othersInTicks = new WeakMap<readonly MinimapTick[], boolean>();
@@ -1264,6 +1280,8 @@ function lowerBoundInt32(arr: Int32Array, target: number): number {
   return low;
 }
 
+/// The turns and ticks a filter keeps, in order, and the new `loadedStart` (counts earlier indexed
+/// turns kept). Pending ticks are dropped: they have no sender yet (ThreadMinimap).
 export function filterTurns(
   turns: readonly MinimapTurn[],
   ticks: readonly MinimapTick[],
@@ -1291,34 +1309,27 @@ export function filterTurns(
     byKey.set(cacheKey, plan);
   }
   const { indices, keptTicks } = plan;
-  if (plan.lastTurns === turns && plan.lastKeptTurns) {
-    return { turns: plan.lastKeptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
-  }
-  if (plan.lastTurns && plan.lastKeptTurns) {
-    const agree = agreed.get(turns);
-    if (agree && agree.list === plan.lastTurns) {
-      const from = lowerBoundInt32(indices, agree.same);
-      let same = true;
-      for (let j = from; j < indices.length; j += 1) {
-        if (plan.lastKeptTurns[j] !== turns[indices[j]!]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) {
-        plan.lastTurns = turns;
-        return { turns: plan.lastKeptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
-      }
-      const nextTurns = plan.lastKeptTurns.slice();
-      for (let j = from; j < indices.length; j += 1) nextTurns[j] = turns[indices[j]!]!;
-      plan.lastTurns = turns;
-      plan.lastKeptTurns = nextTurns;
-      return { turns: nextTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
-    }
+  const version = rewritesOf(turns);
+  const shared =
+    plan.lastTurns && plan.lastKeptTurns ? sharedWith(turns, plan.lastTurns, plan.lastRewrites!) : undefined;
+  if (shared !== undefined) {
+    // Kept turns before `shared` are the last read's: compare and copy only from there on.
+    const last = plan.lastKeptTurns!;
+    const from = lowerBoundInt32(indices, shared);
+    let at = from;
+    while (at < indices.length && last[at] === turns[indices[at]!]) at += 1;
+    plan.lastTurns = turns;
+    plan.lastRewrites = version;
+    if (at === indices.length) return { turns: last, ticks: keptTicks, loadedStart: plan.loadedStart };
+    const nextTurns = last.slice();
+    for (; at < indices.length; at += 1) nextTurns[at] = turns[indices[at]!]!;
+    plan.lastKeptTurns = nextTurns;
+    return { turns: nextTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
   }
   const keptTurns: MinimapTurn[] = [];
   for (let j = 0; j < indices.length; j += 1) keptTurns.push(turns[indices[j]!]!);
   plan.lastTurns = turns;
+  plan.lastRewrites = version;
   plan.lastKeptTurns = keptTurns;
   return { turns: keptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
 }
@@ -1501,6 +1512,8 @@ function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
 /// whole walked every turn per streamed record (0.15 ms at 20,000 rows, bench/transcript-replay.bench.ts PROFILE=1).
 type OfferedRun = {
   turns: readonly MinimapTurn[];
+  /// `turns`' rewrite count when read (rewritesOf).
+  rewrites: number;
   ticks: readonly MinimapTick[];
   length: number;
   unions: Uint16Array;
@@ -1527,18 +1540,16 @@ export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly 
   const len = turns.length;
   let from = 0;
   if (last) {
-    let turnsFrom: number;
-    if (last.turns === turns) {
-      turnsFrom = Math.min(last.length, len);
-    } else {
-      const agree = agreed.get(turns);
-      turnsFrom =
-        agree && agree.list === last.turns ? Math.min(agree.same, last.length, len) : keptPrefix(last.turns, turns);
-    }
+    // A list rewritten in place since it was read (a dropped render's retry) shares nothing known.
+    const turnsFrom =
+      rewritesOf(last.turns) !== last.rewrites
+        ? 0
+        : (sharedWith(turns, last.turns, last.rewrites) ?? keptPrefix(last.turns, turns));
     const ticksFrom = last.ticks === ticks ? Math.min(last.length, ticks.length) : keptPrefix(last.ticks, ticks);
     from = Math.min(turnsFrom, ticksFrom, last.length, len);
     if (from === len && len === last.length) {
       last.turns = turns;
+      last.rewrites = rewritesOf(turns);
       last.ticks = ticks;
       return last.offered;
     }
@@ -1564,6 +1575,7 @@ export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly 
       : new Set<RailShow>(RAIL_SHOWS.filter((each) => (union & OFFERED_BIT[each]) !== 0));
   if (last) {
     last.turns = turns;
+    last.rewrites = rewritesOf(turns);
     last.ticks = ticks;
     last.length = len;
     last.unions = unions;
@@ -1575,7 +1587,7 @@ export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly 
       offeredRuns.unshift(last);
     }
   } else {
-    offeredRuns.unshift({ turns, ticks, length: len, unions, union, offered });
+    offeredRuns.unshift({ turns, rewrites: rewritesOf(turns), ticks, length: len, unions, union, offered });
     if (offeredRuns.length > OFFERED_CACHE_LIMIT) offeredRuns.pop();
   }
   return offered;
