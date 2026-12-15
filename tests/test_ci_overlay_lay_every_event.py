@@ -100,6 +100,18 @@ class OverlayLaidOnEveryEvent(unittest.TestCase):
                 self.fail(f"[deterministic guard] RFD 0284 overlay: {finding}; lay scripts/ci on every event the "
                           "step runs on")
 
+    def test_the_land_gates_lay_ci_stable_on_every_event_a_reader_runs(self) -> None:
+        """cmux-next-fast-gates.yml's verdicts decide landing, so its steps read ci-stable's scripts/ci on every event,
+        even a script cmux's tree still has: the tree's copy lags cmux-infra's. compile-ts laid ci-stable only on a
+        dispatch, so on a pull request it ran feat-cmux-next's cmux_next_fast_gates.py, which lacked cmux-infra#7575's
+        diagnostic compare, and called the base's own TS2322 (newChatEntrance.test.tsx, after cmux#84324) "1 error
+        line(s) the base does not have" on cmux#81231 (run 49503642417, 2026-12-15)."""
+        name = "cmux-next-fast-gates.yml"
+        bad = findings(name, (WORKFLOWS / name).read_text(), lambda rel: False)
+        self.assertEqual([b.replace(" (only in the ci-stable overlay)", "") for b in bad], [],
+                         "[deterministic guard] RFD 0284 overlay: a land gate reads scripts/ci on an event its job "
+                         "does not lay ci-stable on, so it runs the tree's stale copy; lay scripts/ci on every event")
+
     def test_the_guard_sees_a_pull_request_only_lay(self) -> None:
         wf = f"""on: push
 jobs:
