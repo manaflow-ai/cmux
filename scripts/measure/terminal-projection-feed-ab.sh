@@ -44,8 +44,12 @@ base="$(git rev-parse "$base^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"
 build B
 trap restore EXIT
 rm -rf "$crate/src" && git archive "$base" "$crate/src" | tar -x -C "$root"
+# git archive stamps files with the commit time, older than the build just made: cargo would call
+# them fresh and reuse the B build as A. Fresh mtimes make it rebuild.
+find "$crate/src" -type f -exec touch {} +
 build A
 restore; trap - EXIT
+if cmp -s "$out/A-feed_throughput" "$out/B-feed_throughput"; then echo "AB: A and B built the same binary" >&2; exit 1; fi
 echo "AB: base=$(git rev-parse --short "$base") head=working tree; $(nproc 2>/dev/null || sysctl -n hw.ncpu) cpus; $(uptime)"
 for round in $(seq 1 "$rounds"); do
   order="A B"; [ $((round % 2)) -eq 0 ] && order="B A"
