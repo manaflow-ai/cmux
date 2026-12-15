@@ -32,6 +32,8 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
   # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  # The file behind the workflow_run name above (tests/test_ci_workflow_run_sources.py).
+  SOURCE_WORKFLOW_PATHS: .github/workflows/ci-fast-guards.yml
   NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
@@ -42,13 +44,43 @@ jobs:
       && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    # Room for gh_budget_wait.sh's wait cap below plus the calls themselves.
+    timeout-minutes: 20
     permissions:
       contents: write
       actions: read
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
+      # This workflow's own commit (main) for the GitHub-call tooling; the workspace below is the commit published.
+      - name: Checkout the GitHub-call tooling
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .gmg-tooling
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/github_token_pace.py
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_token_floor.py
+          sparse-checkout-cone-mode: false
+      # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this run publishes nothing and
+      # ends green, and the next hourly run looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 -I .gmg-tooling/scripts/ci/job_token_floor.py gh-merge-green-bundle/publish
+      # A rate limit or GitHub 5xx waits and retries (under GH_BUDGET_WAIT_MAX_SECONDS) instead of failing the run.
+      - name: Wait through GitHub API rate limits and 5xx in this job's gh calls
+        run: bash .gmg-tooling/scripts/ci/gh_budget_wait.sh --install
+
       - name: Pick the commit
         id: pick
+        if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha || '' }}
@@ -68,6 +100,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
+        if: steps.job-floor.outputs.held != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ steps.pick.outputs.sha }}
@@ -75,6 +108,7 @@ jobs:
           sparse-checkout: scripts
 
       - name: Publish
+        if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: gh-merge-green-bundle
