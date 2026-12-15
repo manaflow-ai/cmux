@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49649455307",
+  "recorded_at": "2026-12-15T21:26:18Z",
+  "reason": "cmux-tui d7b9f80dec64 changes the image's cmux-tui (pinned 7bd2e6d95549)",
+  "dry_run": false,
+  "cmux_tui": "d7b9f80dec64fc40a3581f365b42a506e5980955",
+  "fixes": [
+    {
+      "sha": "787ecdc4060c8949b68ae3c68c92c10ef5ddb184",
+      "mergedAt": "2026-12-15T21:02:20Z",
+      "subject": "refactor(acpmux): sink hub, server and peer pieces base calls into hub_parts (RFD 0280, base->hub -12) (#84863)"
+    },
+    {
+      "sha": "294c551bfcfdc54a46d5628608e0db790289a2dc",
+      "mergedAt": "2026-12-15T20:47:27Z",
+      "subject": "acpmux: distinguish reused daemon lock PIDs by process identity (#84657)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T21:26:18Z",
+    "snapshot_id": "sh-8791959b7aad47e9acba5cb7a7442e36",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49649455307): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e1d77bff536eeb94a8075f5c9879d409edb13f98",
+    "image": "cloud-native-auto-d7b9f80d-49649455307-1",
+    "revision": "ci-49649455307-1",
+    "at": "2026-12-15T21:26:18Z"
+  },
+  "rolled_back": false
+}
