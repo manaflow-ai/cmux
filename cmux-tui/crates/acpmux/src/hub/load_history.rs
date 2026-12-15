@@ -110,34 +110,20 @@ pub(super) fn turns(
 }
 
 /// The tool calls of `turn` the replay left running or pending, in the order they started.
-pub(super) fn unsettled(turn: &LoadedTurn) -> Vec<String> {
-    let mut slots: Vec<Option<String>> = Vec::new();
-    let mut index_by_id: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+fn unsettled(turn: &LoadedTurn) -> Vec<String> {
+    let mut open: Vec<String> = Vec::new();
     for (_, msg) in &turn.updates {
         let Some(update) = update_of(msg) else { continue };
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { continue };
         let status = update.get("status").and_then(Value::as_str);
         let starts = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
         match status {
-            Some("completed" | "failed") => {
-                if let Some(slot) = index_by_id.remove(id) {
-                    slots[slot] = None;
-                }
-            }
+            Some("completed" | "failed") => open.retain(|o| o != id),
             // A call with no status is pending (ACP's default); an update with none changes none.
             None if !starts => {}
-            _ => {
-                if !index_by_id.contains_key(id) {
-                    let slot = slots.len();
-                    slots.push(Some(id.to_owned()));
-                    index_by_id.insert(id, slot);
-                }
-            }
+            _ if open.iter().any(|o| o == id) => {}
+            _ => open.push(id.to_owned()),
         }
-    }
-    let mut open = Vec::with_capacity(index_by_id.len());
-    for id in slots.into_iter().flatten() {
-        open.push(id);
     }
     open
 }
