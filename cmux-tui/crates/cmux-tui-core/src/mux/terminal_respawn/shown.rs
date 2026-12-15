@@ -12,6 +12,9 @@
 //! last one its shell reported, which a new shell starts in; else home, as `launch.rs` chooses),
 //! and the title the terminal showed last. A started-again terminal keeps that title until its
 //! new shell sets one.
+//! An adopted terminal keeps both as a fallback until it sets a title or ends: its own title
+//! and directory win as soon as it has them. A lost plain shell that is parked instead of
+//! started (`lazy.rs`) lists them the same way, parked and while it starts.
 //!
 //! A daemon that starts after a kill has no runtime of the terminal to read a title from, so
 //! the text each tab shows is kept in its relaunch record (`relaunch_store/shown_title.rs`): one

@@ -148,6 +148,7 @@ impl Mux {
     /// Forget the recorded end of a terminal that is gone (closed).
     pub(crate) fn forget_terminal_end(&self, public_id: &str) {
         self.terminal_ends.lock().unwrap().remove(public_id);
+        self.forget_pending_shown(public_id);
         self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner).forget(public_id);
     }
 
@@ -196,11 +197,26 @@ impl Mux {
     /// marker stays: only its worker clears it.
     #[cfg(any(unix, windows))]
     pub(super) fn clear_pending_terminal(&self, terminal_id: &str) -> bool {
+        self.clear_pending_marker(terminal_id, true)
+    }
+
+    /// [`Self::clear_pending_terminal`] of a terminal adopted just now. What its tabs listed
+    /// meanwhile stays until the terminal sets a title or ends (terminal_respawn/shown.rs): a
+    /// list reads the directories, this marker and the tree at three moments, and one that
+    /// read its directories before the adoption and the rest after it listed no directory
+    /// (1 or 2 of 250 adopted tabs at a poll, 2026-12-14).
+    #[cfg(any(unix, windows))]
+    pub(super) fn clear_adopted_terminal(&self, terminal_id: &str) -> bool {
+        self.clear_pending_marker(terminal_id, false)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn clear_pending_marker(&self, terminal_id: &str, forget_shown: bool) -> bool {
         let mut pending = self.pending_terminals.lock().unwrap();
         let before = pending.len();
         pending.retain(|public_id, (id, marker)| {
             let keep = id != terminal_id || *marker == PendingTerminal::Respawning;
-            if !keep {
+            if !keep && forget_shown {
                 self.forget_pending_shown(public_id);
             }
             keep

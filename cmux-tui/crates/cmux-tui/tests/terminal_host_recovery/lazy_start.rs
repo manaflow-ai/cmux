@@ -615,8 +615,13 @@ fn title_and_directory(harness: &RecoveryHarness, name: &str) -> (String, String
 /// A harness with one shell, in workspace "kept", that sits in a directory of its own, and what
 /// its tab lists of its title and directory: (harness, terminal id, incarnation, listed).
 fn kept_shell(name: &str) -> (RecoveryHarness, String, String, (String, String)) {
+    kept_shell_with(name, false)
+}
+
+/// [`kept_shell`], with lazy start on or off.
+fn kept_shell_with(name: &str, lazy: bool) -> (RecoveryHarness, String, String, (String, String)) {
     let mut harness = RecoveryHarness::start_unstarted(name);
-    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), "0".into()));
+    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), if lazy { "1" } else { "0" }.into()));
     // Each start waits, so the first list after a reboot reads the tab with no terminal.
     harness.extra_env.push(("CMUX_TUI_TEST_RESPAWN_BACKOFF_MS".into(), "2000,2000,2000".into()));
     harness.restart();
@@ -689,4 +694,35 @@ fn a_tab_whose_terminal_is_adopted_again_lists_its_title_and_directory_meanwhile
         serde_json::json!({"cmd":"resolve-terminal","terminal_id":terminal_id}),
     );
     assert_eq!(resolved["terminal_incarnation"], incarnation.as_str(), "adopted: {resolved}");
+}
+
+/// After a reboot a hidden plain shell is parked: no host, started on its first need. Its tab
+/// listed an empty title and no git branch until then, so every such row read differently than
+/// before the reboot and changed again when its shell started (250 of 1,000 rows, 2026-12-14).
+/// The parked tab lists the title its terminal showed last and the directory its shell starts
+/// in, and still does once the shell has started.
+#[test]
+fn a_parked_tab_lists_the_title_and_directory_its_shell_had() {
+    let _exclusive = exclusive_process_test();
+    let (mut harness, terminal_id, incarnation, listed) = kept_shell_with("parked-row", true);
+    new_shell(&harness, "front");
+    select(&harness, "front");
+    checkpoint(&harness);
+    reboot(&mut harness, 2);
+
+    let parked = wait_for_parked(&harness, "kept");
+    assert_eq!(title_and_directory(&harness, "kept"), listed, "parked: {parked}");
+    assert!(!host_of(&harness, &terminal_id), "the parked shell has a host");
+
+    // Its first need starts it; the row reads the same from the start on.
+    let surface = parked["surface"].as_u64().expect("the parked tab has a surface id");
+    let read = request(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":surface}));
+    assert!(read["text"].is_string(), "{read}");
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        assert_eq!(title_and_directory(&harness, "kept"), listed, "after its first need");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    assert_eq!(tab_named(&harness, "kept")["dead"], false);
 }

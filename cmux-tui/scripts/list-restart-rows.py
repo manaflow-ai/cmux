@@ -138,12 +138,17 @@ def restart(what, kill_hosts):
         what, t_first, len(first), s, b, states, ("; hosts killed %d" % len(pids)) if kill_hosts else ""))
     print("ROWS %s: a row that differs in the first list (title, cwd, git_branch, dead, state): %s" % (what, sample(held, first)[:400]))
     last_shown = last_branch = None; prev = first; changes = 0; polls = []
+    flips = {}; shows = {}
     while time.time() - t0 < 20:
         time.sleep(0.25)
         now = rows(c); at = time.time() - t0
         s, b = differ(held, now)
         ds, db = differ(prev, now)
         if ds or db: changes += ds + db; polls.append("+%.1fs %d/%d" % (at, ds, db))
+        for key, tabs in now.items():
+            for x, y in zip(prev.get(key) or [], tabs):
+                for i, f in enumerate(FIELDS + ("terminal_state",)):
+                    if x[i] != y[i]: flips[f] = flips.get(f, 0) + 1; shows.setdefault(f, "%r -> %r" % (x[i], y[i]))
         if s: last_shown = at
         if b: last_branch = at
         prev = now
@@ -157,6 +162,7 @@ def restart(what, kill_hosts):
         if first2.get(key) != row: print("ROWS %s: a slim-v2 row first/later: %s -> %s" % (what, (first2.get(key) or "")[:500], row[:500])); break
     sb, bb = differ(held, prev)
     print("ROWS %s: rows that read differently in the first list than 20 s later: title/cwd/dead %d, git branch alone %d (of %d)" % (what, s10, b10, len(prev)))
+    print("ROWS %s: tab fields that changed between polls (count, first seen): %s" % (what, "; ".join("%s x%d %s" % (f, n, shows[f][:120]) for f, n in sorted(flips.items())) or "none"))
     print("ROWS %s: row changes seen between polls (title-cwd-dead/branch): %s" % (what, ", ".join(polls) or "none"))
     states = {}
     for tabs in prev.values():
