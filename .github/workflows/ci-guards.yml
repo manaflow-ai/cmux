@@ -637,6 +637,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_disk.py
 
+      - name: Validate cmux-tui clippy disk headroom
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_disk.py
+
       - name: Validate rust-workspaces memory-capped cargo jobs
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_jobs.py
