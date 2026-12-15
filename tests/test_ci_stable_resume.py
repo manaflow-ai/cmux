@@ -73,7 +73,7 @@ else:
                         event="workflow_dispatch", head_branch="nightly-next", status="completed", conclusion="failure")
         self.artifact = dict(id=19, expired=False, name="stable-next-signed", digest="sha256:" + zipped,
                              workflow_run=dict(id=42, head_sha=HEAD))
-        self.jobs = [{"name": "publish", "conclusion": "skipped"}]
+        self.jobs = [{"name": "publish", "conclusion": "skipped", "steps": []}]
         self.data = {"actions/runs/42": self.run, "actions/artifacts/19": self.artifact,
                      "actions/runs/42/attempts/2/jobs?per_page=100": dict(total_count=5, jobs=self.jobs),
                      f"contents/{PATH}?ref={HEAD}": dict(sha="ce61a504dc8a3a18126e635d697a70d56e77dc1e")}
@@ -114,7 +114,7 @@ else:
         for record, key, value in [
             (self.env, "MODE", "dry-run"), (self.env, "BUILD", "102"), (self.env, "SOURCE_SHA", "9" * 40),
             (self.env, "DMG_SHA256", "9" * 64), (self.run, "head_branch", "other"),
-            (self.run, "event", "pull_request"), (self.run, "conclusion", "cancelled"),
+            (self.run, "event", "pull_request"), (self.run, "status", "in_progress"),
             (self.data[f"contents/{PATH}?ref={HEAD}"], "sha", "a" * 40), (self.artifact, "expired", True),
             (self.artifact["workflow_run"], "id", 43), (self.jobs[0], "conclusion", "success"),
             (self.jobs[2]["steps"][1], "conclusion", "skipped"), (self.jobs[3], "conclusion", "failure"),
@@ -137,6 +137,19 @@ else:
                 result = subprocess.run(["bash", "-c", stub + check], cwd=ROOT, capture_output=True,
                                         env=dict(self.env, STATUS=str(status), RESPONSE=body), timeout=10)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_cancelled_run_reuses_only_the_successful_smoke(self):
+        self.run["conclusion"] = self.jobs[0]["conclusion"] = self.jobs[4]["conclusion"] = "cancelled"
+        del self.data["actions/jobs/27/logs"]
+        self.replay(True)
+        fields = dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+        self.assertEqual(fields["tested_26"], self.env["DMG_SHA256"])
+        self.assertNotIn("tested_27", fields)
+
+    def test_cancelled_during_publication_cannot_resume(self):
+        self.run["conclusion"] = self.jobs[0]["conclusion"] = "cancelled"
+        self.jobs[0]["steps"] = [{"name": "Publish"}]
+        self.replay()
 
     def test_corrupted_archive(self):
         self.archive.write_bytes(b"changed")

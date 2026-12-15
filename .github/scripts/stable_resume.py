@@ -1,4 +1,4 @@
-"""Restore one explicitly pinned, signed and twice-smoked Stable candidate. No release credentials."""
+"""Restore one explicitly pinned, signed and notarized Stable candidate. No release credentials."""
 from __future__ import annotations
 
 import base64
@@ -51,7 +51,7 @@ def receipts(run_id, build, commit, digest):
     require(str(run["id"]) == run_id and run["repository"]["full_name"] == REPO
             and run["head_repository"]["full_name"] == REPO and run["path"] == WORKFLOW
             and run["event"] == "workflow_dispatch" and run["head_branch"] == "nightly-next"
-            and run["status"] == "completed" and run["conclusion"] == "failure"
+            and run["status"] == "completed" and run["conclusion"] in ("failure", "cancelled")
             and re.fullmatch("[0-9a-f]{40}", head) and isinstance(attempt, int), "untrusted producer")
     blob = json.loads(read(f"contents/{WORKFLOW}?ref={head}"))["sha"]
     local = subprocess.check_output(["git", "hash-object", WORKFLOW], text=True, timeout=10).strip()
@@ -67,7 +67,8 @@ def receipts(run_id, build, commit, digest):
             require(one((s for s in j["steps"] if s["name"] == step), step)["conclusion"] == "success", step)
         return read(f"actions/jobs/{j['id']}/logs").decode(errors="replace")
 
-    require(one((j for j in jobs["jobs"] if j["name"] == "publish"), "publish")["conclusion"] == "skipped",
+    publish = one((j for j in jobs["jobs"] if j["name"] == "publish"), "publish")
+    require(publish["conclusion"] in ("skipped", "cancelled") and publish["steps"] == [],
             "previous publish was attempted")
     plan = job("plan", ["Pick the candidate build", "Resolve the commit the build was compiled from"])
     require(field(plan, r"build (\d+) was compiled from ([0-9a-f]+)") == (build, commit), "source")
@@ -86,6 +87,10 @@ def receipts(run_id, build, commit, digest):
     name = f"cmux-nightly-next-macos-stable-arm64-{build}-{run_id}.dmg"
     tested = {}
     for os_version in ("26", "27"):
+        # A cancelled or skipped launch provides no result. Schedule it on the same verified bytes.
+        prior = one((j for j in jobs["jobs"] if j["name"] == f"smoke-{os_version}"), "smoke")
+        if prior["conclusion"] in ("skipped", "cancelled"):
+            continue
         smoke = job(f"smoke-{os_version}", [f"UI tests of cmux NEXT Stable (macOS {os_version})"])
         tested[os_version] = field(smoke, r"launch smoke passed: (\S+)")
         require(field(smoke, r"  SIGNED: (\S+)") == "true" and field(smoke, r"  DMG: stable-signed/(\S+)") == name
@@ -144,7 +149,7 @@ def restore(env):
             print(f"tested_{platform}={tested_hash}", file=out)
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         print(f"Verified Stable run {run_id}, artifact {artifact_id}, build {build}, source {commit}, "
-              f"both signed smoke results and DMG SHA-256 {digest}.", file=summary)
+              f"DMG SHA-256 {digest}. Reused smoke results for macOS {sorted(tested)}.", file=summary)
 
 
 if __name__ == "__main__":

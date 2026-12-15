@@ -61,7 +61,7 @@ on:
         default: ''
         type: string
       resume_run:
-        description: Failed Stable publish run ID to resume. Requires build, source_sha and dmg_sha256.
+        description: Interrupted Stable run ID to resume. Requires build, source_sha and dmg_sha256.
         type: string
         default: ''
       source_sha:
@@ -605,7 +605,11 @@ jobs:
   # owned M4 Pro mini; smoke-26 below is the same check on Blacksmith macOS 26.
   smoke-27:
     needs: [plan, sign]
-    if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' &&
+      (needs.sign.result == 'success' ||
+      (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
+      needs.sign.result == 'skipped' && needs.plan.outputs.tested_27 == ''))
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
@@ -642,8 +646,15 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true'
         with:
           name: stable-next-signed
+          path: .stable-next-smoke/stable-signed
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.archive }}
+          merge-multiple: true
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
@@ -653,8 +664,8 @@ jobs:
         id: smoke
         working-directory: .stable-next-smoke
         env:
-          DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
-          EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+          DMG: stable-signed/${{ needs.plan.outputs.dmg_name || needs.sign.outputs.dmg_name }}
+          EXPECT_SHA256: ${{ needs.plan.outputs.sha256 || needs.sign.outputs.dmg_sha256 }}
           SIGNED: ${{ github.ref == 'refs/heads/nightly-next' && inputs.mode == 'publish' && 'true' || 'false' }}
         run: bash scripts/ci/stable-next-smoke.sh
       - name: Upload the evidence
@@ -668,7 +679,11 @@ jobs:
 
   smoke-26:
     needs: [plan, sign]
-    if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' &&
+      (needs.sign.result == 'success' ||
+      (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
+      needs.sign.result == 'skipped' && needs.plan.outputs.tested_26 == ''))
     # Never vars.CI_SIDE_LANE_RUNNER: the side lane is the glaeda Xcode 27.2 pool on macOS 27, and
     # the first step below refuses anything but macOS 26 (run 48235870162 landed on 27.2.1).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
@@ -703,8 +718,15 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true'
         with:
           name: stable-next-signed
+          path: .stable-next-smoke/stable-signed
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.archive }}
+          merge-multiple: true
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
@@ -714,8 +736,8 @@ jobs:
         id: smoke
         working-directory: .stable-next-smoke
         env:
-          DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
-          EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+          DMG: stable-signed/${{ needs.plan.outputs.dmg_name || needs.sign.outputs.dmg_name }}
+          EXPECT_SHA256: ${{ needs.plan.outputs.sha256 || needs.sign.outputs.dmg_sha256 }}
           SIGNED: ${{ github.ref == 'refs/heads/nightly-next' && inputs.mode == 'publish' && 'true' || 'false' }}
         run: bash scripts/ci/stable-next-smoke.sh
       - name: Upload the evidence
@@ -738,7 +760,11 @@ jobs:
       ((needs.plan.outputs.restored != 'true' && needs.sign.result == 'success' &&
       needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success') ||
       (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
-      needs.sign.result == 'skipped' && needs.smoke-27.result == 'skipped' && needs.smoke-26.result == 'skipped'))
+      needs.sign.result == 'skipped' &&
+      ((needs.plan.outputs.tested_27 != '' && needs.smoke-27.result == 'skipped') ||
+      (needs.plan.outputs.tested_27 == '' && needs.smoke-27.result == 'success')) &&
+      ((needs.plan.outputs.tested_26 != '' && needs.smoke-26.result == 'skipped') ||
+      (needs.plan.outputs.tested_26 == '' && needs.smoke-26.result == 'success'))))
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20

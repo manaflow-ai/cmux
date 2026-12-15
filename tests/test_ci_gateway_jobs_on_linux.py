@@ -500,10 +500,20 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             "((needs.plan.outputs.restored != 'true' && needs.sign.result == 'success' && "
             "needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success') || "
             "(needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' && "
-            "needs.sign.result == 'skipped' && needs.smoke-27.result == 'skipped' && needs.smoke-26.result == 'skipped'))"
+            "needs.sign.result == 'skipped' && "
+            "((needs.plan.outputs.tested_27 != '' && needs.smoke-27.result == 'skipped') || "
+            "(needs.plan.outputs.tested_27 == '' && needs.smoke-27.result == 'success')) && "
+            "((needs.plan.outputs.tested_26 != '' && needs.smoke-26.result == 'skipped') || "
+            "(needs.plan.outputs.tested_26 == '' && needs.smoke-26.result == 'success'))))"
         ))
         self.assertIn("needs.plan.outputs.restored != 'true'", jobs["sign"]["if"])
         self.assertEqual(jobs["plan"]["outputs"]["restored"], "${{ steps.resume.outputs.verified }}")
+        for major in (26, 27):
+            smoke = jobs[f"smoke-{major}"]
+            self.assertIn(f"needs.plan.outputs.tested_{major} == ''", smoke["if"])
+            self.assertIn("!cancelled()", smoke["if"])
+            self.assertTrue(any(step.get("with", {}).get("artifact-ids") == "${{ needs.plan.outputs.archive }}"
+                                for step in smoke["steps"]))
         # A resumed candidate must never be reselected from a moving feed.
         for step in jobs["plan"]["steps"]:
             if step.get("id") in ("pick", "commit", "go"):
