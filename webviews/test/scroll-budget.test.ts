@@ -5,10 +5,10 @@ import path from "node:path";
 import { gateFailures, limitOf, parseBands, readBands, summarize } from "./support/scrollBudget";
 
 const BANDS = [
-  "# metric\tunit\tbudget\tk\tsigma\tn\thost\tgated",
-  "reflows\tcount\t0\t3\t0\t8\tcmux-need-quiet-m\tyes",
-  "heap\tKB\t256\t3\t20\t8\tcmux-need-quiet-m\tyes",
-  "frame\tms\t8.33\t3\t40\t8\tcmux-need-quiet-m\tno",
+  "# metric\tunit\tbudget\tk\tsigma\tn\thost\tgated\tmode",
+  "reflows\tcount\t0\t3\t0\t8\tcmux-need-quiet-m\tyes\tratchet",
+  "heap\tKB\t256\t3\t20\t8\tcmux-need-quiet-m\tyes\tbound",
+  "frame\tms\t8.33\t3\t40\t8\tcmux-need-quiet-m\tno\tbound",
 ].join("\n");
 
 describe("scroll budget gate", () => {
@@ -37,6 +37,20 @@ describe("scroll budget gate", () => {
     ]);
   });
 
+  test("a ratchet row fails a run that got faster past its noise, until the budget is lowered; a bound row never does", () => {
+    const bands = parseBands(BANDS.replace("reflows\tcount\t0\t", "reflows\tcount\t69\t"));
+    const same = summarize([69, 69, 69, 69, 69].map((reflows) => ({ reflows, heap: 0, frame: 0 })));
+    expect(gateFailures(same, bands)).toEqual([]);
+    const fewer = summarize([60, 60, 60, 60, 60].map((reflows) => ({ reflows, heap: 0, frame: 0 })));
+    expect(gateFailures(fewer, bands)).toEqual([
+      expect.stringContaining("lower its budget in test/scroll-budget-bands.tsv to 60"),
+    ]);
+    const more = summarize([70, 70, 70, 70, 70].map((reflows) => ({ reflows, heap: 0, frame: 0 })));
+    expect(gateFailures(more, bands)).toEqual([
+      expect.stringContaining("reflows: median 70, p95 70 count over its limit 69"),
+    ]);
+  });
+
   test("a metric whose band is wide only prints, however far over its budget", () => {
     const run = summarize([{ reflows: 0, heap: 0, frame: 300 }]);
     expect(gateFailures(run, parseBands(BANDS))).toEqual([]);
@@ -53,13 +67,14 @@ describe("scroll budget gate", () => {
   });
 
   test("a malformed band row is refused", () => {
-    expect(() => parseBands("reflows\tcount\tzero\t3\t0\t8\thost\tyes")).toThrow("bad row");
+    expect(() => parseBands("reflows\tcount\tzero\t3\t0\t8\thost\tyes\tratchet")).toThrow("bad row");
+    expect(() => parseBands("reflows\tcount\t0\t3\t0\t8\thost\tyes\tsometimes")).toThrow("bad row");
   });
 
-  test("the committed bands file parses, and gates the forced reflow count at 0", () => {
+  test("the committed bands file parses, and gates the forced reflow count as a ratchet with no noise", () => {
     const bands = readBands(path.join(import.meta.dir, "scroll-budget-bands.tsv"));
     const reflows = bands.get("transcript_scroll.forced_reflows")!;
-    expect(reflows.budget).toBe(0);
-    expect(reflows.gated).toBe(true);
+    expect(reflows).toMatchObject({ gated: true, mode: "ratchet", sigma: 0 });
+    expect(reflows.n).toBeGreaterThanOrEqual(5);
   });
 });

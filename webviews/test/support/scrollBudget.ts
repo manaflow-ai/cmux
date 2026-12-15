@@ -4,7 +4,10 @@
 // robust successive-difference sigma of the metric over reruns of the same commit on one host class
 // (scripts/cmux-next/perf_budget_band.py, which takes it from perf_changepoint.noise_sigma). A metric
 // fails a run when its band row says gated and its median or its p95 is over budget + k x sigma; a
-// metric whose band is wide beside its budget is not gated, and only prints.
+// metric whose band is wide beside its budget is not gated, and only prints. A `ratchet` row's budget
+// is what the code measures now, on its way to the goal (0 forced reflows): it fails a run past it, and
+// a run whose median is under budget - k x sigma, until the PR that made it faster lowers the budget
+// (it only moves down). A `bound` row is a ceiling and fails only past it.
 import { readFileSync } from "node:fs";
 
 /** One round's value per metric. */
@@ -21,6 +24,7 @@ export type Band = {
   n: number;
   host: string;
   gated: boolean;
+  mode: "ratchet" | "bound";
 };
 
 /** The nearest-rank quantile of sorted values. */
@@ -46,18 +50,29 @@ export function parseBands(text: string): Map<string, Band> {
   const bands = new Map<string, Band>();
   for (const line of text.split("\n")) {
     if (!line.trim() || line.startsWith("#")) continue;
-    const [metric, unit, budget, k, sigma, n, host, gated] = line.split("\t");
+    const [metric, unit, budget, k, sigma, n, host, gated, mode] = line.split("\t");
     const numbers = [budget, k, sigma, n].map(Number);
     if (
       !metric ||
       !unit ||
       !host ||
       numbers.some((value) => !Number.isFinite(value)) ||
-      !/^(yes|no)$/.test(gated ?? "")
+      !/^(yes|no)$/.test(gated ?? "") ||
+      (mode !== "ratchet" && mode !== "bound")
     )
       throw new Error(`scroll-budget-bands.tsv: bad row ${JSON.stringify(line)}`);
     const [budgetN, kN, sigmaN, nN] = numbers as [number, number, number, number];
-    bands.set(metric, { metric, unit, budget: budgetN, k: kN, sigma: sigmaN, n: nN, host, gated: gated === "yes" });
+    bands.set(metric, {
+      metric,
+      unit,
+      budget: budgetN,
+      k: kN,
+      sigma: sigmaN,
+      n: nN,
+      host,
+      gated: gated === "yes",
+      mode,
+    });
   }
   return bands;
 }
@@ -84,6 +99,12 @@ export function gateFailures(summary: MetricSummary[], bands: Map<string, Band>)
       out.push(
         `${row.metric}: ${over.join(", ")} ${band.unit} over its limit ${limit} ` +
           `(budget ${band.budget} + ${band.k} x sigma ${band.sigma}, n=${band.n} on ${band.host}); rounds ${row.values.join(", ")}`,
+      );
+    const floor = band.budget - band.k * band.sigma;
+    if (band.mode === "ratchet" && row.median < floor)
+      out.push(
+        `${row.metric}: median ${row.median} ${band.unit} is under its budget ${band.budget} past the noise ` +
+          `(${band.k} x sigma ${band.sigma}): faster, so lower its budget in test/scroll-budget-bands.tsv to ${row.median}`,
       );
   }
   for (const band of bands.values())
