@@ -3383,6 +3383,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
@@ -6678,6 +6679,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
@@ -7066,7 +7068,20 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      - *x1
+      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      - &inline-helper-reuse
+        name: Find an earlier helper with the same inputs
+        id: reuse
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_HELPER_LOOKUP_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ github.token }}
+          CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '20'
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+        run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
       - name: Cache Zig packages
         if: *same-if-23
@@ -7333,7 +7348,7 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
+      - *inline-helper-reuse
       - *x2
       - *one-zig-kept
       - name: Restore Zig packages
