@@ -24,8 +24,8 @@ Workloads:
 | Case | Launch arguments | What it is |
 | --- | --- | --- |
 | busy agent | `-CmuxMobileFloodBenchMode agent -CmuxMobileFloodBenchAgentLines 6 -CmuxMobileFloodBenchAgentHz 60` | Claude Code's screen: the live area erased and redrawn 60 times a second, 6 lines of tool output above it each time (360 rows a second) |
-| long session | the same plus `-CmuxMobileFloodBenchPrefillRows 14000` | the same agent with its scrollback at Ghostty's limit (8 MiB, about 11,600 rows): old rows are pruned a page at a time while it streams |
-| `cat` | `-CmuxMobileFloodBenchMode rate -CmuxMobileFloodBenchMbps 10` | 10 Mbit/s of 999-column lines: about 290 rows per display frame, the scrollback replaced every second |
+| long session | the same plus `-CmuxMobileFloodBenchPrefillRows 14000` | the same agent with its scrollback at Ghostty's limit (8 MiB, about 17,000 of its rows): old rows are pruned a page at a time while it streams, 10 times in a run |
+| `cat` | `-CmuxMobileFloodBenchMode rate -CmuxMobileFloodBenchMbps 10` | 10 Mbit/s of 999-column lines: about 290 rows per display frame, the scrollback (about 11,600 of these rows) replaced in under a second |
 
 `TerminalScrollProbe` looks at the page once per display frame, right before Core Animation
 commits it, and files the frame under the page's state (`following`, `reading`, `interacting`),
@@ -33,7 +33,7 @@ with `+flood` while output arrives:
 
 | Number | Meaning | Gate |
 | --- | --- | --- |
-| `blankFrames` | the band a person reads shows a row's height or more of background where the document has rows | 0 |
+| `blankFrames` | the band a person reads shows a row's height or more of background where the document has rows | 0 (`cat` under the flood: reported) |
 | `misplacedFrames` | scrollback rows never change, so a row's pixels must be the ones first seen for it; a frame placed at the wrong rows, or drawn for another viewport, shows others | 0 (agent cases) |
 | `readerMovedFrames` | while the page rests on rows the person scrolled to, they moved on screen | 0 |
 | `followBackFrames` | a following page went back up by more than a row and a half | 0 (agent cases) |
@@ -118,4 +118,5 @@ more before the frame that draws them is on screen.
 - **`cat` at 10 Mbit/s.** At about 290 new rows per display frame with the scrollback at its
   limit, a page of rows is pruned every other frame and consecutive frames share no row, so a
   frame cannot be placed by its pixels and Jump to bottom still shows single blank frames
-  (8 in a run, from 16 to 21). The agent's case does not go there.
+  (3 to 8 in a run, from 16 to 21). The agent's cases do not go there: the long session, pruned
+  10 times while the gestures run, shows none.

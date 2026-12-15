@@ -31,8 +31,8 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchNoFocus`: the agent workload types without giving the terminal the
 ///   keyboard (no software keyboard, no input delegate).
 /// - `-CmuxMobileFloodBenchPrefillRows 14000` (agent): a long session. That many lines of tool
-///   output are written before the run, which fills Ghostty's scrollback (8 MiB, about 11,600
-///   rows on a phone): from then on every new row prunes old ones, a page of them at a time.
+///   output are written before the run, so the flood takes Ghostty's scrollback to its limit
+///   (8 MiB, about 17,000 of these rows): from then on new rows prune old ones, a page at a time.
 /// - `-CmuxMobileFloodBenchAgentLines 6`, `-CmuxMobileFloodBenchAgentHz 60`: a busy agent: the
 ///   agent workload also writes this many lines of tool output above its live area on every
 ///   render, this many renders a second (default 0 lines, 30 renders: Claude Code thinking).
