@@ -98,11 +98,12 @@ html[data-cmux-card-shell] body {
 }
 
 [data-cmux-card-stage-wrap][data-cmux-card-host="agent-pane"] {
+  --cmux-card-pane-height: 520px;
   padding: 0;
 }
 
 [data-cmux-card-stage-wrap][data-cmux-card-host="agent-pane"] > #root {
-  height: 520px;
+  height: var(--cmux-card-pane-height);
 }
 
 [data-cmux-card-stage-wrap][data-cmux-card-component="1"] > #root {
