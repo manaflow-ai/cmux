@@ -175,12 +175,8 @@ impl Hub {
         for (model, levels) in super::meta_effort::catalog_efforts(models) {
             efforts.entry(model).or_insert(levels);
         }
-        // Grok lists each model's Speed switch on the model itself (`meta_fast.rs`); Cursor lists
-        // it per model in `cursor/list_available_models` (`model_probe_efforts.rs`).
         let mut fast = super::meta_fast::catalog_fast(models);
-        for (model, has) in walked_fast {
-            fast.entry(model).or_insert(has);
-        }
+        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -697,17 +693,7 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
-            // A harness that names a model's levels only once it is selected (OpenCode, Pi): each
-            // listed model's, asked on this session before it ends (`model_probe_efforts`).
-            // Cursor answers every model's options in one read-only `cursor/list_available_models`
-            // RPC so probing never calls `set_config_option` (which persists to `cli-config.json`).
-            let (walked, walked_fast) = if probed_family == "cursor" {
-                efforts::cursor_catalog(&child).await
-            } else if walks {
-                (efforts::walk(&child, &res).await, Default::default())
-            } else {
-                Default::default()
-            };
+            let (walked, walked_fast) = efforts::collect(&probed_family, walks, &child, &res).await;
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;

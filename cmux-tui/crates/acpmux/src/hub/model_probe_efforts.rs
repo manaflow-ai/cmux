@@ -146,6 +146,25 @@ pub(super) async fn walk(
     out
 }
 
+/// Per-model reasoning levels and Fast switches beyond `session/new`: Cursor returns every model's
+/// `configOptions` in one read-only `cursor/list_available_models` RPC (never calling
+/// `session/set_config_option`, which persists to `cli-config.json`); OpenCode and Pi walk each
+/// listed model on the throwaway session.
+pub(super) async fn collect(
+    family: &str,
+    walks: bool,
+    child: &crate::agent::ChildAgent,
+    session_new: &Value,
+) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    if family == "cursor" {
+        return cursor_catalog(child).await;
+    }
+    if walks {
+        return (walk(child, session_new).await, Default::default());
+    }
+    Default::default()
+}
+
 /// Each Cursor model's reasoning levels and Fast switch from `cursor/list_available_models`
 /// (cursor-agent 2026.12.10, signed in, 2026-12-14). One read-only RPC returns every model's
 /// `configOptions` without calling `session/set_config_option` (which would overwrite the

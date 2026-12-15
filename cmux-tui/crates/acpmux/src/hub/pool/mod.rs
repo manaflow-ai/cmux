@@ -478,13 +478,7 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // the draft `subagents` field above at initialize. Without it, Codex
             // reports subagents only as "Start subagent" tool calls and their
             // own turns never arrive. Remove once codex-acp keeps `subagents`.
-            "_meta": {
-                "jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}},
-                // Cursor (`cursor-agent acp` 2026.12.10) only exposes per-model reasoning
-                // (`thought_level`) and Fast (`model_config`) options when the client advertises
-                // this capability; otherwise it returns flat bracketed default variants with none.
-                "parameterizedModelPicker": true
-            }
+            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}, "parameterizedModelPicker": true}
         },
         "clientInfo": {"name": "acpmux", "version": VERSION}
     })
