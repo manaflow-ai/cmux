@@ -63,7 +63,7 @@ export function scrollToOutlineHeading(container: HTMLElement | null, heading: O
   const byText = nodes.find((node) => (node.textContent?.replace(/\s+/g, " ").trim() ?? "") === heading.text);
   const target = byText ?? nodes[heading.index];
   if (!target) return false;
-  target.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  target.scrollIntoView?.({ behavior: "auto", block: "start" });
   return true;
 }
 
