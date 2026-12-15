@@ -41,14 +41,14 @@ final class ChiefPanesUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chief.workspace"].exists)
     }
 
-    /// Nothing open on the Mac: an empty grid, no Chief card in it.
+    /// Nothing open on the Mac: no button (an empty grid would be a blank card; Chief is never one).
     @MainActor
-    func testEmptyGridHasNoChiefCard() {
+    func testNoTabsNoButton() {
         let app = launch(tabs: 0)
-        showTabs(app)
-        XCTAssertFalse(app.buttons["Chief, tab"].exists)
-        XCTAssertFalse(app.buttons["cargo test -p acpmux, tab"].exists)
-        shot(app, "grid-0")
+        XCTAssertTrue(app.buttons["chief.teams"].waitForExistence(timeout: 30))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertFalse(app.buttons["chief.tabs"].exists, "no tabs button with no tabs open")
+        shot(app, "no-tabs")
     }
 
     /// No Mac Home listed: no button.

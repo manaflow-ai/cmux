@@ -25,9 +25,13 @@ struct ChiefPanesContext {
         return live.focusedMacID.flatMap { shell.store.chiefArea(macID: $0) }
     }
 
+    /// Chief has a tab open on the Mac: the button shows only then (an empty grid would be one blank
+    /// placeholder card, Chief never being one of its cards).
+    var hasTabs: Bool { area.map { !$0.tabs.isEmpty } ?? false }
+
     /// Push Chief's tab grid over the Chief screen.
     func open() {
-        guard let area else { return }
+        guard let area, !area.tabs.isEmpty else { return }
         shell.chiefPath.append(ChiefTabsDestination(workspaceID: area.id))
     }
 
@@ -48,12 +52,12 @@ struct ChiefTabsDestination: Hashable {
 }
 
 /// The Chief root's bar item: the workspace page's tab button (TabsKit's `square.on.square`).
-/// Shown once the focused Mac listed Chief's area (its Home).
+/// Shown once the focused Mac listed Chief's area (its Home) with a tab open in it.
 struct ChiefTabsButton: ToolbarContent {
     let context: ChiefPanesContext
 
     var body: some ToolbarContent {
-        if context.area != nil {
+        if context.hasTabs {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { context.open() } label: {
                     Image(systemName: "square.on.square")

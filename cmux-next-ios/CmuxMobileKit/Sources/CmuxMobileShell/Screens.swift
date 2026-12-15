@@ -61,7 +61,7 @@ struct ChiefScreen: View {
                 .chiefTabsDestination(shell)
         }
         .task(id: panes.area?.id) {
-            guard ChiefPanesContext.opensAtLaunch, panes.area != nil, shell.chiefPath.isEmpty else { return }
+            guard ChiefPanesContext.opensAtLaunch, panes.hasTabs, shell.chiefPath.isEmpty else { return }
             try? await Task.sleep(for: .seconds(1))
             panes.open()
         }
