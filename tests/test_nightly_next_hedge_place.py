@@ -50,6 +50,8 @@ class Place(unittest.TestCase):
 
     def test_a_label_alone_is_never_a_hedge_pin(self):
         self.assertFalse(place_mod.runner_pin('["glaeda-trusted-next-signing"]'))
+        self.assertTrue(place_mod.runner_pin('["mac-trusted-signing","glaeda-runner-cmux75-glaeda"]'))
+        self.assertFalse(place_mod.runner_pin('["mac-trusted-signing"]'))
         self.assertFalse(place_mod.runner_pin('["macos-26","glaeda-runner-ultra1-glaeda"]'))
         self.assertTrue(place_mod.runner_pin(ULTRA))
 

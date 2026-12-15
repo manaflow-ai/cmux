@@ -416,21 +416,39 @@ def staging_steps(findings: list[tuple[str, str]], pr: str = "PR") -> str:
     return "\n".join(lines)
 
 
-def stale_errors(findings: list[tuple[str, str]], pr: str = "PR") -> list[str]:
+def laid_infra_sha(root: Path) -> str | None:
+    """The cmux-infra commit the ci-stable checkout ROOT was published from (its .cmux-infra-sha), or None."""
+    p = root / ".cmux-infra-sha"
+    try:
+        value = p.read_text(errors="replace").strip() if p.is_file() and not p.is_symlink() else ""
+    except OSError:
+        return None
+    return value if FULL_SHA.fullmatch(value) else None
+
+
+def stale_errors(findings: list[tuple[str, str]], pr: str = "PR", laid: str | None = None) -> list[str]:
     """One GitHub ::error:: line per finding of replaced(), for the job that runs changed tests (keep
     --changed-file): the lay put ci-stable's copy where the pull request's edit should run. The step comes first and
     the only pull request number is this one: cmux#79461's 308-character line, step last, read as "--pr 7946" when
-    cut at 300, and a hardcoded cmux#82289 (the incident of the docstring above) read as the culprit."""
+    cut at 300, and a hardcoded cmux#82289 (the incident of the docstring above) read as the culprit.
+
+    LAID (laid_infra_sha) names the cmux-infra commit the laid ci-stable carries: a staging merged after it is not
+    in this job's tree until publish_stable moves ci-infra/stable, and the fix then is a rerun, not a restage.
+    cmux#83927 run 49435893523 attempt 3 (2026-12-15 06:34Z): cmux-infra#8570 staged the head's exact bytes, but
+    ci-infra/stable was still cmux-infra 4d8b62a1 (01:51Z, ci-stable frozen on base reds) until 06:41Z, and the job
+    said "your edit moved after staging", which sent a restage of bytes already staged."""
     step = f"python3 cmux/scripts/ci/staged_tests.py stage --pr {pr} --open"
+    lag = (f" This job laid ci-stable at cmux-infra {laid[:12]}: if your staging merged after that commit, ci-stable "
+           f"has not carried it yet; rerun once ci-infra/stable moves, do not restage.") if laid else ""
     out = []
     for rel, why in findings:
         if why == "restage":
             text = (f"{rel}: staged copy stale, restage. In a cmux-infra checkout at main: {step} . cmux-infra "
                     f"staged other bytes of this test (your edit moved after staging), so this job would run "
-                    f"ci-stable's copy, not your edit.")
+                    f"ci-stable's copy, not your edit.{lag}")
         elif why == "stage":
             text = (f"{rel}: not staged. In a cmux-infra checkout at main: {step} . ci-stable's copy replaces your "
-                    f"edit in every cmux job (RFD 0284), so this job would run that copy, not your edit.")
+                    f"edit in every cmux job (RFD 0284), so this job would run that copy, not your edit.{lag}")
         else:
             text = f"{rel}: cmux-infra owns it; ci-stable's copy replaces your edit. Make it in cmux-infra cmux/scripts/ci/"
         out.append(f"::error file={rel}::{text}")
@@ -645,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         # keep lays tests only; a scripts/ci edit is ci_copy_guard's and check's to name, not this job's.
         changed = [c.strip() for c in a.changed_file.read_text().split("\n") if c.strip().startswith("tests/")]
         findings = replaced(a.root, read, changed, set(rels))
-        for line in stale_errors(findings, a.pr):
+        for line in stale_errors(findings, a.pr, laid_infra_sha(a.root)):
             print(line)
         return 1 if findings else 0
     infra = a.infra.resolve()

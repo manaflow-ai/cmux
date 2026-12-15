@@ -375,7 +375,7 @@ class NightlySigningPoolVariable(unittest.TestCase):
                 self.only_the_signer(name)
 
     def only_the_signer(self, name: str) -> None:
-        for label in ("glaeda-trusted-next-signing", ""):
+        for label in ("glaeda-trusted-next-signing", "mac-trusted-signing", ""):
             with self.subTest(label=label):
                 self.assertEqual(drifted_runner_variables({name: label}), [])
         for label in ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6", "glaeda-std-xcode-26.6",

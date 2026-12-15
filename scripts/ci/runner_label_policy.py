@@ -230,7 +230,7 @@ def nightly_next_build_reason(label: str) -> str | None:
 # is a drift report (ci-health-report.yml, ci-repo-variables.yml), not enforcement: a drifted value is reported, and
 # the routes still read it.
 NIGHTLY_SIGNING_POOL_VARIABLE = "CI_NIGHTLY_SIGNING_POOL"
-NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing")
+NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing|mac-trusted-signing")
 
 
 FAST_LANE_VARIABLE = "CI_FAST_LANE_RUNNER"
@@ -543,7 +543,7 @@ def drifted_runner_variables(
             reason = nightly_next_build_reason(value.strip())
         elif name in (NIGHTLY_SIGNING_POOL_VARIABLE, "CI_NIGHTLY_SIGN_RUNNER"):
             reason = (None if not value.strip() or NIGHTLY_SIGNING_POOL_LABEL.fullmatch(value.strip()) else
-                      "must name the signer's label (glaeda-trusted-next-signing) or be unset")
+                      "must name the signer's label (mac-trusted-signing or glaeda-trusted-next-signing) or be unset")
         elif name == FAST_LANE_VARIABLE:
             reason = fast_lane_reason(value.strip())
         elif name == SESSION_LANE_VARIABLE:

@@ -1844,3 +1844,21 @@ if ! grep -q "entries other users cannot read" "$TMP_DIR/unreadable.err"; then
   exit 1
 fi
 echo "PASS: verify-dmg-artifact.sh checks unreadable entries alongside concurrent checks"
+
+# Two-round mode (CMUX_STAPLE_APP_IN_DMG=true) skips the redundant single-threaded ULMO
+# re-encode on the throwaway Round 1 DMG and converts only the shipped Round 2 stapled-app DMG.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$DMG" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"
+run_stapled >/dev/null
+r1_converts="$(grep -c '^hdiutil convert .* -format ULMO ' "$LOG" || true)"
+if [ "$r1_converts" != 1 ]; then
+  echo "FAIL: two-round mode should run ULMO conversion only once (Round 2 shipped DMG), got $r1_converts" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+if ! grep -Eq '^hdiutil convert .* -format ULMO .*stapled-app\.dmg$' "$LOG"; then
+  echo "FAIL: two-round mode must still convert the shipped Round 2 stapled-app DMG to ULMO" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+echo "PASS: two-round mode skips throwaway Round 1 ULMO conversion and keeps ULMO on Round 2 shipped DMG"

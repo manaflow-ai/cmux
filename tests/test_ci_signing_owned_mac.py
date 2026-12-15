@@ -448,9 +448,10 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                     guard_expression = read
                     guard_pattern = re.escape(read)
                     if read == "needs.pick-nightly-next-signer.outputs.pin":
-                        prefix = """'["glaeda-trusted-next-signing",'"""
-                        guard_expression = f"startsWith({read}, {prefix})"
-                        guard_pattern = rf"startsWith\(\s*{re.escape(read)}\s*,\s*{re.escape(prefix)}\s*\)"
+                        prefixes = [f"""'["{lbl}",'""" for lbl in signing_runner.SIGNER_LABELS]
+                        guard_expression = " or ".join(f"startsWith({read}, {p})" for p in prefixes)
+                        prefix_re = "|".join(re.escape(p) for p in prefixes)
+                        guard_pattern = rf"startsWith\(\s*{re.escape(read)}\s*,\s*(?:{prefix_re})\s*\)"
                         clauses = [clause for clause in clauses if clause != "github.run_attempt == 1"]
                     route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + guard_pattern
                                              + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
@@ -1040,15 +1041,16 @@ class SigningOwnedMacTests(unittest.TestCase):
                                                 lambda token, repo: {}, now=NOW, sleep=lambda seconds: None,
                                                 signer_only=True)
         self.assertEqual(labels, "", why)
-        self.assertTrue(signing_runner.signing_route_label(signing))
-        for label in ("glaeda-trusted-next-signing-2", "glaeda-nightly-std-xcode-26.6", SIDE, "glaeda-std-xcode-26.6"):
+        for valid_signing in signing_runner.SIGNER_LABELS:
+            self.assertTrue(signing_runner.signing_route_label(valid_signing), valid_signing)
+        for label in ("glaeda-trusted-next-signing-2", "mac-trusted-signing-2", "glaeda-nightly-std-xcode-26.6", SIDE, "glaeda-std-xcode-26.6"):
             self.assertFalse(signing_runner.signing_route_label(label), label)
         jobs = workflows()["nightly.yml"]["jobs"]
-        route = "glaeda-trusted-next-signing"  # a literal: no variable chooses the label
+        routes = set(signing_runner.SIGNER_LABELS)  # a literal: no variable chooses the label
         for job, step_id in (("find-nightly-next-recovery", "sign-owned"),):
             with self.subTest(job=job):
                 step = next(s for s in jobs[job]["steps"] if s.get("id") == step_id)
-                self.assertEqual(step["env"]["OWNED_LABELS"], route)
+                self.assertIn(step["env"]["OWNED_LABELS"], routes)
         for name in signing_runner.SIGNING_JOBS["nightly.yml"]:
             with self.subTest(job=name):
                 runs_on = runs_on_text(jobs[name])
@@ -1057,7 +1059,7 @@ class SigningOwnedMacTests(unittest.TestCase):
                 # #75070 folded it out, so it runs only on the one-job JIT VM and reaches no owned Mac at all.
                 if not owned_route(jobs, jobs[name]):
                     continue
-                self.assertTrue(runs_on.rstrip(" }").endswith("'glaeda-trusted-next-signing'"),
+                self.assertTrue(runs_on.rstrip(" }").endswith(tuple(f"'{lbl}'" for lbl in signing_runner.SIGNER_LABELS)),
                                 runs_on)
                 for shared in ("CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER", "CI_NIGHTLY_SIGNING_POOL",
                                "CI_NIGHTLY_SIGN_RUNNER", "glaeda-nightly-std",

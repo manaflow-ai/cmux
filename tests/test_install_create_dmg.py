@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import socket
 import stat
 import subprocess
 import tempfile
@@ -19,22 +20,40 @@ def write_exec(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def closed_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 class InstallCreateDmgTest(unittest.TestCase):
     def _make_stubs(self, tmp: Path) -> tuple[Path, Path, Path]:
         stubs = tmp / "bin"
         log = tmp / "npm.log"
         # Fake node reporting ABI 127
         write_exec(stubs / "node", '#!/bin/sh\n[ "$1" = "-p" ] && { echo 127; exit 0; }\nexit 0\n')
-        # Fake npm: fails with ECONNREFUSED if HTTPS_PROXY points to 127.0.0.1, else creates cli.js
+        # Fake npm. Its effective proxy is npm's own order: npm_config_https_proxy, npm_config_proxy, HTTPS_PROXY,
+        # then the ~/.npmrc value (NPMRC_PROXY). It refuses through a loopback proxy unless npm_config_noproxy
+        # covers the registry, the way a dead ssh forward refuses (ECONNREFUSED 127.0.0.1:18438).
         write_exec(
             stubs / "npm",
             """#!/bin/sh
 set -eu
-printf 'proxy=%s reg=%s args=%s\\n' "${HTTPS_PROXY:-}" "${npm_config_registry:-}" "$*" >> "${NPM_LOG}"
-case "${HTTPS_PROXY:-}${npm_config_proxy:-}" in
+eff=""
+for v in "${npm_config_https_proxy:-}" "${npm_config_proxy:-}" "${HTTPS_PROXY:-}" "${NPMRC_PROXY:-}"; do
+  [ -n "$v" ] && { eff="$v"; break; }
+done
+[ "$eff" = null ] && eff=""
+if [ "${1:-}" = config ] && [ "${2:-}" = get ]; then
+  case "${3:-}" in proxy|https-proxy) echo "${eff:-null}"; exit 0 ;; esac
+fi
+printf 'proxy=%s noproxy=%s reg=%s args=%s\\n' "$eff" "${npm_config_noproxy:-}" "${npm_config_registry:-}" "$*" >> "${NPM_LOG}"
+case "$eff" in
   *127.0.0.1*)
-    echo "FetchError: connect ECONNREFUSED 127.0.0.1:18438" >&2
-    exit 1
+    case "${npm_config_noproxy:-}" in
+      *registry.npmjs.org*) ;;
+      *) echo "FetchError: connect ECONNREFUSED $eff" >&2; exit 1 ;;
+    esac
     ;;
 esac
 mkdir -p "${npm_config_prefix}/lib/node_modules/create-dmg"
@@ -50,6 +69,12 @@ echo "console.log('ok')" > "${npm_config_prefix}/lib/node_modules/create-dmg/cli
             tmp = Path(td)
             stubs, log, gh_path = self._make_stubs(tmp)
             cache = tmp / "cache"
+            # A forward that accepts connections but cannot fetch: the script tries it once, then goes direct.
+            listener = socket.socket()
+            self.addCleanup(listener.close)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            proxy = f"http://127.0.0.1:{listener.getsockname()[1]}"
             rtemp1 = tmp / "rt1"
             rtemp1.mkdir()
             env = {
@@ -60,15 +85,15 @@ echo "console.log('ok')" > "${npm_config_prefix}/lib/node_modules/create-dmg/cli
                 "GITHUB_PATH": str(gh_path),
                 "CREATE_DMG_VERSION": "8.0.0",
                 "CMUX_CREATE_DMG_CACHE_DIR": str(cache),
-                "HTTPS_PROXY": "http://127.0.0.1:18438",
-                "HTTP_PROXY": "http://127.0.0.1:18438",
+                "HTTPS_PROXY": proxy,
+                "HTTP_PROXY": proxy,
             }
             res = subprocess.run(["bash", str(SCRIPT)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True)
             self.assertIn("retrying directly against registry.npmjs.org", res.stdout + res.stderr)
             calls = log.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(calls), 2)
-            self.assertIn("proxy=http://127.0.0.1:18438", calls[0])
-            self.assertIn("proxy= reg=https://registry.npmjs.org", calls[1])
+            self.assertIn(f"proxy={proxy} noproxy= ", calls[0])
+            self.assertIn("noproxy=registry.npmjs.org reg=https://registry.npmjs.org", calls[1])
             self.assertTrue((rtemp1 / "npm-global/lib/node_modules/create-dmg/cli.js").is_file())
             self.assertTrue((cache / "8.0.0-abi-127/.complete").is_file())
 
@@ -81,6 +106,34 @@ echo "console.log('ok')" > "${npm_config_prefix}/lib/node_modules/create-dmg/cli
             self.assertIn("restored from local cache", res2.stdout)
             self.assertEqual(log.read_text(encoding="utf-8"), "")
             self.assertTrue((rtemp2 / "npm-global/lib/node_modules/create-dmg/cli.js").is_file())
+
+    def test_dead_loopback_proxy_from_npmrc_is_bypassed_without_trying_it(self) -> None:
+        # a CI Mac, 2026-12-15: ~/.npmrc pinned proxy=http://127.0.0.1:18438, an ssh forward whose tunnel had
+        # been down for hours, and no proxy variable was set, so nothing in the environment named the dead port.
+        # pack-nightly-dmg-kit failed 6 of 8 nightly runs with ECONNREFUSED 127.0.0.1:18438.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            stubs, log, gh_path = self._make_stubs(tmp)
+            rtemp = tmp / "rt"
+            rtemp.mkdir()
+            dead = f"http://127.0.0.1:{closed_port()}"
+            env = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
+            env.update({
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "NPM_LOG": str(log),
+                "RUNNER_TEMP": str(rtemp),
+                "GITHUB_PATH": str(gh_path),
+                "CREATE_DMG_VERSION": "8.0.0",
+                "CMUX_CREATE_DMG_CACHE_DIR": str(tmp / "cache"),
+                "NPMRC_PROXY": dead,
+            })
+            res = subprocess.run(["bash", str(SCRIPT)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f"{dead} is not listening", res.stdout + res.stderr)
+            calls = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 1, calls)
+            self.assertIn("noproxy=registry.npmjs.org", calls[0])
+            self.assertTrue((rtemp / "npm-global/lib/node_modules/create-dmg/cli.js").is_file())
 
 
 if __name__ == "__main__":

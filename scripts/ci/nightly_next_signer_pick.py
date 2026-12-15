@@ -76,7 +76,7 @@ import deadline_http  # noqa: E402
 import gh_http  # noqa: E402
 import glaeda_log  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
-from signing_runner import SIGNER_LABEL, member  # noqa: E402
+from signing_runner import SIGNER_LABEL, SIGNER_LABELS, member  # noqa: E402
 
 # The signer Macs are every host whose glaeda runner carries SIGNER_LABEL in the runner census (signer_hosts), each
 # its own slot (concurrency group nightly-next-one-push-<host>). HOSTS is only the preference order among them: a
@@ -243,7 +243,7 @@ def live_runners(repo: str, token: str) -> list[Mapping[str, Any]]:
 
 def with_live(runners: Sequence[Mapping[str, Any]], live: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The live listing, plus the census's tallied rows (id 0: groups the census sums, never a signer runner)."""
-    if not any(SIGNER_LABEL in labels_of(r) for r in live):
+    if not any(labels_of(r) & set(SIGNER_LABELS) for r in live):
         raise LookupError("the live runner listing has no signer runner")
     return [*live, *(r for r in runners if r.get("id") == 0)]
 
@@ -267,12 +267,19 @@ def finishing(job: Mapping[str, Any]) -> bool:
         for step in job.get("steps") or [])
 
 
-def pin_for(runner: str) -> str:
+def active_signer_label(env: Mapping[str, str] | None = None) -> str:
+    """The signer label emitted in pins: NIGHTLY_SIGNER_LABEL when set to an allowed signer label, else SIGNER_LABEL."""
+    requested = str((env or os.environ).get("NIGHTLY_SIGNER_LABEL") or "").strip()
+    return requested if requested in SIGNER_LABELS else SIGNER_LABEL
+
+
+def pin_for(runner: str, signer_label: str | None = None) -> str:
     """The runs-on pin for one signer runner: the literal signer label first, then that runner's own label."""
     label = pool.runner_label(runner)
     if not RUNNER_PIN.fullmatch(label):
         raise ValueError(f"runner label {label!r} is not a glaeda runner label")
-    return json.dumps([SIGNER_LABEL, label], separators=(",", ":"))
+    first = signer_label if signer_label in SIGNER_LABELS else active_signer_label()
+    return json.dumps([first, label], separators=(",", ":"))
 
 
 def pin_runner_label(pin: str) -> str:
@@ -343,7 +350,7 @@ def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str,
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and SIGNER_LABEL in labels_of(runner) \
+        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and (labels_of(runner) & set(SIGNER_LABELS)) \
                 and pool.runner_label(name) in labels_of(runner):
             (out if host in out else extra).setdefault(host, []).append(runner)
     return {**out, **dict(sorted(extra.items()))}
@@ -755,7 +762,7 @@ def earlier_verdict(text: str) -> str | None:
         labels = json.loads(pin)
     except ValueError:
         return None
-    if not isinstance(labels, list) or not labels or labels[0] != SIGNER_LABEL or not all(isinstance(x, str) for x in labels):
+    if not isinstance(labels, list) or not labels or labels[0] not in SIGNER_LABELS or not all(isinstance(x, str) for x in labels):
         return None
     return json.dumps(labels, separators=(",", ":"))
 
@@ -943,11 +950,15 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
 def main(env: Mapping[str, str] = os.environ) -> int:
     carriers: set[str] = set()
     (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env, carriers=carriers)
-    if not (HOST_NAME.fullmatch(host or "") or (host == FALLBACK_HOST and pin == FALLBACK_PIN)) \
-            or not pin.startswith(f'["{SIGNER_LABEL}"'):
-        host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"refused an unexpected pick ({host!r}, {pin!r})"
+    signer_label = active_signer_label(env)
+    fallback_pin = json.dumps([signer_label], separators=(",", ":"))
+    if pin == FALLBACK_PIN:
+        pin = fallback_pin
+    if not (HOST_NAME.fullmatch(host or "") or (host == FALLBACK_HOST and pin == fallback_pin)) \
+            or not any(pin.startswith(f'["{lbl}"') for lbl in SIGNER_LABELS):
+        host, pin, why = FALLBACK_HOST, fallback_pin, f"refused an unexpected pick ({host!r}, {pin!r})"
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
-    if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
+    if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not any(hedge_pin.startswith(f'["{lbl}",') for lbl in SIGNER_LABELS)):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
     if pin != FALLBACK_PIN:
         try:

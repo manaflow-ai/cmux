@@ -314,6 +314,7 @@ JIT_PUBLISHERS = {"publish-nightly": "uploads, tags and feeds on the one-job sec
 # Of those, the ones that need no sign pick: promote-nightly-next and its retired (if: false) acked twin share a route.
 PROMOTE_ROUTE = ("promote-nightly-next", "promote-nightly-next-acked")
 SIGNER = "glaeda-trusted-next-signing"
+SIGNER_LABELS = ("glaeda-trusted-next-signing", "mac-trusted-signing")
 SIGNER_POOL = ("launch-smoke-nightly", "signer-build", "signer-app", "signer-dmg-image", "signer-dmg",
                "legacy-signer-app", "legacy-signer-dmg-image", "legacy-signer-dmg",
                "verify-nightly-identity-legacy-pool")
@@ -607,13 +608,13 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                                       f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' || '{JIT_LABEL}' }}}}"])
                     continue
                 if name not in PROMOTE_ROUTE:
-                    self.assertRegex(route, rf"(?:\$\{{\{{|\|\|)\s*'{SIGNER}'")
+                    signer_re = "|".join(re.escape(lbl) for lbl in SIGNER_LABELS)
+                    self.assertRegex(route, rf"(?:\$\{{\{{|\|\|)\s*'(?:{signer_re})'")
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
                 self.assertNotIn("glaeda-nightly-only-m4pro", route)
                 if name not in PROMOTE_ROUTE:
-                    self.assertTrue(route.rstrip(" }").endswith(
-                        "'glaeda-trusted-next-signing'"))
+                    self.assertTrue(route.rstrip(" }").endswith(tuple(f"'{lbl}'" for lbl in SIGNER_LABELS)), route)
 
     def test_a_jit_publisher_takes_only_the_nightly_linux_vm(self) -> None:
         for name in JIT_PUBLISHERS:

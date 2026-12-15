@@ -126,12 +126,15 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
         # job eligible for any trusted signer.
         self.assertIn("pick-nightly-next-signer", self.job.get("needs") or [])
-        self.assertEqual(
+        self.assertIn(
             runs_on,
-            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-            "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-            "startsWith(needs.pick-nightly-next-signer.outputs.pin, '[\"glaeda-trusted-next-signing\",') && "
-            "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}",
+            {
+                "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+                "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
+                f"startsWith(needs.pick-nightly-next-signer.outputs.pin, '[\"{lbl}\",') && "
+                f"fromJSON(needs.pick-nightly-next-signer.outputs.pin) || '{lbl}' }}}}"
+                for lbl in ("glaeda-trusted-next-signing", "mac-trusted-signing")
+            },
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 

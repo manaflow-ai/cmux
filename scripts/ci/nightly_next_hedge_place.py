@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_http  # noqa: E402
 import nightly_next_signer_pick as pick  # noqa: E402
 from github_refusal import describe  # noqa: E402
-from signing_runner import SIGNER_LABEL, member  # noqa: E402
+from signing_runner import SIGNER_LABEL, SIGNER_LABELS, member  # noqa: E402
 
 ONE_JOB = pick.ONE_JOB
 WAIT_SECONDS = 600
@@ -66,7 +66,7 @@ def runner_pin(pin: str) -> bool:
         labels = json.loads(pin)
     except (TypeError, ValueError):
         return False
-    return (isinstance(labels, list) and len(labels) == 2 and labels[0] == SIGNER_LABEL
+    return (isinstance(labels, list) and len(labels) == 2 and labels[0] in SIGNER_LABELS
             and isinstance(labels[1], str) and bool(pick.RUNNER_PIN.fullmatch(labels[1])))
 
 

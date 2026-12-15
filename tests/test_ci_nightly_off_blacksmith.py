@@ -253,7 +253,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
     def test_secret_bearing_nightlies_use_the_trusted_owned_pool(self) -> None:
         text = nightly_expand(nightly_source())
         # After their owned pick, only the signer's label: a trusted-only mini that runs no pull request job.
-        owned = "|| 'glaeda-trusted-next-signing' }}"
+        owned = ("|| 'glaeda-trusted-next-signing' }}", "|| 'mac-trusted-signing' }}")
         for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization"):
             runs_on = re.search(r"^    runs-on: (.+)$", text[text.index(f"\n  {name}:"):], re.MULTILINE).group(1)
             with self.subTest(job=name):

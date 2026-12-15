@@ -279,7 +279,7 @@ configure_submodule_mirrors() {
 # querying every mirror for a URL map that the offline attempt never consumes.
 sm_unmapped=$GIT_CONFIG_COUNT
 started=$SECONDS
-if GIT_CONFIG_COUNT=$sm_unmapped git -c protocol.https.allow=never -c core.hooksPath=/dev/null submodule update --init --force --no-fetch --recursive \
+if GIT_CONFIG_COUNT=$sm_unmapped git -c protocol.https.allow=never -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 -c core.hooksPath=/dev/null submodule update --init --force --no-fetch --recursive \
     > "$RUNNER_TEMP/submodule-local.log" 2>&1; then
   echo "updated submodules from local objects in $((SECONDS - started)) s"
 elif [ -n "${FETCH_TOKEN:-}" ]; then

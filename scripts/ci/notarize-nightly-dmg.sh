@@ -221,11 +221,15 @@ create_dmg_attempt() {
   return "$status"
 }
 
-# package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain]:
-# create-dmg, LZMA, sign. create-keychain makes the signing keychain just
-# before the signature (the DMG around the stapled app, after Apple's wait).
+# package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain] [skip-ulmo]:
+# create-dmg, optional LZMA (ULMO) re-encode, sign. create-keychain makes the
+# signing keychain just before the signature (the DMG around the stapled app,
+# after Apple's wait). skip-ulmo keeps create-dmg's native LZFSE (ULFO) image
+# for the throwaway Round 1 DMG in two-round mode (STAPLE_APP_IN_DMG=true),
+# avoiding a redundant single-threaded LZMA encode before Round 2 builds the
+# shipped ULMO DMG (saving ~14 s on arm64 and ~45-60 s on universal).
 package_signed_dmg() {
-  local app="$1" out="$2" work="$3" keychain="${4:-}" created format saved_umask
+  local app="$1" out="$2" work="$3" keychain="${4:-}" ulmo_mode="${5:-ulmo}" created format saved_umask
   # create-dmg copies the app with the process umask. The notary sidecar
   # writers set 077, and an app copied under it is readable only by its owner.
   saved_umask="$(umask)"
@@ -260,14 +264,22 @@ package_signed_dmg() {
     echo "Failed to locate created DMG for $app" >&2
     exit 1
   fi
-  # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO): same bundle,
-  # about a quarter smaller download, and every supported macOS (14+) mounts it.
-  "$HDIUTIL_TOOL" convert "$created" -quiet -format ULMO -ov -o "$out"
-  rm -f "$created"
-  format="$("$HDIUTIL_TOOL" imageinfo "$out" | awk -F': *' '/^Format:/ {print $2; exit}')"
-  if [ "$format" != "ULMO" ]; then
-    echo "Expected ULMO (LZMA) DMG after conversion, got: ${format:-unknown}" >&2
-    exit 1
+  if [ "$ulmo_mode" = skip-ulmo ]; then
+    # Throwaway Round 1 DMG (STAPLE_APP_IN_DMG=true): keep create-dmg's native
+    # LZFSE (ULFO) image (mounted natively on macOS 14+ even in the rare 6 h
+    # fallback) and reserve single-threaded ULMO LZMA compression for Round 2's
+    # shipped FINAL_DMG.
+    /bin/mv -f "$created" "$out"
+  else
+    # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO): same bundle,
+    # about a quarter smaller download, and every supported macOS (14+) mounts it.
+    "$HDIUTIL_TOOL" convert "$created" -quiet -format ULMO -ov -o "$out"
+    rm -f "$created"
+    format="$("$HDIUTIL_TOOL" imageinfo "$out" | awk -F': *' '/^Format:/ {print $2; exit}')"
+    if [ "$format" != "ULMO" ]; then
+      echo "Expected ULMO (LZMA) DMG after conversion, got: ${format:-unknown}" >&2
+      exit 1
+    fi
   fi
 
   if [ "$keychain" = create-keychain ]; then
@@ -286,13 +298,19 @@ package_signed_dmg() {
 }
 
 if [ -z "$CONTINUE_STATE" ]; then
+  # Round 1 in two-round notarization (STAPLE_APP_IN_DMG=true) is a throwaway
+  # DMG around the unstapled app; Round 2 produces the shipped ULMO DMG.
+  first_dmg_ulmo_mode=ulmo
+  if [ "$SKIP_NOTARIZATION" != true ] && [ "$STAPLE_APP_IN_DMG" = true ]; then
+    first_dmg_ulmo_mode=skip-ulmo
+  fi
   # CMUX_PACKAGE_CREATES_KEYCHAIN=true: make the signing keychain just before
   # this signature (resume-stapled-app-notarization.sh, which passes the
   # certificate only to this tool).
   if [ "${CMUX_PACKAGE_CREATES_KEYCHAIN:-false}" = true ]; then
-    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" create-keychain
+    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" create-keychain "$first_dmg_ulmo_mode"
   else
-    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"
+    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" "" "$first_dmg_ulmo_mode"
   fi
 fi
 # This is the last signature. Delete the CI signing keychain before Apple's

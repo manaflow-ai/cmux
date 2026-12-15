@@ -32,25 +32,39 @@ if [ -f "$cache_dir/.complete" ] && [ -f "$cache_dir/lib/node_modules/create-dmg
 fi
 
 if [ "$installed_from_cache" != 1 ]; then
-  has_loopback_proxy=0
+  # npm takes its proxy from ~/.npmrc as well as the environment, so ask npm which one it will use. a nightly build Mac,
+  # 2026-12-15: ~/.npmrc pinned proxy=http://127.0.0.1:18438, an ssh forward whose tunnel had been down for hours
+  # (its server's host key changed), and no proxy variable named it; 6 of 8 nightly failures were ECONNREFUSED on it.
+  loopback_proxy=""
   for v in "${HTTP_PROXY:-}" "${HTTPS_PROXY:-}" "${http_proxy:-}" "${https_proxy:-}" \
            "${ALL_PROXY:-}" "${all_proxy:-}" "${npm_config_proxy:-}" "${npm_config_https_proxy:-}" \
-           "${npm_config_registry:-}"; do
+           "${npm_config_registry:-}" \
+           "$(npm config get https-proxy 2>/dev/null || true)" "$(npm config get proxy 2>/dev/null || true)"; do
     case "$v" in
-      *127.0.0.1*|*localhost*|*"[::1]"*) has_loopback_proxy=1; break ;;
+      *127.0.0.1*|*localhost*|*"[::1]"*) loopback_proxy="$v"; break ;;
     esac
   done
   steps_dir="$(dirname "${BASH_SOURCE[0]}")"
-  if [ "$has_loopback_proxy" = 1 ]; then
-    # Try once through the configured loopback proxy; if it refuses connections (e.g. local proxy down),
-    # bypass the loopback proxy and install directly from registry.npmjs.org instead of retrying a dead port.
-    if ! npm install --global "create-dmg@${CREATE_DMG_VERSION}"; then
+  # Direct to the public registry, whatever the environment or ~/.npmrc names: unsetting the variables alone leaves
+  # ~/.npmrc's proxy in force, and npm honors noproxy and env-set proxy=null over it.
+  direct_npm() {
+    env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+      npm_config_proxy=null npm_config_https_proxy=null npm_config_noproxy="registry.npmjs.org" \
+      npm_config_registry="https://registry.npmjs.org" \
+      "$steps_dir/net-retry.sh" -- npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+  }
+  if [ -n "$loopback_proxy" ]; then
+    hostport="${loopback_proxy#*://}"; hostport="${hostport%%/*}"; hostport="${hostport##*@}"
+    port="${hostport##*:}"
+    case "$port" in ''|*[!0-9]*) port="" ;; esac
+    if [ -n "$port" ] && ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      echo "::warning title=create-dmg loopback proxy down::$loopback_proxy is not listening; installing directly from registry.npmjs.org"
+      direct_npm
+    elif ! npm install --global "create-dmg@${CREATE_DMG_VERSION}"; then
+      # Try once through the configured loopback proxy; if it fails, go direct instead of retrying it.
       echo "::warning title=create-dmg loopback proxy fallback::the loopback proxy install failed; retrying directly against registry.npmjs.org"
       rm -rf "$npm_config_prefix/lib"
-      env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
-        -u npm_config_proxy -u npm_config_https_proxy \
-        npm_config_registry="https://registry.npmjs.org" \
-        "$steps_dir/net-retry.sh" -- npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+      direct_npm
     fi
   else
     "$steps_dir/net-retry.sh" -- npm install --global "create-dmg@${CREATE_DMG_VERSION}"
