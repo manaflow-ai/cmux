@@ -105,6 +105,21 @@ struct SidebarPriorityRemoteChatsTests {
         #expect(entries.first { $0.id == "peer-asks" }?.machine == "Studio Mini")
     }
 
+    @Test func aMirroredPeerOpensOnItsOwnerButALocalDuplicateNeverUsesTheRemoteTab() throws {
+        let owner = Self.tree([Self.chatTab(1, session: "peer", host: "install:mini", title: "Mirror"),
+                               Self.chatTab(2, session: "local", host: "install:mini", title: "Duplicate")])
+        let other = Self.tree([Self.chatTab(1, session: "peer", host: "install:other", title: "Duplicate")])
+        let machines = AgentPriorityChats.Machines(remote: {
+            [SidebarPriorityMachine(name: "Mini", store: other, machineID: "other-id"),
+             SidebarPriorityMachine(name: "Mini", store: owner, machineID: "mini-id")]
+        }, peer: { _ in "Mini" }, local: { nil }, localID: { "local-id" }, peerID: { _ in "mini-id" })
+        let feed = Self.feed(local: [Self.lane("peer", .input, ago: 1, peer: "mini"),
+                                     Self.lane("local", .working, ago: 1)], machines: machines)
+        let target = try #require(feed.chats.openTarget(for: "peer"))
+        #expect(target.machine == "mini-id")
+        #expect(feed.chats.openTarget(for: "local") == nil)
+    }
+
     @Test func aRemoteRowIsNeverRedCIAndMarksReadAsItsNoticeAllows() throws {
         let vm = Self.tree([
             Self.chatTab(1, session: "vm-asks", host: "install:vm", title: "Fix", notice: (41, .warning, unread: true)),

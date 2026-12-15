@@ -262,3 +262,72 @@ test("handOverSkeleton preserves multiline <br> caret offsets into MarkdownField
   expect(writes).toEqual([{ value: "line1\nline2", start: 9, end: 9, direction: "none" }]);
   expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
 });
+
+// Leo, 2026-12-13: "there's still this blinking placeholder caret when i switch to different chats because the
+// text box is in some other position". The field was placed once, from the copy's prompt as it painted; when the
+// live composer laid out elsewhere (another height, a strip above it, the pane's own size) the focused field kept
+// blinking where the copy's prompt had been until the live editor came.
+type Box = { left: number; top: number; width: number; height: number };
+function layOut(win: Window & typeof globalThis, doc: Document, copyBox: Box, liveBox: Box) {
+  win.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const b = doc.getElementById("root")!.contains(this) ? liveBox : copyBox;
+    return { ...b, right: b.left + b.width, bottom: b.top + b.height, x: b.left, y: b.top } as DOMRect;
+  };
+}
+const COPY_BOX = { left: 10, top: 500, width: 600, height: 48 };
+
+test("switching chats: the field moves onto the live prompt when the copy goes, wherever it lays out", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(""));
+  layOut(win, doc, COPY_BOX, { left: 40, top: 320, width: 520, height: 72 });
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  expect(doc.activeElement).toBe(field);
+  expect(field.style.top).toBe("500px");
+  doc.querySelector("cmux-chat-snapshot")!.remove();
+  handOverSkeleton(doc);
+  expect(skeletonField(doc)).toBe(field);
+  expect([field.style.left, field.style.top, field.style.width, field.style.height]).toEqual([
+    "40px",
+    "320px",
+    "520px",
+    "72px",
+  ]);
+  expect(field.style.caretColor).not.toBe("transparent");
+});
+
+test("with no live prompt laid out the caret is hidden, never drawn where the copy's prompt was", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(""));
+  layOut(win, doc, COPY_BOX, { left: 0, top: 0, width: 0, height: 0 });
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  doc.querySelector("cmux-chat-snapshot")!.remove();
+  handOverSkeleton(doc);
+  expect(field.style.caretColor).toBe("transparent");
+  // The live composer lays out: the caret shows again, on it.
+  layOut(win, doc, COPY_BOX, { left: 40, top: 320, width: 520, height: 72 });
+  win.dispatchEvent(new win.Event("resize"));
+  expect(field.style.top).toBe("320px");
+  expect(field.style.caretColor).not.toBe("transparent");
+});
+
+test("the field follows the copy's prompt when the pane resizes, and the live prompt after the handover", () => {
+  const { win, doc, copy, typed } = page(PROMPT(EDITABLE), PROMPT(""));
+  layOut(win, doc, COPY_BOX, { left: 40, top: 320, width: 520, height: 72 });
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  layOut(win, doc, { left: 20, top: 120, width: 400, height: 48 }, { left: 40, top: 320, width: 520, height: 72 });
+  win.dispatchEvent(new win.Event("resize"));
+  expect([field.style.left, field.style.top, field.style.width]).toEqual(["20px", "120px", "400px"]);
+  // The composer hole (#50067) hands over with the copy still up: the live composer is what shows.
+  handOverSkeleton(doc);
+  expect(field.style.top).toBe("320px");
+  layOut(win, doc, COPY_BOX, { left: 40, top: 280, width: 520, height: 112 });
+  win.dispatchEvent(new win.Event("resize"));
+  expect([field.style.top, field.style.height]).toEqual(["280px", "112px"]);
+  field.textContent = "hi";
+  doc.querySelector("#root .acpmux-md-root")!.innerHTML = EDITABLE;
+  win.dispatchEvent(new win.Event(COMPOSER_READY_EVENT));
+  expect(skeletonField(doc)).toBeNull();
+  expect(typed).toEqual(["hi"]);
+  // Gone, it follows nothing.
+  layOut(win, doc, COPY_BOX, { left: 1, top: 2, width: 3, height: 4 });
+  win.dispatchEvent(new win.Event("resize"));
+  expect(field.style.top).toBe("280px");
+});

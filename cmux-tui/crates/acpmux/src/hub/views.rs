@@ -1039,7 +1039,7 @@ impl Hub {
                 .cloned()
                 .unwrap_or(Value::Null),
             model: current_model(&m),
-            effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            effort: current_effort(&m),
             pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
@@ -1223,7 +1223,7 @@ impl Hub {
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
         let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
-        super::muse_effort::options(&m, &mut options);
+        super::meta_effort::synthetic_options(&m, &mut options);
         v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));

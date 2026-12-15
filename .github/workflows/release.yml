@@ -13,19 +13,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CREATE_DMG_VERSION: 8.0.0
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: release
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # The release environment allows only main, rc/** and v* tags, so a run on any other ref (a dispatch on
   # feat-cmux-next, 2026-12-08/09: runs 48149796284 .. 48278570557) could only fail, and each failure counted as a base
   # red no one could fix. Every root job carries the release-ref `if:`, so such a run does nothing and reads skipped;
@@ -104,7 +96,7 @@ jobs:
         run: ./scripts/install-zig-ci.sh
 
       - name: Cache Zig packages
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -112,7 +104,7 @@ jobs:
           restore-keys: zig-packages-
 
       - name: Cache Zig packages (restore only off base branches)
-        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -162,6 +154,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Keep the resolver's tree key and RELEASE_SHA on the same commit.
@@ -200,7 +193,6 @@ jobs:
       owned: ${{ steps.pick.outputs.owned }}
       runner: ${{ steps.pick.outputs.runner }}
       alternate: ${{ steps.pick.outputs.alternate }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the picker
         if: github.repository_owner == 'manaflow-ai'
@@ -208,7 +200,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -235,10 +227,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.repository_owner == 'manaflow-ai'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Pick the signing runner
         id: pick
@@ -281,7 +271,7 @@ jobs:
     steps: &build-sign-notarize-steps
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
-      - name: Hold the whole Mac before any credential
+      - name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -310,6 +300,7 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           # The job token can write release assets. Steps that need it get it as
           # GH_TOKEN; it is not left in .git/config for the build and runtime checks.
@@ -319,13 +310,11 @@ jobs:
           submodules: recursive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Validate Sparkle build number is monotonic
@@ -467,7 +456,7 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - name: Install build deps
@@ -504,6 +493,10 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           set -euo pipefail
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "Skipping Zig install: acpmux uses the bundled cmux-tui alias"
+            exit 0
+          fi
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
@@ -513,6 +506,15 @@ jobs:
           CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
         run: |
           set -euo pipefail
+          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
+          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
+          # Alias bundles symlink bin/acpmux -> bin/cmux from the resolved cmux-tui client; skip the
+          # ~30 min standalone universal acpmux compile when bundle-acpmux.sh uses mode=alias-to-cmux.
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "acpmux will use the bundled cmux-tui alias"
+            printf 'CMUX_NEXT_ACPMUX_BIN=\n' >> "$GITHUB_ENV"
+            exit 0
+          fi
           # ghostty-vt-sys runs ZIG first; the ghostty-next Zig (CMUX_VT_ZIG, 0.17) goes there, not the
           # default classic Zig on PATH (0.16), as nightly's refresh-build-in-tree-acpmux.sh does.
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
@@ -520,8 +522,22 @@ jobs:
           acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
-          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
+
+      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
+      # daemon, app host and Cloud server come from this commit's cmux-tui tree
+      # (resolve-release-cmux-tui-client), so the notices do too, with exact
+      # closures from `cargo tree`. Start in the background here so it overlaps
+      # GhosttyKit, SwiftPM, Chromium fetch, and web bundle setup (~100 s saved
+      # on the serial path); join before the helper builds run cargo.
+      - name: Start generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        env:
+          CMUX_NOTICES_ALLOW_CARGO: "1"
+          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
+        run: |
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" notices -- \
+            ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
+            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
 
       - name: Download pre-built GhosttyKit.xcframework
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -529,7 +545,7 @@ jobs:
           ./scripts/download-prebuilt-ghosttykit.sh
 
       - name: Cache Swift packages
-        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .spm-cache
@@ -537,7 +553,7 @@ jobs:
           restore-keys: spm-
 
       - name: Cache Swift packages (restore only off base branches)
-        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .spm-cache
@@ -580,34 +596,57 @@ jobs:
           CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
           CMUX_CEF_R2_ENV_FILE: /dev/null
           GH_TOKEN: ${{ secrets.CMUX_CEF_READ_TOKEN }}
-        # The x86_64 engine (a manifest "x86_64" object) lets a universal
-        # build embed both slices (embed-cef.sh); without it this prints
-        # nothing and the universal app keeps the arm64 engine.
+        # Release requires both arm64 and x86_64 Chromium engine slices
+        # (require-cef-archs.sh checks both after xcodebuild). Seed a per-job
+        # APFS-cloned cache dir so host cache cleanup cannot evict CEF mid-build,
+        # retry transient R2/GitHub errors, and fail fast here instead of
+        # wasting an hour on a universal build missing an engine slice.
         run: |
-          scripts/cmux-next/ensure-cef.sh --optional
-          scripts/cmux-next/ensure-cef.sh --optional --arch x86_64
+          set -euo pipefail
+          host_root="$(env -u CMUX_CEF_CACHE_DIR scripts/cmux-next/cef-cache-root.sh)"
+          job_root="${RUNNER_TEMP:?}/cef-cache"
+          mkdir -p "$job_root"
+          if [[ -d "$host_root" ]]; then
+            for entry in "$host_root"/*; do
+              [[ -e "$entry" && ! -e "$job_root/${entry##*/}" ]] || continue
+              cp -cRp "$entry" "$job_root/" 2>/dev/null || cp -Rp "$entry" "$job_root/" || {
+                rm -rf "${job_root:?}/${entry##*/}"
+                echo "warning: could not seed $entry; fetching it again" >&2
+              }
+            done
+          fi
+          export CMUX_CEF_CACHE_DIR="$job_root"
+          echo "CMUX_CEF_CACHE_DIR=$job_root" >> "${GITHUB_ENV:?}"
+          echo "CEF cache for this job: $job_root (seeded from $host_root)"
+
+          fetch_cef() {
+            local slice="$1" out="" n
+            shift
+            for n in 1 2 3 4; do
+              if out="$(scripts/cmux-next/ensure-cef.sh --optional "$@")" && [[ -n "$out" ]]; then
+                echo "CEF slice=$slice attempts=$n path=$out"
+                return 0
+              fi
+              echo "warning: CEF $slice fetch attempt $n gave no engine; retrying" >&2
+              sleep $((n * ${CMUX_CEF_RETRY_UNIT:-15}))
+            done
+            if [[ -n "${CMUX_CEF_R2_ACCESS_KEY_ID:-}${GH_TOKEN:-}" ]]; then
+              echo "error: CEF slice $slice is unavailable after 4 tries with a source configured; failing fast before xcodebuild" >&2
+              return 1
+            fi
+          }
+          fetch_cef arm64
+          fetch_cef x86_64 --arch x86_64
           # The remote browser host the Embed remote browser host phase puts in
           # Contents/Helpers (phone browser tabs, arm64). From R2 with the same key;
           # unavailable, the app builds without it (the phase warns). A digest
-          # mismatch fails here. The tailnet store is not reachable from runners.
+          # mismatch fails here.
           if [[ -x scripts/cmux-next/ensure-remote-browser-host.sh ]]; then
             CMUX_RB_HOST_NO_STORE=1 scripts/cmux-next/ensure-remote-browser-host.sh --optional >/dev/null
           fi
-
-      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
-      # daemon, app host and Cloud server come from this commit's cmux-tui tree
-      # (resolve-release-cmux-tui-client), so the notices do too, with exact
-      # closures from `cargo tree` (build-acpmux.sh needs cargo on this runner).
-      # The Release build copies the regenerated file; verify-app-bundle-licenses.sh
-      # checks the signed bundle against scripts/cmux-next/notices/bundle-map.json.
-      - name: Generate third-party notices (this commit's cmux-tui)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
-        env:
-          CMUX_NOTICES_ALLOW_CARGO: "1"
-          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
-        run: |
-          ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+          if [[ -f scripts/cmux-next/cmux-remote-dev.pin.json ]]; then
+            CMUX_CUA_ASSET_NO_STORE=1 scripts/cmux-next/ensure-signed-pinned-asset.sh scripts/cmux-next/cmux-remote-dev.pin.json --optional >/dev/null
+          fi
 
       # The Bundle cmux-tui phase bundles none (deferred): "Install universal
       # Ghostty CLI helper" below installs this tree's universal cmux-tui client
@@ -638,6 +677,13 @@ jobs:
           if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
             scripts/cmux-next/build-cloud-v2-bridge.sh
           fi
+
+      # Join third-party notices before the Release build copies THIRD_PARTY_LICENSES.md
+      # and before helper builds start cargo. verify-app-bundle-licenses.sh checks the
+      # signed bundle against scripts/cmux-next/notices/bundle-map.json.
+      - name: Finish generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper

@@ -63,11 +63,9 @@ final class ServerReachService {
 
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
-         linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = { nil }, cli: URL? = nil,
+         linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = ServerReachService.noLinkPeers, cli: URL? = nil,
          linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
-        self.linkSetupFile = linkSetupFile
-        self.makeWatcher = makeWatcher
-        self.cli = cli
+        (self.linkSetupFile, self.makeWatcher, self.cli) = (linkSetupFile, makeWatcher, cli)
         self.machines = machines
         self.mainWork = mainWork
         self.call = call
@@ -78,6 +76,7 @@ final class ServerReachService {
         self.linkPeers = linkPeers
     }
 
+    static func noLinkPeers() async -> ServerReachPlan.LinkPeers? { nil }
     func start() {
         let machines = machines, signedInUser = signedInUser
         observers.append(Task { [weak self] in

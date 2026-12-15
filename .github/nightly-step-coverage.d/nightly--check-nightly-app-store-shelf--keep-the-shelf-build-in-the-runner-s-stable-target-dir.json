@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Keep the shelf build in the runner's stable target dir",
+  "plumbing": true,
+  "note": "cargo target placement on a self-hosted runner; continue-on-error"
+}

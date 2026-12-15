@@ -330,11 +330,20 @@ class WorkflowTests(unittest.TestCase):
 
     def test_no_pulled_json_failure_is_hidden(self):
         # Only the host-mirror checkout steps may fail soft: their fallback is the github.com checkout.
+        # The rollback job's own pulled.json write (step `record`, #80674: the drill's 5 min bound) may too,
+        # because job pulled-json then runs on its outcome and leaves the run red until the list is written.
         doc = yaml.safe_load(self.text)
         soft = [s.get("name") for j in doc["jobs"].values() for s in [j, *j.get("steps", [])]
-                if "continue-on-error" in s and s.get("id") != "mirror-action"
+                if "continue-on-error" in s and s.get("id") not in ("mirror-action", "record")
                 and s.get("uses") != "./.github/actions/mirror-checkout"]
         self.assertEqual(soft, [], "a failed pulled.json write must leave the run red")
+        record = [s for s in doc["jobs"]["rollback"]["steps"] if s.get("id") == "record"]
+        if record:
+            self.assertIn("pulled_json: ${{ steps.record.outcome }}", self.job("rollback"))
+            condition = re.search(r"\n    if: (.*)\n", self.job("pulled-json")).group(1)
+            self.assertIn("needs.rollback.outputs.pulled_json != 'success'", condition)
+            # The job itself is never soft (its steps are held by `soft` above).
+            self.assertNotIn("continue-on-error", doc["jobs"]["pulled-json"])
 
     def test_pulled_json_is_its_own_job_that_a_rerun_reaches(self):
         job = self.job("pulled-json")

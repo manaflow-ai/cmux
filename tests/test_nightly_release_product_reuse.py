@@ -331,9 +331,23 @@ class Recording(unittest.TestCase):
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 
+SCALAR_ANCHOR = re.compile(r"^( *[^ #\n][^\n]*?: )&([A-Za-z0-9_-]+) ([^\n]+)$", re.MULTILINE)
+
+
+def write_out_scalar_aliases(text: str) -> str:
+    """`key: &name value` and its `key: *name` reuses written out as `key: value`: the workflow shares
+    repeated values as YAML anchors, and these checks read each step's own text."""
+    values = {}
+    for match in SCALAR_ANCHOR.finditer(text):
+        values.setdefault(match.group(2), match.group(3))
+    text = SCALAR_ANCHOR.sub(lambda m: m.group(1) + m.group(3), text)
+    return re.sub(r"(: )\*([A-Za-z0-9_-]+)$", lambda m: m.group(1) + values.get(m.group(2), "*" + m.group(2)),
+                  text, flags=re.MULTILINE)
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
-        text = write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text())
+        text = write_out_scalar_aliases(write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text()))
         self.job = text[text.index("\n  build-nightly-app:\n"):text.index("\n  resolve-nightly-cmux-tui-client:\n")]
         self.lookup = self.job[self.job.index("id: nightly-product\n"):self.job.index("      - name: Compute Xcode compilation cache key")]
 

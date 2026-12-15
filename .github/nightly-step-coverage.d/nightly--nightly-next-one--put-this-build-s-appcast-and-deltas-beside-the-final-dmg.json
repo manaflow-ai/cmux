@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Put this build's appcast and deltas beside the final DMG",
+  "plumbing": true
+}
