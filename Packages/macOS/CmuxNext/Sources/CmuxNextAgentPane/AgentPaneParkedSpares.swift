@@ -77,13 +77,13 @@ public final class AgentPaneParkedSpares {
         /// The pane content sizes of a split to the right and one below.
         public var sizes: [CGSize]
         /// What the frames are for besides the page, its content and its appearance: the pane and its selected tab.
-        public var identity: [AnyHashable]
+        public var identity: NewTabSpareTarget?
         /// The sizes still to render, given the ones whose frames are held (the App asks Rust: `NewPlacementPlan`).
         public var renders: @MainActor (_ cached: [CGSize]) -> [CGSize]
         /// Whether the pane and the page are still the ones the prefetch started for.
         public var valid: @MainActor () -> Bool
 
-        public init(full: CGSize, sizes: [CGSize], identity: [AnyHashable], renders: @escaping @MainActor ([CGSize]) -> [CGSize],
+        public init(full: CGSize, sizes: [CGSize], identity: NewTabSpareTarget?, renders: @escaping @MainActor ([CGSize]) -> [CGSize],
                     valid: @escaping @MainActor () -> Bool) {
             (self.full, self.sizes, self.identity, self.renders, self.valid) = (full, sizes, identity, renders, valid)
         }
@@ -359,7 +359,7 @@ public final class AgentPaneParkedSpares {
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), generation = frames.generation
         let cached = splits.sizes.filter { frames.image(size: $0, appearance: appearance) != nil }
         let attempt: [AnyHashable] = [ObjectIdentifier(view), generation, splits.full.width, splits.full.height, appearance?.rawValue ?? ""]
-            + splits.identity + splits.sizes.flatMap { [AnyHashable($0.width), AnyHashable($0.height)] }
+            + (splits.identity.map { [AnyHashable($0)] } ?? []) + splits.sizes.flatMap { [AnyHashable($0.width), AnyHashable($0.height)] }
         let ended: @MainActor () -> Void = { [weak self] in
             self?.prefetchValid = nil
             self?.request(pushingBack: false)
