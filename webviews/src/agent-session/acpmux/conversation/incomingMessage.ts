@@ -28,6 +28,7 @@ import {
   noticeRowText,
   provenanceNotice,
   renderedNotice,
+  retiredNotice,
   shownNoticeBody,
   shownSender,
   type AgentNotice,
@@ -559,6 +560,7 @@ function promptOf(
     // A background task's end reaching the lead because its subagent ended (agentNotice.ts `orphan`):
     // hidden if it went well and wrote nothing, else a quiet line opening to its output, no Details.
     if (notice?.orphan === "none") return { kind: "hidden" };
+    if (notice && retiredNotice(notice)) return { kind: "hidden" };
     if (notice) {
       const body = shownNoticeBody(notice, noticeBody(text));
       return {
@@ -587,6 +589,7 @@ function promptOf(
     (provenance?.kind === "agent_message" && provenance.from === NAMED_SENDER);
   if (viaSend) {
     const read = renderedNotice(text) ?? legacyNotice(text) ?? automatedNotice(text);
+    if (read && "notice" in read && retiredNotice(read.notice)) return { kind: "hidden" };
     if (read && "notice" in read)
       return {
         kind: "message",

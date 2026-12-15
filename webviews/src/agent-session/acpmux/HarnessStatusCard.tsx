@@ -47,6 +47,31 @@ function usageLabel(summary: Summary, t: Translate): string {
   return t("status.usage", { percent, used: usage.used.toLocaleString(), size: usage.size.toLocaleString() });
 }
 
+/// What the chat keeps in acpmux's store (acpmux `session_detail`'s `store`, `session_store.rs`): its
+/// size, and what the automatic lossless compression saved. A quiet status, never a notice; absent
+/// before acpmux measured it.
+function storeLabel(summary: Summary, t: Translate): string | undefined {
+  const store = (summary as { store?: unknown }).store;
+  if (!store || typeof store !== "object") return undefined;
+  const { bytes, savedBytes } = store as { bytes?: unknown; savedBytes?: unknown };
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return undefined;
+  const size = bytesText(bytes);
+  return typeof savedBytes === "number" && savedBytes > 0
+    ? t("status.storeSaved", { size, saved: bytesText(savedBytes) })
+    : size;
+}
+
+function bytesText(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return `${unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
 function display(value: unknown, t: Translate): string {
   return text(value) ?? t("status.notReported");
 }
@@ -81,6 +106,7 @@ export function HarnessStatusCard({
   // does not apply. Otherwise a chat with none yet says so plainly.
   const limitsApply = reportedLimits !== undefined || summary.usageLimitsApply !== false;
   const usageLimits = reportedLimits ?? t("status.noLimitYet");
+  const store = storeLabel(summary, t);
   const fields: readonly StatusField[] = [
     [t("status.field.version"), version(summary, t)],
     [t("status.field.session"), display(summary.sessionId, t)],
@@ -93,6 +119,7 @@ export function HarnessStatusCard({
     [t("status.field.settings"), listLabel(settings, t)],
     [t("status.field.context"), usageLabel(summary, t)],
     ...(limitsApply ? [[t("status.field.usageLimits"), usageLimits] as const] : []),
+    ...(store ? [[t("status.field.store"), store] as const] : []),
   ];
   const copyField = async (label: string, value: string, target: HTMLElement) => {
     const selection = window.getSelection();

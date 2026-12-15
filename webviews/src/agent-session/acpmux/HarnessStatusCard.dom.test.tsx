@@ -413,3 +413,28 @@ test("limits a chat did report show even where acpmux said none apply", async ()
   });
   expect(rowsOf(container)["Usage limits"]).toContain("3% used");
 });
+
+/// acpmux `session_detail`'s `store` (session_store.rs `session_json`), as the summary carries it.
+const withStore = (store: unknown) => ({ ...LAUNCHED, store }) as Partial<NonNullable<AcpmuxSnapshot["summary"]>>;
+
+test("the chat's store is a quiet row: its size, and what compression saved", async () => {
+  const store = {
+    bytes: 3_356_000_000,
+    partial: false,
+    savedBytes: 1_200_000_000,
+    budgetBytes: 268_435_456,
+    over: true,
+  };
+  const { container } = await render(() => {}, withStore(store));
+  expect(rowsOf(container)["Chat store"]).toBe("3.4 GB (1.2 GB saved by compression)");
+});
+
+test("a store compression saved nothing in shows its size alone", async () => {
+  const { container } = await render(() => {}, withStore({ bytes: 42_000, savedBytes: 0 }));
+  expect(rowsOf(container)["Chat store"]).toBe("42 KB");
+});
+
+test("no store reading yet hides the Chat store row", async () => {
+  const { container } = await render(() => {}, withStore(null));
+  expect(rowsOf(container)).not.toHaveProperty("Chat store");
+});
