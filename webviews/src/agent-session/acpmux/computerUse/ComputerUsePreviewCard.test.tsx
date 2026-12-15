@@ -92,6 +92,24 @@ test("a card with no cursor draws none", () => {
   expect(html).toMatch(/class="acpmux-cu-preview__frame"><img /);
 });
 
+test("multiple preview cards in one shared document use distinct cursor gradient ids", () => {
+  const withPointer: ComputerUsePreview = {
+    ...running,
+    pointer: { x: 0.25, y: 0.75, click: 1, windowWidth: 190 },
+  };
+  const html = renderToStaticMarkup(
+    <>
+      <ComputerUsePreviewCard preview={{ ...withPointer, session: "cua_a" }} onClose={() => undefined} />
+      <ComputerUsePreviewCard preview={{ ...withPointer, session: "cua_b" }} onClose={() => undefined} />
+    </>,
+  );
+  const gradientIds = Array.from(html.matchAll(/<linearGradient id="([^"]+)"/g), (match) => match[1]);
+  const fillRefs = Array.from(html.matchAll(/fill="url\(#([^)]+)\)"/g), (match) => match[1]);
+  expect(gradientIds.length).toBe(2);
+  expect(new Set(gradientIds).size).toBe(2);
+  expect(fillRefs).toEqual(gradientIds);
+});
+
 test("the person's pointer is a second telepointer labelled You, under the agent's cursor", () => {
   const html = markup({
     ...running,
