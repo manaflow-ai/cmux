@@ -161,17 +161,25 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
 # steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
 cargo_step() {
+  cargo_repair_step "cargo $1" cargo "$@"
+}
+
+# Some generators invoke cargo themselves. Bound their whole operation with
+# the same clock as direct cargo invocations, including time spent in children.
+cargo_repair_step() {
+  local label="$1"
+  shift
   local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" deadline="${CMUX_BASE_AUTOFIX_CARGO_DEADLINE:-0}" status=0 left
   [[ "$budget" =~ ^[0-9]+$ ]] || budget=0
   [[ "$deadline" =~ ^[0-9]+$ ]] || deadline=0
   if ((deadline > 0)); then
     left=$((deadline - $(date +%s)))
-    if ((left <= 0)); then echo "error: cargo $1 ran past its 0s budget (the job's cargo deadline had passed)"; return 124; fi
+    if ((left <= 0)); then echo "error: $label ran past its 0s budget (the job's cargo deadline had passed)" >&2; return 124; fi
     if ((budget == 0 || left < budget)); then budget=$left; fi
   fi
-  if ((budget == 0)); then cargo "$@"; return; fi
-  timeout --kill-after=30 "$budget" cargo "$@" || status=$?
-  if ((status == 124 || status == 137)); then echo "error: cargo $1 ran past its ${budget}s budget (no warm build)"; fi
+  if ((budget == 0)); then "$@"; return; fi
+  timeout --kill-after=30 "$budget" "$@" || status=$?
+  if ((status == 124 || status == 137)); then echo "error: $label ran past its ${budget}s budget (no warm build)" >&2; fi
   return "$status"
 }
 
@@ -948,7 +956,7 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
     echo "left: $ffi_swift not regenerated (no cargo on PATH)"
   else
     ffi_log="$(mktemp)"
-    if out="$(bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
+    if out="$(cargo_repair_step "bindings generation" bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
       grep '^fixed: ' < <(printf '%s\n' "$out") || true
     else
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"
