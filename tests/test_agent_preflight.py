@@ -140,6 +140,43 @@ class AgentPreflightUnitTests(unittest.TestCase):
         self.assertEqual(nf["verdict"], "NEEDS_FIX")
         self.assertTrue(nf["has_conflicts"])
 
+    def test_unread_github_context_never_passes_and_never_reads_as_needs_fix(self) -> None:
+        # The workflow token's installation rate limit answered 403 (run 49667471072): no PR meta,
+        # no other checks. Before: PASS "ready to land". Now: BLOCKED, named as infra.
+        sha = "a" * 40
+        err = "HTTP 403: API rate limit exceeded for installation."
+        blocked = ap.evaluate_merge_readiness(
+            head_sha=sha, parity_failed=False, pr_meta=None, check_runs=None, statuses=None, context_error=err,
+        )
+        self.assertEqual(blocked["verdict"], "BLOCKED")
+        self.assertFalse(blocked["ready"])
+        self.assertIn(ap.CONTEXT_UNAVAILABLE_HOLD, blocked["holds"])
+        action = ap.choose_next_action(
+            verdict="BLOCKED", pr_number=7, head_sha=sha, diagnostics=[], autofix_files=[], merge_readiness=blocked,
+        )
+        self.assertIn("not a finding of this PR", action)
+        self.assertIn(err, action)
+        # A parity failure is still the PR's own finding.
+        nf = ap.evaluate_merge_readiness(
+            head_sha=sha, parity_failed=True, pr_meta=None, check_runs=None, statuses=None, context_error=err,
+        )
+        self.assertEqual(nf["verdict"], "NEEDS_FIX")
+
+    def test_describe_context_error_names_rate_limit(self) -> None:
+        import email.message
+        import io
+        import urllib.error
+
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-reset"] = "1797375963"
+        body = io.BytesIO(b'{"message": "API rate limit exceeded for installation. If you reach out..."}')
+        exc = urllib.error.HTTPError("https://api.github.com/x", 403, "Forbidden", headers, body)
+        detail = ap.describe_context_error(exc)
+        self.assertIn("HTTP 403", detail)
+        self.assertIn("API rate limit exceeded for installation", detail)
+        self.assertIn("remaining 0", detail)
+
     def test_render_check_run_contains_valid_fenced_json_and_annotations(self) -> None:
         result = {
             "schema_version": ap.SCHEMA_VERSION,

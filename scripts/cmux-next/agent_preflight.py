@@ -992,8 +992,15 @@ def evaluate_merge_readiness(
     check_runs: list[dict[str, Any]] | None,
     statuses: list[dict[str, Any]] | None,
     comments_text: list[str] | None = None,
+    context_error: str | None = None,
 ) -> dict[str, Any]:
-    """Compute deterministic merge-readiness & verdict for MCP-only agents."""
+    """Compute deterministic merge-readiness & verdict for MCP-only agents.
+
+    context_error: the GitHub PR context (merge state, labels, other checks) could not be read, for
+    example the workflow token's installation rate limit answered 403. Nothing about merge readiness
+    is known then, so the verdict is never PASS: a parity failure is still the PR's own NEEDS_FIX,
+    otherwise it is BLOCKED on `github_context_unavailable` (an infra state, not a finding).
+    """
     meta = pr_meta or {}
     merged = bool(meta.get("merged", False))
     merge_commit_sha = meta.get("merge_commit_sha") if merged else None
@@ -1008,6 +1015,8 @@ def evaluate_merge_readiness(
     body = str(meta.get("body") or "")
 
     holds: list[str] = []
+    if context_error:
+        holds.append(CONTEXT_UNAVAILABLE_HOLD)
     if draft:
         holds.append("draft")
     if has_conflicts:
@@ -1097,7 +1106,34 @@ def evaluate_merge_readiness(
         "passing_count": passing_count,
         "failing_checks": failing_checks,
         "pending_checks": pending_checks,
+        "context_error": context_error,
     }
+
+
+CONTEXT_UNAVAILABLE_HOLD = "github_context_unavailable"
+
+
+def describe_context_error(exc: BaseException) -> str:
+    """One line naming why the PR context read failed (rate limit vs permission), for the summary."""
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            body = ""
+        try:
+            message = str((json.loads(body) or {}).get("message") or "")
+        except Exception:  # noqa: BLE001
+            message = body.strip()
+        headers = exc.headers
+        remaining = headers.get("x-ratelimit-remaining") if headers is not None else None
+        reset = headers.get("x-ratelimit-reset") if headers is not None else None
+        detail = f"HTTP {exc.code}"
+        if message:
+            detail += f": {message.splitlines()[0][:160]}"
+        if remaining is not None:
+            detail += f" (rate limit remaining {remaining}, resets at epoch {reset})"
+        return detail
+    return str(exc)[:200]
 
 
 def choose_next_action(
@@ -1126,6 +1162,11 @@ def choose_next_action(
         return f"Fix {len([d for d in diagnostics if d.get('severity') == 'error'])} parity issue(s) in: {checks}, then push."
     if merge_readiness.get("failing_checks"):
         return f"Inspect and fix failing check(s): {', '.join(merge_readiness['failing_checks'][:5])}."
+    if merge_readiness.get("context_error"):
+        return (
+            "Merge readiness is unknown: GitHub PR context could not be read "
+            f"({merge_readiness['context_error']}); not a finding of this PR. Re-run agent-preflight."
+        )
     if merge_readiness.get("holds"):
         return f"Clear active hold(s): {', '.join(merge_readiness['holds'])}."
     if merge_readiness.get("pending_checks"):
@@ -1150,6 +1191,7 @@ def run_preflight(
     check_runs: list[dict[str, Any]] | None = None,
     statuses: list[dict[str, Any]] | None = None,
     comments_text: list[str] | None = None,
+    context_error: str | None = None,
 ) -> dict[str, Any]:
     t0 = _now_ms()
     trusted = (scripts_root or repo).resolve()
@@ -1205,6 +1247,7 @@ def run_preflight(
         check_runs=check_runs,
         statuses=statuses,
         comments_text=comments_text,
+        context_error=context_error,
     )
     verdict = merge_state["verdict"]
     next_action = choose_next_action(
@@ -1448,7 +1491,11 @@ def main(argv: list[str] | None = None) -> int:
         pr_title = args.pr_title
         pr_body = args.pr_body
         is_draft = args.draft
+        context_error: str | None = None
 
+        if args.fetch_github and not (args.pr and args.repo_slug and token):
+            context_error = "--fetch-github without a PR number, repo slug and GH_TOKEN"
+            print(f"::warning::agent-preflight: could not fetch GitHub PR context: {context_error}", file=sys.stderr)
         if args.fetch_github and args.pr and args.repo_slug and token:
             try:
                 pr_meta, check_runs, statuses, comments_text = fetch_github_pr_context(
@@ -1458,7 +1505,13 @@ def main(argv: list[str] | None = None) -> int:
                 pr_body = pr_body or str(pr_meta.get("body") or "")
                 is_draft = is_draft or bool(pr_meta.get("draft", False))
             except Exception as exc:  # noqa: BLE001
-                print(f"::warning::agent-preflight: could not fetch GitHub PR context: {exc}", file=sys.stderr)
+                pr_meta, check_runs, statuses, comments_text = None, None, None, None
+                context_error = describe_context_error(exc)
+                print(
+                    f"::warning::agent-preflight: could not fetch GitHub PR context: {context_error}; "
+                    "merge readiness is BLOCKED on github_context_unavailable (not a finding of this PR)",
+                    file=sys.stderr,
+                )
 
         result = run_preflight(
             repo=args.repo.resolve(),
@@ -1474,6 +1527,7 @@ def main(argv: list[str] | None = None) -> int:
             check_runs=check_runs,
             statuses=statuses,
             comments_text=comments_text,
+            context_error=context_error,
         )
         payload = render_check_run(result)
 
@@ -1489,7 +1543,7 @@ def main(argv: list[str] | None = None) -> int:
             if ok:
                 print(f"agent-preflight: published check run ({detail})")
             else:
-                print(f"::notice::agent-preflight: check run publish skipped ({detail}); summary written to step summary")
+                print(f"::warning::agent-preflight: check run publish failed ({detail}); summary written to step summary")
 
         print(json.dumps({"verdict": result["verdict"], "title": payload["output"]["title"], "next_action": result["next_action"]}))
         # Exit non-zero only on NEEDS_FIX parity errors so Actions UI reflects red clearly without false reds on BLOCKED.
