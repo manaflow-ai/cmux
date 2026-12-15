@@ -108,6 +108,7 @@ import {
 } from "./conversation/followChase";
 import { shareFrameBudget, type FrameBudget, rowsMoved } from "./conversation/frameBudget";
 import { chatRenderPipeline } from "./chatRenderPipeline.experiment";
+import { exactKeptPrefix } from "./conversation/prefixFlatMap";
 import { settledBefore } from "./conversation/settledRowSkip";
 import { followMotion } from "./conversation/followMotion.experiment";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
@@ -4082,8 +4083,7 @@ function TranscriptView({
       !last.partial &&
       drawn.size > 0
     ) {
-      const limit = Math.min(rows.length, last.rows.length);
-      while (kept < limit && rows[kept] === last.rows[kept]) kept += 1;
+      kept = exactKeptPrefix(last.rows, rows);
       // A row after the kept ones can give the last kept reply its own action row (a steer or message after
       // it), so that reply is placed again, as layoutConversation estimates it again.
       let reply = kept - 1;
