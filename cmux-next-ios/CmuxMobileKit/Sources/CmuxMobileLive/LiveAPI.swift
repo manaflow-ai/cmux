@@ -271,6 +271,18 @@ public struct LiveAPI: Sendable {
         _ = try await call("PUT", "v1/devices/\(deviceID)/push", body: body)
     }
 
+    /// `PUT /v1/devices/:id/widget-push` (PROTOCOL.md "Widget push"): the widget extension's
+    /// push token and the hash of the key it reads this phone's slices with.
+    public func putWidgetPush(deviceID: String, token: String, environment: String, topic: String, readKeyHash: String) async throws {
+        let body: [String: Any] = ["token": token, "environment": environment, "topic": topic, "readKeyHash": readKeyHash]
+        _ = try await call("PUT", "v1/devices/\(deviceID)/widget-push", body: body)
+    }
+
+    /// `DELETE /v1/devices/:id/widget-push`: forget the token and this phone's slices.
+    public func deleteWidgetPush(deviceID: String) async throws {
+        _ = try await call("DELETE", "v1/devices/\(deviceID)/widget-push")
+    }
+
     /// What the mailbox says about a reply (`GET /v1/devices/:mac/mailbox/:id`).
     public struct MailboxState: Decodable, Equatable, Sendable {
         /// `queued`, `applied`, `rejected` or `expired`.

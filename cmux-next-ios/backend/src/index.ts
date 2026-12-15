@@ -16,6 +16,7 @@ import {
   parseNotify,
   pushTargets,
   sendApns,
+  sendWidgetPushes,
   TURN_PUSH_WINDOW_MS,
   turnPushKey,
   wantedKinds,
@@ -32,8 +33,21 @@ import {
   type Prefs,
   type PushKind,
   type Store,
+  type WidgetStore,
+  type WidgetToken,
   modelKind as parseModelKind,
 } from "./store.ts";
+import {
+  MAX_WIDGET_SNAPSHOT_BYTES,
+  parseWidgetRegistration,
+  parseWidgetSnapshot,
+  WIDGET_PUSH_FLOOR_MS,
+  WIDGET_PUSH_URGENT_FLOOR_MS,
+  WIDGET_SLICE_TTL_MS,
+  widgetPushOn,
+  widgetReadKey,
+  widgetReadKeyMatches
+} from "./widget-push.ts"
 import { StoreSchemaError } from "./store-mysql.ts"
 import { userHubName, type Attachment, type HubOwner, type Ingress } from "./team-hub.ts"
 import { RELAY_SUBPROTOCOL, RELAY_TICKET_HEADER } from "./link-relay.ts";
@@ -374,10 +388,22 @@ const withStore = async <T>(env: Env, ctx: ExecutionContext, f: (s: Store) => Pr
   })
   try {
     return await t.span("db", f(store))
+  } catch (e) {
+    // The widget tables (0007) are read only behind WIDGET_PUSH, so they are not in the open-time probe.
+    if (e instanceof StoreSchemaError) throw new HttpError(503, "store.schema_outdated", e.message)
+    throw e
   } finally {
     ctx.waitUntil(store.close().catch(() => {}))
   }
 }
+
+/** The store's widget rows; the old Postgres store has none. */
+const widgetsOf = (s: Store): WidgetStore => {
+  if (!s.widgets) throw new HttpError(503, "store.schema_outdated", "this store keeps no widget push rows")
+  return s.widgets
+}
+const widgetOff = () => fail(404, "widget_push.off", "widget push is off on this service")
+const noContent = () => new Response(null, { status: 204, headers: { "cache-control": "no-store" } })
 
 /**
  * The PROTOCOL.md device object: `ownerUserId` is the bare sub (the project is recorded, not returned), and the
@@ -468,6 +494,28 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
   if (path === "/v1/standby" && method === "GET") return standbySocket(req, env, ctx, url, space)
+
+  // PROTOCOL.md "Widget push": the widget extension reads its phone's sealed slices with the read key, no Stack token.
+  const widgetRead = path.match(/^\/v1\/widget-snapshot\/([^/]+)$/)
+  if (widgetRead && method === "GET") {
+    if (!widgetPushOn(env)) return widgetOff()
+    const deviceId = pathSegment(widgetRead[1]!).toLowerCase()
+    if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
+    const key = widgetReadKey(req)
+    if (!key) return fail(401, "unauthorized", "missing or malformed widget read key")
+    await limit(env.USER_LIMIT, `widget:${deviceId}`, "requests")
+    const now = Date.now()
+    const r = await withStore(env, ctx, async (s) => {
+      const w = widgetsOf(s)
+      const reg = await w.getToken(space, deviceId)
+      if (!reg) return "none" as const
+      if (!(await widgetReadKeyMatches(key, reg.readKeyHash))) return "denied" as const
+      return w.listSlices(space, deviceId, now - WIDGET_SLICE_TTL_MS)
+    })
+    if (r === "none") return fail(404, "not_found", "this phone has no widget push registration")
+    if (r === "denied") return fail(401, "unauthorized", "wrong widget read key")
+    return json({ slices: r.map((x) => ({ mac: x.macDeviceId, seq: x.seq, box: x.box, sig: x.sig, storedAt: x.storedAt })) })
+  }
 
   const bearer = bearerOf(req)
   if (path === "/v1/diagnostics/telemetry" && method === "POST") {
@@ -756,7 +804,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return json({ deleted: { devices: gone.length } })
   }
 
-  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
+  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|notify|mailbox|standby|wake|widget-push|widget-snapshot)(?:\/([^/]+))?)?$/)
   if (dev) {
     const deviceId = pathSegment(dev[1]!).toLowerCase()
     if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
@@ -894,6 +942,59 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         s.setPush({ deviceId, space, ownerUserId: me, token, environment: b.environment as "sandbox" | "production", topic: b.topic as string, kinds, mutedMacs, previews })
       )
       return json({ push: { environment: r.environment, topic: r.topic, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
+    }
+    if (sub === "widget-push" && (method === "PUT" || method === "DELETE")) {
+      if (!widgetPushOn(env)) return widgetOff()
+      const body = method === "PUT" ? parseWidgetRegistration(await readJson(req), apnsTopics(env)) : undefined
+      if (typeof body === "string") throw new HttpError(400, "bad_request", body)
+      await withStore(env, ctx, async (s) => {
+        const device = await s.getDevice(space, deviceId)
+        if (!device) throw new HttpError(404, "not_found", "no such device")
+        if (device.ownerUserId !== me) throw new HttpError(403, "not_owner", "this device belongs to another user")
+        if (!body) return widgetsOf(s).forgetPhone(space, deviceId)
+        if (device.kind !== "phone") throw new HttpError(400, "bad_request", "only a phone takes widget pushes")
+        return widgetsOf(s).setToken({ deviceId, space, ownerUserId: me, ...body })
+      })
+      return noContent()
+    }
+    if (sub === "widget-snapshot" && method === "PUT") {
+      if (!widgetPushOn(env)) return widgetOff()
+      const raw = await readBodyAtMost(req, MAX_WIDGET_SNAPSHOT_BYTES)
+      if (!raw) throw new HttpError(413, "payload_too_large", `a widget snapshot is at most ${MAX_WIDGET_SNAPSHOT_BYTES} bytes`)
+      let b: unknown
+      try {
+        b = JSON.parse(new TextDecoder().decode(raw))
+      } catch {}
+      if (typeof b !== "object" || b === null || Array.isArray(b)) throw new HttpError(400, "bad_request", "body must be a JSON object")
+      const snap = parseWidgetSnapshot(b as Record<string, unknown>)
+      if (typeof snap === "string") throw new HttpError(400, "bad_request", snap)
+      const config = apnsConfig(env)
+      const now = Date.now()
+      const floor = snap.urgent ? WIDGET_PUSH_URGENT_FLOOR_MS : WIDGET_PUSH_FLOOR_MS
+      const r = await withStore(env, ctx, async (s) => {
+        const mac = await s.getDevice(space, deviceId)
+        if (!mac) throw new HttpError(404, "not_found", "no such device")
+        if (mac.ownerUserId !== me || mac.kind !== "mac") throw new HttpError(403, "not_owner", "widget snapshots come from your own Mac")
+        const w = widgetsOf(s)
+        const regs = await w.listOwnerTokens(space, me)
+        const storedAt = new Date(now).toISOString()
+        const stored: Array<string> = []
+        // Only the same owner's phones in this space keep a slice; any other id is skipped, not refused.
+        for (const { phone, box, sig } of snap.sealed) {
+          const d = await s.getDevice(space, phone)
+          if (!d || d.ownerUserId !== me || d.kind !== "phone") continue
+          if (await w.putSlice({ phoneDeviceId: phone, macDeviceId: deviceId, space, ownerUserId: me, seq: snap.seq, box, sig, storedAt })) stored.push(phone)
+        }
+        const targets: Array<WidgetToken> = []
+        if (config) for (const reg of regs) if (stored.includes(reg.deviceId) && (await w.claimPush(space, reg.deviceId, now, floor))) targets.push(reg)
+        return { stored: stored.length, widgetPhones: regs.length, targets }
+      })
+      const results = config ? await sendWidgetPushes(config, r.targets, snap.urgent, now) : []
+      const drop = results.filter((x) => x.outcome === "drop_target")
+      if (drop.length) await withStore(env, ctx, async (s) => { for (const d of drop) await widgetsOf(s).dropToken(space, d.deviceId, d.token) })
+      const failed = results.filter((x) => x.outcome === "failed")
+      if (failed.length) console.log(JSON.stringify({ msg: "apns widget failed", results: failed.map((x) => ({ environment: x.environment, status: x.status, reason: x.reason })) }))
+      return json({ stored: r.stored, pushed: results.filter((x) => x.outcome === "sent").length, widgetPhones: r.widgetPhones - drop.length })
     }
     if (sub === "notify" && method === "POST") {
       const parsed = parseNotify(await readJson(req))

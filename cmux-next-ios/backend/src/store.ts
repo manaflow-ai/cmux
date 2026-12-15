@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Env } from "./env.ts"
 import { devices, pushTokens, teamPrefs } from "./schema.ts"
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type PushKind, type Prefs, type PushRegistration, type Store } from "./store-types.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type PushKind, type Prefs, type PushRegistration, type Store, type WidgetSlice, type WidgetStore, type WidgetToken } from "./store-types.ts"
 
 export * from "./store-types.ts"
 
@@ -169,7 +169,61 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
 }
 
 /** In-memory store for tests (ENVIRONMENT=test, no Hyperdrive binding). Shared per isolate. */
-const mem = { devices: new Map<string, Device>(), prefs: new Map<string, Prefs & { space: string }>(), push: new Map<string, PushRegistration>() }
+const mem = {
+  devices: new Map<string, Device>(),
+  prefs: new Map<string, Prefs & { space: string }>(),
+  push: new Map<string, PushRegistration>(),
+  widgetTokens: new Map<string, WidgetToken & { lastPushedAt: number | null }>(),
+  /** Keyed `<phone>\u0000<mac>`. */
+  widgetSlices: new Map<string, WidgetSlice>()
+}
+const sliceKey = (phone: string, mac: string) => `${phone}\u0000${mac}`
+/** Forgets the widget rows of a deleted device: a phone's token and slices, a Mac's slices. */
+const forgetWidgetDevice = (space: string, id: string) => {
+  if (mem.widgetTokens.get(id)?.space === space) mem.widgetTokens.delete(id)
+  for (const [k, s] of mem.widgetSlices) if (s.space === space && (s.phoneDeviceId === id || s.macDeviceId === id)) mem.widgetSlices.delete(k)
+}
+const memoryWidgets: WidgetStore = {
+  async setToken(t) {
+    const prev = mem.widgetTokens.get(t.deviceId)
+    if (prev && prev.space !== t.space) throw new Error("widget token row belongs to another build space")
+    mem.widgetTokens.set(t.deviceId, { ...t, lastPushedAt: prev?.lastPushedAt ?? null })
+  },
+  async getToken(space, id) {
+    const t = mem.widgetTokens.get(id)
+    if (!t || t.space !== space) return undefined
+    const { lastPushedAt: _, ...rest } = t
+    return rest
+  },
+  async listOwnerTokens(space, owner) {
+    return [...mem.widgetTokens.values()].filter((t) => t.space === space && t.ownerUserId === owner).map(({ lastPushedAt: _, ...rest }) => rest)
+  },
+  async forgetPhone(space, id) {
+    if (mem.widgetTokens.get(id)?.space === space) mem.widgetTokens.delete(id)
+    for (const [k, s] of mem.widgetSlices) if (s.space === space && s.phoneDeviceId === id) mem.widgetSlices.delete(k)
+  },
+  async dropToken(space, id, token) {
+    const t = mem.widgetTokens.get(id)
+    if (t && t.space === space && t.token === token) mem.widgetTokens.delete(id)
+  },
+  async putSlice(s) {
+    const k = sliceKey(s.phoneDeviceId, s.macDeviceId)
+    const prev = mem.widgetSlices.get(k)
+    if (prev && (prev.space !== s.space || prev.ownerUserId !== s.ownerUserId || prev.seq >= s.seq)) return false
+    mem.widgetSlices.set(k, { ...s })
+    return true
+  },
+  async listSlices(space, phone, sinceMs) {
+    return [...mem.widgetSlices.values()].filter((s) => s.space === space && s.phoneDeviceId === phone && Date.parse(s.storedAt) >= sinceMs).map((s) => ({ ...s }))
+  },
+  async claimPush(space, id, nowMs, floorMs) {
+    const t = mem.widgetTokens.get(id)
+    if (!t || t.space !== space) return false
+    if (t.lastPushedAt !== null && nowMs - t.lastPushedAt < floorMs) return false
+    t.lastPushedAt = nowMs
+    return true
+  }
+}
 const copyPush = (p: PushRegistration): PushRegistration => ({ ...p, kinds: [...p.kinds], mutedMacs: [...p.mutedMacs] })
 /** A team prefs key, as the table's (user_id, team_id) primary key with prefsUserKey. */
 const prefsKey = (space: string, userId: string, teamId: string) => `${prefsUserKey(space, userId)}\u0000${teamId}`
@@ -222,6 +276,7 @@ export const memoryStore = (): Store => ({
     if (d.ownerUserId !== owner) return "not_owner"
     mem.devices.delete(id)
     if (mem.push.get(id)?.space === space) mem.push.delete(id)
+    forgetWidgetDevice(space, id)
     return { ...d }
   },
   async deleteOwner(owner, scope) {
@@ -229,6 +284,8 @@ export const memoryStore = (): Store => ({
     const gone = [...mem.devices.values()].filter((d) => d.ownerUserId === owner && hit(d.space))
     for (const d of gone) mem.devices.delete(d.deviceId)
     for (const [k, p] of mem.push) if (p.ownerUserId === owner && hit(p.space)) mem.push.delete(k)
+    for (const [k, t] of mem.widgetTokens) if (t.ownerUserId === owner && hit(t.space)) mem.widgetTokens.delete(k)
+    for (const [k, w] of mem.widgetSlices) if (w.ownerUserId === owner && hit(w.space)) mem.widgetSlices.delete(k)
     for (const [k, p] of mem.prefs) if (hit(p.space) && k.startsWith(`${prefsUserKey(p.space, owner)}\u0000`)) mem.prefs.delete(k)
     return gone
   },
@@ -279,6 +336,7 @@ export const memoryStore = (): Store => ({
     for (const [k, p] of mem.prefs) if (p.space === "") add(scope(k.split("\u0000")[0]!), k.split("\u0000")[1]!)
     return [...out.values()]
   },
+  widgets: memoryWidgets,
   close: async () => {}
 })
 

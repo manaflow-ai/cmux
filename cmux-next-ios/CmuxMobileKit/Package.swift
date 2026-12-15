@@ -95,8 +95,10 @@ let package = Package(
         .target(name: "CmuxMobileNotifications"),
         // Agent Widgets (verify/agent-widgets.md): the component library, the JavaScriptCore
         // runtime agents' widget scripts run in, the shared store and the creation screen.
-        // System frameworks and the one spinner only, so the widget extension links it without the app's modules.
-        .target(name: "CmuxMobileWidgets", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner")], resources: [.process("Resources")]),
+        // System frameworks, the one spinner and CmuxMobileNotifications (Foundation and CryptoKit: it opens
+        // widget slices with the push key, PROTOCOL.md "Widget push"), so the widget extension links it
+        // without the app's modules.
+        .target(name: "CmuxMobileWidgets", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), "CmuxMobileNotifications"], resources: [.process("Resources")]),
         // CMUXAuthCore: CMUXBuildSpace, the dev build's X-Cmux-Build-Space header.
         .target(name: "CmuxMobileModel", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CMUXAuthCore", package: "CMUXAuthCore"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")], resources: [.process("Resources")]),
         .binaryTarget(name: "CmuxMobileLinkFFIFFI", path: "Frameworks/CmuxMobileLinkFFI.xcframework"),
@@ -320,7 +322,7 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
-        .testTarget(name: "CmuxMobileWidgetsTests", dependencies: ["CmuxMobileWidgets"]),
+        .testTarget(name: "CmuxMobileWidgetsTests", dependencies: ["CmuxMobileWidgets", "CmuxMobileNotifications"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",

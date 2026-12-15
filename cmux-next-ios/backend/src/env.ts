@@ -85,6 +85,8 @@ export interface Env {
   readonly APNS_SANDBOX_KEY_ID?: string
   /** Comma-separated bundle ids a phone may register a push token for. */
   readonly APNS_TOPICS?: string
+  /** Widget push (PROTOCOL.md "Widget push", src/widget-push.ts): `on` serves its routes; anything else answers 404 `widget_push.off`. */
+  readonly WIDGET_PUSH?: string
   /** Workers rate limiting bindings (absent in tests that do not configure them). */
   readonly USER_LIMIT?: RateLimit
   readonly ICE_LIMIT?: RateLimit

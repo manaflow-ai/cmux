@@ -25,6 +25,18 @@ struct AgentWidget: Widget {
         .description(Text("A widget you described and an agent built: agents, PRs, a scoreboard, anything."))
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
         .contentMarginsDisabled()
+        // Widget push (PROTOCOL.md "Widget push"): a Mac's change wakes the timeline below.
+        .pushHandler(AgentWidgetPushHandler.self)
+    }
+}
+
+/// WidgetKit's push token for these widgets. The app registers it (it holds the account's
+/// session; the extension has none): this only keeps it where the app can see it changed.
+struct AgentWidgetPushHandler: WidgetPushHandler {
+    init() {}
+
+    func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {
+        WidgetStore.shared.setWidgetPushToken(pushInfo.token.map { String(format: "%02x", $0) }.joined())
     }
 }
 
@@ -129,6 +141,8 @@ struct AgentWidgetProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: SelectAgentWidgetIntent, in context: Context) async -> Timeline<AgentWidgetEntry> {
+        // The Macs' newest sealed slices, at most 5 s; any failure draws the stored snapshot.
+        await WidgetPushSync.refresh(store: .shared)
         let now = Date()
         let (entry, minutes) = entry(for: configuration, family: context.family.agentFamily, now: now)
         return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(TimeInterval(minutes * 60))))

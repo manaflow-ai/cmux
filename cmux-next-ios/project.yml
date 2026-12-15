@@ -155,6 +155,14 @@ settings:
     # its bundle id yet, so they build it unsigned and the app's "Agent Widgets" phase removes
     # it before the app is signed; every other configuration embeds it.
     CMUX_MOBILE_WIDGETS: "YES"
+    # Widget push (PROTOCOL.md "Widget push"): YES gives the widget extension
+    # aps-environment (development), so WidgetKit hands it a push token and a Mac's change
+    # redraws the widgets while the app is closed. NO everywhere: the tagged DEV device
+    # builds (review.sh) are signed by scripts/sign_device_app.py with the team wildcard
+    # profile, which cannot carry push, and the App Store distribution configurations strip
+    # the extension (WidgetPushBuildConfigTests). A build signed by Xcode with automatic
+    # signing (an explicit App ID with Push Notifications for <app>.widgets) can pass YES.
+    CMUX_MOBILE_WIDGET_PUSH: "NO"
   configs:
     Debug:
       CMUX_MOBILE_DEV_TAG: $(CMUX_MOBILE_TAG)
@@ -637,7 +645,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
   # Agent Widgets (verify/agent-widgets.md): one configurable widget that draws any widget the
   # person made in the app, by running its script in JavaScriptCore at each refresh. Only
-  # CmuxMobileWidgets (system frameworks), so it stays far inside the widget memory budget.
+  # CmuxMobileWidgets (system frameworks, and CmuxMobileNotifications' CryptoKit to open widget
+  # slices), so it stays far inside the widget memory budget.
   CmuxMobileWidgetExtension:
     type: app-extension
     platform: iOS
@@ -662,7 +671,10 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        CODE_SIGN_ENTITLEMENTS: Widgets/AgentWidgets.entitlements
+        # By CMUX_MOBILE_WIDGET_PUSH (above): the -Push file adds aps-environment.
+        CMUX_MOBILE_WIDGET_ENTITLEMENTS_NO: Widgets/AgentWidgets.entitlements
+        CMUX_MOBILE_WIDGET_ENTITLEMENTS_YES: Widgets/AgentWidgets-Push.entitlements
+        CODE_SIGN_ENTITLEMENTS: $(CMUX_MOBILE_WIDGET_ENTITLEMENTS_$(CMUX_MOBILE_WIDGET_PUSH))
       configs:
         # No distribution profile names the .widgets bundle yet: built unsigned and removed from
         # the app (CMUX_MOBILE_WIDGETS, the app's "Agent Widgets" phase).

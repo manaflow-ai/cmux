@@ -130,7 +130,55 @@ export interface Store {
    * Names the old team hubs, which only stable builds ever used.
    */
   listTeamScopes(): Promise<Array<{ project: string | null; teamId: string; deviceIds: Array<string> }>>
+  /** Widget push (PROTOCOL.md "Widget push"); absent on the old Postgres store. Only routes behind WIDGET_PUSH use it. */
+  readonly widgets?: WidgetStore
   close(): Promise<void>
+}
+
+/** A phone's WidgetKit push registration (PROTOCOL.md `PUT /v1/devices/:deviceId/widget-push`). */
+export interface WidgetToken {
+  deviceId: string
+  space: string
+  ownerUserId: string
+  token: string
+  environment: PushEnvironment
+  /** The app's bundle id (in APNS_TOPICS); APNs gets `<topic>.push-type.widgets`. */
+  topic: string
+  /** base64url SHA-256 of the widget read key. */
+  readKeyHash: string
+}
+
+/** The newest sealed widget slice one Mac left for one phone. */
+export interface WidgetSlice {
+  phoneDeviceId: string
+  macDeviceId: string
+  space: string
+  ownerUserId: string
+  seq: number
+  box: string
+  sig: string
+  /** ISO 8601. */
+  storedAt: string
+}
+
+/**
+ * Widget push rows (drizzle-mysql 0007_mobile_widget_push). A MySQL database without those tables answers each call
+ * with StoreSchemaError, so only the widget routes 503 there.
+ */
+export interface WidgetStore {
+  setToken(t: WidgetToken): Promise<void>
+  getToken(space: string, deviceId: string): Promise<WidgetToken | undefined>
+  listOwnerTokens(space: string, ownerUserId: string): Promise<Array<WidgetToken>>
+  /** Forgets a phone's widget token and every slice left for it. */
+  forgetPhone(space: string, deviceId: string): Promise<void>
+  /** Forgets the token of `deviceId` only while it is still `token` (APNs said it is gone). */
+  dropToken(space: string, deviceId: string, token: string): Promise<void>
+  /** Stores the slice when there is none for (phone, Mac) or the stored one has a smaller seq; true when stored. */
+  putSlice(s: WidgetSlice): Promise<boolean>
+  /** The phone's slices stored at or after `sinceMs`. */
+  listSlices(space: string, phoneDeviceId: string, sinceMs: number): Promise<Array<WidgetSlice>>
+  /** Marks a push to the phone at `nowMs` unless the last one was less than `floorMs` before; true when marked. */
+  claimPush(space: string, deviceId: string, nowMs: number, floorMs: number): Promise<boolean>
 }
 
 /**

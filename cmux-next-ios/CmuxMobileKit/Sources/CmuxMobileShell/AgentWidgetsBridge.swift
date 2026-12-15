@@ -1,10 +1,12 @@
 #if os(iOS)
 import CmuxMobileChief
 import CmuxMobileFeed
+import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileWidgets
 import Foundation
 import Observation
+import WidgetKit
 
 /// Connects Agent Widgets (CmuxMobileWidgets) to the live app: keeps the widgets' data
 /// snapshot current from the workspaces, Chief and the Feed, hands the creation chat an
@@ -24,6 +26,7 @@ final class AgentWidgetsBridge {
         host.snapshot = { [weak self] in self?.currentSnapshot() ?? WidgetStore.shared.snapshot() }
         host.answerPendingAsks = { [weak self] in self?.answerPendingAsks() }
         refreshAuthor()
+        installWidgetPush()
         #if DEBUG
         host.seedStartersIfAsked()
         #endif
@@ -60,7 +63,37 @@ final class AgentWidgetsBridge {
     /// The app is going to the background or coming back: write the snapshot now.
     func scenePhaseChanged(active: Bool) {
         writeNow()
-        if active { answerPendingAsks() }
+        if active {
+            answerPendingAsks()
+            // WidgetKit may have handed the extension a new push token while the app was away.
+            WidgetPushRegistration.shared.refresh()
+        }
+    }
+
+    // MARK: Widget push
+
+    /// Widget push (PROTOCOL.md "Widget push"): the registration reads WidgetKit's token and
+    /// the read key here, and the widget extension reads where to fetch from the widget store.
+    private func installWidgetPush() {
+        let registration = WidgetPushRegistration.shared
+        registration.credentials = { [weak self] in
+            guard self?.shell?.mockMode != true else { return nil }
+            return await Self.widgetPushCredentials(store: .shared)
+        }
+        registration.registered = { base, deviceID, headers in
+            WidgetStore.shared.setPushEndpoint(WidgetPushEndpoint(base: base, device: deviceID, headers: headers))
+        }
+        registration.registeredBefore = { WidgetStore.shared.pushEndpoint() != nil }
+        registration.signedOut = { WidgetStore.shared.clearPush() }
+        registration.refresh()
+    }
+
+    /// WidgetKit's push token (nil in a build whose extension has no `aps-environment`) and the
+    /// read key's hash; the key is made the first time a token exists.
+    static func widgetPushCredentials(store: WidgetStore) async -> WidgetPushRegistration.Credentials? {
+        guard let info = await WidgetCenter.shared.currentPushInfo, !info.token.isEmpty,
+              let key = store.pushReadKey(create: true) else { return nil }
+        return WidgetPushRegistration.Credentials(token: info.token, readKeyHash: WidgetPushReadKey.hash(key))
     }
 
     // MARK: Snapshot

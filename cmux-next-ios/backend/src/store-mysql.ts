@@ -1,4 +1,4 @@
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type PushKind, type PushRegistration, type Store } from "./store-types.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type PushKind, type PushRegistration, type Store, type WidgetSlice, type WidgetStore, type WidgetToken } from "./store-types.ts"
 
 /**
  * The part of a mysql2/promise connection the store uses. The caller opens it with `dateStrings: true`
@@ -76,8 +76,11 @@ const push = (r: PushRowDb): PushRegistration => ({
  * (backend/README.md "Migrations"). src/index.ts answers it with 503 `store.schema_outdated`.
  */
 export class StoreSchemaError extends Error {
-  constructor(readonly migration: string) {
-    super(`the database is missing the build space columns: apply backend/db/drizzle-mysql/${migration}.sql (cmux-next-vitess) before this Worker`)
+  constructor(
+    readonly migration: string,
+    what = "the build space columns"
+  ) {
+    super(`the database is missing ${what}: apply backend/db/drizzle-mysql/${migration}.sql (cmux-next-vitess) before this Worker`)
     this.name = "StoreSchemaError"
   }
 }
@@ -115,6 +118,145 @@ const probeSchema = async (conn: MysqlConn) => {
     throw err
   }
   probe.ok = true
+}
+
+/** The migration that adds the widget push tables; only the routes behind WIDGET_PUSH name them. */
+export const WIDGET_MIGRATION = "0007_mobile_widget_push"
+/** MySQL ER_NO_SUCH_TABLE. */
+const NO_SUCH_TABLE = 1146
+const widgetProbe = { logged: false }
+/** Tests only: log a missing widget table again. */
+export const resetWidgetSchemaLog = () => {
+  widgetProbe.logged = false
+}
+const isMissingSchema = (e: unknown) => {
+  const errno = (e as { errno?: unknown }).errno
+  return errno === NO_SUCH_TABLE || errno === UNKNOWN_COLUMN
+}
+
+type WidgetTokenRow = {
+  device_id: string
+  space: string
+  owner_user_id: string
+  token: string
+  environment: "sandbox" | "production"
+  topic: string
+  read_key_hash: string
+}
+type WidgetSliceRow = {
+  phone_device_id: string
+  mac_device_id: string
+  space: string
+  owner_user_id: string
+  seq: number | string
+  box: string
+  sig: string
+  stored_at: string
+}
+/** Epoch ms to a datetime(3) literal in UTC ("2026-12-15 06:41:36.122"). */
+const datetime = (ms: number) => new Date(ms).toISOString().replace("T", " ").replace("Z", "")
+const widgetToken = (r: WidgetTokenRow): WidgetToken => ({
+  deviceId: r.device_id,
+  space: r.space,
+  ownerUserId: r.owner_user_id,
+  token: r.token,
+  environment: r.environment,
+  topic: r.topic,
+  readKeyHash: r.read_key_hash
+})
+const widgetSlice = (r: WidgetSliceRow): WidgetSlice => ({
+  phoneDeviceId: r.phone_device_id,
+  macDeviceId: r.mac_device_id,
+  space: r.space,
+  ownerUserId: r.owner_user_id,
+  seq: Number(r.seq),
+  box: r.box,
+  sig: r.sig,
+  storedAt: iso(r.stored_at)
+})
+
+/**
+ * The widget push rows. Not part of the open-time probe: a database without 0007 still serves every other route, and
+ * a widget statement on it fails with one StoreSchemaError (503 `store.schema_outdated`), logged once per isolate.
+ */
+const mysqlWidgets = (conn: MysqlConn): WidgetStore => {
+  const q = async (sql: string, values: Array<unknown> = []): Promise<unknown> => {
+    try {
+      return (await conn.query(sql, values))[0]
+    } catch (e) {
+      if (!isMissingSchema(e)) throw e
+      if (!widgetProbe.logged) console.log(JSON.stringify({ msg: "store.schema_outdated", migration: WIDGET_MIGRATION, error: String(e) }))
+      widgetProbe.logged = true
+      throw new StoreSchemaError(WIDGET_MIGRATION, "the widget push tables")
+    }
+  }
+  const affected = (r: unknown) => (r as { affectedRows?: number }).affectedRows ?? 0
+  return {
+    async setToken(t) {
+      const id = uuid(t.deviceId)
+      // INSERT IGNORE then a space-guarded UPDATE, as push tokens: a row of another space is never overwritten.
+      await q(
+        "INSERT IGNORE INTO mobile_widget_tokens (device_id, space, owner_user_id, token, environment, topic, read_key_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [id, t.space, t.ownerUserId, t.token, t.environment, t.topic, t.readKeyHash]
+      )
+      await q(
+        "UPDATE mobile_widget_tokens SET owner_user_id = ?, token = ?, environment = ?, topic = ?, read_key_hash = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE device_id = ? AND space = ?",
+        [t.ownerUserId, t.token, t.environment, t.topic, t.readKeyHash, id, t.space]
+      )
+    },
+    async getToken(space, deviceId) {
+      return ((await q("SELECT * FROM mobile_widget_tokens WHERE device_id = ? AND space = ? LIMIT 1", [uuid(deviceId), space])) as Array<WidgetTokenRow>).map(widgetToken)[0]
+    },
+    async listOwnerTokens(space, ownerUserId) {
+      return ((await q("SELECT * FROM mobile_widget_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])) as Array<WidgetTokenRow>).map(widgetToken)
+    },
+    async forgetPhone(space, deviceId) {
+      await q("DELETE FROM mobile_widget_tokens WHERE device_id = ? AND space = ?", [uuid(deviceId), space])
+      await q("DELETE FROM mobile_widget_slices WHERE phone_device_id = ? AND space = ?", [uuid(deviceId), space])
+    },
+    async dropToken(space, deviceId, token) {
+      await q("DELETE FROM mobile_widget_tokens WHERE device_id = ? AND space = ? AND token = ?", [uuid(deviceId), space, token])
+    },
+    async putSlice(s) {
+      const phone = uuid(s.phoneDeviceId)
+      const mac = uuid(s.macDeviceId)
+      const at = datetime(Date.parse(s.storedAt))
+      const inserted = await q(
+        "INSERT IGNORE INTO mobile_widget_slices (phone_device_id, mac_device_id, space, owner_user_id, seq, box, sig, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [phone, mac, s.space, s.ownerUserId, s.seq, s.box, s.sig, at]
+      )
+      if (affected(inserted) > 0) return true
+      // Only a greater seq replaces it; the WHERE matches nothing otherwise (mysql2 counts matched rows).
+      const updated = await q(
+        "UPDATE mobile_widget_slices SET box = ?, sig = ?, stored_at = ?, seq = ? WHERE phone_device_id = ? AND mac_device_id = ? AND space = ? AND owner_user_id = ? AND seq < ?",
+        [s.box, s.sig, at, s.seq, phone, mac, s.space, s.ownerUserId, s.seq]
+      )
+      return affected(updated) > 0
+    },
+    async listSlices(space, phoneDeviceId, sinceMs) {
+      return (
+        (await q("SELECT * FROM mobile_widget_slices WHERE phone_device_id = ? AND space = ? AND stored_at >= ?", [uuid(phoneDeviceId), space, datetime(sinceMs)])) as Array<WidgetSliceRow>
+      ).map(widgetSlice)
+    },
+    async claimPush(space, deviceId, nowMs, floorMs) {
+      const r = await q("UPDATE mobile_widget_tokens SET last_pushed_at = ? WHERE device_id = ? AND space = ? AND (last_pushed_at IS NULL OR last_pushed_at <= ?)", [
+        datetime(nowMs),
+        uuid(deviceId),
+        space,
+        datetime(nowMs - floorMs)
+      ])
+      return affected(r) > 0
+    }
+  }
+}
+
+/** Deletes widget rows when the tables exist; a database without 0007 has none to delete. */
+const forgetWidgetRows = async (conn: MysqlConn, sql: string, values: Array<unknown>) => {
+  try {
+    await conn.query(sql, values)
+  } catch (e) {
+    if ((e as { errno?: unknown }).errno !== NO_SUCH_TABLE) throw e
+  }
 }
 
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ")
@@ -201,6 +343,8 @@ export const mysqlStore = async (conn: MysqlConn): Promise<Store> => {
       if (!prev) return undefined
       if (prev.ownerUserId !== ownerUserId) return "not_owner"
       await conn.query("DELETE FROM mobile_push_tokens WHERE device_id = ? AND space = ?", [prev.deviceId, space])
+      await forgetWidgetRows(conn, "DELETE FROM mobile_widget_tokens WHERE device_id = ? AND space = ?", [prev.deviceId, space])
+      await forgetWidgetRows(conn, "DELETE FROM mobile_widget_slices WHERE (phone_device_id = ? OR mac_device_id = ?) AND space = ?", [prev.deviceId, prev.deviceId, space])
       const [res] = await conn.query("DELETE FROM mobile_devices WHERE device_id = ? AND owner_user_id = ? AND space = ?", [prev.deviceId, ownerUserId, space])
       return (res as { affectedRows: number }).affectedRows > 0 ? prev : undefined
     },
@@ -208,6 +352,8 @@ export const mysqlStore = async (conn: MysqlConn): Promise<Store> => {
       if (scope === "all") {
         const gone = (await rows<DeviceRow>("SELECT * FROM mobile_devices WHERE owner_user_id = ?", [ownerUserId])).map(device)
         await conn.query("DELETE FROM mobile_push_tokens WHERE owner_user_id = ?", [ownerUserId])
+        await forgetWidgetRows(conn, "DELETE FROM mobile_widget_tokens WHERE owner_user_id = ?", [ownerUserId])
+        await forgetWidgetRows(conn, "DELETE FROM mobile_widget_slices WHERE owner_user_id = ?", [ownerUserId])
         // Dev spaces' prefs rows carry the space in front of the owner key (prefsUserKey).
         await conn.query("DELETE FROM mobile_team_prefs WHERE user_id = ? OR (space <> '' AND user_id = CONCAT(space, '|', ?))", [ownerUserId, ownerUserId])
         await conn.query("DELETE FROM mobile_devices WHERE owner_user_id = ?", [ownerUserId])
@@ -216,6 +362,8 @@ export const mysqlStore = async (conn: MysqlConn): Promise<Store> => {
       const { space } = scope
       const gone = (await rows<DeviceRow>("SELECT * FROM mobile_devices WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])).map(device)
       await conn.query("DELETE FROM mobile_push_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
+      await forgetWidgetRows(conn, "DELETE FROM mobile_widget_tokens WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
+      await forgetWidgetRows(conn, "DELETE FROM mobile_widget_slices WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
       await conn.query("DELETE FROM mobile_team_prefs WHERE user_id = ? AND space = ?", [prefsUserKey(space, ownerUserId), space])
       await conn.query("DELETE FROM mobile_devices WHERE owner_user_id = ? AND space = ?", [ownerUserId, space])
       return gone
@@ -278,6 +426,7 @@ export const mysqlStore = async (conn: MysqlConn): Promise<Store> => {
       for (const r of await rows<{ user_id: string; team_id: string }>("SELECT user_id, team_id FROM mobile_team_prefs WHERE space = ''")) add(r.user_id, r.team_id)
       return [...out.values()]
     },
+    widgets: mysqlWidgets(conn),
     close: () => conn.end()
   }
 }

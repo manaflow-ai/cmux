@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- AgentWidgets.entitlements plus development APNs, for widget push (PROTOCOL.md
+	     "Widget push"). Only with CMUX_MOBILE_WIDGET_PUSH=YES (project.yml): never an App
+	     Store distribution configuration (WidgetPushBuildConfigTests). -->
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(DEVELOPMENT_TEAM).$(CMUX_MOBILE_APP_BUNDLE_ID).push</string>
+	</array>
+</dict>
+</plist>

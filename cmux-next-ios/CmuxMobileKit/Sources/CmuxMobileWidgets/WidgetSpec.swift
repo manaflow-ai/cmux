@@ -163,14 +163,18 @@ public struct CmuxWidgetSnapshot: Codable, Sendable, Hashable {
         public var kind: String
         public var at: Date
         public var url: String?
+        /// The Mac's name, as `Workspace.mac`; set on the ones a Mac's widget slice brought
+        /// (PROTOCOL.md "Widget push"), nil on the app's own.
+        public var mac: String?
 
-        public init(id: String, title: String, body: String, kind: String, at: Date, url: String? = nil) {
+        public init(id: String, title: String, body: String, kind: String, at: Date, url: String? = nil, mac: String? = nil) {
             self.id = id
             self.title = title
             self.body = body
             self.kind = kind
             self.at = at
             self.url = url
+            self.mac = mac
         }
     }
 
