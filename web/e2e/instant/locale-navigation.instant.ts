@@ -1,10 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const languages = {
-  en: { title: "cmux - The terminal built for multitasking", heading: "Features" },
-  ko: { title: "cmux — 멀티태스킹을 위해 만든 터미널", heading: "기능" },
-  ja: { title: "cmux - マルチタスクのために作られたターミナル", heading: "機能" },
-  ar: { title: "cmux — المحطة الطرفية المصممة لتعدد المهام", heading: "الميزات" },
+  en: {
+    title: "cmux — the open-source multiplexer for agentic work",
+    heading: "The open-source multiplexer for agentic work.",
+  },
+  ko: {
+    title: "cmux — 에이전트 작업을 위한 오픈 소스 멀티플렉서",
+    heading: "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
+  },
+  ja: {
+    title: "cmux — エージェントワークのためのOSSマルチプレクサ",
+    heading: "エージェントワークのための、オープンソースのマルチプレクサ。",
+  },
+  ar: {
+    title: "cmux — المُضاعِف مفتوح المصدر للعمل مع الوكلاء",
+    heading: "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
+  },
 } as const;
 
 type TestLocale = keyof typeof languages;
@@ -19,7 +31,7 @@ async function expectHomeLocale(page: Page, locale: TestLocale, checkCookie = tr
   await expect(page).toHaveTitle(languages[locale].title);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-  await expect(page.getByRole("heading", { name: languages[locale].heading, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: languages[locale].heading, exact: true })).toBeVisible();
   await page.waitForLoadState("load");
   if (checkCookie) {
     await expect.poll(async () => (await page.context().cookies(page.url()))
@@ -49,8 +61,8 @@ test("locale switch preserves a nested route after client-side navigation", asyn
   await page.goto("/ko");
   await page.waitForLoadState("load");
   await page.evaluate(() => Reflect.set(window, "localeNavigationMarker", true));
-  await page.locator('a[href="/ko/blog"]').first().click();
-  await expect(page).toHaveURL((url) => url.pathname === "/ko/blog");
+  await page.locator('a[href="/ko/next/blog"]').first().click();
+  await expect(page).toHaveURL((url) => url.pathname === "/ko/next/blog");
   await expect(page.getByRole("heading", { name: "블로그", exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "localeNavigationMarker"))).toBe(true);
 
@@ -58,7 +70,7 @@ test("locale switch preserves a nested route after client-side navigation", asyn
   await page.evaluate((value) => history.replaceState(null, "", location.pathname + value), suffix);
   await page.waitForLoadState("load");
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
-  await expect(page).toHaveURL((url) => url.pathname === "/blog" && url.search + url.hash === suffix);
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog" && url.search + url.hash === suffix);
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toHaveValue("en");
@@ -67,7 +79,7 @@ test("locale switch preserves a nested route after client-side navigation", asyn
     .find((cookie) => cookie.name === "NEXT_LOCALE")?.value).toBe("en");
   const title = await page.title();
   await page.reload();
-  await expect(page).toHaveURL((url) => url.pathname === "/blog" && url.search + url.hash === suffix);
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog" && url.search + url.hash === suffix);
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   await expect(page).toHaveTitle(title);
 });
@@ -75,18 +87,18 @@ test("locale switch preserves a nested route after client-side navigation", asyn
 test("an old-locale background request cannot undo an explicit language switch", async ({ page }) => {
   test.setTimeout(60_000);
   const oldPage = await page.context().newPage();
-  await oldPage.goto("/ko/blog");
+  await oldPage.goto("/ko/next/blog");
   await page.goto("/ko");
-  await page.locator('a[href="/ko/blog"]').first().click();
+  await page.locator('a[href="/ko/next/blog"]').first().click();
   await expect(page.getByRole("heading", { name: "블로그", exact: true })).toBeVisible();
 
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
-  await expect(page).toHaveURL((url) => url.pathname === "/blog");
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog");
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
   // An older tab still has Korean links. Complete its background request after
   // the new tab selects English, using the real server and shared browser cookies.
   const status = await oldPage.evaluate(async () => {
-    const prefetch = await fetch("/ko/blog", {
+    const prefetch = await fetch("/ko/next/blog", {
       cache: "no-store",
     });
     await prefetch.text();
@@ -97,6 +109,6 @@ test("an old-locale background request cannot undo an explicit language switch",
     .find((cookie) => cookie.name === "NEXT_LOCALE")?.value).toBe("en");
   await oldPage.close();
   await page.reload();
-  await expect(page).toHaveURL((url) => url.pathname === "/blog");
+  await expect(page).toHaveURL((url) => url.pathname === "/next/blog");
   await expect(page.getByRole("heading", { name: "Blog", exact: true })).toBeVisible();
 });

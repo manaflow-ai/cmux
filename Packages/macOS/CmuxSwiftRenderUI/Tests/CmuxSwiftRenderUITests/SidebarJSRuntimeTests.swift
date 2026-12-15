@@ -92,6 +92,75 @@ struct SidebarJSRuntimeTests {
         #expect(runtime.store.node(rootId)?.string("text") == "count: 5")
     }
 
+    /// A selection change reruns every row's bound color; only the rows whose
+    /// color actually flips may send an op. Re-sending the unchanged ones made
+    /// one click cost an op per workspace row.
+    @Test func reactivePropRerunWithSameValueSendsNoOp() {
+        let runtime = SidebarJSRuntime()
+        runtime.start(source: """
+        sidebar(() => ForEach(
+            { items: () => data.items() ?? [], key: (w) => w.id },
+            (w) => Text(() => w().title)
+                .color(() => data.selected() === w().id ? "accent" : "secondary")
+        ))
+        """)
+        #expect(runtime.errorMessage == nil)
+        let rows: [SwiftValue] = (0..<50).map { i in
+            .object(["id": .string("r\(i)"), "title": .string("Row \(i)")])
+        }
+        runtime.updateData(key: "items", value: .array(rows))
+        runtime.updateData(key: "selected", value: .string("r0"))
+        let rootId = try! #require(runtime.store.rootId)
+        let children = try! #require(runtime.store.node(rootId)?.children)
+        #expect(runtime.store.node(children[0])?.string("color") == "accent")
+
+        let before = runtime.store.appliedOpCount
+        runtime.updateData(key: "selected", value: .string("r1"))
+        #expect(runtime.store.appliedOpCount - before == 2)
+        #expect(runtime.store.node(children[0])?.string("color") == "secondary")
+        #expect(runtime.store.node(children[1])?.string("color") == "accent")
+        #expect(runtime.store.node(children[2])?.string("color") == "secondary")
+    }
+
+    /// Editing one row's content keeps the list's rows and order, so the list
+    /// sends no `children` op; an identical data push sends nothing at all.
+    @Test func listRerunWithSameOrderSendsNoChildrenOp() {
+        let runtime = SidebarJSRuntime()
+        runtime.start(source: """
+        sidebar(() => ForEach(
+            { items: () => data.items() ?? [], key: (w) => w.id },
+            (w) => Text(() => w().title)
+        ))
+        """)
+        func items(_ firstTitle: String) -> SwiftValue {
+            .array([
+                .object(["id": .string("a"), "title": .string(firstTitle)]),
+                .object(["id": .string("b"), "title": .string("B")]),
+            ])
+        }
+        runtime.updateData(key: "items", value: items("A"))
+        let rootId = try! #require(runtime.store.rootId)
+
+        var before = runtime.store.appliedOpCount
+        runtime.updateData(key: "items", value: items("A"))
+        #expect(runtime.store.appliedOpCount - before == 0)
+
+        before = runtime.store.appliedOpCount
+        runtime.updateData(key: "items", value: items("A2"))
+        #expect(runtime.store.appliedOpCount - before == 1)
+        let first = try! #require(runtime.store.node(rootId)?.children.first)
+        #expect(runtime.store.node(first)?.string("text") == "A2")
+
+        // A reorder still reaches the host.
+        before = runtime.store.appliedOpCount
+        runtime.updateData(key: "items", value: .array([
+            .object(["id": .string("b"), "title": .string("B")]),
+            .object(["id": .string("a"), "title": .string("A2")]),
+        ]))
+        #expect(runtime.store.appliedOpCount - before == 1)
+        #expect(runtime.store.node(rootId)?.children.last == first)
+    }
+
     @Test func keyedReconcileKeepsRowIdentityAcrossReorder() {
         let runtime = SidebarJSRuntime()
         runtime.start(source: """

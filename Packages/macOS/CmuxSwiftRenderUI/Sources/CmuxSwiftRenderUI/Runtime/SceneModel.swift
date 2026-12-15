@@ -82,6 +82,9 @@ public final class SceneStore {
     /// host delivers clicks through it and the store reports created nodes;
     /// the fields ask it before focusing.
     @ObservationIgnored let autofocusGate = SceneAutofocusGate()
+    /// Ops applied since creation. Tests use it to pin how much a data change
+    /// sends across the bridge.
+    @ObservationIgnored private(set) var appliedOpCount = 0
 
     public init() {}
 
@@ -94,6 +97,7 @@ public final class SceneStore {
         guard let data = opsJSON.data(using: .utf8),
               let raw = try? JSONSerialization.jsonObject(with: data),
               let ops = raw as? [[String: Any]] else { return }
+        appliedOpCount += ops.count
         for op in ops {
             apply(op)
         }
