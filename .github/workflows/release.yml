@@ -493,6 +493,10 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           set -euo pipefail
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "Skipping Zig install: acpmux uses the bundled cmux-tui alias"
+            exit 0
+          fi
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
@@ -502,6 +506,15 @@ jobs:
           CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
         run: |
           set -euo pipefail
+          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
+          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
+          # Alias bundles symlink bin/acpmux -> bin/cmux from the resolved cmux-tui client; skip the
+          # ~30 min standalone universal acpmux compile when bundle-acpmux.sh uses mode=alias-to-cmux.
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "acpmux will use the bundled cmux-tui alias"
+            printf 'CMUX_NEXT_ACPMUX_BIN=\n' >> "$GITHUB_ENV"
+            exit 0
+          fi
           # ghostty-vt-sys runs ZIG first; the ghostty-next Zig (CMUX_VT_ZIG, 0.17) goes there, not the
           # default classic Zig on PATH (0.16), as nightly's refresh-build-in-tree-acpmux.sh does.
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
@@ -509,8 +522,22 @@ jobs:
           acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
-          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
+
+      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
+      # daemon, app host and Cloud server come from this commit's cmux-tui tree
+      # (resolve-release-cmux-tui-client), so the notices do too, with exact
+      # closures from `cargo tree`. Start in the background here so it overlaps
+      # GhosttyKit, SwiftPM, Chromium fetch, and web bundle setup (~100 s saved
+      # on the serial path); join before the helper builds run cargo.
+      - name: Start generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        env:
+          CMUX_NOTICES_ALLOW_CARGO: "1"
+          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
+        run: |
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" notices -- \
+            ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
+            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
 
       - name: Download pre-built GhosttyKit.xcframework
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -569,34 +596,57 @@ jobs:
           CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
           CMUX_CEF_R2_ENV_FILE: /dev/null
           GH_TOKEN: ${{ secrets.CMUX_CEF_READ_TOKEN }}
-        # The x86_64 engine (a manifest "x86_64" object) lets a universal
-        # build embed both slices (embed-cef.sh); without it this prints
-        # nothing and the universal app keeps the arm64 engine.
+        # Release requires both arm64 and x86_64 Chromium engine slices
+        # (require-cef-archs.sh checks both after xcodebuild). Seed a per-job
+        # APFS-cloned cache dir so host cache cleanup cannot evict CEF mid-build,
+        # retry transient R2/GitHub errors, and fail fast here instead of
+        # wasting an hour on a universal build missing an engine slice.
         run: |
-          scripts/cmux-next/ensure-cef.sh --optional
-          scripts/cmux-next/ensure-cef.sh --optional --arch x86_64
+          set -euo pipefail
+          host_root="$(env -u CMUX_CEF_CACHE_DIR scripts/cmux-next/cef-cache-root.sh)"
+          job_root="${RUNNER_TEMP:?}/cef-cache"
+          mkdir -p "$job_root"
+          if [[ -d "$host_root" ]]; then
+            for entry in "$host_root"/*; do
+              [[ -e "$entry" && ! -e "$job_root/${entry##*/}" ]] || continue
+              cp -cRp "$entry" "$job_root/" 2>/dev/null || cp -Rp "$entry" "$job_root/" || {
+                rm -rf "${job_root:?}/${entry##*/}"
+                echo "warning: could not seed $entry; fetching it again" >&2
+              }
+            done
+          fi
+          export CMUX_CEF_CACHE_DIR="$job_root"
+          echo "CMUX_CEF_CACHE_DIR=$job_root" >> "${GITHUB_ENV:?}"
+          echo "CEF cache for this job: $job_root (seeded from $host_root)"
+
+          fetch_cef() {
+            local slice="$1" out="" n
+            shift
+            for n in 1 2 3 4; do
+              if out="$(scripts/cmux-next/ensure-cef.sh --optional "$@")" && [[ -n "$out" ]]; then
+                echo "CEF slice=$slice attempts=$n path=$out"
+                return 0
+              fi
+              echo "warning: CEF $slice fetch attempt $n gave no engine; retrying" >&2
+              sleep $((n * ${CMUX_CEF_RETRY_UNIT:-15}))
+            done
+            if [[ -n "${CMUX_CEF_R2_ACCESS_KEY_ID:-}${GH_TOKEN:-}" ]]; then
+              echo "error: CEF slice $slice is unavailable after 4 tries with a source configured; failing fast before xcodebuild" >&2
+              return 1
+            fi
+          }
+          fetch_cef arm64
+          fetch_cef x86_64 --arch x86_64
           # The remote browser host the Embed remote browser host phase puts in
           # Contents/Helpers (phone browser tabs, arm64). From R2 with the same key;
           # unavailable, the app builds without it (the phase warns). A digest
-          # mismatch fails here. The tailnet store is not reachable from runners.
+          # mismatch fails here.
           if [[ -x scripts/cmux-next/ensure-remote-browser-host.sh ]]; then
             CMUX_RB_HOST_NO_STORE=1 scripts/cmux-next/ensure-remote-browser-host.sh --optional >/dev/null
           fi
-
-      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
-      # daemon, app host and Cloud server come from this commit's cmux-tui tree
-      # (resolve-release-cmux-tui-client), so the notices do too, with exact
-      # closures from `cargo tree` (build-acpmux.sh needs cargo on this runner).
-      # The Release build copies the regenerated file; verify-app-bundle-licenses.sh
-      # checks the signed bundle against scripts/cmux-next/notices/bundle-map.json.
-      - name: Generate third-party notices (this commit's cmux-tui)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
-        env:
-          CMUX_NOTICES_ALLOW_CARGO: "1"
-          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
-        run: |
-          ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+          if [[ -f scripts/cmux-next/cmux-remote-dev.pin.json ]]; then
+            CMUX_CUA_ASSET_NO_STORE=1 scripts/cmux-next/ensure-signed-pinned-asset.sh scripts/cmux-next/cmux-remote-dev.pin.json --optional >/dev/null
+          fi
 
       # The Bundle cmux-tui phase bundles none (deferred): "Install universal
       # Ghostty CLI helper" below installs this tree's universal cmux-tui client
@@ -627,6 +677,13 @@ jobs:
           if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
             scripts/cmux-next/build-cloud-v2-bridge.sh
           fi
+
+      # Join third-party notices before the Release build copies THIRD_PARTY_LICENSES.md
+      # and before helper builds start cargo. verify-app-bundle-licenses.sh checks the
+      # signed bundle against scripts/cmux-next/notices/bundle-map.json.
+      - name: Finish generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper
