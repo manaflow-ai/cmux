@@ -340,14 +340,30 @@ fn a_request_without_snapshot_reads_byte_for_byte_as_before() {
         json!({"cmd": "list-workspaces", "limit": 4, "snapshot": false}),
     ] {
         let listed = run(&mux, request.clone());
-        let mut expected =
-            list_workspaces_reply_first(&mux, 4, 0, None, tree_json::RowShape::Full).unwrap().0;
+        let mut expected = list_workspaces_reply_first(
+            &mux,
+            4,
+            0,
+            None,
+            tree_json::RowShape::Full,
+            LIST_WORKSPACES_PAGE_BYTES,
+        )
+        .unwrap()
+        .0;
         expected.set("lines_written_before_read", json!(0));
         assert_eq!(listed.to_string(), expected.to_string(), "{request}");
     }
     let page = run(&mux, json!({"cmd": "list-workspaces", "limit": 4, "after": 4}));
-    let mut expected =
-        list_workspaces_reply_first(&mux, 4, 4, None, tree_json::RowShape::Full).unwrap().0;
+    let mut expected = list_workspaces_reply_first(
+        &mux,
+        4,
+        4,
+        None,
+        tree_json::RowShape::Full,
+        LIST_WORKSPACES_PAGE_BYTES,
+    )
+    .unwrap()
+    .0;
     expected.set("lines_written_before_read", json!(0));
     assert_eq!(page.to_string(), expected.to_string());
     let whole = run(&mux, json!({"cmd": "list-workspaces"}));
@@ -422,6 +438,7 @@ fn list_snapshot_memory() {
         100_000,
         0,
         tree_json::RowShape::OmitEmpty,
+        LIST_WORKSPACES_PAGE_BYTES,
     )
     .unwrap();
     warm.clear();
@@ -435,6 +452,7 @@ fn list_snapshot_memory() {
             100_000,
             0,
             tree_json::RowShape::OmitEmpty,
+            LIST_WORKSPACES_PAGE_BYTES,
         )
         .unwrap();
         assert!(held.holds());

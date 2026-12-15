@@ -23,6 +23,13 @@
 //! the catch-up included.
 //!
 //! CMUX_LIST_SYNC_BENCH=1 cargo test -p cmux-tui-core --release --lib -- list_deflate_bench --nocapture
+//!
+//! `list_page_bytes_bench` (the same switch) is the phone's read as it ships: slim rows, the
+//! deflate envelope, one snapshot, six pages on their way at once after the first, with the pages
+//! as they were (64 KiB) and sized to the link (`list-workspaces-page-bytes-v1`, the phone's
+//! `ListPageSizer`), at 1,000, 1,500 and 3,500 workspaces. Prints LIST-PAGE-BYTES-BENCH lines.
+//!
+//! CMUX_LIST_SYNC_BENCH=1 cargo test -p cmux-tui-core --release --lib -- list_page_bytes_bench --nocapture
 
 use super::super::tests::captured_writer;
 use super::*;
@@ -183,6 +190,8 @@ struct Link {
     phone_free: f64,
     bytes_down: usize,
     text_down: usize,
+    /// The last reply's line, in bytes of text.
+    last_text: usize,
     replies: usize,
     server: f64,
     deflating: f64,
@@ -204,6 +213,7 @@ impl Link {
             phone_free: now,
             bytes_down: 0,
             text_down: 0,
+            last_text: 0,
             replies: 0,
             server: 0.0,
             deflating: 0.0,
@@ -236,6 +246,7 @@ impl Link {
         self.down_free = down_start + self.transmit(wire);
         self.bytes_down += wire;
         self.text_down += text.len() + 1;
+        self.last_text = text.len() + 1;
         self.replies += 1;
         let landed = self.down_free + self.profile.rtt / 2.0;
         let inflate_s = body.map_or(0.0, |body| inflate(&body, text.len()));
@@ -613,6 +624,263 @@ fn a_page_of_real_rows_deflates_at_least_four_times() {
     let (wire, _, body) = frame(true, &text);
     inflate(&body.unwrap(), text.len());
     assert!(wire * 4 < text.len(), "{wire} of {}", text.len());
+    mux.shutdown();
+    drop(mux);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The phone's `ListPageSizer` (cmux-next-ios `ListPageSizer.swift`), line for line: the
+/// `page_bytes` a page after the first asks for, from the replies timed so far.
+#[derive(Default)]
+struct Sizer {
+    rate: Option<f64>,
+    last_arrival: Option<f64>,
+    previous: Option<(usize, f64)>,
+    largest: usize,
+}
+
+impl Sizer {
+    const TARGET: f64 = 2.0;
+    const GROWTH: usize = 4;
+
+    fn note(&mut self, text_bytes: usize, asked: f64, arrived: f64) {
+        let from = asked.max(self.last_arrival.unwrap_or(asked));
+        self.last_arrival = Some(arrived.max(self.last_arrival.unwrap_or(arrived)));
+        let seconds = arrived - from;
+        if text_bytes == 0 || seconds <= 0.0 {
+            return;
+        }
+        let (bytes, before) = self.previous.unwrap_or((0, 0.0));
+        self.rate = Some((text_bytes + bytes) as f64 / (seconds + before));
+        self.previous = Some((text_bytes, seconds));
+        self.largest = self.largest.max(text_bytes);
+    }
+
+    fn page_bytes(&self, window: usize) -> Option<usize> {
+        let share = self.rate? * Self::TARGET / window.max(1) as f64;
+        let most = LIST_WORKSPACES_MAX_PAGE_BYTES
+            .min(self.largest.max(LIST_WORKSPACES_PAGE_BYTES) * Self::GROWTH);
+        let bytes = share.min(most as f64) as usize;
+        (bytes > LIST_WORKSPACES_PAGE_BYTES).then_some(bytes)
+    }
+
+    fn rows(rows: usize, page_bytes: Option<usize>) -> usize {
+        match page_bytes {
+            Some(bytes) if bytes > LIST_WORKSPACES_PAGE_BYTES => {
+                rows.max(rows * bytes / LIST_WORKSPACES_PAGE_BYTES)
+            }
+            _ => rows,
+        }
+    }
+}
+
+/// How the phone reads the pages after the first (`WholeListPages.swift` `snapshotList`).
+#[derive(Clone, Copy)]
+struct Reader {
+    name: &'static str,
+    /// Pages on their way at once (`WorkspaceSync.listWindow`); 1: each from the `next` before it.
+    window: usize,
+    /// Pages sized to the link (`page_bytes`).
+    sized: bool,
+}
+
+/// The phone's bind read of the list: the first page with `snapshot: true`, then the rest of the
+/// snapshot, `window` requests on their way at once (each for three quarters of the rows the
+/// first page held, or as many more as its `page_bytes` is larger), a request the daemon cut
+/// short followed by one for the rows it left out. No catch-up: a bind's read ends at its last
+/// page (`catchUpLater`). Returns the run and the ids read, in order.
+fn phone_read(link: &mut Link, churn: &mut Churn, start: f64, reader: Reader) -> (Run, Vec<u64>) {
+    let ids = |reply: &Value| -> Vec<u64> {
+        reply["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["id"].as_u64())
+            .collect()
+    };
+    let mut sizer = Sizer::default();
+    let (first_rows, first) = link.send(
+        churn,
+        start,
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000, "snapshot": true}),
+    );
+    sizer.note(link.last_text, start, first_rows);
+    let snapshot = first["snapshot"].clone();
+    assert!(snapshot.is_string(), "{first}");
+    let total = first["total"].as_u64().unwrap() as usize;
+    let mut read = ids(&first);
+    let per_request = (read.len() * 3 / 4).max(1);
+    let mut unasked = first.get("next").and_then(Value::as_u64).map_or(total, |next| next as usize);
+    let mut again = Vec::<(usize, usize)>::new();
+    // The requests on their way, in the order sent: the daemon answers a connection in order.
+    let mut flying = std::collections::VecDeque::<(f64, f64, usize, usize, Value, usize)>::new();
+    let mut now = first_rows;
+    loop {
+        while flying.len() < reader.window {
+            let page_bytes = if reader.sized { sizer.page_bytes(reader.window) } else { None };
+            let (after, limit) = if let Some(cut) = again.pop() {
+                cut
+            } else if unasked < total {
+                let rows =
+                    if reader.window == 1 { 100_000 } else { Sizer::rows(per_request, page_bytes) };
+                let limit = rows.min(total - unasked);
+                unasked += limit;
+                (unasked - limit, limit)
+            } else {
+                break;
+            };
+            let mut request = json!({"cmd": "list-workspaces", "limit": limit, "after": after,
+                                     "snapshot": snapshot});
+            if let Some(bytes) = page_bytes {
+                request["page_bytes"] = json!(bytes);
+            }
+            let (lands, reply) = link.send(churn, now, request);
+            flying.push_back((lands, now, after, limit, reply, link.last_text));
+        }
+        let Some((lands, asked, after, limit, reply, text)) = flying.pop_front() else { break };
+        now = lands;
+        sizer.note(text, asked, lands);
+        assert!(reply.get("snapshot_expired").is_none(), "{reply}");
+        let got = ids(&reply);
+        assert!(!got.is_empty(), "{reply}");
+        if got.len() < limit {
+            again.push((after + got.len(), limit - got.len()));
+        }
+        // One page at a time: the rest starts where this page ended.
+        if reader.window == 1 {
+            again.clear();
+            unasked = after + got.len();
+        }
+        read.extend(got);
+    }
+    assert_eq!(read.len(), total, "{}", reader.name);
+    let run = Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
+        first_rows: first_rows - start,
+        whole: now - start,
+        bytes_down: link.bytes_down,
+        text_down: link.text_down,
+        replies: link.replies,
+        server: link.server,
+        deflating: link.deflating,
+        inflating: link.inflating,
+    };
+    (run, read)
+}
+
+/// The phone's list read with its pages as they were and sized to the link
+/// (`list-workspaces-page-bytes-v1`), per link profile, at 1,000, 1,500 and 3,500 workspaces.
+#[test]
+fn list_page_bytes_bench() {
+    if std::env::var("CMUX_LIST_SYNC_BENCH").ok().as_deref() != Some("1") {
+        return;
+    }
+    const READERS: [Reader; 3] = [
+        // One page per round trip: the phone before its pages went out six at once.
+        Reader { name: "serial", window: 1, sized: false },
+        // The phone today.
+        Reader { name: "before", window: 6, sized: false },
+        Reader { name: "after", window: 6, sized: true },
+    ];
+    let profiles = [
+        PROFILES[0],
+        PROFILES[1],
+        PROFILES[2],
+        Profile { name: "relay-8mbit", rtt: 0.300, bits_per_second: 8e6 },
+        PROFILES[3],
+        PROFILES[4],
+    ];
+    let root = std::env::temp_dir().join(format!(
+        "cmux-list-page-bytes-bench-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let mux = open(&root);
+    let variant = Variant {
+        name: "snapshot+slim+deflate",
+        shape: RowShape::Slim,
+        deflate: true,
+        snapshot: true,
+    };
+    let mut lines = Vec::new();
+    let mut have = 0;
+    let mut clock = 0.0;
+    for workspaces in [1_000usize, 1_500, 3_500] {
+        for index in have..workspaces {
+            mux.new_workspace(
+                Some(format!("Workspace {index}: a task an agent works on")),
+                Some((80, 24)),
+            )
+            .unwrap();
+        }
+        let panes = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .filter_map(|ws| {
+                    ws.screens
+                        .first()
+                        .and_then(|screen| screen.root.pane_ids_vec().first().copied())
+                })
+                .collect::<Vec<_>>()
+        });
+        // 3,500 tabs on 1,500 workspaces, as the bench above: four more tabs on every third.
+        for index in have * 4 / 3..workspaces * 4 / 3 {
+            mux.new_tab_as(
+                &crate::Actor::Daemon,
+                Some(panes[index % panes.len()]),
+                None,
+                Some((80, 24)),
+            )
+            .unwrap();
+        }
+        have = workspaces;
+        for profile in profiles {
+            // A Mac at rest: the same list under each reader.
+            let mut churn = Churn::new(0x5eed, 1e-9, f64::MAX);
+            let mut expected = None::<Vec<u64>>;
+            for reader in READERS {
+                // The fastest of three reads: the daemon's time is this machine's.
+                let mut best = None::<Run>;
+                for _ in 0..3 {
+                    let mut link = Link::new(&mux, profile, variant, clock);
+                    let (run, read) = phone_read(&mut link, &mut churn, clock, reader);
+                    clock += run.whole + 1.0;
+                    // Every reader reads the same list, each workspace once, in the same order.
+                    match &expected {
+                        Some(expected) => assert_eq!(&read, expected, "{}", reader.name),
+                        None => expected = Some(read),
+                    }
+                    if best.as_ref().is_none_or(|best| run.whole < best.whole) {
+                        best = Some(run);
+                    }
+                }
+                let run = best.unwrap();
+                lines.push(format!(
+                    "LIST-PAGE-BYTES-BENCH {workspaces} workspaces {} ({:.0} ms, {} kbit/s) {}: {} pages, {} bytes down ({} text), first rows {:.3} s, whole list {:.3} s (daemon {:.3} s, deflate {:.3} s, inflate {:.3} s)",
+                    profile.name,
+                    profile.rtt * 1e3,
+                    profile.bits_per_second / 1e3,
+                    reader.name,
+                    run.replies,
+                    run.bytes_down,
+                    run.text_down,
+                    run.first_rows,
+                    run.whole,
+                    run.server,
+                    run.deflating,
+                    run.inflating
+                ));
+                eprintln!("{}", lines.last().unwrap());
+            }
+        }
+    }
+    if let Ok(dir) = std::env::var("FAST_CHECKS_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Path::new(&dir).join("list-page-bytes-bench.txt"), lines.join("\n") + "\n")
+            .unwrap();
+    }
     mux.shutdown();
     drop(mux);
     let _ = std::fs::remove_dir_all(&root);

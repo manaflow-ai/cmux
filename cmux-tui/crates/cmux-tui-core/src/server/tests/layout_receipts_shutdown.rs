@@ -20,6 +20,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &test_writer(),
     )
@@ -45,6 +46,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &test_writer(),
     )
@@ -73,6 +75,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &test_writer(),
     )
@@ -115,6 +118,7 @@ fn workspace_tree_exposes_stable_resource_ids_for_startup_attach_and_receipts() 
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &test_writer(),
     )
@@ -149,6 +153,7 @@ fn projected_split_ratio_range_failure_is_not_reported_as_unknown() {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &test_writer(),
     )

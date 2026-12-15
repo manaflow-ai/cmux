@@ -1604,6 +1604,7 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
   "after"?: (bigint) | null;
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
+  "page_bytes"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
   "snapshot"?: (T.ListWorkspacesSnapshot) | null;
 }

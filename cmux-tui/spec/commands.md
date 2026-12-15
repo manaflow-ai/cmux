@@ -1726,6 +1726,16 @@ device that must not see some
 workspaces reads live pages with no `snapshot`. A request without `snapshot`
 (or with `snapshot: false` or null) gets the result above, byte for byte.
 
+With `list-workspaces-page-bytes-v1`, `page_bytes` on a `limit` page is that
+page's budget of row bytes in place of 64 KiB, kept within 64 KiB and 1 MiB
+(a smaller one reads the 64 KiB page, a larger one the 1 MiB page); a page
+still holds at least one row and at most `limit` rows. Each page asks its
+own, from the live list or from a snapshot: a phone reads its first page
+without it, so its first rows come as soon as before, and sizes the pages
+after it to what its link carries, fewer and larger on a fast link. It is
+ignored without `limit`, and a request without it (or with null) gets the
+result above, byte for byte.
+
 Params:
 
 | Name | Type | Required | Notes |
@@ -1735,6 +1745,7 @@ Params:
 | `after` | integer | no | `list-workspaces-page-v1`: with `limit`, the position in sidebar order the page starts at (a page's `next`) |
 | `since` | object | no | `workspace-list-delta-v1`: `{epoch, seq}` of the last reply applied; only the changed entries keyed by id |
 | `snapshot` | boolean or string | no | `list-workspaces-snapshot-v1`: with `limit`, `true` takes a snapshot for this page and the later ones; the first page's `snapshot` id on each later page |
+| `page_bytes` | integer | no | `list-workspaces-page-bytes-v1`: with `limit`, the most bytes of rows this page carries, within 64 KiB and 1 MiB |
 
 Result:
 

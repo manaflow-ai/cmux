@@ -332,15 +332,15 @@ impl ListSnapshot {
         })
     }
 
-    /// The page of this snapshot from `after`: at most `limit` rows and
-    /// [`LIST_WORKSPACES_PAGE_BYTES`] of them (at least one). True with it when it holds every
-    /// workspace.
+    /// The page of this snapshot from `after`: at most `limit` rows and `budget` bytes of them
+    /// (`page_budget`; at least one row). True with it when it holds every workspace.
     fn page(
         &self,
         limit: usize,
         after: usize,
         shape: tree_json::RowShape,
         first: bool,
+        budget: usize,
     ) -> (Value, bool) {
         let total = self.order.len();
         let from = after.min(total);
@@ -350,7 +350,7 @@ impl ListSnapshot {
             &self.decorations,
             self.order.get(from..to).unwrap_or_default(),
             total,
-            LIST_WORKSPACES_PAGE_BYTES,
+            budget,
             shape,
         );
         let next = from.saturating_add(taken);
@@ -374,7 +374,8 @@ impl ListSnapshot {
 /// `true`, a new snapshot (replacing the one this connection took before) and its page from
 /// `after`; with an id, the page of the held snapshot by that id, whichever connection took it,
 /// or `snapshot_expired`. The snapshot stays past its last page, until its age (the module
-/// doc). True with the reply when it holds every workspace.
+/// doc). True with the reply when it holds every workspace. The page stops at `budget` bytes of
+/// rows (`page_budget`): pages of one snapshot may each ask their own.
 pub(in crate::server) fn list_workspaces_snapshot_page(
     mux: &Mux,
     snapshots: &Arc<ListSnapshots>,
@@ -382,6 +383,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     limit: usize,
     after: usize,
     shape: tree_json::RowShape,
+    budget: usize,
 ) -> anyhow::Result<(Value, bool)> {
     let now = Instant::now();
     let (current, first) = match snapshot {
@@ -410,7 +412,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
             (current, false)
         }
     };
-    Ok(current.page(limit, after, shape, first))
+    Ok(current.page(limit, after, shape, first, budget))
 }
 
 #[cfg(test)]

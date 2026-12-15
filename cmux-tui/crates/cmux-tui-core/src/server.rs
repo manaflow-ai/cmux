@@ -1221,7 +1221,7 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
+    /// `known`, `limit`, `after` and `page_bytes`: server/list_workspaces_page.rs; `since`:
     /// server/list_workspaces_delta.rs; `snapshot`: server/list_workspaces_snapshot.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
@@ -1231,6 +1231,9 @@ enum Command {
         /// `list-workspaces-snapshot-v1` (server/list_workspaces_snapshot.rs): with `limit`,
         /// `true` takes a snapshot for this page and the later ones, an id names it.
         snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
+        /// `list-workspaces-page-bytes-v1` (server/list_workspaces_page.rs): with `limit`, this
+        /// page's budget of row bytes, kept within 64 KiB and 1 MiB.
+        page_bytes: Option<usize>,
     },
     GetFrontendProjection {
         frontend: String,

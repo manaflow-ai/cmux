@@ -25791,6 +25791,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "limit", true, "1")
 	})
+	t.Run("ListWorkspacesRequest.PageBytes", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PageBytes.IsAbsent() {
+			t.Fatal("PageBytes did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "page_bytes", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"page_bytes\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PageBytes.IsNull() {
+			t.Fatal("PageBytes did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "page_bytes", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"page_bytes\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PageBytes.Get(); !ok {
+			t.Fatal("PageBytes did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "page_bytes", true, "1")
+	})
 	t.Run("ListWorkspacesRequest.Since", func(t *testing.T) {
 		var missing ListWorkspacesRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -71755,8 +71781,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2025
-	generatedOptionalNullableFieldCount    = 1402
+	generatedFieldShapeCount               = 2026
+	generatedOptionalNullableFieldCount    = 1403
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 442
 	generatedRequiredFieldCount            = 1685

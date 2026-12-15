@@ -89,23 +89,28 @@ extension WorkspaceSync {
     /// With `snapshots` (a daemon that lists ``WorkspaceSync/snapshotCapability``) the pages are read
     /// from one copy of the Mac's tree instead (``snapshotList(params:first:resume:macID:saved:firstRows:request:)``),
     /// and `resume` is gone on from only when it is a snapshot's.
+    ///
+    /// With `sizer` (a daemon that lists ``WorkspaceSync/pageBytesCapability``) a snapshot's pages
+    /// after the first ask for `page_bytes`, sized to the link (``ListPageSizer``); `request`'s
+    /// caller tells the sizer of each reply. Without one, every request is as before.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
-                                      catchUpLater: Bool = false,
+                                      catchUpLater: Bool = false, sizer: ListPageSizer? = nil,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         // The session timeline (manaflow.ai accounts): the same read, with each request timed.
         guard let timeline = WorkspaceListTimeline.begin(macID: macID, resumed: resume != nil, snapshots: snapshots, window: window) else {
             return try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
-                                           window: window, catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
+                                           window: window, catchUpLater: catchUpLater, sizer: sizer, saved: saved, firstRows: firstRows,
+                                           request: request)
         }
         timeline.bundled(held)
         do {
             let whole = try await WorkspaceListTimeline.$observing.withValue(true) {
                 try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
-                                        window: window, catchUpLater: catchUpLater, saved: saved, firstRows: timeline.firstRows(firstRows),
-                                        request: timeline.request(request))
+                                        window: window, catchUpLater: catchUpLater, sizer: sizer, saved: saved,
+                                        firstRows: timeline.firstRows(firstRows), request: timeline.request(request))
             }
             timeline.ended(nil)
             return whole
@@ -118,7 +123,7 @@ extension WorkspaceSync {
     /// ``wholeList(params:pages:snapshots:first:resume:macID:window:saved:firstRows:request:)``'s read.
     nonisolated static func readWholeList(params: Data, pages: Bool, snapshots: Bool, first held: Data?,
                                           resume: WholeListResume?, macID: String, window: Int,
-                                          catchUpLater: Bool = false,
+                                          catchUpLater: Bool = false, sizer: ListPageSizer? = nil,
                                           saved: (@Sendable (WholeListResume?) async -> Void)?,
                                           firstRows: (@Sendable (Data) async -> Void)?,
                                           request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -128,11 +133,11 @@ extension WorkspaceSync {
             let reply = try await request(params)
             guard snapshots, isTooLarge(reply) else { return reply }
             return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, window: window,
-                                          catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
+                                          catchUpLater: catchUpLater, sizer: sizer, saved: saved, firstRows: firstRows, request: request)
         }
         if snapshots {
             return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
-                                          catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
+                                          catchUpLater: catchUpLater, sizer: sizer, saved: saved, firstRows: firstRows, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
         var resume = resume?.macID == macID && resume?.snapshot == nil ? resume : nil
@@ -252,9 +257,12 @@ extension WorkspaceSync {
     /// `first` is used only when it is a snapshot's first page, a whole tree, `unchanged` or an error:
     /// a page with `next` read without a snapshot (a setup sends its first page before the Mac says
     /// what it serves) is not one this read can go on from, and the first page is asked again.
+    ///
+    /// With `sizer`, each page after the first asks for the `page_bytes` it says then
+    /// (``ListPageSizer``), and for as many more rows; the first page never does.
     nonisolated static func snapshotList(params: Data, first held: Data?,
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
-                                         catchUpLater: Bool = false,
+                                         catchUpLater: Bool = false, sizer: ListPageSizer? = nil,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -324,7 +332,7 @@ extension WorkspaceSync {
             if window > 1, let total = start.total, let from = last.next, perPage > 0, from < total {
                 let read = SnapshotRead(macID: macID, snapshot: snapshot, start: start, from: from, total: total,
                                         rowsPerRequest: max(1, perPage * 3 / 4), window: window, rows: rows,
-                                        count: count, shown: shown, showAt: showAt)
+                                        count: count, shown: shown, showAt: showAt, sizer: sizer)
                 let ended: SnapshotRead.Ended = try await snapshotPages(read, saved: saved, firstRows: firstRows, request: request)
                 rows = ended.rows
                 count = ended.count
@@ -339,7 +347,8 @@ extension WorkspaceSync {
                     throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
                 }
                 position = next
-                let asked: [String: Any] = ["limit": wholeListPageLimit, "after": next, "snapshot": snapshot]
+                var asked: [String: Any] = ["limit": wholeListPageLimit, "after": next, "snapshot": snapshot]
+                if let bytes = sizer?.pageBytes(window: 1) { asked["page_bytes"] = bytes }
                 let reply = try await request(JSONSerialization.data(withJSONObject: asked))
                 guard let page = Page(reply) else {
                     // An error line throws as the daemon's; anything else is not a page.
@@ -409,6 +418,8 @@ extension WorkspaceSync {
         var count: Int
         var shown: Int
         var showAt: Int
+        /// Sizes each request to the link (``ListPageSizer``); nil: every request asks `rowsPerRequest`.
+        var sizer: ListPageSizer?
 
         struct Ended: @unchecked Sendable {
             var rows: [[String: Any]]
@@ -430,6 +441,10 @@ extension WorkspaceSync {
     /// with no gap between the replies. A request the Mac's byte bound cut short is followed by one
     /// for the rows it left out.
     ///
+    /// With a sizer (``ListPageSizer``) a request is cut when it is sent, not before the read: it
+    /// asks for the `page_bytes` the sizer says then and for as many more rows, so the requests
+    /// grow as the replies show what the link carries, and there are fewer of them.
+    ///
     /// The rows are joined in the Mac's order as they arrive: `saved` gets where the joined rows end
     /// after each page (a read that is cut goes on from there), and `firstRows` the rows so far, as
     /// before.
@@ -446,12 +461,11 @@ extension WorkspaceSync {
         var shown: Int = read.shown
         var showAt: Int = read.showAt
         var expired = false
-        // The requests still to send, in the Mac's order, and the pages that came before the page
-        // ahead of them.
-        var waiting: [(after: Int, limit: Int)] = stride(from: read.from, to: read.total, by: read.rowsPerRequest).map { after in
-            (after: after, limit: min(read.rowsPerRequest, read.total - after))
-        }
-        waiting.reverse()
+        // The rows no request has asked for yet start at `unasked`; `again` holds the rows a request
+        // was cut short of, asked for before any new ones. `early`: the pages that came before the
+        // page ahead of them.
+        var unasked: Int = read.from
+        var again: [(after: Int, limit: Int)] = []
         var early: [Int: Page] = [:]
         var position: Int = read.from
         var asked = 0
@@ -459,14 +473,27 @@ extension WorkspaceSync {
         try await withThrowingTaskGroup(of: Arrived.self) { group in
             var onTheirWay = 0
             while true {
-                while onTheirWay < read.window, let next = waiting.popLast() {
+                while onTheirWay < read.window {
+                    let next: (after: Int, limit: Int, pageBytes: Int?)
+                    // What the link carries now: nil, the page as it was.
+                    let pageBytes: Int? = read.sizer?.pageBytes(window: read.window)
+                    if let cut = again.popLast() {
+                        next = (after: cut.after, limit: cut.limit, pageBytes: pageBytes)
+                    } else if unasked < read.total {
+                        let rows: Int = ListPageSizer.rows(read.rowsPerRequest, pageBytes: pageBytes)
+                        next = (after: unasked, limit: min(rows, read.total - unasked), pageBytes: pageBytes)
+                        unasked += next.limit
+                    } else {
+                        break
+                    }
                     asked += 1
                     guard asked < wholeListMaxPages * 2 else {
                         throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
                     }
                     onTheirWay += 1
                     group.addTask {
-                        let fields: [String: Any] = ["limit": next.limit, "after": next.after, "snapshot": snapshot]
+                        var fields: [String: Any] = ["limit": next.limit, "after": next.after, "snapshot": snapshot]
+                        if let pageBytes = next.pageBytes { fields["page_bytes"] = pageBytes }
                         let reply: Data = try await request(JSONSerialization.data(withJSONObject: fields))
                         return Arrived(after: next.after, limit: next.limit, reply: reply)
                     }
@@ -489,7 +516,7 @@ extension WorkspaceSync {
                 }
                 // The Mac's byte bound ended the page before the rows asked for: the rest is asked next.
                 if got < arrived.limit {
-                    waiting.append((after: arrived.after + got, limit: arrived.limit - got))
+                    again.append((after: arrived.after + got, limit: arrived.limit - got))
                 }
                 early[arrived.after] = page
                 while let page = early.removeValue(forKey: position) {

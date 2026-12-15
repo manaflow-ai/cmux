@@ -12,17 +12,17 @@
     },
     {
       "path": "include/cmux/raw/generated/models.hpp",
-      "sha256": "fe9dbb8cbf488ff4c7012b58e2168aff8ae6a4933cdd5dbb543c1b2dfd7439f6",
-      "size": 376113
+      "sha256": "1ddf721fafdc88d26ed62c23238a3517b7350013b78feb50c69894f48054f9eb",
+      "size": 376152
     },
     {
       "path": "src/raw/generated/protocol.cpp",
-      "sha256": "5a385d3e6c951cc8371672739cec6af81f851fe90cc3835f1ac9fdf8ebee24cd",
-      "size": 2419603
+      "sha256": "28f1a1729c4949e594990b4dfe67325dd6f392a9b5f020e42c427c2e9836c7c3",
+      "size": 2420330
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "78d2d397b99073505c195546c09f5e29737b11d139e129198d6f7f692af50cdc",
   "language": "cpp",
   "mux_protocol": 12,
   "schema_version": 2

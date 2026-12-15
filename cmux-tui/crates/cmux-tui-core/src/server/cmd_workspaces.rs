@@ -61,8 +61,11 @@ pub(super) fn list_workspaces(
     after: Option<usize>,
     shape: super::tree_json::RowShape,
     snapshot: Option<super::ListSnapshotAsk<'_>>,
+    page_bytes: Option<usize>,
 ) -> anyhow::Result<Value> {
-    // `after` pages only with `limit` (`list-workspaces-page-v1`); so does `snapshot`.
+    // `after` pages only with `limit` (`list-workspaces-page-v1`); so do `snapshot` and
+    // `page_bytes` (`list-workspaces-page-bytes-v1`), the page's budget of row bytes.
+    let budget = super::page_budget(page_bytes);
     let after = if limit.is_some() { after.unwrap_or(0) } else { 0 };
     // Each form of the request draws the git HEADs from the cache, stale or not, and never waits on
     // a read of one: the watch of the HEAD files keeps them current (git_heads.rs).
@@ -71,7 +74,7 @@ pub(super) fn list_workspaces(
     // the others, all read with one view of them.
     let mut reply = match (known, limit) {
         (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            list_workspaces_reply_since(mux, known, limit, after, view, shape, snapshot)
+            list_workspaces_reply_since(mux, known, limit, after, view, shape, snapshot, budget)
         })?,
         (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
             Ok(match (view, snapshot) {
@@ -79,11 +82,11 @@ pub(super) fn list_workspaces(
                 // before: its view is read per page.
                 (None, Some((snapshot, held))) => {
                     super::list_workspaces_snapshot::list_workspaces_snapshot_page(
-                        mux, held, snapshot, limit, after, shape,
+                        mux, held, snapshot, limit, after, shape, budget,
                     )?
                     .0
                 }
-                _ => list_workspaces_reply_first(mux, limit, after, view, shape)?.0,
+                _ => list_workspaces_reply_first(mux, limit, after, view, shape, budget)?.0,
             })
         })?,
         (None, None) => {

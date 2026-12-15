@@ -360,8 +360,10 @@ public final class WorkspaceSync {
     }
 
     /// The reader of one list's pages: on the list's own channel where the link gives one
-    /// (`WorkspaceListLane`), each page logged with its time and bytes.
-    private func listPages(for client: DaemonClient) -> (lane: WorkspaceListLane, page: @Sendable (Data) async throws -> Data) {
+    /// (`WorkspaceListLane`), each page logged with its time and bytes, and told to `sizer` (the
+    /// read's ``ListPageSizer``, which sizes the pages after it).
+    private func listPages(for client: DaemonClient, sizer: ListPageSizer? = nil)
+        -> (lane: WorkspaceListLane, page: @Sendable (Data) async throws -> Data) {
         let liveness: (@Sendable () async -> Bool)? = listLink.map(Self.liveness(of:))
         let lane = WorkspaceListLane(link: listLink, bound: client, deviceID: listDevice.id, deviceName: listDevice.name,
                                      liveness: liveness)
@@ -377,6 +379,7 @@ public final class WorkspaceSync {
                                                          firstByte: line.firstByteAt, lastByte: line.receivedAt,
                                                          wireBytes: line.wireBytes, bytes: line.data.count)
                 let reply: Data = line.data
+                sizer?.note(textBytes: reply.count, asked: asked, arrived: line.receivedAt)
                 Self.listLog.notice("workspaces list: page ms=\(Self.milliseconds(since: asked), privacy: .public) bytes=\(reply.count, privacy: .public) asked=\(String(decoding: json.prefix(120), as: UTF8.self), privacy: .public)")
                 return reply
             } catch {
@@ -1437,14 +1440,16 @@ public final class WorkspaceSync {
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        // A Mac that takes `page_bytes` is asked for pages sized to the link after the first.
+        let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
-        let reader = listPages(for: client)
+        let reader = listPages(for: client, sizer: sizer)
         do {
             // The bind shows this list and then refreshes: that refresh asks what changed while the
             // pages were read (`catchUpLater`), so the rows are not held back for it.
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
                                                        resume: resume, macID: macID, window: Self.listWindow,
-                                                       catchUpLater: true, saved: saved,
+                                                       catchUpLater: true, sizer: sizer, saved: saved,
                                                        firstRows: firstRows, request: reader.page)
             await endListPages(reader.lane)
             return whole
@@ -1623,8 +1628,10 @@ public final class WorkspaceSync {
                     // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
                     let resume: WholeListResume? = freshResume
                     let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
+                    // A Mac that takes `page_bytes` is asked for pages sized to the link after the first.
+                    let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
                     // The first request (with `known`) stays on this channel; pages go on the list's own.
-                    let reader = listPages(for: client)
+                    let reader = listPages(for: client, sizer: sizer)
                     // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
                     // A phone that holds the Mac's rows and a place in its changes asks what changed
@@ -1661,7 +1668,7 @@ public final class WorkspaceSync {
                     case .stale:
                         do {
                             reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
-                                                             macID: macID, window: Self.listWindow, saved: saved,
+                                                             macID: macID, window: Self.listWindow, sizer: sizer, saved: saved,
                                                              firstRows: firstRows, request: reader.page)
                             await endListPages(reader.lane)
                         } catch {
@@ -1827,6 +1834,9 @@ public final class WorkspaceSync {
     /// The daemon's capability for `snapshot` pages and the `since` catch-up of `list-workspaces`
     /// (`WorkspaceSync.snapshotList`). An older daemon refuses both fields, so neither is sent to it.
     nonisolated static let snapshotCapability = "list-workspaces-snapshot-v1"
+    /// The daemon's capability for `page_bytes` on a `list-workspaces` page (``ListPageSizer``). An
+    /// older daemon refuses the field, so it is never sent to one.
+    nonisolated static let pageBytesCapability = "list-workspaces-page-bytes-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own

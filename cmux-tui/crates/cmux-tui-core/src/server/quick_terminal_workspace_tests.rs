@@ -19,6 +19,7 @@ pub(super) fn workspaces(wire: &Wire) -> Vec<Value> {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &wire.writer,
     )
