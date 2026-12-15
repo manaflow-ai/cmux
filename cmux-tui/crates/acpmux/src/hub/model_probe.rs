@@ -930,32 +930,8 @@ impl Hub {
     }
 }
 
-/// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
-/// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
-
-#[cfg(unix)]
-impl EndGroupOnDrop {
-    /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
-
-#[cfg(unix)]
-impl Drop for EndGroupOnDrop {
-    fn drop(&mut self) {
-        // Never group 0 or 1: those name this daemon's own group and every process.
-        if let Some(group) = self.0.filter(|g| *g > 1) {
-            // SAFETY: killpg takes a process group id and a signal; the group is the probe's
-            // agent's, which the probe has not ended (or this was disarmed).
-            unsafe {
-                libc::killpg(group, libc::SIGKILL);
-            }
-        }
-    }
-}
+pub(super) use early_options::EndGroupOnDrop;
 
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
 pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
