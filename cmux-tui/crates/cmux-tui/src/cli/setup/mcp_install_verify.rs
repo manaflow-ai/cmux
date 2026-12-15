@@ -126,9 +126,9 @@ fn handshake(
     let mut child = cmux_process::Command::new(command)
         .args(args)
         .envs(vars.iter().map(|(k, v)| (k, v)))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stdin(cmux_process::Stdio::piped())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
         // Its own process group, so ending it ends what it started too (an npx or a launcher's
         // node), which may hold its stdout open.
         .process_group(0)
@@ -209,9 +209,9 @@ fn ping(command: &Path, vars: &[(String, String)]) -> Result<(), String> {
     let status = cmux_process::Command::new(command)
         .args(["--json", "app", "ping"])
         .envs(vars.iter().map(|(k, v)| (k, v)))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
         .status_within(PING);
     match status {
         Ok(status) if status.success() => Ok(()),
