@@ -44,7 +44,7 @@
     "fuzz-pr.yml:fuzz-smoke": {"class": "linux-rust", "warm": ["actions-cache"]},
     "fuzz-sanitizer-daily.yml:fast-check": {"class": "webview", "warm": [], "exempt": "bun install from the lockfile, then bun test of the *.property.test.ts files; nothing compiled to keep"},
     "fuzz-sanitizer-daily.yml:fuzz": {"class": "linux-rust", "warm": ["actions-cache"]},
-    "fuzz-sanitizer-daily.yml:miri": {"class": "linux-rust", "warm": ["actions-cache"]},
+    "fuzz-sanitizer-daily.yml:miri": {"class": "linux-rust", "warm": [], "exempt": "cargo miri builds MIR with its own flags into target/miri once a day; no other job's cache matches it"},
     "fuzz-sanitizer-daily.yml:proptest": {"class": "linux-rust", "warm": ["actions-cache"]},
     "fuzz-sanitizer-daily.yml:swift-sanitizers-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "fuzz-sanitizer-daily.yml:tsan": {"class": "linux-rust", "warm": ["actions-cache"]},
