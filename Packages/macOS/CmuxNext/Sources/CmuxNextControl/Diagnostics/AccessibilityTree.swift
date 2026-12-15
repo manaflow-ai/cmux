@@ -18,7 +18,8 @@ public import CmuxNextSettings
 /// Reply: `window`, `nodes`: [{depth, role, subrole?, text, x, y, w, h, enabled?, focused?}] in reading
 /// order, with `x`,`y` the top-left corner in the window-local top-left points `debug.mouse` takes (a node's
 /// center clicks it), and `truncated` when `limit` stopped the walk.
-public enum AccessibilityTree {
+public struct AccessibilityTree {
+    public init() {}
     public static let defaultLimit = 4000
     private static let remoteViewNames = ["WKWebView", "CEF", "Chromium", "RenderWidgetHost"]
 
