@@ -60,6 +60,7 @@ public nonisolated struct AgentPageOps {
             "chat.upload.begin", "chat.upload.chunk", "chat.upload.finish", "chat.upload.cancel",
             // The model menu's Add account (App.tsx); the old bridge took it, the page host refused it unknown_op.
             "account.add",
+            AgentPaneCloudHybridKeepCountRequest.method,
             // The page's flicker detector (``AgentPageFlickerLog``): answered by ``onFlicker`` before
             // the model, never logged. Without it the page host's pages wrote no line of their own.
             AgentPageFlickerLog.method,

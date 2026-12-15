@@ -510,6 +510,8 @@ extension AgentPaneRequest {
             }
         case _ where AgentPaneEnvironmentRequest.methods.contains(method):
             self = AgentPaneEnvironmentRequest(method: method, params: params).map(AgentPaneRequest.environment) ?? .unsupported(method)
+        case AgentPaneCloudHybridKeepCountRequest.method:
+            self = AgentPaneCloudHybridKeepCountRequest(method: method, params: params).map(Self.cloudHybridKeepCount) ?? .unsupported(method)
         case _ where AgentPaneCloudMachineRequest.methods.contains(method):
             self = AgentPaneCloudMachineRequest(method: method, params: params).map(AgentPaneRequest.cloudMachine) ?? .unsupported(method)
         case _ where AgentPaneReplyRequest.methods.contains(method):
