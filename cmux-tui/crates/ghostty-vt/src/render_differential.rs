@@ -18,7 +18,7 @@
 
 use std::fmt::Write as _;
 
-use crate::render::{Cell, Dirty, RenderFrame, RenderState};
+use crate::render::{Cell, RenderFrame, RenderState};
 use crate::terminal::{Callbacks, Rgb, Terminal};
 
 const WHITE: Rgb = Rgb { r: 255, g: 255, b: 255 };
@@ -431,11 +431,13 @@ pub fn check_program(program: &RenderProgram) -> Result<(), String> {
                 let mut got: Walked = Vec::new();
                 let mut want: Walked = Vec::new();
                 let f = fast.update(&mut fast_term).and_then(|()| {
-                    fast.walk_rows(|y, dirty, cells| got.push((y, dirty, cells.to_vec())))
+                    fast.walk_rows(|y, dirty, cells| {
+                        got.push((y, dirty, cells.to_vec()));
+                    })
                 });
                 let r = reference.update(&mut ref_term).and_then(|()| {
                     reference.walk_rows_reference(|y, dirty, cells| {
-                        want.push((y, dirty, cells.to_vec()))
+                        want.push((y, dirty, cells.to_vec()));
                     })
                 });
                 // A fresh terminal read keeps the third twin in step.
@@ -718,7 +720,7 @@ mod tests {
         for step in &minimal.steps {
             match step {
                 RenderStep::Write(bytes) => {
-                    println!("MINIMAL Write({:?})", String::from_utf8_lossy(bytes))
+                    println!("MINIMAL Write({:?})", String::from_utf8_lossy(bytes));
                 }
                 other => println!("MINIMAL {other:?}"),
             }
