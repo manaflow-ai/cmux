@@ -3,9 +3,14 @@
 // engines CI installs (#24458 review: a skip after requireBrowserLane passed reported a required
 // file's tests as passing while none ran).
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   browserLaneRequired,
+  isEngineVerifiedInShardCache,
   probeEngineOrSkip,
+  recordVerifiedEnginesInShardCache,
   requireBrowserLane,
   type BrowserLaunchOptions,
 } from "./support/requireBrowserLane";
@@ -192,4 +197,84 @@ test("on a Mac outside GitHub Actions an engine probe skips without launching", 
     reports: [NO_PLAYWRIGHT_ON_MACS],
     skips: ["thread minimap motion"],
   });
+});
+
+test("shard probe cache skips redundant cold engine launches once an engine verified in CMUX_VITE_TRANSFORM_CACHE", async () => {
+  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "cmux-browser-probe-cache-"));
+  const fakeBinary = path.join(cacheDir, "chrome-headless-shell");
+  writeFileSync(fakeBinary, "#!/bin/sh\n");
+  try {
+    const env = {
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      CMUX_VITE_TRANSFORM_CACHE: cacheDir,
+      CMUX_CHROME_HEADLESS_SHELL: fakeBinary,
+    };
+    let launches = 0;
+    const engine = {
+      launch: async () => {
+        launches += 1;
+        return { close: async () => {} };
+      },
+      executablePath: () => fakeBinary,
+    };
+
+    // First file in the shard probes and records the verified engine.
+    expect(await probeEngineOrSkip("file-1", "chromium", engine, { env, platform: "linux" })).toBe(true);
+    expect(launches).toBe(1);
+    expect(isEngineVerifiedInShardCache("chromium", env)).toBe(true);
+
+    // Subsequent files in the same shard hit the stamp and skip launching Chromium again.
+    expect(await probeEngineOrSkip("file-2", "chromium", engine, { env, platform: "linux" })).toBe(true);
+    expect(launches).toBe(1);
+
+    // Opt-out via CMUX_BROWSER_PROBE_CACHE=0 forces a fresh probe.
+    expect(
+      await probeEngineOrSkip("file-3", "chromium", engine, {
+        env: { ...env, CMUX_BROWSER_PROBE_CACHE: "0" },
+        platform: "linux",
+      }),
+    ).toBe(true);
+    expect(launches).toBe(2);
+
+    // Removing the binary invalidates the stamp and forces a fresh probe.
+    rmSync(fakeBinary);
+    expect(isEngineVerifiedInShardCache("chromium", env)).toBe(false);
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("shard probe cache never caches failed launches and invalidates when browser env changes", async () => {
+  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "cmux-browser-probe-fail-"));
+  const fakeBinary = path.join(cacheDir, "webkit");
+  writeFileSync(fakeBinary, "#!/bin/sh\n");
+  try {
+    const env = {
+      CMUX_BROWSER_TESTS: "1",
+      CMUX_VITE_TRANSFORM_CACHE: cacheDir,
+      PLAYWRIGHT_BROWSERS_PATH: "/cache/pw-1",
+    };
+    // Failed probe is never cached.
+    const skipped = await probeEngineOrSkip(
+      "file-fail",
+      "webkit",
+      { launch: failing },
+      {
+        env,
+        platform: "linux",
+        report: () => {},
+        skip: () => {},
+      },
+    );
+    expect(skipped).toBe(false);
+    expect(isEngineVerifiedInShardCache("webkit", env)).toBe(false);
+
+    // Valid stamp invalidates if PLAYWRIGHT_BROWSERS_PATH changes.
+    recordVerifiedEnginesInShardCache({ webkit: fakeBinary }, env);
+    expect(isEngineVerifiedInShardCache("webkit", env)).toBe(true);
+    expect(isEngineVerifiedInShardCache("webkit", { ...env, PLAYWRIGHT_BROWSERS_PATH: "/cache/pw-2" })).toBe(false);
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
 });
