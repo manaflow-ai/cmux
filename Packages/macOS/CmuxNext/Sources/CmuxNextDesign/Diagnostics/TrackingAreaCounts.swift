@@ -162,13 +162,17 @@ public final class TrackingAreaCounts {
     /// answers none (the app aborts). Only a class known to be a view becomes an `AnyClass`.
     private static func wrapUpdateOverrides() -> Set<ObjectIdentifier> {
         let selector = #selector(NSView.updateTrackingAreas)
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "class_getSuperclass") else { return [] }
-        let superclass = unsafeBitCast(symbol, to: (@convention(c) (UnsafeRawPointer) -> UnsafeRawPointer?).self)
+        let runtime = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+        guard let superSymbol = dlsym(runtime, "class_getSuperclass"), let lookupSymbol = dlsym(runtime, "objc_getClass")
+        else { return [] }
+        let superclass = unsafeBitCast(superSymbol, to: (@convention(c) (UnsafeRawPointer) -> UnsafeRawPointer?).self)
+        let lookup = unsafeBitCast(lookupSymbol, to: (@convention(c) (UnsafePointer<CChar>) -> UnsafeRawPointer?).self)
+        // The runtime's own NSView pointer: a Swift metatype need not be the same bits as the class.
+        guard let root = lookup("NSView") else { return [] }
         var classCount: UInt32 = 0
         guard let classes = objc_copyClassList(&classCount) else { return [] }
         let list = UnsafeRawPointer(classes)
         defer { free(UnsafeMutableRawPointer(mutating: list)) }
-        let root = unsafeBitCast(NSView.self as AnyClass, to: UnsafeRawPointer.self)
         var wrapped: Set<ObjectIdentifier> = []
         for index in 0..<Int(classCount) {
             let raw = list.load(fromByteOffset: index * MemoryLayout<UnsafeRawPointer>.stride, as: UnsafeRawPointer.self)

@@ -6,7 +6,7 @@ really want us at 120hz!!!").
                       [--phases scroll-sidebar,...] [--rounds 2] [--no-sample] [--workspaces 40] [--tabs 40]
                       [--prompts 24] [--px-per-s 3000] [--seconds 2.0]
 
-Launches the tagged app (no activation, automation socket, its own config with vertical tabs on, a fake ACP
+Launches the tagged app (activated: the palette and menus need a key window; automation socket, its own config with vertical tabs on, a fake ACP
 harness) and builds a window with many rows: --workspaces sidebar workspaces, --tabs tabs in the first pane (the
 vertical tab list), and one agent chat beside it filled with --prompts markdown prompts. Then, each phase:
 
@@ -35,7 +35,7 @@ The fleet entry (a 120 Hz virtual display; scripts/bench/benches/native_120.py r
 A phase that could not set up (no such view, an action refused) records its error and the run goes on; it is never
 a fast number. Kills only the app it started.
 """
-import argparse, glob, importlib.util, json, os, plistlib, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, importlib.util, json, os, plistlib, signal, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -347,18 +347,16 @@ for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
 config = os.path.join(opts.out, "cmux.json")
 with open(config, "w") as f:
     json.dump({"tabs": {"verticalTabs": True}}, f)
-acp_home, xdg = os.path.join(opts.out, "acpmux"), os.path.join(opts.out, "xdg")
+xdg = os.path.join(opts.out, "xdg")
 os.makedirs(os.path.join(xdg, NEXT_DIR, "harnesses"), exist_ok=True)
-os.makedirs(acp_home, exist_ok=True)
 profile = os.path.join(xdg, NEXT_DIR, "harnesses", "fake.toml")
 with open(profile, "w") as f:
     f.write(f'id = "fake"\nname = "Fake"\ncommand = "/usr/bin/python3"\nargs = [{json.dumps(os.path.abspath(opts.fake_agent))}]\n')
 os.chmod(profile, 0o600)
 env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
+       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation",
        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(map(str, START)),
-       "ACPMUX_HOME": acp_home, "ACPMUX_SOCKET": os.path.join(tempfile.mkdtemp(prefix="n120-", dir="/tmp"), "acpmux.sock"),
-       "XDG_CONFIG_HOME": xdg}
+       "XDG_CONFIG_HOME": xdg}  # acpmux keeps the tag's own home and socket (an overridden one refused to start: EACCES)
 log = open(os.path.join(opts.out, "app.log"), "a")
 APP_PROC = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 REPORT = {"suite": "native-120", "tag": TAG, "app": APP, "pid": APP_PROC.pid, "commit": PLIST.get("CMUXCommit") or PLIST.get("CmuxCommit"),
