@@ -3568,7 +3568,6 @@
       "classicCallout": "Ancienne version : <link>cmux classic</link>",
       "tagline": "Le multiplexeur open source pour le travail agentique.",
       "subtitle": "Des terminaux Ghostty, des chats d'agents et des navigateurs Chromium dans une seule app, avec Chief pour tout coordonner. Onglets verticaux, anneaux de notification quand les agents ont besoin d'attention, panneaux divisés et une CLI pour la programmabilité.",
-      "requirements": "Apple silicon · macOS 14 ou version ultérieure",
       "heroAlt": "cmux: Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale",
       "docsLink": "Lire la documentation",
       "showcases": {

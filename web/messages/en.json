@@ -5318,7 +5318,6 @@
         ]
       },
       "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
-      "requirements": "Apple silicon · macOS 14 or later",
       "heroAlt": "cmux: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
       "showcases": {

@@ -3566,7 +3566,6 @@
       "classicCallout": "Staro: <link>cmux classic</link>",
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
-      "requirements": "Apple silicon · macOS 14 ili noviji",
       "heroAlt": "cmux: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "showcases": {

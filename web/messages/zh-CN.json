@@ -3566,7 +3566,6 @@
       "classicCallout": "旧版：<link>cmux classic</link>",
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
-      "requirements": "Apple silicon · macOS 14 或更高版本",
       "heroAlt": "cmux: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "showcases": {

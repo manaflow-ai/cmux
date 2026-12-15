@@ -5096,7 +5096,6 @@
       "classicCallout": "旧版: <link>cmux classic</link>",
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
-      "requirements": "Apple silicon · macOS 14以降",
       "heroAlt": "cmux: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",
       "showcases": {

@@ -3543,7 +3543,6 @@
       "classicCallout": "ចាស់៖ <link>cmux classic</link>",
       "tagline": "Multiplexer ប្រភពកូដបើកចំហសម្រាប់ការងារជាមួយភ្នាក់ងារ។",
       "subtitle": "Terminal Ghostty ការជជែកជាមួយ agent និងកម្មវិធីរុករក Chromium ក្នុងកម្មវិធីតែមួយ ដោយមាន Chief សម្របសម្រួលទាំងអស់។ ផ្ទាំងបញ្ឈរ, រង្វង់ជូនដំណឹងពេល agent ត្រូវការការយកចិត្តទុកដាក់, បន្ទះបំបែក, និង CLI សម្រាប់ការសរសេរកម្មវិធី។",
-      "requirements": "Apple silicon · macOS 14 ឬថ្មីជាងនេះ",
       "heroAlt": "cmux: ជួរឈរ terminal Ghostty នៅក្នុងបន្ទះដែលរំកិលទៅចំហៀង ជាមួយក្រុម workspace ពណ៌ផ្សេងៗនៅក្នុងរបារចំហៀង",
       "docsLink": "អានឯកសារ",
       "showcases": {

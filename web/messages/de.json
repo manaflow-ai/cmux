@@ -3566,7 +3566,6 @@
       "classicCallout": "Alt: <link>cmux classic</link>",
       "tagline": "Der Open-Source-Multiplexer für agentisches Arbeiten.",
       "subtitle": "Ghostty-Terminals, Agent-Chats und Chromium-Browser in einer App, und Chief koordiniert alles. Vertikale Tabs, Benachrichtigungsringe wenn Agenten Aufmerksamkeit benötigen, geteilte Bereiche und eine CLI für Programmierbarkeit.",
-      "requirements": "Apple silicon · macOS 14 oder neuer",
       "heroAlt": "cmux: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
       "showcases": {
