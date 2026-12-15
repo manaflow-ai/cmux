@@ -76,6 +76,7 @@ extension AgentPaneRequest {
         case .cloudInferenceConsent: return "cloudInferenceConsent"
         case .cloudLimitAsk: return "cloudLimitAsk"
         case .sandboxState: return "sandboxState"
+        case .cloudHybridKeepCount: return "cloudHybridKeepCount"
         case .cloudMachine: return "cloudMachine"
         case .cloudRepository: return "cloudRepository"
         case .gitHub: return "gitHub"

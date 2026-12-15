@@ -214,6 +214,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
+    /// Read the keep-running count without changing the chat's placement.
+    case cloudHybridKeepCount(AgentPaneCloudHybridKeepCountRequest)
     /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
     /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
