@@ -622,8 +622,24 @@ pub(super) enum HowClosed {
     Ended,
 }
 
+/// Whether acpmux has a cut turn's continuation still to run: its last `auto_resume_*` event is
+/// `auto_resume_scheduled`. acpmux logs it right after the error that cut the turn (an agent
+/// process exit, a capacity cut) and ends it with `auto_resume_settled`, `_stopped`,
+/// `_skipped` or `_exhausted`; the continuation prompt it runs reopens the session. Held
+/// prompts (a background task's wake among them) wait in its queue for that turn.
+fn auto_resume_pending(events: &[AcpmuxEvent]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.dir == "mux" && e.kind.starts_with("auto_resume_"))
+        .is_some_and(|e| e.kind == "auto_resume_scheduled")
+}
+
 /// [`HowClosed`] from a closed session's `events`; `born_ms` is when this host started.
 pub(super) fn how_closed(events: &[AcpmuxEvent], born_ms: u64) -> HowClosed {
+    if auto_resume_pending(events) {
+        return HowClosed::AcpmuxResumes;
+    }
     let closed = events.iter().rev().find(|e| {
         e.dir == "mux"
             && (e.kind == "exited"
