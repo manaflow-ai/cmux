@@ -210,7 +210,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Section {
                         DiagnosticsSharingRow()
                     } footer: {
-                        DiagnosticsSharingNotice()
+                        DiagnosticsSharingPolicyLink()
                     }
                 }
                 Section {
