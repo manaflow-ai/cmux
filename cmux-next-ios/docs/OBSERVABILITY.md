@@ -12,6 +12,11 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
   Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
   Here, `TestFlight` in a build configuration means cmux INTERNAL.
+- **Asked in onboarding:** Setup asks a person who has the switch and no saved choice whether to share, once, after
+  its own pages (`SetupFlow.Step.diagnostics`, `DiagnosticsOptInOffer`). The page says what is sent, links the
+  privacy policy and offers two equal answers; either one is saved with `TelemetryPreference.setUserChoice`. cmux
+  team accounts, cmux INTERNAL and development builds are never asked, and an account whose setup is done is not
+  asked after an update.
 - **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
   team accounts. Each usage or diagnostic record carries a random installation ID, even before sign-in. Axiom
   deletes records after 30 days. The service uses the upload address for rate limiting and excludes it from those

@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import CmuxTelemetryUplink
 import OSLog
 import SwiftUI
 import UIKit
@@ -18,8 +19,9 @@ public struct SetupFlow: View {
     /// `intro` (the screenshot strip) opens setup whenever setup has anything else to
     /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
+    /// `diagnostics` (the Share diagnostics question) only for a person who can choose and has not.
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case intro, team, pairMac, notifications, plan, createTeam, permissions
+        case intro, team, pairMac, notifications, plan, createTeam, permissions, diagnostics
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -262,6 +264,7 @@ public struct SetupFlow: View {
                 variant: PermissionsOnboardingVariant.current() ?? .checklist,
                 macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
             )) { _ in advance(from: .permissions) }
+        case .diagnostics: DiagnosticsStep(next: { advance(from: .diagnostics) })
         case .plan:
             if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
         }
@@ -273,7 +276,9 @@ public struct SetupFlow: View {
         guard (path.last ?? steps.first) == step || (step == .team && path.last == .createTeam) else { return }
         let steps = plan ?? self.steps
         var next = Self.step(after: step, in: steps)
-        if next == .plan, planPage?.skips() ?? true { next = Self.step(after: .plan, in: steps) }
+        // A page that has nothing left to ask by the time setup reaches it is passed over: the plans page
+        // for an account that can't buy, the diagnostics question once a choice is stored (it is asked once).
+        while let candidate = next, skips(candidate) { next = Self.step(after: candidate, in: steps) }
         let said = "setup: after \(step), \(next.map { "\($0)" } ?? "done") (plan \(steps))"
         log.info("\(said, privacy: .public)")
         guard let next else {
@@ -283,6 +288,15 @@ public struct SetupFlow: View {
             return
         }
         path.append(next)
+    }
+
+    /// Whether a planned page is passed over at the moment setup would show it.
+    private func skips(_ step: Step) -> Bool {
+        switch step {
+        case .plan: planPage?.skips() ?? true
+        case .diagnostics: TelemetryPreference.userChoice() != nil
+        default: false
+        }
     }
 
     /// The planned step after `step`, in setup's order. The plan is fixed once
@@ -296,7 +310,7 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .diagnostics, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
     /// several, Connect your Mac until a Mac in the space has allowed this
@@ -308,9 +322,12 @@ public struct SetupFlow: View {
     /// permissions page's variant (`devswitch.onboarding.permissions`, nil when
     /// off): after Connect your Mac, in place of the notifications page when the
     /// variant asks for notifications itself; never on its own either, so a
-    /// returning account still sees no setup.
+    /// returning account still sees no setup. `asksDiagnostics`: the person can choose whether to share
+    /// diagnostics and has stored no choice (an App Store build, not a cmux team account); the question then
+    /// follows the last of setup's own pages, before the plans. Never on its own either: it is asked in
+    /// onboarding only, so an account whose setup is done is not stopped for it after an update.
     public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false,
-                                        permissions: PermissionsOnboardingVariant? = nil) -> [Step] {
+                                        permissions: PermissionsOnboardingVariant? = nil, asksDiagnostics: Bool = false) -> [Step] {
         var core: [Step] = []
         if teamCount != 1 { core.append(.team) }
         if !macReady { core.append(.pairMac) }
@@ -320,14 +337,18 @@ public struct SetupFlow: View {
             if permissions.asksForNotifications { core.removeAll { $0 == .notifications } }
             core.insert(.permissions, at: core.firstIndex(of: .notifications) ?? core.endIndex)
         }
-        return [.intro] + core + (sellsPlans ? [.plan] : [])
+        return [.intro] + core + (asksDiagnostics ? [.diagnostics] : []) + (sellsPlans ? [.plan] : [])
     }
 
     /// DEBUG captures of one page (`-cmux-mobile-setup-step NAME`): every page in setup's order, so Back walks
     /// them all. The plans page only for a build that sells plans, the permissions page only with its switch on
-    /// (or when the capture asks for it by name), as in a real plan.
-    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool) -> [Step] {
-        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions) }
+    /// (or when the capture asks for it by name), as in a real plan; the diagnostics question likewise, only
+    /// when it is due or asked for by name.
+    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool, diagnostics: Bool = false) -> [Step] {
+        order.filter {
+            $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions)
+                && ($0 != .diagnostics || diagnostics)
+        }
     }
 
     /// The stack that shows `step` with the planned pages before it under it
@@ -343,10 +364,24 @@ public struct SetupFlow: View {
 /// account footer. The art, the title and the content rise in, in that order
 /// (`onboardingRise`); the actions are there from the first frame.
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
-    let title: LocalizedStringKey
+    /// The page's title, already resolved: a page whose strings live in this module's catalog passes its own.
+    let title: Text
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
+
+    init(title: LocalizedStringKey, @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder actions: @escaping () -> Actions) {
+        self.init(text: Text(title), header: header, content: content, actions: actions)
+    }
+
+    init(text: Text, @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder actions: @escaping () -> Actions) {
+        self.title = text
+        self.header = header
+        self.content = content
+        self.actions = actions
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -354,7 +389,7 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header().frame(maxWidth: .infinity)
                         .onboardingRise(0)
-                    Text(title)
+                    title
                         .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .multilineTextAlignment(.center)
