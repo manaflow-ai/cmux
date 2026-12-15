@@ -1,0 +1,8 @@
+{
+  "description": "请在 iPhone 和 Mac 上登录同一个 cmux 账户。Mac 需要安装 cmux 2.0.0 或更高版本。\n\n• 打开 Mac 上的工作区，使用终端和浏览器标签页。\n• 查看编程智能体的对话，并在 iPhone 上回复。\n• 让 Chief 协调智能体的工作。\n• 智能体完成任务、提出问题或请求权限时，你会收到通知。\n\n你可以使用面容 ID 保护 cmux，也可以在设置中删除账户。\n\n使用条款：https://cmux.com/terms-of-service\n隐私政策：https://cmux.com/privacy-policy",
+  "keywords": "编程,智能体,AI,人工智能,开发者,代码,聊天,助手,代码审查,Mac",
+  "promotionalText": "在 iPhone 上使用 Mac 的终端、编程智能体和浏览器标签页。",
+  "marketingUrl": "https://cmux.com",
+  "supportUrl": "https://cmux.com/support",
+  "whatsNew": "修复了错误并改进了性能。工作区载入更快，Chief 现在有了独立的标签页。"
+}

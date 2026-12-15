@@ -1,4 +1,11 @@
-import { bundledIconPack, customIconPack, documentIconFamily, MISSING_ICON, resolveIcon } from "./iconPack";
+import {
+  bundledIconPack,
+  documentIconFamily,
+  loadCustomIconPack,
+  loadedCustomIconPack,
+  MISSING_ICON,
+  resolveIcon,
+} from "./iconPack";
 import { ICON_STROKE } from "./iconSize";
 import type { IconLayer, IconPack } from "./types";
 
@@ -51,14 +58,30 @@ export function iconSvg(layers: IconLayer[], width: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${drawn}</svg>`;
 }
 
+const packIds = new WeakMap<IconPack, number>();
+let nextPackId = 1;
+
+function packCacheId(pack: IconPack): number {
+  let id = packIds.get(pack);
+  if (id === undefined) {
+    id = nextPackId++;
+    packIds.set(pack, id);
+  }
+  return id;
+}
+
 /// The page's pack, as useIcons() picks it with no provider (the app's agent pane has none).
 function pagePack(): IconPack {
-  return documentIconFamily() === "custom" ? customIconPack : bundledIconPack;
+  if (documentIconFamily() !== "custom") return bundledIconPack;
+  const custom = loadedCustomIconPack();
+  if (custom) return custom;
+  void loadCustomIconPack();
+  return bundledIconPack;
 }
 
 /// `name`'s line drawing as a CSS `url(…)` for `mask-image`, at <Icon size={14}>'s stroke.
 export function iconMaskUrl(name: string, pack: IconPack = pagePack()): string {
-  const key = `${pack.id}:${pack.version}:${pack === customIconPack ? "custom" : ""}:${name}`;
+  const key = `${packCacheId(pack)}:${pack.id}:${pack.version}:${name}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const layers = resolveIcon(pack, name, "line", "none") ?? resolveIcon(pack, MISSING_ICON, "line", "none") ?? [];

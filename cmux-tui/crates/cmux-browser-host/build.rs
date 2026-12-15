@@ -12,6 +12,7 @@ fn main() {
     let dir = Path::new(&manifest_dir).join("js");
     let manifest_path = dir.join("manifest.json");
     // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=js/manifest.json");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
@@ -49,7 +50,9 @@ fn main() {
         "pub static GUIDE: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/js/guide.md\"));"
     );
     let target = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("js_bundle.rs");
-    std::fs::write(&target, out).expect("write js_bundle.rs");
+    if std::fs::read(&target).ok().as_deref() != Some(out.as_bytes()) {
+        std::fs::write(&target, out).expect("write js_bundle.rs");
+    }
 }
 
 /// The string array under `"key": [...]` in a flat JSON manifest.

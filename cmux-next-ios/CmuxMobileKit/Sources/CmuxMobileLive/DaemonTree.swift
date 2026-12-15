@@ -153,6 +153,12 @@ public struct DaemonTree: Sendable {
     /// The app tab id for a daemon surface.
     public static func tabID(surface: Int) -> String { "s\(surface)" }
 
+    /// The daemon surface an app tab id names (`tabID(surface:)` read back), or nil.
+    public static func surface(tabID: String) -> Int? {
+        guard tabID.hasPrefix("s"), let surface = Int(tabID.dropFirst()), surface >= 0, tabID == Self.tabID(surface: surface) else { return nil }
+        return surface
+    }
+
     /// Pins and sidebar places from the Mac's arrangement (nil: the daemon's
     /// order and pin flags).
     public mutating func apply(_ arrangement: SidebarArrangement?) {

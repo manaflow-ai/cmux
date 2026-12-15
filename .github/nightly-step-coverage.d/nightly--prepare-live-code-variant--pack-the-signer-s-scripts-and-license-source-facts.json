@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-live-code-variant",
+  "step": "Pack the signer's scripts and license source facts",
+  "plumbing": true
+}

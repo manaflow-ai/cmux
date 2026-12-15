@@ -162,9 +162,10 @@ class VerifyPublishedManifestTests(TestCase):
                 payloads[name] = name.encode("utf-8")
         return payloads
 
-    def machine_manifest_calls(self, *, intel_mac: bool) -> list[tuple[str, list[str]]]:
-        """Each --machine-manifest call of the publish job as (step, argv), expanded as bash expands it
-        with CMUX_TUI_DARWIN_X86_64 set (main) or empty (every other ref)."""
+    def machine_manifest_calls(
+        self, *, intel_mac: bool, darwin_only: bool = False
+    ) -> list[tuple[str, list[str]]]:
+        """Expand the publish job's machine checks for the requested build variant."""
         document = yaml.safe_load(ARTIFACT_WORKFLOW.read_text(encoding="utf-8"))
         calls: list[tuple[str, list[str]]] = []
         for step in document["jobs"]["publish"]["steps"]:
@@ -178,10 +179,22 @@ class VerifyPublishedManifestTests(TestCase):
                 run,
             )
             self.assertNotIn("CMUX_TUI_DARWIN_X86_64", run, step["name"])
+            # Without a colon, bash tests presence. The Darwin-only job sets an empty value.
+            run = re.sub(
+                r"\$\{CMUX_TUI_DARWIN_ONLY-([^}]*)\}",
+                lambda match: "" if darwin_only else match.group(1),
+                run,
+            )
+            run = re.sub(
+                r"\$\{CMUX_TUI_DARWIN_ONLY\+([^}]*)\}",
+                lambda match: match.group(1) if darwin_only else "",
+                run,
+            )
             run = run.replace("$GITHUB_SHA", self.COMMIT)
             for call in run.split("verify_published_manifest.py")[1:]:
                 argv = shlex.split(call.split("\n", 1)[0])
                 if "--machine-manifest" in argv:
+                    self.assertNotIn("CMUX_TUI_DARWIN_ONLY", " ".join(argv), step["name"])
                     calls.append((step["name"], argv))
         return calls
 
@@ -215,14 +228,18 @@ class VerifyPublishedManifestTests(TestCase):
         return any("/latest/" in arg for arg in argv)
 
     def workflow_machine_manifest(
-        self, payloads: dict[str, bytes], *, intel_mac: bool
+        self, payloads: dict[str, bytes], *, intel_mac: bool, darwin_only: bool = False
     ) -> dict[str, object]:
         """The machine manifest as the workflow's own build_machine_manifest writes it for these files."""
         workflow = ARTIFACT_WORKFLOW.read_text(encoding="utf-8")
         function = workflow.split("build_machine_manifest() {", 1)[1]
         builder = textwrap.dedent(function.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
         self.assertIn("CMUX_TUI_DARWIN_X86_64", builder)
-        environment = {k: v for k, v in os.environ.items() if k != "CMUX_TUI_DARWIN_X86_64"}
+        environment = os.environ.copy()
+        environment.pop("CMUX_TUI_DARWIN_X86_64", None)
+        environment.pop("CMUX_TUI_DARWIN_ONLY", None)
+        if darwin_only:
+            environment["CMUX_TUI_DARWIN_ONLY"] = ""
         if intel_mac:
             environment["CMUX_TUI_DARWIN_X86_64"] = "1"
         with tempfile.TemporaryDirectory() as directory:
@@ -712,6 +729,17 @@ class VerifyPublishedManifestTests(TestCase):
                     continue
                 with self.subTest(intel_mac=intel_mac, step=step):
                     self.assertEqual(self.run_machine_check(argv, manifest, payloads), (0, ""))
+
+    def test_darwin_only_writer_and_checks_exclude_linux_even_with_an_empty_switch(self) -> None:
+        payloads = self.machine_payloads(intel_mac=False)
+        manifest = self.workflow_machine_manifest(payloads, intel_mac=False, darwin_only=True)
+        self.assertEqual(set(manifest["artifacts"]), {"aarch64-apple-darwin"})
+        calls = [(step, argv) for step, argv in self.machine_manifest_calls(intel_mac=False, darwin_only=True)
+                 if not self.reads_latest(argv)]
+        self.assertEqual(len(calls), 4)
+        for step, argv in calls:
+            with self.subTest(step=step):
+                self.assertEqual(self.run_machine_check(argv, manifest, payloads), (0, ""))
 
     def test_a_ref_without_intel_mac_refuses_a_machine_manifest_that_has_it(self) -> None:
         """The check wants exactly the targets the caller built, not 'three or four'."""
