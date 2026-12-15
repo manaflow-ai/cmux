@@ -1,0 +1,14 @@
+
+running 1 test
+FEEDBENCH build_log model: median 80.57 ms/MiB (min 78.77, max 83.96)
+FEEDBENCH build_log painted: median 119.32 ms/MiB (min 118.20, max 124.76)
+FEEDBENCH colored_log model: median 62.57 ms/MiB (min 61.30, max 68.48)
+FEEDBENCH colored_log painted: median 96.33 ms/MiB (min 95.37, max 99.06)
+FEEDBENCH tui_frames model: median 50.17 ms/MiB (min 49.99, max 50.70)
+FEEDBENCH tui_frames painted: median 50.13 ms/MiB (min 49.90, max 51.43)
+FEEDBENCH cjk_log model: median 60.63 ms/MiB (min 60.22, max 61.80)
+FEEDBENCH cjk_log painted: median 92.72 ms/MiB (min 90.86, max 104.98)
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.39s
+
+

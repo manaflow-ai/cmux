@@ -1,0 +1,90 @@
+{
+  "schema": "mainline-bench/v1",
+  "about": "Fast benches the post-merge mainline-bench workflow runs on every push to feat-cmux-next (Leo, 2026-12-15: \"making sure we're always speedy/getting speedier!\"). Each suite: cmd (bash, from the repo root) writes out (JSONL, one row per metric: metric, value = median of n runs, p50, p95, n, unit, better). needs: a path the commit must have, else the suite is skipped (backfills of older commits). where: linux runs on the CI fleet's Linux pool within about 8 minutes; mac rows are RFD 0262's live NIGHTLY rows, which the perf cron (scripts/cmux-next/perf-cron.py) keeps. Run: python3 scripts/cmux-next/mainline_bench_adapters/suites.py [--only NAME].",
+  "suites": [
+    {
+      "name": "rust-benches",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/rust-benches.sh",
+      "out": ".mainline-bench/rust-benches.jsonl",
+      "timeout_s": 480,
+      "needs": "cmux-tui/crates/cmux-chat-markdown/benches/parse.rs",
+      "where": "linux"
+    },
+    {
+      "name": "webview-hotspot-profiler",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/webviews.sh hotspot",
+      "out": ".mainline-bench/webviews-hotspot.jsonl",
+      "timeout_s": 480,
+      "needs": "webviews/scripts/hotspot-profiler.ts",
+      "where": "linux"
+    },
+    {
+      "name": "settings-host-push",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/webviews.sh hostpush",
+      "out": ".mainline-bench/webviews-hostpush.jsonl",
+      "timeout_s": 300,
+      "needs": "webviews/src/pages/settings/hostPushBench.test.tsx",
+      "where": "linux"
+    },
+    {
+      "name": "terminal-feed",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/rust-benches.sh terminal-feed",
+      "out": ".mainline-bench/terminal-feed.jsonl",
+      "timeout_s": 480,
+      "needs": "cmux-tui/crates/cmux-terminal-projection/tests/feed_throughput.rs",
+      "where": "linux"
+    },
+    {
+      "name": "webviews-micro",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/webviews.sh micro",
+      "out": ".mainline-bench/webviews-micro.jsonl",
+      "timeout_s": 480,
+      "needs": "webviews/bench/fast-hotpaths.bench.ts",
+      "where": "linux"
+    },
+    {
+      "name": "webviews-diff-cache",
+      "cmd": "bash scripts/cmux-next/mainline_bench_adapters/webviews.sh diff-cache",
+      "out": ".mainline-bench/webviews-diff-cache.jsonl",
+      "timeout_s": 300,
+      "needs": "webviews/bench/line-diff.bench.ts",
+      "where": "linux"
+    },
+    {
+      "name": "nightly-workspace-switch",
+      "cmd": "cmux app perf doctor",
+      "out": ".mainline-bench/nightly-workspace-switch.jsonl",
+      "timeout_s": 600,
+      "needs": "scripts/cmux-next/perf-cron.py",
+      "where": "mac",
+      "kept_by": "perf-cron (RFD 0262 row: workspace switch lag, click-to-first-frame)"
+    },
+    {
+      "name": "nightly-tab-click",
+      "cmd": "cmux app perf doctor",
+      "out": ".mainline-bench/nightly-tab-click.jsonl",
+      "timeout_s": 600,
+      "needs": "scripts/cmux-next/perf-cron.py",
+      "where": "mac",
+      "kept_by": "perf-cron (RFD 0262 row: tab click rerenders and click-to-frame)"
+    },
+    {
+      "name": "nightly-sidebar",
+      "cmd": "cmux app perf doctor",
+      "out": ".mainline-bench/nightly-sidebar.jsonl",
+      "timeout_s": 600,
+      "needs": "scripts/cmux-next/perf-cron.py",
+      "where": "mac",
+      "kept_by": "perf-cron (RFD 0262 row: sidebar pass ms per frame, rows redrawn)"
+    },
+    {
+      "name": "nightly-acpmux-daemon-cpu",
+      "cmd": "cmux app perf doctor",
+      "out": ".mainline-bench/nightly-acpmux-daemon-cpu.jsonl",
+      "timeout_s": 600,
+      "needs": "scripts/cmux-next/perf-cron.py",
+      "where": "mac",
+      "kept_by": "perf-cron (RFD 0262 row: acpmux daemon CPU s per wall s, RSS)"
+    }
+  ]
+}

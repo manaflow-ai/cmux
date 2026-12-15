@@ -1,0 +1,35 @@
+hover_remove.n3000               p50=0.0421 ms  p95=0.1177 ms  cpu=27.7 ms  n=120
+PERF_ROW {"name":"fast_hotpaths.hover_remove.n3000","p50":0.042109,"p95":0.117738,"target":1,"unit":"ms"}
+model_picker.key_5k              p50=0.1541 ms  p95=8.1297 ms  cpu=661.4 ms  n=130
+PERF_ROW {"name":"fast_hotpaths.model_picker.key_5k","p50":0.154118,"p95":8.129683,"target":2,"unit":"ms"}
+model_picker.seq_5k              p50=16.8404 ms  p95=50.5189 ms  cpu=661.4 ms  n=10
+PERF_ROW {"name":"fast_hotpaths.model_picker.seq_5k","p50":16.84042,"p95":50.518891,"target":100,"unit":"ms"}
+search_engine.build.10k          ms=54.41
+search_engine.filter_10k         p50=0.6926 ms  p95=3.0836 ms  cpu=559.6 ms  n=45
+PERF_ROW {"name":"fast_hotpaths.search_engine.filter_10k","p50":0.692644,"p95":3.083591,"target":10,"unit":"ms"}
+search_engine.search_10k         p50=1.0865 ms  p95=4.6936 ms  cpu=559.6 ms  n=45
+PERF_ROW {"name":"fast_hotpaths.search_engine.search_10k","p50":1.086489,"p95":4.693586,"target":10,"unit":"ms"}
+live_turn.2k_record              p50=0.7942 ms  p95=3.5271 ms  cpu=296.3 ms  n=100
+PERF_ROW {"name":"fast_hotpaths.live_turn.2k_record","p50":0.794173,"p95":3.527076,"target":10,"unit":"ms"}
+visible_message.5k_scan          p50=0.1132 ms  p95=0.6048 ms  cpu=38.0 ms  n=40
+PERF_ROW {"name":"fast_hotpaths.visible_message.5k_scan","p50":0.113189,"p95":0.604844,"target":1,"unit":"ms"}
+fast_hotpaths_summary wall_s=0.944 cpu_ms=1792.0 heap_delta_kb=64416
+
+subsessions appended n=3000: p50 0.023 ms, p95 0.044 ms per change cpu_ms=45.58 heap_delta_mb=0.410
+PERF_ROW {"name":"session_store_change.subsessions.appended.n3000","p50":0.02328,"p95":0.04389,"target":1,"unit":"ms"}
+subsessions in_place n=3000: p50 0.003 ms, p95 0.011 ms per change cpu_ms=12.65 heap_delta_mb=0.683
+PERF_ROW {"name":"session_store_change.subsessions.in_place.n3000","p50":0.00316,"p95":0.01132,"target":1,"unit":"ms"}
+subsessions renamed n=3000: p50 0.009 ms, p95 0.016 ms per change cpu_ms=8.03 heap_delta_mb=0.447
+PERF_ROW {"name":"session_store_change.subsessions.renamed.n3000","p50":0.00882,"p95":0.01596,"target":1,"unit":"ms"}
+subsessions removed n=3000: p50 0.015 ms, p95 0.033 ms per change cpu_ms=20.40 heap_delta_mb=-0.528
+PERF_ROW {"name":"session_store_change.subsessions.removed.n3000","p50":0.01493,"p95":0.033309,"target":1,"unit":"ms"}
+hover appended n=3000: p50 0.014 ms, p95 0.026 ms per change cpu_ms=24.82 heap_delta_mb=0.409
+PERF_ROW {"name":"session_store_change.hover.appended.n3000","p50":0.01354,"p95":0.02587,"target":1,"unit":"ms"}
+hover in_place n=3000: p50 0.004 ms, p95 0.008 ms per change cpu_ms=8.56 heap_delta_mb=0.430
+PERF_ROW {"name":"session_store_change.hover.in_place.n3000","p50":0.00363,"p95":0.00796,"target":1,"unit":"ms"}
+hover renamed n=3000: p50 0.005 ms, p95 0.009 ms per change cpu_ms=7.20 heap_delta_mb=0.436
+PERF_ROW {"name":"session_store_change.hover.renamed.n3000","p50":0.00473,"p95":0.00923,"target":1,"unit":"ms"}
+hover removed n=3000: p50 0.038 ms, p95 0.088 ms per change cpu_ms=42.56 heap_delta_mb=-0.325
+PERF_ROW {"name":"session_store_change.hover.removed.n3000","p50":0.038199,"p95":0.088149,"target":1,"unit":"ms"}
+SESSION-STORE-CHANGE {"subsessions":{"appended":0.023,"in_place":0.003,"renamed":0.009,"removed":0.015},"hover":{"appended":0.014,"in_place":0.004,"renamed":0.005,"removed":0.038}}
+

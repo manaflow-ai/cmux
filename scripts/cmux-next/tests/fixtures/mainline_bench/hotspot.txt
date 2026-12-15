@@ -1,0 +1,180 @@
+{
+  "report": {
+    "schemaVersion": 1,
+    "timestamp": "2026-12-15T09:49:16.855Z",
+    "mode": "prod",
+    "turns": 250,
+    "durationMs": 1200,
+    "scenarios": [
+      {
+        "scenario": "transcript-fling",
+        "metrics": {
+          "wall_ms": 1225.86,
+          "script_ms": 299.37,
+          "task_ms": 1174.82,
+          "layouts": 87,
+          "layout_ms": 29.55,
+          "recalcs": 186,
+          "recalc_ms": 137.32,
+          "heap_delta_mb": 1.512,
+          "nodes_delta": 2118,
+          "cpu_samples": 2623,
+          "cpu_sampled_ms": 354.61
+        },
+        "hotspots": [
+          {
+            "scenario": "transcript-fling",
+            "fn": "(anonymous)",
+            "file": "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+            "line": 2138,
+            "column": 29,
+            "isAppCode": true,
+            "self_ms": 81.31,
+            "total_ms": 98.17,
+            "samples": 383,
+            "layouts": 37,
+            "layout_ms": 13.85,
+            "recalcs": 58,
+            "recalc_ms": 61.4
+          }
+        ]
+      },
+      {
+        "scenario": "streaming-reply",
+        "metrics": {
+          "wall_ms": 2211.12,
+          "script_ms": 463.43,
+          "task_ms": 1270.45,
+          "layouts": 126,
+          "layout_ms": 52.67,
+          "recalcs": 204,
+          "recalc_ms": 77.96,
+          "heap_delta_mb": -3.192,
+          "nodes_delta": 545,
+          "cpu_samples": 3939,
+          "cpu_sampled_ms": 608.74
+        },
+        "hotspots": [
+          {
+            "scenario": "streaming-reply",
+            "fn": "readOffsetIn",
+            "file": "webviews/src/ui/useChatVirtualizer.ts",
+            "line": 232,
+            "column": 17,
+            "isAppCode": true,
+            "self_ms": 49.55,
+            "total_ms": 49.55,
+            "samples": 231,
+            "layouts": 32,
+            "layout_ms": 19.29,
+            "recalcs": 25,
+            "recalc_ms": 23.98
+          }
+        ]
+      },
+      {
+        "scenario": "composer-typing",
+        "metrics": {
+          "wall_ms": 1254.71,
+          "script_ms": 170.85,
+          "task_ms": 939.91,
+          "layouts": 141,
+          "layout_ms": 19.31,
+          "recalcs": 75,
+          "recalc_ms": 26.01,
+          "heap_delta_mb": 5.283,
+          "nodes_delta": 155,
+          "cpu_samples": 1867,
+          "cpu_sampled_ms": 136.21
+        },
+        "hotspots": [
+          {
+            "scenario": "composer-typing",
+            "fn": "requestAnimationFrame",
+            "file": "(native)",
+            "line": 0,
+            "column": 0,
+            "isAppCode": false,
+            "self_ms": 16.91,
+            "total_ms": 16.91,
+            "samples": 642,
+            "layouts": 0,
+            "layout_ms": 0,
+            "recalcs": 0,
+            "recalc_ms": 0
+          }
+        ]
+      },
+      {
+        "scenario": "rail-hover-scrub",
+        "metrics": {
+          "wall_ms": 2045.39,
+          "script_ms": 298.3,
+          "task_ms": 1584.61,
+          "layouts": 266,
+          "layout_ms": 36.01,
+          "recalcs": 422,
+          "recalc_ms": 394.27,
+          "heap_delta_mb": -0.43,
+          "nodes_delta": 352,
+          "cpu_samples": 2976,
+          "cpu_sampled_ms": 521.73
+        },
+        "hotspots": [
+          {
+            "scenario": "rail-hover-scrub",
+            "fn": "overflows",
+            "file": "webviews/src/scrollers.ts",
+            "line": 489,
+            "column": 10,
+            "isAppCode": true,
+            "self_ms": 164.04,
+            "total_ms": 164.31,
+            "samples": 804,
+            "layouts": 119,
+            "layout_ms": 21.5,
+            "recalcs": 119,
+            "recalc_ms": 119.62
+          }
+        ]
+      },
+      {
+        "scenario": "chat-find",
+        "metrics": {
+          "wall_ms": 5346.11,
+          "script_ms": 67.14,
+          "task_ms": 672.85,
+          "layouts": 7,
+          "layout_ms": 5.97,
+          "recalcs": 28,
+          "recalc_ms": 23.83,
+          "heap_delta_mb": 5.506,
+          "nodes_delta": 418,
+          "cpu_samples": 500,
+          "cpu_sampled_ms": 105.73
+        },
+        "hotspots": [
+          {
+            "scenario": "chat-find",
+            "fn": "(anonymous)",
+            "file": "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+            "line": 2138,
+            "column": 29,
+            "isAppCode": true,
+            "self_ms": 20.98,
+            "total_ms": 25.05,
+            "samples": 92,
+            "layouts": 5,
+            "layout_ms": 5.52,
+            "recalcs": 6,
+            "recalc_ms": 14.47
+          }
+        ]
+      }
+    ]
+  },
+  "query": "(trimmed)"
+}
+
+[BABEL] Note: The code generator has deoptimised the styling of /srv/cmux-owned/work/jobs/2f5aae7e32dee1e8641751fb/src/webviews/src/agent-session/acpmux/direct.ts as it exceeds the max of 500KB.
+[BABEL] Note: The code generator has deoptimised the styling of /srv/cmux-owned/work/jobs/2f5aae7e32dee1e8641751fb/src/webviews/src/agent-session/acpmux/App.tsx as it exceeds the max of 500KB.

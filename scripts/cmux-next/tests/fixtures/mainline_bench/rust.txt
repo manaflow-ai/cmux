@@ -1,0 +1,19 @@
+parse 24 KiB reply: n=2000 median=953 us p99=1378 us
+
+rank 4 queries x 2000 commands: n=400 median=5639 us p99=7358 us
+
+version_pin: reply=1785 bytes, history=24 dated revisions
+version_pin resolve: median 271 ns, p99 280 ns
+version_pin unpinned: median 20 ns, p99 31 ns
+version_pin pinned-current: median 20 ns, p99 31 ns
+version_pin pinned-old-identity: median 1410 ns, p99 1450 ns
+version_pin pinned-old: median 5200 ns, p99 5350 ns
+version_pin serialize-reply (scale): median 1650 ns, p99 1740 ns
+
+git_parse name_status_2k: n=200 median=243 us p99=257 us
+git_parse numstat_2k: n=200 median=552 us p99=565 us
+git_parse patches_2k: n=60 median=3674 us p99=3730 us
+git_parse blob_fingerprints_2k: n=60 median=4224 us p99=4490 us
+git_parse branch_headers_20k: n=100 median=3641 us p99=3754 us
+git_parse file_list_50k: n=60 median=5182 us p99=5273 us
+
