@@ -172,7 +172,8 @@ struct AboutPage: View {
                 LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
                 LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
                 NavigationLink(value: SettingsRoute.acknowledgements) {
-                    SettingsLabel("Acknowledgements")
+                    // An icon like the Legal links beside it, so the card's titles start at one x.
+                    SettingsLabel(verbatim: String(localized: "Acknowledgements"), action: "heart")
                 }
                 .accessibilityIdentifier("settings.acknowledgements")
             } header: {

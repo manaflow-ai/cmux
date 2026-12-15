@@ -474,12 +474,9 @@ struct NotificationsPage: View {
                 kindsSection(settings: $settings)
             } else {
                 Section {
-                    CmuxMobileGutterRow {
-                        SettingsIcon("bell.slash").foregroundStyle(theme.colors.label2)
-                    } content: {
-                        UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build."))
-                            .foregroundStyle(theme.colors.label2)
-                    }
+                    // A plain row like the page's others: the note at the row's edge, no icon.
+                    UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build."))
+                        .foregroundStyle(theme.colors.label2)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.notifications.macsUnavailable")
                 }
@@ -601,28 +598,22 @@ struct TransportPage: View {
                 Picker(selection: $settings.ultra) {
                     ForEach(UltraConnection.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    SettingsLabel("Ultra mode")
+                    SettingsLabel("Ultra mode", detail: "Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data.")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.transport.ultra")
-            } footer: {
-                Text("Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Applies at the next connection.")
-            }
-            Section {
                 Toggle(isOn: $settings.alignKeepalives) {
-                    SettingsLabel("Align keepalives")
+                    SettingsLabel("Align keepalives", detail: "Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection.")
                 }
                 .accessibilityIdentifier("settings.transport.alignKeepalives")
-            } footer: {
-                Text("Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection. Applies at the next connection.")
-            }
-            Section {
                 Toggle(isOn: $settings.agentCLIHybrid) {
-                    SettingsLabel("Agent CLI Screen Changes")
+                    SettingsLabel("Agent CLI Screen Changes", detail: "A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data.")
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
+            } header: {
+                Text("Performance")
             } footer: {
-                Text("A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
+                Text("Changes apply at the next connection.")
             }
             #if !DEBUG
             Section {
