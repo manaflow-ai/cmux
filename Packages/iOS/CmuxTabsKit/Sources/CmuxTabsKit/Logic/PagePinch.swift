@@ -25,7 +25,8 @@ enum PagePinch {
 }
 
 /// A page's zoom as the tab grid's pinch reads it (`TabsDataSource.contentCanZoomOut`).
-public enum TabsKitPageZoom {
+public struct TabsKitPageZoom {
+    public init() {}
     /// Relative slack over the smallest zoom: a page a hair above it (a rounding, the end of a
     /// bounce) counts as at its smallest.
     public static let epsilon: CGFloat = 0.01
