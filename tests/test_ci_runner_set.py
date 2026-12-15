@@ -85,38 +85,23 @@ def raw_runs_on_line(path: Path, job_id: str) -> str:
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
-        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
-        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
+        # Pull requests (same-repo and forks) run the root-of-DAG path router on hosted Ubuntu
+        # (# github-hosted-required:, matching pr-router.yml in #80333) so PRs do not wait behind
+        # the shared pool; non-PR events keep the persistent owned cmux-linux pool with no spill
+        # and no overflow read (cmux#79871).
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
-        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
-        # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
-        # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
-        # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
-        # only the cmux-need-secret re-run spill). If the job stops holding a secret, this has to be revisited.
-        # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
-        # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
-        # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
-        # (cmux#79871), so the push route never had the rung and the assertion was red on feat-cmux-next.
-        # Now: it holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
-        # route keeps the owned cmux-linux label on every attempt: no Namespace rung and no overflow read on it
-        # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
-        # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
-        # that test's BASE_ROUTED); the route below is attempt 1's.
         self.assertRegex(yaml.safe_dump(job), SECRET, "ci.yml#changes holds no secret: it may spill like any job")
-        self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
+        self.assertIn("# github-hosted-required:", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
         self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
         self.assertNotIn("CI_OVERFLOW", runs_on)
         # The route below is attempt 1's.
         runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
-        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
+        self.assertIn("github.event_name == 'pull_request' && 'ubuntu-24.04'", runs_on)
+        # Non-PR events keep the owned pool literal (no variable: non-PR runs hold the routing secret).
         self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
         # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
         # own one-job secret label and places nothing, so no placement job comes before the router.

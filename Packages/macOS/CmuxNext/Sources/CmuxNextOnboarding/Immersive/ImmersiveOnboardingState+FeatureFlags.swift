@@ -102,6 +102,7 @@ public extension ImmersiveOnboardingState {
 
     func isStageEnabled(_ stage: ImmersiveStage) -> Bool {
         switch stage {
+        case .agents: false // Configure Your Agents is handled after onboarding
         case .mobileQR: featureFlags.mobileQR
         case .pricingWall: featureFlags.pricingWall
         default: true
@@ -146,11 +147,7 @@ public extension ImmersiveOnboardingState {
         }
     }
 
-    func recordExposureIfGated(_ entered: ImmersiveStage) {
-        if entered == .mobileQR || entered == .pricingWall {
-            onRecordFeatureFlagExposure?(entered)
-        }
-    }
+    func recordExposureIfGated(_ entered: ImmersiveStage) { if entered == .mobileQR || entered == .pricingWall { onRecordFeatureFlagExposure?(entered) } }
 
     func recordStageTransition(to entered: ImmersiveStage, isStart: Bool) {
         recordExposureIfGated(entered)

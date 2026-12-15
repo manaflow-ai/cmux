@@ -14,15 +14,19 @@ point of them are"). A prose key with a word of LEGAL_WORDS is legal; a key whos
 LEGAL_KEYS with the reason it is legal copy. Labels, statuses and errors keep their own budgets.
 
 Strings over budget when the check landed are rows of `scripts/cmux-next/ui-text-budget-allowlist.tsv`
-(path, key, words, budget). The list only shrinks:
-  - a string over budget with no row fails: cut it (delete it, or shorten it); never add a row;
+(path, key, words, budget, and an optional reason). The list only shrinks, except for existing copy:
+  - a string over budget with no row fails: cut it (delete it, or shorten it);
+  - a change may add a row only for existing copy: the row carries a reason (its fifth field) and the string's
+    text is the same at `--base` as now. A new or edited string is never listed: cut it (Leo, 2026-12-15, on a
+    change that shortened his existing copy to fit: "idk what the point of them are");
   - a row whose string grew past its row's count fails;
   - a stale row (the string is gone, within budget or shorter than its row) fails; the fix is
     `--write-allowlist`, which only drops rows or lowers their counts;
   - a row whose table git tracks but the checkout lacks (a sparse checkout) exits 2 before judging or writing:
     read as gone, `--write-allowlist` would drop rows CI still needs;
-  - with `--base REF` (CI passes the pull request's base) a row the base lacks, or a row whose count is higher
-    than the base's, fails. A `--base` git cannot resolve exits 2.
+  - with `--base REF` (CI passes the pull request's base) a row the base lacks (unless it is existing copy with a
+    reason, above), or a row whose count is higher than the base's, fails. A `--base` git cannot resolve exits 2.
+`--write-allowlist` keeps each row's reason.
 
   python3 scripts/cmux-next/check-ui-text-budget.py [--base REF] [--write-allowlist] [--report] [ROOT]
 """
@@ -36,6 +40,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from typing import Callable
 
 # The budgets, in words, by kind. Tune here, with evidence (the counts `--report` prints).
 #   kind        budget  key words that name it (the key's last segment, read from its end)
@@ -85,8 +90,9 @@ SCHEMA_GLOB = "schemas/settings/source/*.json"
 SCHEMA_FIELDS = {"summary": "summary", "help": "search-help"}
 ALLOWLIST = "scripts/cmux-next/ui-text-budget-allowlist.tsv"
 HEADER = ("# Strings over their word budget (scripts/cmux-next/check-ui-text-budget.py). The list only shrinks:\n"
-          "# cut a string and run the check with --write-allowlist; never add a row.\n"
-          "# path\tkey\twords\tbudget\n")
+          "# cut a string and run the check with --write-allowlist. A row is added only for existing copy (its text\n"
+          "# unchanged since the base), with a reason.\n"
+          "# path\tkey\twords\tbudget\t[reason]\n")
 LEO = "(Leo: say only what the person can act on)"
 
 WORD = re.compile(r"[A-Za-z0-9'\u2019]+")
@@ -235,25 +241,32 @@ def unescape(field: str) -> str:
 Row = tuple[str, str]
 
 
-def parse_rows(text: str, source: str) -> tuple[dict[Row, tuple[int, int]], list[str]]:
+def parse_rows(text: str, source: str,
+               reasons: dict[Row, str] | None = None) -> tuple[dict[Row, tuple[int, int]], list[str]]:
+    """The rows, and problems; each row's reason (its optional fifth field) goes into `reasons` when given."""
     rows: dict[Row, tuple[int, int]] = {}
     problems: list[str] = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) != 4 or not parts[2].isdigit() or not parts[3].isdigit():
-            problems.append(f"{source}:{number}: a row is path, key, words, budget (tab-separated)")
+        if len(parts) not in (4, 5) or not parts[2].isdigit() or not parts[3].isdigit():
+            problems.append(f"{source}:{number}: a row is path, key, words, budget, [reason] (tab-separated)")
             continue
         row = (unescape(parts[0]), unescape(parts[1]))
         if row in rows:
             problems.append(f"{source}:{number}: duplicate row for {row[0]}: {row[1]}")
         rows[row] = (int(parts[2]), int(parts[3]))
+        if reasons is not None and len(parts) == 5 and unescape(parts[4]).strip():
+            reasons[row] = unescape(parts[4]).strip()
     return rows, problems
 
 
-def render_rows(rows: dict[Row, tuple[int, int]]) -> str:
-    body = "".join(f"{escape(p)}\t{escape(k)}\t{w}\t{b}\n" for (p, k), (w, b) in sorted(rows.items()))
+def render_rows(rows: dict[Row, tuple[int, int]], reasons: dict[Row, str] | None = None) -> str:
+    reasons = reasons or {}
+    body = "".join(f"{escape(p)}\t{escape(k)}\t{w}\t{b}"
+                   + (f"\t{escape(reasons[(p, k)])}" if reasons.get((p, k)) else "") + "\n"
+                   for (p, k), (w, b) in sorted(rows.items()))
     return HEADER + body
 
 
@@ -281,8 +294,25 @@ def base_rows(root: str, base: str) -> dict[Row, tuple[int, int]] | None:
     return parse_rows(shown.stdout, f"{base}:{ALLOWLIST}")[0]
 
 
+def base_value(root: str, base: str, row: Row) -> str | None:
+    """The row's English at `base` (its table, or the table's one-file-per-key entry); None when the base lacks it."""
+    path, key = row
+    for rel in (path, f"{path}.d/{key}.xcstrings"):
+        shown = git(root, "show", f"{base}:{rel}")
+        if shown.returncode != 0:
+            continue
+        try:
+            strings = json.loads(shown.stdout).get("strings") or {}
+        except (ValueError, AttributeError):
+            continue
+        if key in strings:
+            return english(strings[key], key)
+    return None
+
+
 def judge(texts: list[Text], rows: dict[Row, tuple[int, int]],
-          base: dict[Row, tuple[int, int]] | None) -> list[str]:
+          base: dict[Row, tuple[int, int]] | None, reasons: dict[Row, str] | None = None,
+          base_text: Callable[[Row], str | None] | None = None) -> list[str]:
     failures: list[str] = []
     current: dict[Row, Text] = {}
     for text in texts:
@@ -315,8 +345,14 @@ def judge(texts: list[Text], rows: dict[Row, tuple[int, int]],
         for row, (words, _) in sorted(rows.items()):
             before = base.get(row)
             if before is None:
-                failures.append(f"{ALLOWLIST}: new row {row[0]}: {row[1]}: the list only shrinks; cut the string "
-                                f"instead {LEO}")
+                text = current.get(row)
+                if not (reasons or {}).get(row):
+                    failures.append(f"{ALLOWLIST}: new row {row[0]}: {row[1]}: the list only shrinks; cut the string "
+                                    f"instead, or, for existing copy unchanged since the base, give the row a reason "
+                                    f"(its fifth field) {LEO}")
+                elif text is None or base_text is None or base_text(row) != text.value:
+                    failures.append(f"{ALLOWLIST}: new row {row[0]}: {row[1]}: its text is new or changed since the "
+                                    f"base, so it is not existing copy; cut the string instead {LEO}")
             elif words > before[0]:
                 failures.append(f"{ALLOWLIST}: row {row[0]}: {row[1]} grew from {before[0]} to {words} words: the "
                                 f"list only shrinks; cut the string instead {LEO}")
@@ -368,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     list_path = os.path.join(root, ALLOWLIST)
     text = open(list_path, encoding="utf-8").read() if os.path.exists(list_path) else ""
-    rows, problems = parse_rows(text, ALLOWLIST)
+    reasons: dict[Row, str] = {}
+    rows, problems = parse_rows(text, ALLOWLIST, reasons)
     missing = not_checked_out(root, rows)
     if missing:
         for path in missing:
@@ -380,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         # A first seed may run in a tree with no scripts/cmux-next/ yet (a fresh fixture repo).
         os.makedirs(os.path.dirname(list_path), exist_ok=True)
         with open(list_path, "w", encoding="utf-8") as handle:
-            handle.write(render_rows(new))
+            handle.write(render_rows(new, reasons))
         print(f"{ALLOWLIST}: {len(rows)} -> {len(new)} rows")
         return 0
     base = None
@@ -391,7 +428,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"check-ui-text-budget: --base {args.base} does not resolve to a commit; fetch it or pass a "
                   f"reachable revision", file=sys.stderr)
             return 2
-    failures = problems + judge(texts, rows, base)
+    failures = problems + judge(texts, rows, base, reasons,
+                                (lambda row: base_value(root, args.base, row)) if args.base else None)
     for failure in failures:
         print(failure)
     if failures:
