@@ -15,6 +15,7 @@ import {
 } from "../../i18n/seo";
 import { homeSeoCopy } from "../../i18n/audited-seo";
 import { Providers } from "./providers";
+import { DevPanel } from "./components/spacing-control";
 import { ThemeBootstrapScript } from "./theme-bootstrap-script";
 import { darkThemeColor, siteThemeBootstrapScript } from "./theme-colors";
 import { sharedClientMessages } from "../../i18n/client-messages";
@@ -62,14 +63,8 @@ export default async function LocaleLayout({
 
   setRequestLocale(locale);
 
-  const [rawMessages, t, DevPanel] = await Promise.all([
-    getMessages(),
-    getTranslations({ locale, namespace: "meta" }),
-    process.env.NODE_ENV === "development"
-      ? import("./components/spacing-control").then((mod) => mod.DevPanel)
-      : Promise.resolve(null),
-  ]);
-  const messages = sharedClientMessages(rawMessages);
+  const messages = sharedClientMessages(await getMessages());
+  const t = await getTranslations({ locale, namespace: "meta" });
   const { description: webSiteDescription } = homeSeoCopy(locale, t);
 
   const organizationJsonLd = {
@@ -114,7 +109,7 @@ export default async function LocaleLayout({
       <NextIntlClientProvider messages={messages}>
         <Providers>
           {children}
-          {DevPanel ? <DevPanel /> : null}
+          <DevPanel />
         </Providers>
       </NextIntlClientProvider>
     </>

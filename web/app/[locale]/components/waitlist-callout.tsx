@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import posthog from "posthog-js";
 import { useState } from "react";
-import { LazyWaitlistDialog, preloadWaitlistDialog } from "./lazy-waitlist-dialog";
+import { WaitlistDialog } from "./waitlist-dialog";
 
 /** Opens the generic waitlist dialog from a subtle one-line release prompt. */
 export function WaitlistCallout({
@@ -22,8 +22,6 @@ export function WaitlistCallout({
         {t("calloutText")}{" "}
         <button
           type="button"
-          onPointerEnter={() => void preloadWaitlistDialog()}
-          onFocus={() => void preloadWaitlistDialog()}
           onClick={() => {
             posthog.capture("cmuxterm_waitlist_opened", {
               location,
@@ -37,14 +35,12 @@ export function WaitlistCallout({
         </button>
       </p>
 
-      {open ? (
-        <LazyWaitlistDialog
-          target="any"
-          open={open}
-          onOpenChange={setOpen}
-          location={location}
-        />
-      ) : null}
+      <WaitlistDialog
+        target={open ? "any" : null}
+        open={open}
+        onOpenChange={setOpen}
+        location={location}
+      />
     </>
   );
 }

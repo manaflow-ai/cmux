@@ -1,14 +1,36 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import {
-  getDevValuesSnapshot,
-  setDevValuesStore,
-  useDevValues,
-  type DevValues,
-} from "./spacing-values";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 
-export { useDevValues };
+type DevValues = {
+  headerTx: number;
+  cursorTop: number;
+  cursorBlink: boolean;
+  subtitleLh: number;
+  downloadAbove: number;
+  downloadBelow: number;
+  featuresLh: number;
+  featuresPt: number;
+  featuresPb: number;
+  communityGap: number;
+  faqPt: number;
+  docsPt: number;
+};
+
+const defaults: DevValues = {
+  headerTx: -4,
+  cursorTop: 2.5,
+  cursorBlink: true,
+  subtitleLh: 1.5,
+  downloadAbove: 21,
+  downloadBelow: 16,
+  featuresLh: 1.275,
+  featuresPt: 12,
+  featuresPb: 15,
+  communityGap: 16,
+  faqPt: 32,
+  docsPt: 8,
+};
 
 function initialPanelPosition() {
   if (typeof window === "undefined") {
@@ -16,6 +38,27 @@ function initialPanelPosition() {
   }
 
   return { x: window.innerWidth - 340, y: window.innerHeight - 320 };
+}
+
+// Tiny external store (avoids setState-during-render)
+let snapshot = { ...defaults };
+const listeners = new Set<() => void>();
+
+function getSnapshot() { return snapshot; }
+function getServerSnapshot() { return defaults; }
+
+function setStore(patch: Partial<DevValues>) {
+  snapshot = { ...snapshot, ...patch };
+  listeners.forEach((l) => l());
+}
+
+function subscribe(cb: () => void) {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+
+export function useDevValues() {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
 function el(name: string) {
@@ -78,8 +121,8 @@ export function DevPanel() {
   }, []);
 
   const update = useCallback((patch: Partial<DevValues>) => {
-    setDevValuesStore(patch);
-    applyToDOM({ ...getDevValuesSnapshot(), ...patch });
+    setStore(patch);
+    applyToDOM({ ...snapshot, ...patch });
   }, []);
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
