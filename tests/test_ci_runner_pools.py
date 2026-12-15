@@ -1549,6 +1549,17 @@ class RawLabelVars(unittest.TestCase):
         self.assertNotIn(runner_pools.RAW_HOME_KEY, value)
         self.assertEqual(set(written) - {"RUNNER_POOLS"}, set())
 
+    def test_the_tui_fat_runner_leaves_a_dead_size_with_the_pools(self) -> None:
+        # 2026-12-14: CMUX_TUI_FAT_RUNNER, read ahead of RUNNER_POOLS.linux_32 by feat-cmux-next's fat-LTO legs, stayed
+        # on blacksmith-32vcpu-ubuntu-2404 while that size was dead: no writer moved it.
+        switch = self.outage()
+        switch.variables["CMUX_TUI_FAT_RUNNER"] = self.DEAD32
+        written, value, out = self.run_pass(switch, "", self.NOW)
+        self.assertEqual(written.get("CMUX_TUI_FAT_RUNNER"), self.LIVE16)
+        self.assertEqual(value[runner_pools.RAW_HOME_KEY]["CMUX_TUI_FAT_RUNNER"], {"home": self.DEAD32, "to": self.LIVE16})
+        self.assertIn(f"::warning title=Runner pools::CMUX_TUI_FAT_RUNNER: {self.DEAD32} -> {self.LIVE16}", out)
+        self.assertEqual(runner_pools.RAW_LABEL_MIN_VCPU["CMUX_TUI_FAT_RUNNER"], 8)
+
     def test_a_variable_on_a_live_label_is_never_touched(self) -> None:
         switch = self.outage()
         written, value, _ = self.run_pass(switch, "", self.NOW)

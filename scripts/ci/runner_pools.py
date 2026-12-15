@@ -144,6 +144,10 @@ RAW_LABEL_VARS = (
     "CI_NIGHTLY_NEXT_BUILD_RUNNER",
     "CI_TEST_COMPILE_GATEWAY",
     "CI_TRUSTED_RUNNER",
+    # feat-cmux-next's cmux-tui fat-LTO legs read `vars.CMUX_TUI_FAT_RUNNER || ... RUNNER_POOLS).linux_32` (cmux-tui-artifacts.yml,
+    # cmux-tui-build-package.yml). The coverage test reads main's workflows only, so it never saw them, and the variable
+    # stayed on blacksmith-32vcpu-ubuntu-2404 (set by hand 2026-12-06) with no writer to move it off a dead size.
+    "CMUX_TUI_FAT_RUNNER",
     "LINUX_ARM64_RUNNER",
     "LINUX_BUILD_RUNNER",
     "LINUX_RUNNER_DARWIN_CROSS",
@@ -151,7 +155,8 @@ RAW_LABEL_VARS = (
 RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
-RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
+# CMUX_TUI_FAT_RUNNER's fat musl leg refuses a runner under FAT_LEG_MIN_GIB (24 GiB), so 8 vCPU (32 GB) is its floor too.
+RAW_LABEL_MIN_VCPU = {"CMUX_TUI_FAT_RUNNER": 8, "LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
 # Size tiers use the same vCPU ladder as the Blacksmith labels. A tier identifies machine capacity.
 # EPHEMERAL separately identifies labels whose runners are destroyed after a job.
 TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
