@@ -57,7 +57,7 @@ STAYS_OWNED = {
     "cmux-next.yml:request-cmux-next-dev-publish", "cmux-vm.yml:journey-production", "cmux-vm-secrets-seal.yml:keys",
     "cmux-vm-secrets-seal.yml:collect", "signing-keychain-macos.yml:real-import-plan",
     # attempt 1 only already: a re-run takes cmux-need-build-l, its build VM (owned), by design
-    "cmux-next.yml:push-head-preflight", "cmux-next.yml:macos-placement", "cmux-next.yml:app-compile-placement",
+    "cmux-next.yml:macos-placement", "cmux-next.yml:app-compile-placement",
     "cmux-next.yml:dev-landing-place",
     # routed by RUNNER_POOLS.linux_4 and the LINUX_RUNNER outage switch (tests/test_ci_linux_compile_runners.py)
     "cmux-next.yml:web-bundles",

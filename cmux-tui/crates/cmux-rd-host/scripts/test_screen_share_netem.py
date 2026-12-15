@@ -67,6 +67,40 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         netem.retain_input_evidence(rec, {"g2g_ms": None})
         self.assertEqual(rec, {"g2g_ms": None, "lost": None})
 
+    def test_first_frame_phases_are_viewer_clock_durations(self):
+        start = 10_000_000_000_000_001
+        report = {"first_frame_ms": 23.0, "first_frame_times": {
+            "start_ns": start, "first_rx_ns": start + 12_000_000,
+            "complete_ns": start + 20_000_000, "decoded_ns": start + 23_000_000,
+            "capture_us": 1, "presented_ns": 0}}
+        rec = {}
+        netem.retain_first_frame_evidence(rec, report)
+        self.assertEqual(rec, {"first_frame_ms": 23.0, "first_frame_stages_ms": {
+            "wait_to_first_receive": 12.0, "first_receive_to_complete": 8.0,
+            "complete_to_decode": 3.0}})
+        self.assertEqual(sum(rec["first_frame_stages_ms"].values()), rec["first_frame_ms"])
+
+    def test_first_frame_phases_keep_partial_and_zero_duration_evidence(self):
+        for first_rx in (None, 0, 999, True):
+            with self.subTest(first_rx=first_rx):
+                rec = {}
+                netem.retain_first_frame_evidence(rec, {"first_frame_ms": 1.0,
+                    "first_frame_times": {"start_ns": 1000, "first_rx_ns": first_rx,
+                        "complete_ns": 1_001_000, "decoded_ns": 1_001_000}})
+                self.assertEqual(rec, {"first_frame_ms": 1.0,
+                    "first_frame_stages_ms": {"complete_to_decode": 0.0}})
+
+    def test_first_frame_phases_reject_unordered_or_missing_windows(self):
+        times = {"start_ns": 1000, "first_rx_ns": 1300,
+                 "complete_ns": 1200, "decoded_ns": 1400}
+        for value in (None, [], times, {**times, "decoded_ns": 900},
+                      {**times, "start_ns": True}, {**times, "decoded_ns": None}):
+            with self.subTest(value=value):
+                rec = {}
+                netem.retain_first_frame_evidence(rec, {"first_frame_ms": 0.0004,
+                    "first_frame_times": value})
+                self.assertEqual(rec, {"first_frame_ms": 0.0004})
+
     def test_benchmark_profile_records_comparable_settings(self):
         args = self._args(workload="marker", size="1920x1080", one_ns=False,
                           blip_at=3.0, timeout=90.0, serve_arg=["private"], host_wrap="private")
@@ -174,6 +208,38 @@ class ScreenShareNetemCliTests(unittest.TestCase):
             netem.teardown = old
         self.assertEqual(killed, ["kill", "wait"])
 
+    def test_readline_deadline_ignores_wall_clock_steps(self):
+        for wall in (10_000, -10_000):
+            with self.subTest(wall=wall):
+                now = [100.0]
+                waits = []
+                clock = types.SimpleNamespace(
+                    monotonic=lambda: now[0],
+                    time=unittest.mock.Mock(side_effect=[wall, 10_000]),
+                )
+                lines = types.SimpleNamespace(take=lambda: None)
+
+                def readable(fds, timeout):
+                    self.assertEqual(fds, [lines])
+                    waits.append(timeout)
+                    now[0] += timeout
+                    return []
+
+                with unittest.mock.patch.object(netem, "time", clock), \
+                        unittest.mock.patch.object(netem, "_readable", readable):
+                    self.assertIsNone(netem.readline(lines, 102.0))
+                self.assertEqual(waits, [2.0])
+                clock.time.assert_not_called()
+
+    def test_readline_returns_buffered_line_without_waiting(self):
+        clock = types.SimpleNamespace(
+            monotonic=unittest.mock.Mock(side_effect=AssertionError("clock read")),
+            time=unittest.mock.Mock(side_effect=AssertionError("wall clock read")),
+        )
+        lines = types.SimpleNamespace(take=lambda: "ready\n")
+        with unittest.mock.patch.object(netem, "time", clock):
+            self.assertEqual(netem.readline(lines, 0), "ready\n")
+
     def test_lines_written_in_one_burst_are_all_read(self):
         # The host prints displays, key and candidates in one write; each must come back
         # without another select wake (a buffered readline() hid all but the first).
@@ -181,14 +247,14 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         r, w = os.pipe()
         os.write(w, b'{"displays":[]}\n{"key":"ab"}\n{"candidate":"host 10.0.0.1:1"}\n')
         lines = netem.Lines(types.SimpleNamespace(fileno=lambda: r))
-        got = [netem.readline(lines, netem.time.time() + 1) for _ in range(3)]
+        got = [netem.readline(lines, netem.time.monotonic() + 1) for _ in range(3)]
         self.assertEqual([g.strip() for g in got],
                          ['{"displays":[]}', '{"key":"ab"}', '{"candidate":"host 10.0.0.1:1"}'])
-        self.assertIsNone(netem.readline(lines, netem.time.time() + 0.05))
+        self.assertIsNone(netem.readline(lines, netem.time.monotonic() + 0.05))
         os.write(w, b'{"tail":1}')
         os.close(w)
-        self.assertEqual(netem.readline(lines, netem.time.time() + 1), '{"tail":1}')
-        self.assertEqual(netem.readline(lines, netem.time.time() + 1), "")
+        self.assertEqual(netem.readline(lines, netem.time.monotonic() + 1), '{"tail":1}')
+        self.assertEqual(netem.readline(lines, netem.time.monotonic() + 1), "")
         os.close(r)
 
     def test_recovery_requires_restoration_and_a_live_host(self):
@@ -219,6 +285,88 @@ class ScreenShareNetemCliTests(unittest.TestCase):
             "attempt 5 (drop-10s): never connected: refused",
         ])
         self.assertEqual(netem.drop_gate(records[:2], 5_000), [])
+
+    def _gate_record(self, **kw):
+        return dict(dict(attempt=1, row="drop-10s", drop_s=10, connect_ms=5,
+                         recovered_after_drop=True, recovery_ms=900), **kw)
+
+    def test_gate_missing_or_invalid_recovery_timing(self):
+        for value in (None, float("nan"), float("inf"), -1, True, "900"):
+            with self.subTest(value=value):
+                self.assertEqual(netem.drop_gate([self._gate_record(recovery_ms=value)], 1000),
+                                 ["attempt 1 (drop-10s): missing or invalid recovery timing"])
+        rec = self._gate_record()
+        del rec["recovery_ms"]
+        self.assertEqual(netem.drop_gate([rec], 1000),
+                         ["attempt 1 (drop-10s): missing or invalid recovery timing"])
+
+    def test_gate_invalid_connection_timing(self):
+        for value in (None, float("nan"), float("inf"), -1, True, "5"):
+            with self.subTest(value=value):
+                self.assertEqual(netem.drop_gate([self._gate_record(connect_ms=value)], 1000),
+                                 ["attempt 1 (drop-10s): missing or invalid connection timing"])
+
+    def test_gate_invalid_bound(self):
+        for bound in (None, float("nan"), float("inf"), -1, True, "1000"):
+            with self.subTest(bound=bound):
+                with self.assertRaises(ValueError):
+                    netem.drop_gate([self._gate_record()], bound)
+
+    def test_gate_zero_and_equal_bound(self):
+        self.assertEqual(netem.drop_gate([self._gate_record(connect_ms=0, recovery_ms=0),
+                                         self._gate_record(recovery_ms=1000)], 1000), [])
+        self.assertEqual(netem.drop_gate([self._gate_record(recovery_ms=1001)], 1000),
+                         ["attempt 1 (drop-10s): recovered in 1001 ms, over 1000 ms"])
+
+    def test_gate_preserves_failure_order_and_ignores_baseline(self):
+        records = [self._gate_record(row="baseline", drop_s=None, connect_ms=None),
+                   self._gate_record(recovered_after_drop=False, recovery_ms=None, host_ended="closed"),
+                   self._gate_record(attempt=2, row="switch", drop_s=None, recovery_ms=None)]
+        self.assertEqual(netem.drop_gate(records, 1000),
+                         ["attempt 1 (drop-10s): did not recover: closed",
+                          "attempt 2 (switch): missing or invalid recovery timing"])
+
+    def test_gate_cli_rejects_invalid_bound_before_setup(self):
+        for bound in ("nan", "inf", "-1"):
+            with self.subTest(bound=bound):
+                with unittest.mock.patch("sys.argv", ["netem", "rd", "--blip-at", "3",
+                                                      "--gate-recovery-ms", bound]), \
+                        unittest.mock.patch.object(netem, "setup") as setup, \
+                        unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                    with self.assertRaises(SystemExit) as exit_:
+                        netem.main()
+                self.assertEqual(exit_.exception.code, 2)
+                self.assertIn("must be finite and nonnegative", err.getvalue())
+                setup.assert_not_called()
+
+    def test_stage_join_indexes_input_history_once(self):
+        class CountedRecord(dict):
+            reads = 0
+
+            def __getitem__(self, key):
+                if key == "recv_us":
+                    CountedRecord.reads += 1
+                return super().__getitem__(key)
+
+        log = [CountedRecord(recv_us=i, inject_us=i + 250) for i in range(1, 2049)]
+        samples = [{"sent_ns": i * 1000, "decoded_ns": i * 1000 + 1_000_000}
+                   for i in range(2048, 1920, -1)]
+        rows = netem.stage_samples(samples, log)
+        self.assertEqual(rows, [{"total": 1.0, "up": 0.0, "inject": 0.25}] * len(samples))
+        self.assertLessEqual(CountedRecord.reads, 3 * len(log) + 3 * len(samples))
+
+    def test_stage_join_preserves_first_match_and_sample_order(self):
+        log = [{"recv_us": 2000, "inject_us": 2300},
+               {"recv_us": 1000, "inject_us": 1100},
+               {"recv_us": 1000, "inject_us": 1200}]
+        samples = [{"sent_ns": i, "decoded_ns": i + 1_000_000}
+                   for i in (1_500_000, 1_000_000, 2_001_000, 999_000)]
+        self.assertEqual(netem.stage_samples(samples, log), [
+            {"total": 1.0, "up": 0.5, "inject": 0.3},
+            {"total": 1.0, "up": 0.0, "inject": 0.1},
+            {"total": 1.0},
+            {"total": 1.0, "up": 0.001, "inject": 0.1},
+        ])
 
     def test_stage_join_splits_a_key_press_on_one_clock(self):
         # Viewer ns and host µs on one CLOCK_MONOTONIC: key sent at 1000 µs.
@@ -344,14 +492,68 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
 
 
 class ScreenShareNetemSummaryTests(unittest.TestCase):
-    def summary_rows(self, records):
+    def summary_table(self, records):
         script = PATH.with_name("screen-share-netem-summary.py")
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "attempts.jsonl"
             log.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
             output = subprocess.check_output([sys.executable, str(script), str(log)], text=True)
         return [[cell.strip() for cell in line.strip("|").split("|")]
-                for line in output.splitlines()[2:]]
+                for line in output.splitlines()]
+
+    def summary_rows(self, records):
+        return self.summary_table(records)[2:]
+
+    def test_summary_markdown_header_matches_rows(self):
+        for records in ([], [{"row": "baseline", "connect_ms": 10}, {"row": "switch", "ok": False}]):
+            with self.subTest(records=records):
+                table = self.summary_table(records)
+                self.assertEqual(len(table[0]), 13)
+                self.assertEqual(table[1], ["---"] * len(table[0]))
+                self.assertTrue(all(len(row) == len(table[0]) for row in table[2:]))
+
+    def test_summary_first_frame_reports_sample_coverage(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "connect_ms": 10, "first_frame_ms": 0},
+            {"row": "baseline", "connect_ms": 20, "first_frame_ms": None},
+            {"row": "baseline", "ok": False},
+            {"row": "switch", "ok": False},
+        ])
+        self.assertEqual([row[6] for row in rows], ["0/0 (1/3)", "-/- (0/1)"])
+
+    def test_summary_first_frame_reports_full_coverage(self):
+        rows = self.summary_rows([{"first_frame_ms": 12}, {"first_frame_ms": 12}])
+        self.assertEqual(rows[0][6], "12/12 (2/2)")
+
+    def test_summary_first_frame_phase_coverage(self):
+        rows = self.summary_rows([
+            {"first_frame_ms": 23, "first_frame_stages_ms": {
+                "wait_to_first_receive": 12, "first_receive_to_complete": 8, "complete_to_decode": 3}},
+            {"first_frame_ms": 12, "first_frame_stages_ms": {"complete_to_decode": 0}},
+            {"ok": False},
+        ])
+        self.assertEqual(rows[0][6],
+            "12/23 (2/3); wait 12/12 (1/3); receive 8/8 (1/3); decode 0/3 (2/3)")
+
+    def test_summary_first_frame_invalid_phase_evidence(self):
+        rows = self.summary_rows([
+            {"first_frame_ms": 20, "first_frame_stages_ms": {
+                "wait_to_first_receive": True, "first_receive_to_complete": float("nan"), "complete_to_decode": -1}},
+            {"first_frame_ms": None, "first_frame_stages_ms": []},
+        ])
+        self.assertEqual(rows[0][6],
+            "20/20 (1/2); wait -/- (0/2); receive -/- (0/2); decode -/- (0/2)")
+
+    def test_summary_first_frame_phases_respect_profiles(self):
+        rows = self.summary_rows([
+            {"benchmark_profile": {"workload": "marker"}, "first_frame_ms": 10,
+             "first_frame_stages_ms": {"complete_to_decode": 0}},
+            {"benchmark_profile": {"workload": "motion"}, "first_frame_ms": 30,
+             "first_frame_stages_ms": {"complete_to_decode": 20}},
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertIn("decode 0/0 (1/1)", rows[0][6])
+        self.assertIn("decode 20/20 (1/1)", rows[1][6])
 
     @staticmethod
     def timeout_record(samples, lost, bound=1000):

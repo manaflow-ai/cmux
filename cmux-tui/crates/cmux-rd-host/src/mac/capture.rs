@@ -21,9 +21,8 @@ const PRESENTED_QUEUE_CAPACITY: usize = 4096;
 
 /// H.264 level 5.2's 60 fps limit; larger displays are GPU-scaled, aspect kept.
 const MAX_SIZE: (f64, f64) = (3840.0, 2160.0);
-/// SCK frames in flight: one held for recovery keyframes, one encoding.
 const QUEUE_DEPTH: c_long = 4;
-/// ScreenCaptureKit's accepted queue depths.
+const QUEUE_DEPTH_HIGH_FPS: c_long = 6;
 const QUEUE_DEPTH_RANGE: std::ops::RangeInclusive<c_long> = 3..=8;
 /// The frame rate when the display's refresh rate cannot be read.
 pub const FALLBACK_FPS: u32 = 60;
@@ -589,7 +588,7 @@ unsafe fn new_stream(
         msg::<unsafe extern "C" fn(Id, Sel, c_long)>()(
             config,
             sel(c"setQueueDepth:"),
-            queue_depth(std::env::var("CMUX_RD_SCK_QUEUE_DEPTH").ok().as_deref()),
+            queue_depth(std::env::var("CMUX_RD_SCK_QUEUE_DEPTH").ok().as_deref(), fps),
         );
         // Viewer draws the cursor (cap `cursor`): avoid a double cursor.
         msg::<unsafe extern "C" fn(Id, Sel, bool)>()(config, sel(c"setShowsCursor:"), shows_cursor);
@@ -777,11 +776,12 @@ pub fn refresh_fps(which: &str) -> u32 {
     rate.unwrap_or(FALLBACK_FPS)
 }
 
-/// `CMUX_RD_SCK_QUEUE_DEPTH` (does a deeper pool change Screen tail?), clamped; else [`QUEUE_DEPTH`].
-fn queue_depth(asked: Option<&str>) -> c_long {
+/// `CMUX_RD_SCK_QUEUE_DEPTH` clamped, else 6 above 60 fps or 4.
+fn queue_depth(asked: Option<&str>, fps: u32) -> c_long {
+    let base = if fps > FALLBACK_FPS { QUEUE_DEPTH_HIGH_FPS } else { QUEUE_DEPTH };
     asked
         .and_then(|v| v.trim().parse::<c_long>().ok())
-        .map_or(QUEUE_DEPTH, |d| d.clamp(*QUEUE_DEPTH_RANGE.start(), *QUEUE_DEPTH_RANGE.end()))
+        .map_or(base, |d| d.clamp(*QUEUE_DEPTH_RANGE.start(), *QUEUE_DEPTH_RANGE.end()))
 }
 
 /// Mode shape for the refresh raise.

@@ -43,6 +43,7 @@ struct Sink {
     signals: Arc<Mutex<Signals>>,
     /// Woken on every signal ([`Watch::wait_for_signal`]).
     changed: Arc<Condvar>,
+    stop: Arc<AtomicBool>,
     target: u32,
     start: Instant,
 }
@@ -59,6 +60,11 @@ unsafe extern "C" fn on_signal(
     // SAFETY: refcon is the Sink the watching thread owns for as long as the
     // observer is registered.
     let sink = unsafe { &*(refcon as *const Sink) };
+    // An action may have returned while this worker removes its observer.
+    // Do not start new accessibility queries for a stopped watch.
+    if sink.stop.load(Ordering::Acquire) {
+        return;
+    }
     let name = Cf::retained(notification).and_then(|c| c.as_string()).unwrap_or_default();
     // The element's window: the element itself when it is one, else its
     // AXWindow (menus, the app and elements already gone have none).
@@ -82,8 +88,8 @@ unsafe extern "C" fn on_signal(
 /// answers each registration only at its AX timeout.
 const REGISTER_BUDGET: Duration = Duration::from_millis(150);
 
-/// Watch threads alive at most per app (attached ones end when their action
-/// does; detached ones end when a stalled app answers): past it no new watch
+/// Watch threads alive at most per app, including those still registering
+/// or cleaning up after their action returns. Past this limit no new watch
 /// starts for the app (nothing listens, so its actions are never no_effect)
 /// until one ends.
 const LIVE_MAX: usize = 4;
@@ -130,15 +136,122 @@ impl Drop for Place {
     }
 }
 
+#[repr(C)]
+struct CFRunLoopSourceContext {
+    version: isize,
+    info: *mut c_void,
+    retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(*const c_void)>,
+    copy_description: Option<unsafe extern "C" fn(*const c_void) -> CFTypeRef>,
+    equal: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> u8>,
+    hash: Option<unsafe extern "C" fn(*const c_void) -> usize>,
+    schedule: Option<unsafe extern "C" fn(*mut c_void, CFTypeRef, CFTypeRef)>,
+    cancel: Option<unsafe extern "C" fn(*mut c_void, CFTypeRef, CFTypeRef)>,
+    perform: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRunLoopStop(rl: CFTypeRef);
+    fn CFRunLoopWakeUp(rl: CFTypeRef);
+    fn CFRunLoopSourceCreate(
+        allocator: CFTypeRef,
+        order: isize,
+        context: *mut CFRunLoopSourceContext,
+    ) -> CFTypeRef;
+    fn CFRunLoopSourceSignal(source: CFTypeRef);
+    fn CFRunLoopSourceInvalidate(source: CFTypeRef);
+}
+
+/// Retained `(CFRunLoopRef, CFRunLoopSourceRef)` handle allowing any thread to
+/// stop the watch's run loop immediately without periodic polling.
+///
+/// CoreFoundation documents `CFRunLoopSourceSignal`, `CFRunLoopWakeUp`,
+/// `CFRetain`, and `CFRelease` as thread-safe. Because `CFRunLoopSourceSignal`
+/// sets a sticky signaled bit on the version-0 source, signaling before
+/// `CFRunLoopRunInMode` enters still triggers `stop_perform` immediately with
+/// no lost-wakeup race.
+struct RunLoopStopper {
+    run_loop: CFTypeRef,
+    source: CFTypeRef,
+}
+
+// SAFETY: CoreFoundation run loops and version-0 sources support cross-thread
+// signal/wake/retain/release.
+unsafe impl Send for RunLoopStopper {}
+
+impl RunLoopStopper {
+    /// Creates and retains a stopper for the current thread's run loop and
+    /// attaches a version-0 stop source in `mode`.
+    fn attach(run_loop: CFTypeRef, mode: &Cf) -> Option<(Self, Cf)> {
+        let mut ctx = CFRunLoopSourceContext {
+            version: 0,
+            info: std::ptr::null_mut(),
+            retain: None,
+            release: None,
+            copy_description: None,
+            equal: None,
+            hash: None,
+            schedule: None,
+            cancel: None,
+            perform: Some(stop_perform),
+        };
+        // SAFETY: `ctx` is valid for the duration of `CFRunLoopSourceCreate`,
+        // which copies it. Returns a +1 owned `CFRunLoopSourceRef`.
+        let raw = unsafe { CFRunLoopSourceCreate(std::ptr::null(), 0, &mut ctx) };
+        let source = Cf::created(raw)?;
+        // SAFETY: live run loop, source, and mode on this thread.
+        unsafe { CFRunLoopAddSource(run_loop, source.ptr(), mode.ptr()) };
+        // SAFETY: retain both refs so `RunLoopStopper` owns independent +1 refs.
+        unsafe {
+            CFRetain(run_loop);
+            CFRetain(source.ptr());
+        }
+        Some((Self { run_loop, source: source.ptr() }, source))
+    }
+
+    fn signal(&self) {
+        // SAFETY: owned retained refs; CoreFoundation allows cross-thread
+        // signaling and waking.
+        unsafe {
+            CFRunLoopSourceSignal(self.source);
+            CFRunLoopWakeUp(self.run_loop);
+        }
+    }
+}
+
+impl Drop for RunLoopStopper {
+    fn drop(&mut self) {
+        // SAFETY: balanced with `CFRetain` in `attach`.
+        unsafe {
+            CFRelease(self.source);
+            CFRelease(self.run_loop);
+        }
+    }
+}
+
+unsafe extern "C" fn stop_perform(_info: *mut c_void) {
+    // SAFETY: invoked on the watch's own run loop thread.
+    unsafe { CFRunLoopStop(CFRunLoopGetCurrent()) };
+}
+
+/// Long sleep slice when the event-driven stop source is attached: wakes only
+/// on AX notifications or `RunLoopStopper::signal` (0 Hz idle wakeups).
+const EVENT_DRIVEN_SLICE_SECS: f64 = 3600.0;
+/// Fallback polling slice only if `CFRunLoopSourceCreate` fails.
+const FALLBACK_POLL_SLICE_SECS: f64 = 0.05;
+
 /// A running watch (see the module notes).
 pub(super) struct AxWatch {
     signals: Arc<Mutex<Signals>>,
     changed: Arc<Condvar>,
     stop: Arc<AtomicBool>,
+    stopper: Arc<Mutex<Option<RunLoopStopper>>>,
     listening: bool,
     started: Instant,
-    /// Joined on drop; `None` when the watch was detached (registration
-    /// ran past its budget: the thread ends on its own, nobody waits).
+    /// Detached on drop; `None` when registration already ran past its
+    /// budget. The worker owns its observer, sink and per-app slot through
+    /// cleanup.
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -149,11 +262,21 @@ impl AxWatch {
         let signals = Arc::new(Mutex::new(Signals::default()));
         let changed = Arc::new(Condvar::new());
         let stop = Arc::new(AtomicBool::new(false));
+        let stopper = Arc::new(Mutex::new(None));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
-        let (sig, woke, stp) = (signals.clone(), changed.clone(), stop.clone());
+        let (sig, woke, stp, stop_h) =
+            (signals.clone(), changed.clone(), stop.clone(), stopper.clone());
         let started = Instant::now();
         let Some(place) = Place::take(pid) else {
-            return AxWatch { signals, changed, stop, listening: false, started, thread: None };
+            return AxWatch {
+                signals,
+                changed,
+                stop,
+                stopper,
+                listening: false,
+                started,
+                thread: None,
+            };
         };
         // The place moves into the thread and is given back when it ends
         // (a panic included); a thread that could not start gives it back
@@ -162,7 +285,7 @@ impl AxWatch {
             .name("cu-ax-watch".into())
             .spawn(move || {
                 let _place = place;
-                run(pid, target, sig, woke, stp, ready_tx, started);
+                run(pid, target, sig, woke, stp, stop_h, ready_tx, started);
             })
             .ok();
         let ready = thread.as_ref().map(|_| ready_rx.recv_timeout(REGISTER_BUDGET));
@@ -171,11 +294,16 @@ impl AxWatch {
             // Past the budget: it stops when it gets there; never joined.
             Some(Err(_)) => {
                 stop.store(true, Ordering::Release);
+                if let Some(h) =
+                    stopper.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+                {
+                    h.signal();
+                }
                 (false, None)
             }
             None => (false, None),
         };
-        AxWatch { signals, changed, stop, listening, started, thread }
+        AxWatch { signals, changed, stop, stopper, listening, started, thread }
     }
 }
 
@@ -185,10 +313,11 @@ fn run(
     signals: Arc<Mutex<Signals>>,
     changed: Arc<Condvar>,
     stop: Arc<AtomicBool>,
+    stopper: Arc<Mutex<Option<RunLoopStopper>>>,
     ready: std::sync::mpsc::Sender<bool>,
     start: Instant,
 ) {
-    let sink = Box::new(Sink { signals, changed, target, start });
+    let sink = Box::new(Sink { signals, changed, stop: stop.clone(), target, start });
     let refcon = &*sink as *const Sink as *mut c_void;
     let (Some(app), Some(mode)) = (Ax::application(pid), Cf::string("com.cmuxterm.cu.watch"))
     else {
@@ -209,6 +338,11 @@ fn run(
     let names: Vec<Cf> = NOTIFICATIONS.iter().filter_map(|n| Cf::string(n)).collect();
     let mut added = Vec::new();
     for note in &names {
+        // If registration has overrun the caller's budget, stop trying
+        // additional notifications and clean up the ones already added.
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         // SAFETY: live observer, element and string; refcon outlives the
         // registration (removed below before the sink is dropped).
         if unsafe { AXObserverAddNotification(observer.ptr(), app.ptr(), note.ptr(), refcon) }
@@ -221,15 +355,34 @@ fn run(
     let source = unsafe { AXObserverGetRunLoopSource(observer.ptr()) };
     // SAFETY: this thread's run loop (borrowed).
     let run_loop = unsafe { CFRunLoopGetCurrent() };
-    let ok = !added.is_empty() && !source.is_null();
-    if ok {
+    let ok = !stop.load(Ordering::Acquire) && !added.is_empty() && !source.is_null();
+    let mut stop_source: Option<Cf> = None;
+    let slice_secs = if ok {
         // SAFETY: live run loop, source and mode.
         unsafe { CFRunLoopAddSource(run_loop, source, mode.ptr()) };
-    }
+        if let Some((handle, src)) = RunLoopStopper::attach(run_loop, &mode) {
+            *stopper.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+            stop_source = Some(src);
+            EVENT_DRIVEN_SLICE_SECS
+        } else {
+            FALLBACK_POLL_SLICE_SECS
+        }
+    } else {
+        FALLBACK_POLL_SLICE_SECS
+    };
     let _ = ready.send(ok);
     while ok && !stop.load(Ordering::Acquire) {
-        // SAFETY: runs this thread's loop in the private mode for a slice.
-        unsafe { CFRunLoopRunInMode(mode.ptr(), 0.05, 0) };
+        // SAFETY: runs this thread's loop in the private mode; wakes on AX
+        // notifications or `RunLoopStopper::signal` with zero idle polling.
+        unsafe { CFRunLoopRunInMode(mode.ptr(), slice_secs, 0) };
+    }
+    *stopper.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if let Some(src) = stop_source {
+        // SAFETY: live run loop, source and mode on this thread.
+        unsafe {
+            CFRunLoopRemoveSource(run_loop, src.ptr(), mode.ptr());
+            CFRunLoopSourceInvalidate(src.ptr());
+        }
     }
     if ok {
         // SAFETY: as above.
@@ -266,8 +419,18 @@ impl Watch for AxWatch {
 impl Drop for AxWatch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+        if let Some(h) =
+            self.stopper.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+        {
+            h.signal();
         }
+        // AXObserverRemoveNotification can block on a busy app, and the
+        // run loop may still be finishing a callback. The thread owns all
+        // their state and retains its Place until it has cleaned up.
+        drop(self.thread.take());
     }
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

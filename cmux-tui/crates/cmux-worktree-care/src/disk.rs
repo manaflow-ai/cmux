@@ -119,8 +119,8 @@ fn scan_dir_portable(
             None => None,
         };
         total += bytes;
-        if let Some(idx) = entry_owner {
-            part_totals[idx] += bytes;
+        if let Some(part_total) = entry_owner.and_then(|idx| part_totals.get_mut(idx)) {
+            *part_total += bytes;
         }
         if meta.is_dir() && ctx.device.is_none_or(|d| device_of(&meta) == d) {
             subdirs.push((path, entry_owner, depth + 1));
