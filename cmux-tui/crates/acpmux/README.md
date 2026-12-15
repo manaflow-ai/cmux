@@ -1250,7 +1250,7 @@ A machine that is not yours to update now (reserved for someone else, or someone
 by peer name or ssh host). `machine update`, `--all` and the app's update queue then answer `held` for it
 without reaching it, so its daemon is never restarted; `--release` (or the `--until` time) ends the hold.
 A Linux host that runs `acpmux.service` also gets `acpmux-update.timer` from `machine setup`,
-`machine update` and `machine enroll` (its `update` step, which `machine doctor` reports): every 15 minutes it runs `acpmux machine self-update`, which downloads the newest
+`machine update` and `machine enroll` (its `update` step, which `machine doctor` reports): every 5 minutes it runs `acpmux machine self-update`, which downloads the newest
 daemon-tested feat-cmux-next build (`cmux-tui/channels/feat-cmux-next.json` on files.cmux.com)
 when the installed binary differs, checks its sha256 and updates the daemon the same way, rollback
 included. A build pushed by hand is replaced by the channel's at the next run, unless it is built

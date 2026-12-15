@@ -118,8 +118,10 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
     private let path: String
     private let lock = NSLock()
     private var recorded: [[String]] = []
+    private var shutdownTargets: [Int32] = []
 
     var calls: [[String]] { lock.withLock { recorded } }
+    var shutdownPids: [Int32] { lock.withLock { shutdownTargets } }
 
     init(socketPath: String, home: String? = nil, agentHosts: Bool = true) throws {
         path = socketPath
@@ -142,13 +144,18 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
                 let client = accept(listener, nil, nil)
                 guard client >= 0 else { return }
                 let connection = lock.withLock { recorded.append([]); return recorded.count - 1 }
-                let record: @Sendable (String) -> Void = { [self] method in lock.withLock { recorded[connection].append(method) } }
+                let record: @Sendable (String, Int32?) -> Void = { [self] method, pid in
+                    lock.withLock {
+                        recorded[connection].append(method)
+                        if method == "_acpmux/shutdown", let pid { shutdownTargets.append(pid) }
+                    }
+                }
                 Thread.detachNewThread { Self.serve(client, home: home, agentHosts: agentHosts, record: record) }
             }
         }
     }
 
-    private static func serve(_ client: Int32, home: String?, agentHosts: Bool, record: @Sendable (String) -> Void) {
+    private static func serve(_ client: Int32, home: String?, agentHosts: Bool, record: @Sendable (String, Int32?) -> Void) {
         defer { close(client) }
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
@@ -161,7 +168,8 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
                 buffer.removeSubrange(buffer.startIndex...newline)
                 guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       let id = object["id"] else { continue }
-                record(object["method"] as? String ?? "")
+                let params = object["params"] as? [String: Any]
+                record(object["method"] as? String ?? "", params?["expectedPid"] as? Int32)
                 var result: [String: Any] = [
                     "webUrl": "ws://127.0.0.1:9/?token=t", "pid": Int(getpid()), "build": "other", "agentHosts": agentHosts,
                 ]
