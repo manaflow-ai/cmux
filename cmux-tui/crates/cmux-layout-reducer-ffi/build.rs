@@ -161,5 +161,7 @@ fn main() {
     out.push_str("    None\n}\n");
 
     let dest = Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("dispatch.rs");
-    std::fs::write(&dest, out).unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
+    if std::fs::read(&dest).ok().as_deref() != Some(out.as_bytes()) {
+        std::fs::write(&dest, out).unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
+    }
 }

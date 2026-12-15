@@ -56,12 +56,27 @@ export function updatedVersion(reply: Record<string, unknown>, previous: string)
 /// The agent CLI versions the person chose to skip, by harness id (this browser profile).
 export const SKIPPED = "cmux.acpmux.skippedUpdates";
 
-export function skip(id: string, version: string): void {
+const skipListeners = new Set<() => void>();
+
+export function subscribeSkipped(listener: () => void): () => void {
+  skipListeners.add(listener);
+  return () => {
+    skipListeners.delete(listener);
+  };
+}
+
+export function skip(id: string, version: string): boolean {
+  let stored = false;
   try {
-    globalThis.localStorage?.setItem(SKIPPED, JSON.stringify({ ...skipped(), [id]: version }));
+    if (globalThis.localStorage) {
+      globalThis.localStorage.setItem(SKIPPED, JSON.stringify({ ...skipped(), [id]: version }));
+      stored = true;
+    }
   } catch {
     // No storage (a private window): skipped for this chat only.
   }
+  for (const listener of skipListeners) listener();
+  return stored;
 }
 
 /// An agent CLI update on offer (hq#2569 #12): never a banner over the chat, and never a dot on the
