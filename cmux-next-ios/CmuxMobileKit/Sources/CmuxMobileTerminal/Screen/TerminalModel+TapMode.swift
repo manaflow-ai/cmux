@@ -1,5 +1,26 @@
 #if os(iOS)
+import CmuxMobileDesign
 import UIKit
+
+/// How a terminal tab enters Tap Mode: a prototype of five ways in one build (Settings →
+/// Developer → Switches → Tap Mode Entry). The page menu's row works in all of them.
+public enum TapModeEntry: String, CaseIterable, Sendable {
+    /// A hand key pinned after the compose key: a tap turns the mode on or off; filled while on.
+    case handKey
+    /// A two-finger tap anywhere on the terminal turns it on or off.
+    case twoFingers
+    /// Hiding the keyboard with the keyboard key enters it: a tap on the rows no longer brings
+    /// the keyboard back; the keyboard key does.
+    case hideKey
+    /// A long press on the keyboard key (the first prototype).
+    case longPress
+    /// Only the page menu's row.
+    case menuOnly
+
+    public static var current: TapModeEntry {
+        UserDefaults.standard.string(forKey: CmuxMobilePreferences.Key.tapModeEntry).flatMap(TapModeEntry.init(rawValue:)) ?? .handKey
+    }
+}
 
 /// Tap Mode: a terminal tab where the keyboard never comes up. A tap on the rows does what it
 /// does with the keyboard up, minus raising it: it ends a selection, opens a link, or clicks a

@@ -472,7 +472,8 @@ public final class TerminalModel {
             return
         }
         if keyboardVisible {
-            controller?.hideKeyboard()
+            // Tap Mode Entry `hideKey`: the keyboard put away by its key stays away.
+            if TapModeEntry.current == .hideKey, !findActive { setTapMode(true) } else { controller?.hideKeyboard() }
         } else if findActive {
             // Find is on: the keyboard comes back to its field.
             findFocusRequest += 1

@@ -751,6 +751,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         shellTap = tap
         scrollView.addGestureRecognizer(tap)
         tuiClip.addGestureRecognizer(tuiTap)
+        // Tap Mode Entry `twoFingers`: a two-finger tap anywhere on the rows turns Tap Mode on or off.
+        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
+        twoFingerTap.numberOfTouchesRequired = 2
+        twoFingerTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(twoFingerTap)
         // The model may already have a closed or hidden composer (a page rebuilt for it).
         dockChanged()
         installSelection()
@@ -3739,6 +3744,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// handler a tap on the terminal runs.
     func debugTapTerminal() { terminalTapped() }
     #endif
+
+    @objc private func twoFingerTapped() {
+        guard TapModeEntry.current == .twoFingers else { return }
+        model.toggleTapMode()
+    }
 
     @objc private func terminalTapped() {
         #if DEBUG
