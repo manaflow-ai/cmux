@@ -119,6 +119,7 @@ test("single-login harnesses can sign in before health loads without overriding 
     ["hermes", "hermes model"],
     ["omp", "omp login"],
     ["muse", "muse login"],
+    ["deepseek", "dsh web --port 0"],
   ] as const) {
     expect(loginFor([], [{ id }], id)).toBe(command);
     expect(loginFor([], [{ id, auth: { login: "profile login" } }], id)).toBe("profile login");
