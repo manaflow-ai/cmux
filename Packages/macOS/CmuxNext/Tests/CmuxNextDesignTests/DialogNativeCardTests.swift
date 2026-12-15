@@ -113,10 +113,34 @@ import Testing
     /// A long message scrolls in a bounded box (#37778), and the box ends partway through a line, so the person
     /// sees there is more: a box that ends on a line's edge reads as the whole list (24 workspaces, 11 shown).
     @Test func aLongMessageEndsPartwayThroughALineSoItReadsAsScrolling() throws {
+        try Self.expectEndsPartwayThroughALine(["These workspaces come from the file you picked:"] + (1...24).map { "• project-\($0)" })
+    }
+
+    /// The box ends partway through a line however tall the lines above it are: a first line that wraps onto a second
+    /// one (a long path, a long locale) moves every line below it, and the box still cuts one of them.
+    @Test func aLongMessageWhoseFirstLineWrapsStillEndsPartwayThroughALine() throws {
+        let intro = "These workspaces come from the file you picked, and each one opens with the panes, the tabs and the folders it had when it was saved:"
+        try Self.expectEndsPartwayThroughALine([intro] + (1...24).map { "• project-\($0)" })
+    }
+
+    @Test func aSingleTallParagraphEndsAtAVisualLineMidpointWithinTheLimit() throws {
+        let label = ChromeLabel(wrappingLabelWithString: "Project")
+        label.font = Typography.cardMessage
+        label.preferredMaxLayoutWidth = 120
+        let lineHeight = label.intrinsicContentSize.height
+        let limit = CmuxDialogMetrics.linesMaxHeight
+        #expect(CmuxDialogView.cutHeight([label], spacing: 8) == limit)
+        label.stringValue = String(repeating: "Project ", count: 500)
+        try #require(label.intrinsicContentSize.height > 2 * limit)
+        let cutoff = CmuxDialogView.cutHeight([label], spacing: 8)
+        #expect(cutoff <= limit && cutoff + lineHeight > limit)
+        #expect(cutoff.truncatingRemainder(dividingBy: lineHeight) == lineHeight / 2)
+    }
+
+    private static func expectEndsPartwayThroughALine(_ lines: [String]) throws {
         let center = Self.center()
         let window = Self.window()
         defer { window.close() }
-        let lines = ["These workspaces come from the file you picked:"] + (1...24).map { "• project-\($0)" }
         let id = center.present(CmuxDialogSpec(title: "Import 24 Workspaces?", lines: lines, buttons: [.cancel(), .ok()]),
                                 in: .window(window)) { _ in }
         defer { center.dismiss(id) }
@@ -127,6 +151,7 @@ import Testing
         let shown = clip.bounds
         let labels = Self.all(try #require(scroll.documentView)).compactMap { $0 as? ChromeLabel }
         #expect(labels.count == lines.count)
+        if lines[0].count > 100 { try #require(labels[0].bounds.height > labels[1].bounds.height * 1.5, "fixture: the first line did not wrap") }
         // Only the vertical edges count: a legacy scroller makes the clip narrower than each line.
         func visible(_ label: ChromeLabel) -> CGFloat {
             let frame = label.convert(label.bounds, to: clip)

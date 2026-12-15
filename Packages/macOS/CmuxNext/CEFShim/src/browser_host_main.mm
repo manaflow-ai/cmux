@@ -128,15 +128,17 @@ void TryHosting();
 constexpr int kFirstPaintFallbackMs = 100;
 constexpr char kFirstPaintConsolePrefix[] = "__cmux_first_paint__:";
 
+void OpaqueAfterLoad(int browser_id, uint64_t generation) {
+  if (g_document_paint_reported || generation != g_load_generation || !g_browser ||
+      g_browser->GetIdentifier() != browser_id || !g_set_transparent_background) {
+    return;
+  }
+  g_document_paint_reported = true;
+  g_set_transparent_background(browser_id, 0);
+}
+
 void ScheduleOpaqueAfterLoad(int browser_id, uint64_t generation) {
-  CefPostDelayedTask(TID_UI, base::BindOnce([browser_id, generation]() {
-    if (g_document_paint_reported || generation != g_load_generation || !g_browser ||
-        g_browser->GetIdentifier() != browser_id || !g_set_transparent_background) {
-      return;
-    }
-    g_document_paint_reported = true;
-    g_set_transparent_background(browser_id, 0);
-  }), kFirstPaintFallbackMs);
+  CefPostDelayedTask(TID_UI, base::BindOnce(&OpaqueAfterLoad, browser_id, generation), kFirstPaintFallbackMs);
 }
 
 // Asks again at the end of this turn: the fork refuses while Chromium has

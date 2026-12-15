@@ -60,8 +60,8 @@ permissions:
 # freshness, the guard self-tests and the menu check still fail.
 env:
   CMUX_NEXT_STYLE_GUARDS: warn
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 # feat-cmux-next pushes share one group: a started run finishes, and a newer push replaces the one
 # still pending. Per commit, at about 20 landings an hour, 53 of 60 base runs sat unstarted at once
@@ -105,19 +105,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -140,7 +137,7 @@ jobs:
     # Route this control-plane classifier to the 2-vCPU pool: it only reads the
     # sparse router checkout and emits two strings, so the general cmux-linux
     # pool's larger shared host adds no throughput.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -258,17 +255,14 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A router failure leaves the output empty, and the checks run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -385,18 +379,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # The runner-size guards also run in the ci guard group, but a pull request into feat-cmux-next skips that group
       # unless labeled full-ci (Tier B), so #50338 and #47936 added literal blacksmith-6vcpu-macos-26 pins unseen and
       # the push's red was never fixed forward. These take about 20 s, so every pull request runs them here.
@@ -573,17 +564,14 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -677,23 +665,21 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # A pull request's merge commit and its first parent (the base) for the changed files.
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A mini or fleet Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -763,7 +749,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # setup-python installs 3.9 on Linux; a runner without it takes the one uv installs, if any.
       # The head and the base run on the same machine, so either way they compare like for like.
@@ -808,23 +794,24 @@ jobs:
       - name: Checkout the base
         if: (steps.changes.outputs.base || '') != '' && (steps.changes.outputs.base) != '0000000000000000000000000000000000000000' && steps.changes.outputs.tip != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ steps.changes.outputs.base }}
           path: .guard-base
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+          path: ".guard-base/scripts/ci"
+      # The copied tests go over the base's tests/, as the head's go over tests/: laid over scripts/ci, a base
+      # re-run (base verdicts unread, HTTP 403) ran the base's own tests against the head's ci-stable copies, and
+      # 57 steps were called new reds on runs whose changes held no test (runs 49159009303, 49160336776).
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
+          path: ".guard-base/tests"
+          what: tests
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
       # request's run can fail has a verdict in the base's newest push run of this job, the run the merge gate's
@@ -1021,18 +1008,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # Traced input key, in shadow (cmuxterm-hq RFD 0148 row 9; scripts/ci/traced_inputs.py): the rows of
       # scripts/ci/receipt-inputs/static-checks.txt are what one strace'd run of every step below read (files,
       # directory listings, absent probes), not a hand-written glob, so a change to anything else keeps the key. A
@@ -1111,7 +1095,7 @@ jobs:
         run: python3 cmux-tui/dist/scripts/package_notices.py check-data
 
       # Pull-request dry runs of the nightly's Ghostty notice steps
-      # (.github/nightly-step-coverage.json), on fixtures: the license collector
+      # (.github/nightly-step-coverage.d/), on fixtures: the license collector
       # and verify-ghostty-license-bundle.py behind "Inject the Ghostty
       # dependency licenses", and check_ghostty_vt_notices.py's --license-manifest
       # mode behind "libghostty-vt Zig packages are covered by the notices".
@@ -1338,18 +1322,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Trace every static-checks step and audit the committed list
         if: ${{ needs.static-checks.outputs.would_skip == 'true' }}
         timeout-minutes: 35
@@ -1420,6 +1401,7 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -1510,23 +1492,21 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # The pull request's own files: its merge commit against that commit's first parent, the base it was merged
       # onto. pull_request.base.sha lags that parent once the base moves, and a diff from it also lists every commit
       # merged into the base in between: run 46051655127 (cmux#62280, no shelf input) diffed fb1aef0c against a
@@ -1637,9 +1617,10 @@ jobs:
     if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && (needs.workflow-start-lint.outputs.ios_placeholder != 'false' || vars.IOS_PLACEHOLDER_BOUNDS_EVERY_HEAD == '1') && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 10
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1698,9 +1679,10 @@ jobs:
     if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && needs.workflow-start-lint.outputs.spec_checks != 'false' && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 15
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 32
     permissions:
       contents: read
     steps:
@@ -1742,17 +1724,38 @@ jobs:
         run: python3 -I tests/test_ci_spec_checks.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
+      # The SDK generator tests run gofmt. A ctl-linux slot runs these steps on its pool machine, not in the image,
+      # and some pool machines have no Go (2026-12-12: "Go SDK generation requires gofmt on PATH"), so the job sets Go up itself when the machine lacks it, then fails fast if gofmt is still
+      # missing, naming the runner, instead of as 8 generator test errors.
+      - name: Is Go on this machine
+        id: go-present
+        shell: bash
+        run: |
+          if command -v gofmt >/dev/null 2>&1; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up Go (the machine has none)
+        if: steps.go-present.outputs.present != 'true'
+        timeout-minutes: 5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
+      - name: The spec checks' tools are on PATH
+        shell: bash
+        run: |
+          missing=()
+          for tool in python3 gofmt; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then
+            echo "::error::${RUNNER_NAME:-this runner} has no ${missing[*]} on PATH; the spec checks need them"
+            exit 1
+          fi
       - name: Spec inventory, SDK schema, resource boundary, generated bindings
         timeout-minutes: 10
         env:
@@ -1817,9 +1820,10 @@ jobs:
     # occupying a larger cmux-linux host.
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 10
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1878,17 +1882,14 @@ jobs:
             scripts/ci/ci_process_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Does this change touch a workflow or the lint
         id: touched
         timeout-minutes: 1
@@ -2098,18 +2099,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: cmux-next crash ratchet
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -2245,21 +2243,18 @@ jobs:
           # 45305463226), and sparse settings in the workspace's own .git would leak into the next job on a reused
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+          path: ".base-red-src/scripts/ci"
+      - name: Lay ci-stable copied tests
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: ".base-red-src/scripts/ci"
+          what: tests
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -2360,23 +2355,21 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # HEAD^1: a pull request's base for the registry check.
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -2486,7 +2479,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Set up Rust for the tailnet build-script fixture
         if: ${{ !cancelled() }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -3007,19 +3000,16 @@ jobs:
         with:
           persist-credentials: false
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+          path: ".base-red-src/scripts/ci"
+      - name: Lay ci-stable copied tests
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: ".base-red-src/scripts/ci"
+          what: tests
       - name: Write the verdict
         env:
           RESULT: ${{ needs.tooling-tests.result }}

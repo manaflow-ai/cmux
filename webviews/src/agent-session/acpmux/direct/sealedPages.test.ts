@@ -94,4 +94,111 @@ describe("SealedPages", () => {
     expect(pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds: ["other"] })).toBeUndefined();
     expect(pages.get({ sessionId: "a", afterSeq: 10, beforeSeq: 80, limit: 400, kinds })).toBeUndefined();
   });
+
+  test("a turn window answers only the same window ask, never a slice", () => {
+    const pages = new SealedPages();
+    const kinds = ["transcript"];
+    const window = { sessionId: "a", beforeSeq: 100, turns: 24, cursor: "w1.100", limit: 400, kinds };
+    pages.note(window, page(60, 99, 500, { cursor: "w1.60" }));
+    expect((pages.get(window) as { cursor: string }).cursor).toBe("w1.60");
+    expect(pages.get({ ...window, cursor: "w1.99" })).toBeUndefined();
+    expect(pages.get({ ...window, turns: 8 })).toBeUndefined();
+    // A window is no page for a beforeSeq read, nor sliced for another window inside it.
+    expect(pages.get({ sessionId: "a", beforeSeq: 100, limit: 400, kinds })).toBeUndefined();
+    expect(pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds })).toBeUndefined();
+    expect(pages.get({ ...window, beforeSeq: 80, cursor: "w1.80" })).toBeUndefined();
+  });
+
+  test("mutation isolation holds across note, get, and sliced reads for nested objects and arrays", () => {
+    const pages = new SealedPages();
+    const ask = { sessionId: "iso", beforeSeq: 100, limit: 50, kinds: ["transcript"] };
+    const input = {
+      events: Array.from({ length: 20 }, (_, i) => ({
+        seq: 80 + i,
+        kind: "transcript",
+        msg: { nested: { list: [i, { text: `v${i}` }] } },
+      })),
+      lastSeq: 500,
+      hasMore: true,
+      meta: { tag: "orig", tags: ["a", "b"] },
+    };
+    pages.note(ask, input);
+    // Mutate caller input after note(): cached copy must stay untouched.
+    input.events[0]!.msg.nested.list[0] = -1;
+    input.meta.tag = "mutated";
+    input.meta.tags.push("c");
+
+    const hit = pages.get(ask) as typeof input;
+    expect(hit.events[0]!.msg.nested.list[0]).toBe(0);
+    expect(hit.meta.tag).toBe("orig");
+    expect(hit.meta.tags).toEqual(["a", "b"]);
+
+    // Mutate sliced result: cached copy must stay untouched.
+    const sliced = pages.get({ sessionId: "iso", beforeSeq: 90, limit: 5, kinds: ["transcript"] }) as typeof input;
+    expect(sliced.events.map((e) => e.seq)).toEqual([85, 86, 87, 88, 89]);
+    sliced.events[0]!.msg.nested.list[0] = 999;
+    sliced.meta.tag = "mutated-slice";
+    const slicedAgain = pages.get({ sessionId: "iso", beforeSeq: 90, limit: 5, kinds: ["transcript"] }) as typeof input;
+    expect(slicedAgain.events[0]!.msg.nested.list[0]).toBe(5);
+    expect(slicedAgain.meta.tag).toBe("orig");
+  });
+
+  test("rejects cyclic objects and oversized pages without retaining partial entries", () => {
+    const pages = new SealedPages(10_000, 1_000);
+    const cyclic: Record<string, unknown> = { events: [{ seq: 1, msg: {} }], lastSeq: 10, hasMore: false };
+    (cyclic.events as Record<string, unknown>[])[0]!.self = cyclic;
+    pages.note({ sessionId: "c", beforeSeq: 2 }, cyclic);
+    expect(pages.size).toBe(0);
+    expect(pages.bytes).toBe(0);
+
+    // Oversized page aborts early and leaves cache clean.
+    const big = {
+      events: [{ seq: 1, msg: { text: "x".repeat(2_000) } }],
+      lastSeq: 10,
+      hasMore: false,
+    };
+    pages.note({ sessionId: "c", beforeSeq: 2 }, big);
+    expect(pages.size).toBe(0);
+    expect(pages.bytes).toBe(0);
+  });
+
+  test("handles unsorted events, duplicate seq boundaries, and non-plain values cleanly", () => {
+    const pages = new SealedPages();
+    const kinds = ["transcript"];
+    const created = new Date("2026-12-01T00:00:00Z");
+    const unsorted = {
+      events: [
+        { seq: 30, msg: { when: created } },
+        { seq: 10, msg: { when: created } },
+        { seq: 20, msg: { when: created } },
+      ],
+      lastSeq: 100,
+      hasMore: false,
+    };
+    pages.note({ sessionId: "u", beforeSeq: 31, kinds }, unsorted);
+    const slice = pages.get({ sessionId: "u", beforeSeq: 25, kinds }) as typeof unsorted;
+    expect(slice.events.map((e) => e.seq)).toEqual([10, 20]);
+    expect(slice.events[0]!.msg.when).toBeInstanceOf(Date);
+    expect(slice.events[0]!.msg.when.getTime()).toBe(created.getTime());
+    expect(slice.events[0]!.msg.when).not.toBe(created);
+  });
+
+  test("secondary shape and chat indexes stay clean across LRU eviction, dropChat, and clear", () => {
+    const one = JSON.stringify(page(1, 20, 1_000)).length;
+    const pages = new SealedPages(one * 3 + 300, one * 2);
+    for (let chat = 0; chat < 5; chat += 1) {
+      pages.note({ sessionId: `chat-${chat}`, beforeSeq: 21, kinds: ["transcript"] }, page(1, 20, 1_000));
+    }
+    expect(pages.size).toBeLessThanOrEqual(3);
+    expect(pages.bytes).toBeLessThanOrEqual(one * 3 + 300);
+    // Evicted chats cannot be sliced either.
+    expect(pages.get({ sessionId: "chat-0", beforeSeq: 15, kinds: ["transcript"] })).toBeUndefined();
+    expect(pages.get({ sessionId: "chat-4", beforeSeq: 15, kinds: ["transcript"] })).toBeDefined();
+
+    pages.dropChat("chat-4");
+    expect(pages.get({ sessionId: "chat-4", beforeSeq: 15, kinds: ["transcript"] })).toBeUndefined();
+    pages.clear();
+    expect(pages.size).toBe(0);
+    expect(pages.bytes).toBe(0);
+  });
 });

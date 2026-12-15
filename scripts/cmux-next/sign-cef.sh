@@ -25,9 +25,15 @@
 # builds (ad hoc), scripts/sign-cmux-bundle.sh for Developer ID release
 # signing, before the main bundle is signed.
 #
-# Usage: sign-cef.sh <app> <identity>
+# Usage: sign-cef.sh <app> <identity> [--framework-only]
 #   identity "-" signs ad hoc without the hardened runtime.
+#   --framework-only signs only Chromium Embedded Framework.framework (and its
+#     nested Libraries/*.dylib), leaving the shim and Helper apps untouched.
 # Env: CMUX_TIMESTAMP=none skips the secure timestamp for a real identity.
+#   CMUX_CEF_SKIP_FRAMEWORK_SIGN=1 (only honored for ad-hoc identity "-" when
+#     CMUX_CEF_REUSE_FRAMEWORK is unset and the framework already passes
+#     `codesign --verify --strict`): skips re-signing the framework so an
+#     APFS-cloned cached dev framework keeps its shared physical blocks.
 #   CMUX_CEF_REUSE_FRAMEWORK=<Chromium Embedded Framework.framework> from an
 #   earlier signed build (the nightly passes the one the feed serves): when it
 #   holds the same code signed the same way as the framework just signed here,
@@ -41,15 +47,25 @@
 # Does nothing and exits 0 when the app embeds no CEF framework.
 set -euo pipefail
 
-app="${1:?usage: sign-cef.sh <app> <identity>}"
-identity="${2:?usage: sign-cef.sh <app> <identity>}"
+app="${1:?usage: sign-cef.sh <app> <identity> [--framework-only]}"
+identity="${2:?usage: sign-cef.sh <app> <identity> [--framework-only]}"
+framework_only=0
+if [[ "${3:-}" == "--framework-only" ]]; then
+  framework_only=1
+elif [[ -n "${3:-}" ]]; then
+  echo "usage: sign-cef.sh <app> <identity> [--framework-only]" >&2
+  exit 2
+fi
 frameworks="$app/Contents/Frameworks"
 framework="$frameworks/Chromium Embedded Framework.framework"
 [[ -d "$framework" ]] || exit 0
 
 flags=(--force --sign "$identity")
 # Every signature goes through codesign-retry.sh: Apple's timestamp service fails for a moment now and then.
-sign_tool="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/codesign-retry.sh"
+scripts_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sign_tool="$scripts_root/codesign-retry.sh"
+# shellcheck source=../codesign-parallel.sh
+source "$scripts_root/codesign-parallel.sh"
 if [[ "$identity" != "-" ]]; then
   flags+=(--options runtime)
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then
@@ -61,7 +77,7 @@ fi
 
 jit="$(mktemp "${TMPDIR:-/tmp}/cmux-cef-helper-jit.XXXXXX")"
 cdm="$(mktemp "${TMPDIR:-/tmp}/cmux-cef-helper-cdm.XXXXXX")"
-trap 'rm -f "$jit" "$cdm"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$jit" "$cdm"' EXIT
 cat > "$jit" <<'ENT'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -125,8 +141,14 @@ not_reusable() {
 reuse="${CMUX_CEF_REUSE_FRAMEWORK:-}"
 [[ -n "$reuse" && -d "$reuse" ]] || reuse=""
 
-for lib in "$framework/Versions/A/Libraries/"*.dylib; do
-  [[ -f "$lib" ]] || continue
+skip_framework_sign=0
+if [[ "${CMUX_CEF_SKIP_FRAMEWORK_SIGN:-0}" == "1" && "$identity" == "-" && -z "$reuse" ]] &&
+  codesign --verify --strict "$framework" >/dev/null 2>&1; then
+  skip_framework_sign=1
+fi
+
+sign_cef_library() {
+  local lib="$1" earlier why
   "$sign_tool" "${flags[@]}" "$lib"
   # The framework seals each library's whole file, signature included, so a
   # library's fresh time stamp alone would change the framework's CDHash (two
@@ -137,40 +159,54 @@ for lib in "$framework/Versions/A/Libraries/"*.dylib; do
     why="$(not_reusable "$lib" "$earlier" "$(fingerprint "$lib")" "$(fingerprint "$earlier" 2>/dev/null || true)")"
     if [[ -z "$why" ]]; then cp -p "$earlier" "$lib"; fi
   fi
-done
-"$sign_tool" "${flags[@]}" "$framework"
+}
 
-if [[ -n "$reuse" ]]; then
-  why="$(not_reusable "$framework" "$reuse" "$(framework_fingerprint "$framework")" "$(framework_fingerprint "$reuse")")"
-  if [[ -z "$why" ]]; then
-    staged="$frameworks/.cef-reuse"
-    rm -rf "$staged"
-    mkdir "$staged"
-    ditto "$reuse" "$staged/${framework##*/}"
-    if codesign --verify --strict "$staged/${framework##*/}"; then
-      rm -rf "$framework"
-      mv "$staged/${framework##*/}" "$framework"
-      echo "sign-cef: reused the signed Chromium framework of $reuse (same code, same signer)"
-    else
-      why="its copy does not verify"
+if (( ! skip_framework_sign )); then
+  cmux_codesign_parallel_init
+  for lib in "$framework/Versions/A/Libraries/"*.dylib; do
+    [[ -f "$lib" ]] || continue
+    cmux_codesign_parallel_run "${lib##*/}" sign_cef_library "$lib"
+  done
+  cmux_codesign_parallel_wait
+  "$sign_tool" "${flags[@]}" "$framework"
+
+  if [[ -n "$reuse" ]]; then
+    why="$(not_reusable "$framework" "$reuse" "$(framework_fingerprint "$framework")" "$(framework_fingerprint "$reuse")")"
+    if [[ -z "$why" ]]; then
+      staged="$frameworks/.cef-reuse"
+      rm -rf "$staged"
+      mkdir "$staged"
+      ditto "$reuse" "$staged/${framework##*/}"
+      if codesign --verify --strict "$staged/${framework##*/}"; then
+        rm -rf "$framework"
+        mv "$staged/${framework##*/}" "$framework"
+        echo "sign-cef: reused the signed Chromium framework of $reuse (same code, same signer)"
+      else
+        why="its copy does not verify"
+      fi
+      rm -rf "$staged"
     fi
-    rm -rf "$staged"
+    if [[ -n "$why" ]]; then echo "sign-cef: kept the fresh Chromium framework signature; $reuse: $why"; fi
   fi
-  if [[ -n "$why" ]]; then echo "sign-cef: kept the fresh Chromium framework signature; $reuse: $why"; fi
 fi
 
+if (( framework_only )); then
+  exit 0
+fi
+
+cmux_codesign_parallel_init
 if [[ -f "$frameworks/libcmux_cef_shim.dylib" ]]; then
-  "$sign_tool" "${flags[@]}" "$frameworks/libcmux_cef_shim.dylib"
+  cmux_codesign_parallel_run "libcmux_cef_shim.dylib"     "$sign_tool" "${flags[@]}" "$frameworks/libcmux_cef_shim.dylib"
 fi
 for helper in "$frameworks"/*" Helper.app" "$frameworks"/*" Helper ("*").app"; do
   [[ -d "$helper" ]] || continue
   case "$helper" in
     *" Helper.app")
-      "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" ;;
     *" Helper (GPU).app"|*" Helper (Renderer).app")
-      "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" ;;
     *)
-      "$sign_tool" "${flags[@]}" "$helper" ;;
+      cmux_codesign_parallel_run "${helper##*/}"         "$sign_tool" "${flags[@]}" "$helper" ;;
   esac
 done
 # The Chromium host app (embed-cef.sh, Debug builds): Chromium's browser
@@ -179,5 +215,8 @@ done
 # that miss from becoming the script's exit status (a bare `[[ ]] &&` as the
 # loop's last command made sign-cef.sh exit 1 and failed Embed CEF).
 for host_app in "$frameworks"/*" Chromium Host.app"; do
-  if [[ -d "$host_app" ]]; then "$sign_tool" "${flags[@]}" "$host_app"; fi
+  if [[ -d "$host_app" ]]; then
+    cmux_codesign_parallel_run "${host_app##*/}" "$sign_tool" "${flags[@]}" "$host_app"
+  fi
 done
+cmux_codesign_parallel_wait

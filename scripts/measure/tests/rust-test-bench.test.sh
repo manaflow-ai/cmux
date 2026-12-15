@@ -66,4 +66,26 @@ run 2 acpmux ordinary enable=CMUX_AGENT_PANE_COMPILE_HINTS legs=baseline
 run 2 acpmux duress_bench enable=ACPMUX_DURESS
 run 2 "${duress[@]}" config=debug
 run 2 acpmux duress_bench target=test:duress_daemon config=release ignored=1 enable=ACPMUX_DURESS legs=cpu
+# source= on a checkout the CI overlay changed (a tracked file under scripts/ci differs from the
+# commit): the measured tree is source=, not a refused checkout, and the step's commit comes back.
+real_git="$(PATH="${PATH#"$tmp/bin:"}" command -v git)"
+mkdir -p "$tmp/gitbin"
+printf '#!/bin/sh\ncase "$1" in submodule) exit 0 ;; esac\nexec %s "$@"\n' "$real_git" >"$tmp/gitbin/git"
+chmod +x "$tmp/gitbin/git"
+g() { "$real_git" -C "$root" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null; }
+mkdir -p "$root/scripts/ci"
+echo one >"$root/scripts/ci/one-job.sh"
+g init -q && g add -A && g commit -qm source
+source_sha="$("$real_git" -C "$root" rev-parse HEAD)"
+echo two >"$root/scripts/ci/one-job.sh"
+g commit -qam step
+step_sha="$("$real_git" -C "$root" rev-parse HEAD)"
+echo overlay >"$root/scripts/ci/one-job.sh"
+: >"$tmp/calls"
+status=0
+(cd "$root" && CALLS_LOG="$tmp/calls" CMUX_CI_STEP_KEY=test PATH="$tmp/gitbin:$tmp/bin:$PATH" \
+  bash scripts/measure/rust-test-bench.sh acpmux ordinary "source=$source_sha" target=lib) >"$tmp/output" 2>&1 || status=$?
+[[ "$status" == 0 ]] || { cat "$tmp/output"; echo "source= on an overlaid checkout exited $status"; exit 1; }
+grep -qF "RUST-TEST-BENCH tree: $source_sha" "$tmp/output" || { cat "$tmp/output"; echo "source= was not the measured tree"; exit 1; }
+[[ "$("$real_git" -C "$root" rev-parse HEAD)" == "$step_sha" ]] || { echo "the step's commit did not come back"; exit 1; }
 echo 'rust-test-bench: arguments, forwarding, fresh reports and failures passed'

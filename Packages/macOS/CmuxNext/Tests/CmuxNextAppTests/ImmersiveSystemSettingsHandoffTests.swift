@@ -222,6 +222,58 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(services.accountTrips == ["signIn", "checkout:next_pro", "billing"])
     }
 
+    @Test func immersivePricingYieldsForTheLiveAccountFlows() async throws {
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .agents)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        let provider = ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+        let op = "cmux.onboarding.immersive"
+        let scripted = PageCallContext(page: op)
+        let click = PageCallContext(page: op, userGesture: true, gestureEvent: 1)
+        var requestedPlan: String?
+        var browserURLs: [URL] = []
+        let (checkouts, checkoutReady) = AsyncStream<@MainActor (URL) -> Void>.makeStream()
+        let (signIns, signInStarted) = AsyncStream<[OnboardingHandoffReason]>.makeStream()
+        let stop = state.bindRuntimeFeatureFlags(
+            read: { OnboardingFeatureFlags(pricingWall: true) }, isSignedIn: { false },
+            refresh: {}, observe: { _ in {} }, recordExposure: { _ in },
+            openBilling: { plan, open in
+                requestedPlan = plan
+                checkoutReady.yield(open)
+                checkoutReady.finish()
+            },
+            signIn: {
+                signInStarted.yield(model.handoff.log)
+                signInStarted.finish()
+            },
+            openCheckoutURL: { url in
+                #expect(model.handoff.log == [.checkout])
+                browserURLs.append(url)
+            }
+        )
+        defer { stop() }
+        state.stage = .pricingWall
+
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: scripted)
+        }
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: scripted)
+        }
+        #expect(requestedPlan == nil)
+        _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: click)
+        var checkoutAttempts = checkouts.makeAsyncIterator()
+        let openCheckout = try #require(await checkoutAttempts.next())
+        #expect(requestedPlan == "next_pro")
+        #expect(model.handoff.log.isEmpty)
+        let url = try #require(URL(string: "https://cmux.com/pricing"))
+        openCheckout(url)
+        #expect(browserURLs == [url])
+
+        _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: click)
+        var attempts = signIns.makeAsyncIterator()
+        #expect(await attempts.next() == [.checkout, .cmuxSignIn])
+    }
+
     /// The onboarding page runs no app action itself (no `cmux.app.action.run`): a screen reaches cmux.com, System
     /// Settings or a sign-in only through its provider's ops, which take the hand-off route.
     @Test func theOnboardingPageRunsNoActionOutsideTheRoute() {

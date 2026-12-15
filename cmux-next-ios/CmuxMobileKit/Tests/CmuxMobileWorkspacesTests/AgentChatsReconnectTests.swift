@@ -120,7 +120,7 @@ struct AgentChatsReconnectTests {
     /// earlier" past the bound, and the fresh page as soon as the Mac answers again.
     @Test func listedRowsStayWhileItReconnectsAndRefreshWhenTheMacIsBack() async {
         let memory = AgentChatsMemory()
-        memory.keep(AgentChatPage(chats: [Self.chat("a"), Self.chat("b")], nextCursor: nil), for: "mac-1")
+        memory.keep(AgentChatPage(chats: [Self.chat("a"), Self.chat("b")], nextCursor: nil), for: "mac-1", readIn: memory.generation)
         let backend = FlakyBackend()
         let time = Time()
         let model = model(backend, time, memory: memory)

@@ -78,3 +78,37 @@ async fn a_folder_made_later_is_followed() {
     assert_eq!(entry, Ok(Some(())), "an entry in the folder made later did not wake the loop");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Replacing a folder at the same path must move the vnode watch onto the new inode.
+/// Repeat the replacement to catch a watcher that heals only the first transition.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_folder_at_the_same_path_is_followed() {
+    let dir = scratch("replacement");
+    let sessions = dir.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let (signal, mut woke) = crate::hub::harness_watch::wake_slot();
+    let mut watch = DesktopWatch::new(signal);
+    watch.follow(std::slice::from_ref(&sessions));
+
+    for generation in 0..3 {
+        std::fs::rename(&sessions, dir.join(format!("retired-{generation}"))).unwrap();
+        std::fs::create_dir(&sessions).unwrap();
+        watch.follow(std::slice::from_ref(&sessions));
+
+        // Drain rename/create notifications so only an entry in the replacement can pass.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while woke.try_recv().is_ok() {}
+        std::fs::write(sessions.join("7.json"), "{}").unwrap();
+        let entry = tokio::time::timeout(Duration::from_secs(10), woke.recv()).await;
+        assert_eq!(entry, Ok(Some(())), "an entry in replacement {generation} was missed");
+    }
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while woke.try_recv().is_ok() {}
+    watch.follow(std::slice::from_ref(&sessions));
+    let quiet = tokio::time::timeout(Duration::from_millis(400), woke.recv()).await;
+    assert!(quiet.is_err(), "an unchanged replacement folder woke the loop");
+    watch.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

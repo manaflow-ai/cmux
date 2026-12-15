@@ -345,6 +345,10 @@ public final class WorkspaceSync {
         get async { listLaneDone + (await listLane?.replyBytes ?? 0) }
     }
 
+    /// The list is being read in full now (its pages are on the list's channel): background reads
+    /// on this Mac's link (the agent chat's older pages kept ahead) wait for it.
+    var readsWholeList: Bool { listLane != nil }
+
     /// Closes a read's list channel, keeping what it delivered in the line's count.
     private func endListPages(_ lane: WorkspaceListLane) async {
         let bytes: UInt64 = await lane.replyBytes
@@ -1436,8 +1440,11 @@ public final class WorkspaceSync {
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
         let reader = listPages(for: client)
         do {
+            // The bind shows this list and then refreshes: that refresh asks what changed while the
+            // pages were read (`catchUpLater`), so the rows are not held back for it.
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
-                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
+                                                       resume: resume, macID: macID, window: Self.listWindow,
+                                                       catchUpLater: true, saved: saved,
                                                        firstRows: firstRows, request: reader.page)
             await endListPages(reader.lane)
             return whole

@@ -299,7 +299,17 @@ where
             tokio::time::sleep(HANDOVER_RETRY).await;
             continue;
         }
-        if hung_holder::stalled(unanswered, hung_holder::beat_of(&home, pid), bounds) {
+        // Only a start the person asked for (`acpmux daemon start`) replaces a stalled holder
+        // from here. Any other command that dials a daemon (a `bg output` poll, `gh-read`,
+        // `new`) waits for it and then fails naming it: a stalled holder is most often a busy
+        // daemon on a loaded host, not a dead one, and replacing it ends every chat it serves.
+        // 2026-12-06 a `gh-read` and 2026-12-13 an `acpmux bg output` poll loop SIGTERMed the
+        // serving daemon this way. The daemon's own starts (`daemon run`: `take_over.rs`,
+        // `lock_wait.rs`, `handover.rs`) and `daemon restart` (`cli/shutdown.rs`) still replace
+        // a hung holder.
+        if may_replace_holder()
+            && hung_holder::stalled(unanswered, hung_holder::beat_of(&home, pid), bounds)
+        {
             match hung_holder::stand(&home) {
                 Ok(_standing) => {
                     let why =
@@ -338,6 +348,13 @@ where
         }
         tokio::time::sleep(HANDOVER_RETRY).await;
     }
+}
+
+/// Whether this command may replace a home's stalled lock holder from [`wait_on_holder`]: only
+/// `acpmux daemon start` ([`EXPLICIT_START`]).
+#[cfg(unix)]
+pub(super) fn may_replace_holder() -> bool {
+    EXPLICIT_START.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Set by `acpmux daemon start`: the person asked for a daemon in this home and at this socket,

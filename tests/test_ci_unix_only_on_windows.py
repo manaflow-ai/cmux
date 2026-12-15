@@ -405,6 +405,25 @@ class Coverage(unittest.TestCase):
         for crate_dir in uow.DEFAULT_CRATES:
             self.assertIn(f'"{crate_dir}/**"', step, "ci/steps.toml inputs miss this crate")
 
+    def test_computer_use_has_windows_source_preflight(self):
+        # The explicit scan is temporary until the canonical default crate set
+        # includes Computer Use. Require exactly one scan in either arrangement.
+        import tomllib
+
+        crate = "cmux-tui/crates/cmux-computer-use"
+        step = tomllib.loads((ROOT / "ci/steps.toml").read_text(encoding="utf-8"))["step"]["unix-only-on-windows"]
+        self.assertIn(f"{crate}/**", step["inputs"])
+        commands = [line.strip() for line in step["run"].splitlines()]
+        default = "python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1"
+        explicit = f"python3 -I scripts/ci/unix_only_on_windows.py --github --crate {crate} || rc=1"
+        self.assertEqual(commands.count(default), 1, "keep the default scanner invocation")
+        self.assertEqual(commands.count('exit "$rc"'), 1, "propagate scan failures")
+        self.assertEqual(
+            int(crate in uow.DEFAULT_CRATES) + commands.count(explicit),
+            1,
+            "Computer Use must be scanned exactly once, explicitly or in DEFAULT_CRATES",
+        )
+
     def test_real_cmux_host_is_clean(self):
         # The fixed red itself: agent_home_pull's spawn and tests sit behind cfg(unix).
         crate = ROOT / "cmux-tui/crates/cmux-host"

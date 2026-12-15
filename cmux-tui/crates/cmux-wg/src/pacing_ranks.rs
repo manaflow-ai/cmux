@@ -7,7 +7,7 @@
 //!   rank has a backlog here, every connection of a worse rank sends no
 //!   fresh data.
 //! - A strict rank past [`ABSOLUTE_RANKS`] leaves the strict ranks after it
-//!   one byte in [`GUARD_PART`] (the guard): a long transfer of a better
+//!   [`GUARD_SHARE_PERCENT`] of the bytes (the guard): a long transfer of a better
 //!   rank slows what the user looks at and never stops it. The weighted
 //!   ranks get none of it.
 //! - Ranks past [`STRICT_RANKS`] share what the strict ones leave, by weight
@@ -32,14 +32,56 @@ pub const UNRANKED: u8 = 100;
 /// How long a connection a better rank holds goes without sending data
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
+/// How long the last strict rank ([`STRICT_RANKS`], the Workspaces list) goes on holding the
+/// weighted ranks after it last had a backlog here, while it still has data unacknowledged.
+/// A bulk read has nothing queued here between two windows while it waits for
+/// acknowledgements, most of all in its first seconds when the window is small; measured (a
+/// 2000 KB list, 8 background chats, no tab open) 144 KB of background left through those
+/// gaps and the list's window grew more slowly behind them. Longer than a relay's round
+/// trip (300 ms measured), so the hold lasts from one window to the next; short enough
+/// that a list that stalls frees the rest in half a second. Only that rank lingers: a tab
+/// on screen (a better strict rank) sends as its program writes, and its gaps are idle time
+/// the list and the background use. The starve rule still gives each held stream its packet.
+pub(crate) const LINGER: Duration = Duration::from_millis(500);
 /// Ranks up to this one are strict; the ranks past it share by weight.
 pub const STRICT_RANKS: u8 = 50;
 /// Strict ranks up to this one hold every worse rank outright. A strict rank past it leaves
 /// the strict ranks after it the guard's share.
 pub const ABSOLUTE_RANKS: u8 = 25;
 /// The guard: of the bytes a strict rank past [`ABSOLUTE_RANKS`] and the strict ranks it
-/// holds send together, the held ones send one in this many (20%).
-pub(super) const GUARD_PART: u64 = 5;
+/// holds send together, the held ones' share in percent. With the phone link's ranks it is
+/// the floor a full read of the Workspaces list keeps under the tab on screen: a chat or a
+/// terminal that never stops sending slows the list and does not stop it. **0 makes the
+/// holding rank strictly first** (the held ranks then get only the starve floor).
+/// [`GUARD_SHARE_ENV`] overrides it for a process.
+pub const GUARD_SHARE_PERCENT: u64 = 20;
+/// `CMUX_WG_RANK_GUARD_PERCENT`: [`GUARD_SHARE_PERCENT`] for this process, 0 to 50, read once.
+pub const GUARD_SHARE_ENV: &str = "CMUX_WG_RANK_GUARD_PERCENT";
+/// The most the held ranks may be given: past a half the holding rank would not be first.
+const GUARD_SHARE_MAX: u64 = 50;
+
+/// The guard's share of one tunnel ([`GUARD_SHARE_PERCENT`] unless set).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct GuardShare(u64);
+
+impl Default for GuardShare {
+    fn default() -> Self {
+        static FROM_ENV: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        Self(*FROM_ENV.get_or_init(|| {
+            std::env::var(GUARD_SHARE_ENV)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map_or(GUARD_SHARE_PERCENT, |percent| percent.min(GUARD_SHARE_MAX))
+        }))
+    }
+}
+
+impl GuardShare {
+    /// What `sent` bytes of the holding rank bank for the ranks it holds.
+    pub(super) fn banked(self, sent: u64) -> u64 {
+        sent * self.0 / (100 - self.0)
+    }
+}
 /// The most the guard banks: two full packets, so the held ranks' share leaves spread out.
 pub(super) const GUARD_MAX: u64 = 3000;
 /// Virtual time per byte at weight 1.
@@ -56,12 +98,14 @@ pub(super) fn weight_of(rank: u8) -> u64 {
 /// What may hold a connection for its rank at one moment ([`Pacer::holders`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Holders {
-    /// Bytes the guard has banked for the strict ranks `strict` holds ([`GUARD_PART`]).
+    /// Bytes the guard has banked for the strict ranks `strict` holds ([`GUARD_SHARE_PERCENT`]).
     pub(super) guard: u64,
     /// Whether a strict rank worse than `strict` has a backlog too.
     pub(super) strict_waits: bool,
     /// The best strict rank with a backlog.
     pub(super) strict: Option<u8>,
+    /// The last strict rank is between two windows ([`LINGER`]): it holds the weighted ranks.
+    pub(super) lingers: bool,
     /// The least virtual time among the weighted connections with a backlog that could send.
     pub(super) vtime: Option<u64>,
 }
@@ -74,7 +118,17 @@ impl Connection {
             return !self.on_guard(holders);
         }
         self.rank > STRICT_RANKS
-            && holders.vtime.is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK))
+            && (holders.lingers
+                || holders
+                    .vtime
+                    .is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK)))
+    }
+
+    /// Whether this is the last strict rank between two windows of a read ([`LINGER`]).
+    fn lingers(&self, now: Instant) -> bool {
+        self.rank == STRICT_RANKS
+            && self.flight() > 0
+            && self.backlog.is_some_and(|at| now.saturating_duration_since(at) < LINGER)
     }
 
     /// Whether the guard lets this one's head leave although a better strict rank has a
@@ -109,8 +163,15 @@ impl Pacer {
         }
     }
 
+    /// The guard's share in percent ([`GUARD_SHARE_PERCENT`]); 0: the holding rank is strictly
+    /// first. Tests set it here; a process sets it with [`GUARD_SHARE_ENV`].
+    #[cfg(test)]
+    pub(crate) fn set_guard_share(&mut self, percent: u64) {
+        self.guard_share = GuardShare(percent.min(GUARD_SHARE_MAX));
+    }
+
     /// What holds connections for rank now; nothing when no rank is set.
-    pub(super) fn holders(&self) -> Holders {
+    pub(super) fn holders(&self, now: Instant) -> Holders {
         let mut holders = Holders { guard: self.guard, ..Holders::default() };
         if self.port_ranks.is_empty() {
             return holders;
@@ -118,6 +179,7 @@ impl Pacer {
         let mut worst = None::<u8>;
         for connection in self.connections.values() {
             if connection.queue.is_empty() || connection.interactive() {
+                holders.lingers |= connection.lingers(now);
                 continue;
             }
             if connection.rank <= STRICT_RANKS {

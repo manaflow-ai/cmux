@@ -266,7 +266,7 @@ extension PageWebView {
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
-        bridge.install { [weak self] message in await self?.receive(message) }
+        bridge.install { [weak self] message in await self?.receive(message, engine: .cef) }
         bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in
@@ -561,8 +561,7 @@ extension PageWebView {
     /// Opens a link that leaves the page as WebKit's policy does (``onOpenExternal`` or the shared rule).
     private func openOutside(_ url: URL, modifiers: NSEvent.ModifierFlags) {
         externalLinkModifiers = modifiers
-        let other = LinkRouter.isOtherTarget(modifiers)
-        (onOpenExternal ?? { LinkRouter.shared.open($0, otherTarget: other) })(url)
+        if let onOpenExternal { onOpenExternal(url) } else { LinkRouter.shared.open(url, modifiers: modifiers, from: self) }
     }
 
     /// Chromium's request for `url`, one of the page's dynamic paths: what the WebKit scheme handler

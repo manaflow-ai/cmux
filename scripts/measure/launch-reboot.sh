@@ -77,11 +77,16 @@ main() {
     local was boot age
     was="$(cat "$ROOT/before.boot" 2>/dev/null)"
     [[ -n "$was" ]] || fail "no before step: $ROOT/before.boot is missing (run phase=before first)"
-    boot="$(boot_time)"
-    [[ "$boot" != "$was" ]] || fail "not rebooted: kern.boottime is still the before step's ($was)"
-    age=$(($(date +%s) - boot))
-    ((age <= ${LB_MAX_BOOT_AGE_S:-600})) || fail "booted too long ago: ${age} s, over ${LB_MAX_BOOT_AGE_S:-600}"
+    # The shutdown runs after the before step returns. Its log is most useful
+    # when the boot did not change or the worker came back too late.
     [[ -f "$ROOT/reboot.log" ]] && echo "LB-REBOOT-LOG reboot=$REBOOT $(tr '\n' ' ' <"$ROOT/reboot.log")"
+    boot="$(boot_time)"
+    [[ "$was" =~ ^[0-9]+$ && "$boot" =~ ^[0-9]+$ ]] || fail "invalid boot time"
+    [[ "$boot" != "$was" ]] || fail "not rebooted: kern.boottime is still the before step's ($was)"
+    ((boot > was)) || fail "boot time predates the before step's boot"
+    age=$(($(date +%s) - boot))
+    ((age >= 0)) || fail "boot time is in the future"
+    ((age <= ${LB_MAX_BOOT_AGE_S:-600})) || fail "booted too long ago: ${age} s, over ${LB_MAX_BOOT_AGE_S:-600}"
     login_times
     after
   else
@@ -244,7 +249,9 @@ read_preread() {
   # Redirect time's diagnostics independently from the reader's JSON.
   echo "LB-PREREAD-REPORT reboot=$REBOOT arm=$ARM $(cat "$report")"
   [[ $rc == 0 ]] || fail "cmux-launch-preread exited $rc"
-  [[ -s "$report" ]] || fail "cmux-launch-preread emitted no report"
+  # The login agent intentionally exits zero even for no_bundle and usage errors.
+  python3 -I "$LB_DIR/../bench/benchlib/launch_preread.py" "$report" "$APP" \
+    || fail "invalid cmux-launch-preread report"
   echo "LB-PREREAD reboot=$REBOOT arm=$ARM s_since_login=$(since) $(awk '
     / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000; timed = 1 }
     /maximum resident set size/ { rss = $1 }

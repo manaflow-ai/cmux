@@ -53,10 +53,11 @@ pub(super) fn usage_limits(answer: &Value) -> Option<Value> {
         for bucket in group.get("buckets").and_then(Value::as_array).into_iter().flatten() {
             let Some(window) = window(bucket, plan_group) else { continue };
             let mut window = window;
-            if !plan_group && !name.is_empty() {
-                if let Some(obj) = window.as_object_mut() {
-                    obj.insert("group".into(), json!(name));
-                }
+            if !plan_group
+                && !name.is_empty()
+                && let Some(fields) = window.as_object_mut()
+            {
+                fields.insert("group".into(), json!(name));
             }
             windows.push(window);
         }
@@ -94,10 +95,10 @@ fn window(bucket: &Value, plan_group: bool) -> Option<Value> {
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp())
         .filter(|at| *at > 0);
-    if let Some(at) = resets {
-        if let Some(obj) = out.as_object_mut() {
-            obj.insert("resetsAt".into(), json!(at));
-        }
+    if let Some(at) = resets
+        && let Some(fields) = out.as_object_mut()
+    {
+        fields.insert("resetsAt".into(), json!(at));
     }
     Some(out)
 }

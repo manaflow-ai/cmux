@@ -77,6 +77,26 @@ if [[ "$simulator_only" == 1 ]]; then
   targets=(aarch64-apple-ios-sim)
 fi
 
+# --- cargo on PATH (tests/test_ios_ffi_cargo_path.py runs this block) ---
+# A Mac whose PATH has rustup but not its proxies (Homebrew's rustup keeps them in its keg, and
+# ~/.cargo/bin may be off PATH) died "cargo: command not found" (exit 127, 2026-12-14). Take the
+# first directory holding a cargo proxy.
+if ! command -v cargo >/dev/null 2>&1; then
+  rustup_bin="$(command -v rustup 2>/dev/null)" || rustup_bin=""
+  [[ -z "$rustup_bin" ]] || rustup_bin="$(dirname "$(readlink -f "$rustup_bin")")" || rustup_bin=""
+  for dir in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin" "$rustup_bin"; do
+    if [[ -n "$dir" && -x "$dir/cargo" ]]; then
+      export PATH="$dir:$PATH"
+      break
+    fi
+  done
+  command -v cargo >/dev/null 2>&1 || {
+    echo "build-xcframework.sh: no cargo on PATH, in ${CARGO_HOME:-$HOME/.cargo}/bin or beside rustup; install rustup (https://rustup.rs)" >&2
+    exit 127
+  }
+fi
+# --- end cargo on PATH ---
+
 cd "$rust_dir"
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do

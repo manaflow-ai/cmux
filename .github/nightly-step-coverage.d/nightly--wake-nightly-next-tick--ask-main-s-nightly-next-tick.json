@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "wake-nightly-next-tick",
+  "step": "Ask main's nightly-next tick",
+  "nightly_only": "dispatches main's nightly-next-tick.yml when nightly-next-one ends (tests/test_nightly_next_push_slot_at_build.py)"
+}
