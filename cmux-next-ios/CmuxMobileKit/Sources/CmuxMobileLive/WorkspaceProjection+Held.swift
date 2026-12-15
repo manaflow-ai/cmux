@@ -15,9 +15,9 @@ import Foundation
 /// is not said, and comes whole.
 extension WorkspaceProjection {
     /// The field of a row that carries its digest, and the digest's length: 12 characters of the
-    /// row without its slot numbers, then 4 of the numbers (cmux-tui `tree_wire/row_digest.rs`).
+    /// row without its slot numbers, then 8 of the numbers (cmux-tui `tree_wire/row_digest.rs`).
     static let digestField = "h"
-    static let digestCharacters = 16
+    static let digestCharacters = 20
     static let digestRowCharacters = 12
 
     /// The rows a `have` names: their ids and digests, in the same order.

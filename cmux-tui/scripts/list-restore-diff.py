@@ -253,7 +253,7 @@ if gd.get("delta"):
     for w in gd.get("changed", []): now[w["id"]] = w
     fits = all(renumber(now[e[0]], e[1:]) for e in gd.get("renumbered", []))
     ends = gd.get("renumbered_h", "")
-    for n, e in enumerate(gd.get("renumbered", [])): now[e[0]]["h"] = now[e[0]]["h"][:12] + ends[n * 4:n * 4 + 4]
+    for n, e in enumerate(gd.get("renumbered", [])): now[e[0]]["h"] = now[e[0]]["h"][:12] + ends[n * 8:n * 8 + 8]
     same = sum(1 for w in fresh if w["id"] in now and now[w["id"]] == w)
     print("CAP have: after the catch-up the phone holds %d rows; equal to the fresh read's row %d of %d; numbers fit %s" % (len(now), same, len(fresh), fits))
 os.kill(p.pid, signal.SIGKILL)

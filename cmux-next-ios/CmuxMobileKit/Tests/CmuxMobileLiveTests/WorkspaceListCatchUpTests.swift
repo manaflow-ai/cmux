@@ -644,12 +644,12 @@ final class CatchUpMac: @unchecked Sendable {
     }
 
     /// A row's digest as the daemon cuts it: 12 characters of the row without its slot numbers,
-    /// 4 of the numbers.
+    /// 8 of the numbers.
     private func digest(_ id: Int) -> String {
         let name: String = names[id] ?? "Workspace \(id)"
         let sum: UInt64 = name.utf8.reduce(UInt64(id) &+ 1_469_598_103_934_665_603) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
         let row = String(("000000000000" + String(sum, radix: 16)).suffix(12))
-        return row + String(("0000" + String((id + slotBase) % 65_536, radix: 16)).suffix(4))
+        return row + String(("00000000" + String((id + slotBase) % 65_536, radix: 16)).suffix(8))
     }
 
     /// The row the Mac has for `id` now, as a fresh read gives it.
@@ -659,15 +659,15 @@ final class CatchUpMac: @unchecked Sendable {
     /// the slot numbers of the rows a restart only numbered again (cmux-tui `list_workspaces_have.rs`).
     private func held(_ have: [String: Any], into data: [String: Any]) -> [String: Any] {
         haves += 1
-        guard digests, let ids = have["ids"] as? [Int], let text = have["digests"] as? String, text.count == ids.count * 16 else {
+        guard digests, let ids = have["ids"] as? [Int], let text = have["digests"] as? String, text.count == ids.count * 20 else {
             stale += 1
             return ["since_stale": true, "workspaces": [] as [Any], "epoch": epoch, "seq": seq]
         }
         var said: [Int: Substring] = [:]
         var rest = Substring(text)
         for id in ids {
-            said[id] = rest.prefix(16)
-            rest = rest.dropFirst(16)
+            said[id] = rest.prefix(20)
+            rest = rest.dropFirst(20)
         }
         var changed: [[String: Any]] = []
         var renumbered: [[Int]] = []
@@ -681,7 +681,7 @@ final class CatchUpMac: @unchecked Sendable {
             if was == now { continue }
             let slot: Int = id + slotBase
             renumbered.append([id, slot, slot, slot])
-            ends += now.suffix(4)
+            ends += now.suffix(8)
         }
         let present = Set(order)
         let removed: [Int] = ids.filter { !present.contains($0) }

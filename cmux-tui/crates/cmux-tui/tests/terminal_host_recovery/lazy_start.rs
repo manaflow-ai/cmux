@@ -723,7 +723,7 @@ fn after_a_restart_a_have_catches_a_phone_up_to_the_rows_a_fresh_read_gives() {
         }
         assert!(next.next().is_none(), "a slot for each number: {entry}");
         let digest =
-            format!("{}{}", &row["h"].as_str().unwrap()[..12], &ends[index * 4..index * 4 + 4]);
+            format!("{}{}", &row["h"].as_str().unwrap()[..12], &ends[index * 8..index * 8 + 8]);
         row["h"] = serde_json::json!(digest);
     }
     let fresh = replies[2]["data"]["workspaces"].as_array().unwrap();

@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "f072ec1b16931c57ce4d08703f0e1db7e8e629a2a9526d26ac2f1dbb295c1aca" as const;
+export const SDK_IR_SHA256 = "1073061399e31ed94e3d208bc859917a723fe50363c04a6639803d64421fd2a8" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -9468,7 +9468,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     "fields": {
       "digests": {
         "constraints": [
-          "The h of each of those rows, 16 characters each, in the order of ids."
+          "The h of each of those rows, 20 characters each, in the order of ids."
         ],
         "nullable": false,
         "presence": "required",
@@ -17506,7 +17506,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       "renumbered_h": {
         "capability": "list-workspaces-have-v1",
         "constraints": [
-          "With held: the last 4 characters of the digest (h) each renumbered row has now, in renumbered's order. A row's first 12 characters are the ones the client holds."
+          "With held: the last 8 characters of the digest (h) each renumbered row has now, in renumbered's order. A row's first 12 characters are the ones the client holds."
         ],
         "nullable": false,
         "presence": "optional",

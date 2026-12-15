@@ -20,8 +20,11 @@ use sha2::Digest as _;
 
 /// The field of a row that carries its digest.
 pub(crate) const ROW_DIGEST_FIELD: &str = "h";
-/// The characters of a digest: 12 of the row without its slot numbers, 4 of the numbers.
-pub(crate) const ROW_DIGEST_CHARS: usize = 16;
+/// The characters of a digest: 12 of the row without its slot numbers (72 bits), 8 of the
+/// numbers (48 bits). The numbers' part was 4 characters: two numberings of one row would share
+/// it once in 16.8 million, and a restart numbers every row again, so once in 16,800 restarts of
+/// 1,000 workspaces a client would have kept a row's old numbers. At 8 it is once in 2.8e11.
+pub(crate) const ROW_DIGEST_CHARS: usize = 20;
 pub(crate) const STABLE_CHARS: usize = 12;
 
 /// Calls `visit` with each place of `row` that holds a slot number, in a fixed order. For each

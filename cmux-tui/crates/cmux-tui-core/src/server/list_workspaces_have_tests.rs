@@ -79,7 +79,7 @@ fn merged(rows: &[Value], reply: &Value) -> HashMap<u64, Value> {
         by_id.insert(row["id"].as_u64().unwrap(), row.clone());
     }
     let ends = reply["renumbered_h"].as_str().unwrap();
-    assert_eq!(ends.len(), reply["renumbered"].as_array().unwrap().len() * 4);
+    assert_eq!(ends.len(), reply["renumbered"].as_array().unwrap().len() * 8);
     for (index, entry) in reply["renumbered"].as_array().unwrap().iter().enumerate() {
         let numbers = entry.as_array().unwrap();
         let row = by_id.get_mut(&numbers[0].as_u64().unwrap()).expect("a renumbered row is held");
@@ -91,7 +91,7 @@ fn merged(rows: &[Value], reply: &Value) -> HashMap<u64, Value> {
         let digest = format!(
             "{}{}",
             &row[ROW_DIGEST_FIELD].as_str().unwrap()[..12],
-            &ends[index * 4..index * 4 + 4]
+            &ends[index * 8..index * 8 + 8]
         );
         row[ROW_DIGEST_FIELD] = json!(digest);
     }
