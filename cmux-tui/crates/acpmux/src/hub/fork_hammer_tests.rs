@@ -466,6 +466,11 @@ async fn the_persons_switch_onto_grok_whose_ask_mode_asks_nothing_runs() {
     assert_eq!(fork.meta().harness, "grok");
     assert_eq!(fork.meta().parent_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(live(&hub), before + 1);
+    // In the mode a new Grok chat starts in at the chat's asking level (`start_mode.rs`
+    // `asking_mode`), not left in whichever candidate the hold tried last.
+    let inherited =
+        crate::hub::start_mode::asking_mode("grok", &["default".into(), "plan".into(), "ask".into()]);
+    assert_eq!(crate::web_modes::mode_of(&fork.meta()), inherited);
     hub.prompt(&fork, text("TWO"), "test", false).await.unwrap();
     assert!(replies(&hub, &fork).contains("TWO"));
 }

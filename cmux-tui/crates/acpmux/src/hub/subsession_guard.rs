@@ -922,8 +922,9 @@ impl Hub {
         // Every candidate it offers took and none asks as much: the harness cannot ask, the same as
         // one that offers none. A mode merely named like an asking one (Grok's `ask` is its
         // question-only mode, which asks nothing) is no asking mode (cmux#83986). It goes back to
-        // the mode it had, so a person's switch it lets through runs as a new chat on it does, not
-        // in a mode only tried here. A candidate that failed to set stays `asks_less`.
+        // the mode it came in with (the inherited start mode, `start_mode.rs`, the one a new chat
+        // on it starts in at this level), not one only tried here. A candidate that failed to set
+        // stays `asks_less`.
         if set_failed {
             return Err(asks_less(&why));
         }
