@@ -128,9 +128,18 @@ lm_main() {
   if [[ -n "$growth" ]]; then
     prime || exit 3
     local dir; dir="$(clone_profile growth)"
-    profile_probe growth "$APP" growth "$growth" "$dir" 2>>"$OUT/probe.log" | tee -a "$OUT/growth.log"
-    python3 -I "$LM_DIR/launch-matrix-growth.py" "$OUT/growth.log" | tee "$OUT/growth-owners.log"
-    return 0
+    growth_log_prepare "$OUT/growth.log" || {
+      echo "LM-FAIL cannot prepare growth log in $OUT" >&2
+      return 3
+    }
+    profile_probe growth "$APP" growth "$growth" "$dir" 2>>"$OUT/probe.log" | tee "$OUT/growth.log"
+    local -a probe_status=("${PIPESTATUS[@]}")
+    local probe_rc=${probe_status[0]} probe_tee_rc=${probe_status[1]}
+    python3 -I "$LM_DIR/launch-matrix-growth.py" "$OUT/growth.log" --minutes "$growth" | tee "$OUT/growth-owners.log"
+    local -a summary_status=("${PIPESTATUS[@]}")
+    local summary_rc=${summary_status[0]} summary_tee_rc=${summary_status[1]}
+    growth_status_ok "$probe_rc" "$probe_tee_rc" "$summary_rc" "$summary_tee_rc"
+    return $?
   fi
   prime || exit 3
   if [[ "$phase" == before ]]; then phase_before; return $?; fi
@@ -144,7 +153,7 @@ lm_main() {
       continue
     fi
     [[ "$scenario" == large-session && -z "$state_dir" ]] && { echo "LM-SKIP $NAME large-session: needs --state-dir"; continue; }
-    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)"; marker_write; }
+    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)" || PROMPT_BASELINE=unavailable; marker_write; }
     for ((rep = 1; rep <= reps; rep++)); do
       quiet
       arm "$scenario" "$rep" "$state_dir" "$source_file" || rc=1
@@ -305,9 +314,13 @@ arm() {
   esac
   local presser=""
   if [[ "$scenario" == first-install ]]; then
+    PROMPT_APP="${target##*/}"
     # Gatekeeper's prompt: pressed Open as soon as it shows (launch-fresh-install-prompts.py through CuaDriver), so a
     # person's reading time is not in the row. The prompt sits before the window: window_on_screen includes it.
-    ( for ((i = 0; i < 120; i++)); do sweep_prompts Open "$tag" >>"$OUT/prompts-$tag.log" 2>&1; sleep 0.5; done ) &
+    ( for ((i = 0; i < 120; i++)); do
+        sweep_prompts Open "$tag" || break # A refused driver action is terminal.
+        sleep 0.5
+      done ) >>"$OUT/prompts-$tag.log" 2>&1 &
     presser=$!
   fi
   # Main processes of this bundle already up that this run did not start (left alone; named in the row).
@@ -456,5 +469,19 @@ phase_after() {
 }
 
 lm_summary() { python3 -I "$LM_DIR/launch-matrix-summary.py" "$OUT/runs.jsonl" "$OUT/report.json"; }
+
+growth_log_prepare() {
+  local path="$1" preserved
+  if [[ -e "$path" ]]; then
+    preserved="$(mktemp "${path}.previous.XXXXXX")" || return 1
+    mv "$path" "$preserved" || return 1
+  fi
+  : >"$path"
+}
+
+growth_status_ok() {
+  local probe_rc="$1" probe_tee_rc="$2" summary_rc="$3" summary_tee_rc="$4"
+  (( probe_rc == 0 && probe_tee_rc == 0 && summary_rc == 0 && summary_tee_rc == 0 ))
+}
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then lm_main "$@"; fi
