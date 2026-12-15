@@ -1970,8 +1970,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
-      - &x34
-        name: Bundle the OptChat Chief and the iPhone host
+      - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
