@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """Tab close latency: a person's close of a browser tab to the frame that no longer shows it, in a running DEV app.
 
-#74058, Leo 2026-12-04: "closing tabs is really slow for some reason. it's like... waiting for a tab to load then
-closing instead of just closing it?" The app's own `debug.action_stages` (Debug and bench builds) times each close from
-the request to `chrome`, the first display frame whose strip no longer holds the tab. Three kinds of tab, each closed
-the way a person closes it (`origin: user`), while its page is still on its way:
+Leo 2026-12-04: "closing tabs is really slow for some reason. it's like... waiting for a tab to load then closing
+instead of just closing it?" The app's own `debug.action_stages` (Debug and bench builds) times each close from the
+request to `chrome`, the first display frame whose strip no longer holds the tab. Each tab is closed the way a person
+closes it (`origin: user`), its page served by a local server:
 
-  active      the shown Chromium tab, its destination still loading (the initial empty document committed, the
-              destination held by a local server that never answers in time): Cmd-W
-  background  the same tab after another tab of the pane was selected again: its close button's action (`closeTab`)
-  never       a tab opened in the background, never shown, so no browser was made for it (`page_made` says whether one
-              was): its close button's action. Both run with `watch_tab`, the closing tab
+  active       the shown tab, its destination held (never answers in time): Cmd-W
+  background   the same tab after another tab of the pane was selected again: its close button's action (`closeTab`)
+  never        a tab opened in the background, never shown: its close button's action (`watch_tab`)
+  loaded       the shown tab, its page fully loaded: Cmd-W
+  midload      the shown tab, its document committed and still loading (the server sent half the body and holds
+               the rest): Cmd-W
+  navigating   the shown tab, a loaded page that started a navigation to a held destination: Cmd-W
+  beforeunload the shown tab, a loaded page whose `beforeunload` handler returns nothing (after a click in the page,
+               so Chromium runs it): Cmd-W
+  busy         the shown tab, a loaded page whose script keeps its renderer busy (400 ms of every 450 ms): Cmd-W
+  burst        BURST loaded tabs, BURST Cmd-W keys sent at once: from the first key to the strip without any of them
+               (polled, so it includes the poll's round trip)
 
-The destination is a local server that holds every request (`HOLD_S`), so no round sees its page commit. Run it on
-the Mac that shows the app, against the app's debug socket:
+  scripts/cmux-next/tab-close-latency.py --socket /tmp/cmux-debug-TAG.sock --rounds 15 --label base --out base.json
 
-  scripts/cmux-next/tab-close-latency.py --socket /tmp/cmux-debug-TAG.sock --rounds 10 --label base --out base.json
-
-It prints one JSON object: for each kind, every round's `chrome` (ms) and its median and p90, and the rounds that
-timed out (the tab still showed at TIMEOUT_MS).
+It prints one JSON object: for each kind, every round's `chrome` (ms), its median and p90, and the rounds that timed
+out (the tab still showed at TIMEOUT_MS).
 """
 
 from __future__ import annotations
@@ -30,14 +34,45 @@ import action_stages as stages  # noqa: E402
 
 HOLD_S = 60.0
 TIMEOUT_MS = 8000
-SETTLE_S = 1.0  # after a tab opens: its browser was made and its empty document committed
+SETTLE_S = 1.0  # after a tab opens: its browser was made and its first document committed
+LOADED_S = 1.5  # after a loaded page opens: its load ended
+BURST = 4
+ALL_KINDS = ("active", "background", "never", "loaded", "midload", "navigating", "beforeunload", "busy", "burst")
+
+PAGE = "<!doctype html><title>{kind}</title><body style='height:2000px'><h1>{kind}</h1>{extra}</body>"
+EXTRA = {
+    "beforeunload": "<script>window.onbeforeunload = function () {}; addEventListener('beforeunload', () => {});</script>",
+    "busy": "<script>setInterval(() => { const t = Date.now(); while (Date.now() - t < 400) {} }, 450);</script>",
+}
 
 
 class Hold(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
-        time.sleep(HOLD_S)
+        kind = self.path.strip("/").split("/")[0]
         try:
+            if kind in ("loaded", "beforeunload", "busy", "burst", "navigating"):
+                body = PAGE.format(kind=kind, extra=EXTRA.get(kind, "")).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if kind == "midload":  # committed, still loading: half a body, the rest held
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                half = (PAGE.format(kind=kind, extra="") + " " * 2048).encode()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(half), half))
+                self.wfile.flush()
+                time.sleep(HOLD_S)
+                return
+            time.sleep(HOLD_S)
             self.send_response(200)
+            self.send_header("Content-Length", "4")
             self.end_headers()
             self.wfile.write(b"late")
         except OSError:
@@ -97,6 +132,12 @@ class Bench:
     def pages(self):
         return len((rpc(self.path, "debug.cef_pages") or {}).get("pages") or [])
 
+    def key(self, key, *modifiers):
+        return rpc(self.path, "debug.key", {"key": key, "modifiers": list(modifiers)})
+
+    def js(self, tab, script):
+        return rpc(self.path, "browser.page.eval", {"tab": tab, "script": script})
+
     def stage(self, row, key=None, run=None, target=None, watch=None):
         params = {"id": row, "expect": "tab_removed", "timeout_ms": TIMEOUT_MS, "sent_at": stages.uptime(), "content": "none", "focus": False}
         if key:
@@ -120,13 +161,39 @@ def chrome(reply):
     return stages.number(((reply or {}).get("stages_ms") or {}).get("chrome"))
 
 
+def click_in_page(bench):
+    """A click in the shown page: the user activation Chromium needs before it runs a `beforeunload` handler."""
+    return rpc(bench.path, "debug.mouse", {"target": "page", "action": "click"})
+
+
+def burst(bench, kept, port, n):
+    tabs = []
+    for i in range(BURST):
+        made = bench.act("openBrowser", url=f"http://127.0.0.1:{port}/burst/{n}/{i}/{uuid.uuid4().hex[:6]}")
+        tabs = [t for t in bench.tabs() if t not in kept]
+        if len(tabs) != i + 1:
+            raise SystemExit(f"tab-close-latency: burst open made {len(tabs)} tabs: {str(made)[:300]}")
+    time.sleep(LOADED_S)
+    start = time.monotonic()
+    for _ in tabs:
+        bench.key("w", "command")
+    while time.monotonic() - start < TIMEOUT_MS / 1000:
+        left = [t for t in bench.tabs() if t in tabs]
+        if not left:
+            return round((time.monotonic() - start) * 1000, 1), False
+        time.sleep(0.01)
+    return None, True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", required=True)
     parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--kinds", default=",".join(ALL_KINDS))
     parser.add_argument("--label", default="")
     parser.add_argument("--out")
     args = parser.parse_args()
+    kinds = [k for k in args.kinds.split(",") if k]
     server = Server(("127.0.0.1", 0), Hold)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
@@ -136,26 +203,39 @@ def main():
         raise SystemExit("tab-close-latency: the focused pane has no tab")
     home = kept[0]
     bench.show(home)
-    rows = {"active": [], "background": [], "never": []}
-    notes = {"active": [], "background": [], "never": []}
+    rows = {k: [] for k in kinds}
+    notes = {k: [] for k in kinds}
     for n in range(args.rounds):
-        for kind in ("active", "background", "never"):
-            url = f"http://127.0.0.1:{port}/{kind}/{n}/{uuid.uuid4().hex[:6]}"
-            pages = bench.pages()
-            made = bench.act("openBrowser", url=url, background=kind == "never")
-            time.sleep(SETTLE_S)
-            tab = bench.opened(kept, made)
-            made_page = bench.pages() > pages
-            if kind == "active":
-                reply = bench.stage(f"close_{kind}", key=("w", "command"))
+        for kind in kinds:
+            if kind == "burst":
+                ms, timed_out = burst(bench, kept, port, n)
+                rows[kind].append(ms)
+                notes[kind].append({"timed_out": timed_out})
             else:
-                if kind == "background":
-                    bench.show(home)
-                reply = bench.stage(f"close_{kind}", run="closeTab", target=f"tab:{tab}", watch=tab)
-            rows[kind].append(chrome(reply))
-            notes[kind].append({"page_made": made_page, "timed_out": bool((reply or {}).get("timed_out")),
-                                "local": stages.number(((reply or {}).get("stages_ms") or {}).get("local")),
-                                "error": (reply or {}).get("error")})
+                path = "loaded" if kind == "navigating" else kind
+                url = f"http://127.0.0.1:{port}/{path}/{n}/{uuid.uuid4().hex[:6]}"
+                pages = bench.pages()
+                made = bench.act("openBrowser", url=url, background=kind == "never")
+                time.sleep(LOADED_S if kind in ("loaded", "beforeunload", "busy", "navigating") else SETTLE_S)
+                tab = bench.opened(kept, made)
+                made_page = bench.pages() > pages
+                prep = None
+                if kind == "beforeunload":
+                    prep = click_in_page(bench)
+                if kind == "navigating":
+                    prep = bench.js(tab, f"location.href = 'http://127.0.0.1:{port}/held/{n}'; 1")
+                    time.sleep(0.3)
+                if kind in ("active", "loaded", "midload", "navigating", "beforeunload", "busy"):
+                    reply = bench.stage(f"close_{kind}", key=("w", "command"))
+                else:
+                    if kind == "background":
+                        bench.show(home)
+                    reply = bench.stage(f"close_{kind}", run="closeTab", target=f"tab:{tab}", watch=tab)
+                rows[kind].append(chrome(reply))
+                notes[kind].append({"page_made": made_page, "timed_out": bool((reply or {}).get("timed_out")),
+                                    "local": stages.number(((reply or {}).get("stages_ms") or {}).get("local")),
+                                    "prep": str(prep)[:200] if prep is not None else None,
+                                    "error": (reply or {}).get("error")})
             time.sleep(0.5)
             left = [t for t in bench.tabs() if t not in kept]
             for t in left:  # a close that never finished: out before the next round
@@ -166,8 +246,7 @@ def main():
     for kind, values in rows.items():
         got = [v for v in values if v is not None]
         report["kinds"][kind] = {"chrome_ms": values, "median": stages.pct(got, 0.5), "p90": stages.pct(got, 0.9),
-                                 "timed_out": sum(1 for x in notes[kind] if x["timed_out"]),
-                                 "page_made": sum(1 for x in notes[kind] if x["page_made"]), "rounds": notes[kind]}
+                                 "timed_out": sum(1 for x in notes[kind] if x["timed_out"]), "rounds": notes[kind]}
     text = json.dumps(report, indent=1)
     if args.out:
         with open(args.out, "w") as f:
