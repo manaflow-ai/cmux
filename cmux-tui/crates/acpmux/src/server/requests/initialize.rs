@@ -40,6 +40,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_COMPOSERS,
     method::MUX_COMPOSER_SET,
     method::MUX_CUSTOMIZE_RUN,
+    method::MUX_APP_TRY_RUN,
     method::MUX_DELETED,
     method::MUX_DETACH,
     method::MUX_DETACH_PARENT,

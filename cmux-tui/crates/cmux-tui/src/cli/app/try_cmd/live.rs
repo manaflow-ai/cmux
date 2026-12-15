@@ -427,6 +427,17 @@ pub(super) fn get_small(url: &str, max: u64) -> Result<Option<Vec<u8>>, String> 
 
 /// `curl` GET of `url` (https only, no redirects): the status and body.
 pub(super) fn curl_get(url: &str, headers: &[&str], max: u64) -> Result<(u16, Vec<u8>), String> {
+    curl_get_authorized(url, headers, None, max)
+}
+
+/// [`curl_get`] signed in with `token` (the person's GitHub token, cli/github_read.rs): the header goes
+/// through a file only this user can read (`-H @FILE`), never the argument list `ps` shows.
+pub(super) fn curl_get_authorized(
+    url: &str,
+    headers: &[&str],
+    token: Option<&str>,
+    max: u64,
+) -> Result<(u16, Vec<u8>), String> {
     let out = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     let mut command = cmux_process::Command::new("curl");
     command.args(["-sS", "--proto", "=https", "--max-time", "60", "-A", "cmux-app-try/1"]);
@@ -434,6 +445,24 @@ pub(super) fn curl_get(url: &str, headers: &[&str], max: u64) -> Result<(u16, Ve
     command.arg(out.path());
     for header in headers {
         command.args(["-H", header]);
+    }
+    // NamedTempFile is created 0600; it is deleted when this returns.
+    let auth = match token {
+        Some(token) => {
+            let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+            std::io::Write::write_all(
+                &mut file,
+                format!("Authorization: Bearer {token}\n").as_bytes(),
+            )
+            .map_err(|e| e.to_string())?;
+            Some(file)
+        }
+        None => None,
+    };
+    if let Some(file) = &auth {
+        let mut arg = std::ffi::OsString::from("@");
+        arg.push(file.path());
+        command.arg("-H").arg(arg);
     }
     let output = command.arg(url).output().map_err(|e| format!("curl: {e}"))?;
     if !output.status.success() {
