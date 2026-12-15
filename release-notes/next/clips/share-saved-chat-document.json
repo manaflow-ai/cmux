@@ -1,13 +1,20 @@
 {
   "caption": "Choose Share after saving to share just the document, not the chat.",
-  "launch_args": ["--showcase"],
-  "settings": {"layout": {"mainPane": "off"}},
+  "harnessFixture": {
+    "harnesses": {
+      "fake": {
+        "argv": ["/usr/bin/python3", "{repo}/cmux-tui/crates/acpmux/tests/fake_agent.py"],
+        "description": "acpmux's test agent (What's New clip tours)"
+      }
+    }
+  },
   "frameInterval": 0.25,
   "menus": true,
   "steps": [
-    {"title": "Open a workspace", "cmux": ["action", "run", "newTab", "--name", "Launch", "--focus", "--cwd", "/tmp"]},
-    {"title": "Open a chat", "cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
-    {"title": "Wait for the chat", "rpc": {"method": "debug.agent_pane", "params": {"action": "chat_state"}}},
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "Open a chat", "rpc": {"method": "action.run", "params": {"action": "palette.newAgentChat", "focus": true}}, "wait": 3},
+    {"title": "Select the test agent", "rpc": {"method": "debug.agent_pane", "params": {"action": "new_chat", "harness": "fake"}}, "wait": 3},
     {"title": "Start the example chat", "rpc": {"method": "debug.agent_pane", "params": {"action": "send_prompt", "text": "Make a launch checklist"}}, "wait": 4},
     {"title": "Show the checklist", "rpc": {"method": "debug.agent_pane", "params": {"action": "seed_rows", "fixture": "document", "count": 3}}, "wait": 1},
     {"title": "Open preview", "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": "button[aria-label='Open preview']"}}, "wait": 1.5, "clip": true},
