@@ -291,7 +291,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             begin: { [weak self] in self?.holdForDisclosure() },
             end: { [weak self] in self?.endFoldHold() },
             swap: { [weak self] in self?.list.showSettlingRows() },
-            resize: { [weak self] in self?.list.resizeForFold() }
+            resize: { [weak self] in self?.list.resizeForFold() },
+            snap: { [weak self] in self?.list.showSettlingRows() }
         )
         if let dock {
             dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
@@ -2670,7 +2671,9 @@ extension ChatTranscriptController {
                 guard let self else { return }
                 let key = ChatScrollBench.foldKey(id), disclosures = self.surface.disclosures
                 let open = disclosures.isOpen(key) ?? false
-                toggleDisclosure(self.list.context.foldHold, key: key, in: disclosures) { disclosures.set(key, !open) }
+                // A long message's Show more snaps as its button does (`ChatLongBody`); the rest spring.
+                let snaps = self.list.row(id).map(ChatScrollBench.snapsFold) ?? false
+                toggleDisclosure(self.list.context.foldHold, key: key, in: disclosures, snaps: snaps) { disclosures.set(key, !open) }
             },
             keyboard: { [weak self] up in self?.surface.composerFocused = up })
     }

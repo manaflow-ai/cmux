@@ -46,6 +46,14 @@
     "expand.expandAboveDriftPt": {
       "max": 1
     },
+    "expand.expandResizeLagFrames": {
+      "max": 2,
+      "_why": "a snapped Show more/less resizes its row within 2 frames (verifier 003: 4-8)"
+    },
+    "expand.expandBelowLagFrames": {
+      "max": 0,
+      "_why": "the row under a snapped fold sits at its gap from the second frame on"
+    },
     "expand.worstCpuMs": {
       "max": 33,
       "regress": {

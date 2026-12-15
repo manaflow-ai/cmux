@@ -22,6 +22,11 @@ struct TranscriptFoldHold {
     /// Sizes the rows again on the disclosure's spring: the row's height and the rows below follow
     /// the body's edge instead of jumping to their final places on the next layout pass.
     var resize: @MainActor () -> Void = {}
+    /// Lays the list out at the change now, with no animation: a snapped change's row takes its new
+    /// height and the rows below their new places in the frame the body changes in. Left to the
+    /// list's observation, a collapsed body left a blank gap for 4 to 8 frames and the rows below
+    /// then slid up into it (verifier 003).
+    var snap: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -72,6 +77,7 @@ extension AnyTransition {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction, change)
+        hold.snap()
         let end = hold.end
         Task { @MainActor in end() }
         return

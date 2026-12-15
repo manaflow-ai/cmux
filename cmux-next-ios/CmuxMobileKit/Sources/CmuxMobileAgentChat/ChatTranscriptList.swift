@@ -2147,7 +2147,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 if forced.remove(row.id) != nil, !changed.contains(row.id) { changed.append(row.id) }
                 let revision = revisions[row.id] ?? 0
                 let fold = lookup.fold(row)
-                var estimate = row.estimatedHeight(width: width)
+                // The guess only when nothing knows the row's height: it reads the row's whole text
+                // (a 40 KB notice split into lines on every reload; verifier 003's expand profile).
+                var estimate: CGFloat?
                 var exact = false
                 if let steady {
                     let hosted = steadyHosted(row, revision: revision)
@@ -2180,8 +2182,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     }
                 }
                 turnIDs.append(row.id)
-                turnItems.append(.init(id: row.id, revision: revision, gap: row.gap, estimate: estimate, exact: exact,
-                                       fold: fold))
+                turnItems.append(.init(id: row.id, revision: revision, gap: row.gap,
+                                       estimate: estimate ?? row.estimatedHeight(width: width), exact: exact, fold: fold))
                 turnRows.append(row)
             }
             if holdable.contains(turn.turnID) {

@@ -87,6 +87,15 @@ final class ChatScrollBench: NSObject {
     /// code card's: `ChatRowLookup.fold` keys its heights by it).
     static func foldKey(_ id: String) -> String { "code-\(id)" }
 
+    /// Whether `row`'s fold is a `ChatLongBody`, whose Show more and Show less snap in one frame.
+    static func snapsFold(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .incoming: return true
+        case .steer(let message): return message.incoming != nil
+        default: return false
+        }
+    }
+
     /// Whether the bench counts `row` as a long body that should open with Show more: a long prompt, another
     /// agent's or acpmux's long message, a long paragraph, a long code block.
     static func isLongBody(_ row: ChatRow) -> Bool {
@@ -316,6 +325,10 @@ final class ChatScrollBench: NSObject {
         /// The `expand` pass: Show more and Show less taps, how far the tapped row's top moved on screen while its
         /// body opened or closed, how far a row above it did, and the most a body grew.
         var expandTaps = 0, expandTopDrift = 0.0, expandAboveDrift = 0.0, expandGrowPt = 0.0, expandDriftFrames = 0
+        /// A snapped Show more or Show less (`snapsFold`): the most frames its row's cell took to take its new
+        /// height, and the frames (from the second on) in which the row below was not at its gap under it as
+        /// drawn (verifier 003: a collapse left a blank gap for 4 to 8 frames, then the rows below slid up).
+        var expandResizeLagFrames = 0, expandBelowLagFrames = 0, expandBelowLagPt = 0.0
         /// The `keyboard` pass: how far the row just above the composer moved against the composer's top, at
         /// worst, and in how many frames by more than a point.
         var keyboardDrift = 0.0, keyboardDriftFrames = 0
@@ -789,6 +802,24 @@ final class ChatScrollBench: NSObject {
                 stats.expandAboveDrift = max(stats.expandAboveDrift, Double(abs(other.frame.minY - offset - y0)))
             }
             stats.expandGrowPt = max(stats.expandGrowPt, Double(abs(row.frame.height - expandHeight0)))
+            if expandSnaps {
+                expandTapFrames += 1
+                if !expandResized, abs(row.frame.height - expandHeight0) > 1 {
+                    expandResized = true
+                    stats.expandResizeLagFrames = max(stats.expandResizeLagFrames, expandTapFrames)
+                } else if !expandResized, expandTapFrames > 30 {
+                    // Never took a new height in half a second.
+                    expandResized = true
+                    stats.expandResizeLagFrames = max(stats.expandResizeLagFrames, 99)
+                }
+                if expandTapFrames >= 2, let below = expandBelow, let next = rows.first(where: { $0.id == below.id }) {
+                    let lag = Double(abs(next.shown.minY - row.shown.maxY - below.gap))
+                    if lag > 1 {
+                        stats.expandBelowLagFrames += 1
+                        stats.expandBelowLagPt = max(stats.expandBelowLagPt, lag)
+                    }
+                }
+            }
             if now - expandAt >= 1.2 {
                 if expandOpening, port.foldOpen(id) {
                     // Show less, from where the open left it.
@@ -798,6 +829,7 @@ final class ChatScrollBench: NSObject {
                     expandHeight0 = row.frame.height
                     expandAbove = Dictionary(rows.filter { $0.frame.maxY - offset <= y && $0.frame.maxY - offset > bandTop }
                         .map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+                    watchSnap(id, row, rows)
                     port.toggleFold(id)
                     stats.expandTaps += 1
                 } else {
@@ -823,6 +855,7 @@ final class ChatScrollBench: NSObject {
             expandHeight0 = row.frame.height
             expandAbove = Dictionary(rows.filter { $0.frame.maxY - offset <= y && $0.frame.maxY - offset > bandTop }
                 .map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+            watchSnap(row.id, row, rows)
             port.toggleFold(row.id)
             stats.expandTaps += 1
             return 0
@@ -832,6 +865,15 @@ final class ChatScrollBench: NSObject {
         let more = store.hasEarlierHistory || store.turnsOnDisk > 0 || store.isLoadingEarlier || list.steadyWaitingTurns > 0
         if offset <= minOffset + 0.5, !more { done = true }
         return -900
+    }
+
+    /// Before a Show more or Show less tap: whether it snaps, and the row below it as drawn now.
+    private func watchSnap(_ id: String, _ row: VisibleRow, _ rows: [VisibleRow]) {
+        expandSnaps = port.list?.row(id).map(Self.snapsFold) ?? false
+        expandTapFrames = 0
+        expandResized = false
+        expandBelow = rows.filter { $0.id != id && $0.frame.minY >= row.frame.maxY - 0.5 }.min { $0.frame.minY < $1.frame.minY }
+            .map { ($0.id, $0.shown.minY - row.shown.maxY) }
     }
 
     /// One frame of the `keyboard` pass: the row just above the composer when the keyboard was asked for keeps
@@ -1444,6 +1486,11 @@ final class ChatScrollBench: NSObject {
     private var expandY0: CGFloat = 0
     private var expandHeight0: CGFloat = 0
     private var expandAbove: [String: CGFloat] = [:]
+    private var expandSnaps = false
+    private var expandTapFrames = 0
+    private var expandResized = false
+    /// The gap between the tapped row and the row below as drawn when tapped, and that row's id.
+    private var expandBelow: (id: String, gap: CGFloat)?
     private var expandDone: Set<String> = []
     // The `keyboard` pass.
     private var keyboardAnchor: String?
@@ -1735,13 +1782,15 @@ final class ChatScrollBench: NSObject {
         var id: String
         var frame: CGRect
         var drawn: Bool
+        /// Where the cell draws this frame (its presentation layer's frame), mid-animation included.
+        var shown: CGRect = .zero
     }
 
     private func visibleRows(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) -> [VisibleRow] {
         list.visibleRowIDs.compactMap { id in
             guard let cell = list.cell(for: id) else { return nil }
             let drawn = !cell.isHidden && cell.alpha > 0.01 && cell.contentView.alpha > 0.01
-            return VisibleRow(id: id, frame: cell.frame, drawn: drawn)
+            return VisibleRow(id: id, frame: cell.frame, drawn: drawn, shown: cell.layer.presentation()?.frame ?? cell.frame)
         }
     }
 
@@ -1955,7 +2004,9 @@ final class ChatScrollBench: NSObject {
         switch step.drive {
         case .expandScan:
             line["expand"] = ["taps": stats.expandTaps, "topDriftPt": num(stats.expandTopDrift, 1), "aboveDriftPt": num(stats.expandAboveDrift, 1),
-                              "driftFrames": stats.expandDriftFrames, "growPt": num(stats.expandGrowPt, 0)] as [String: Any]
+                              "driftFrames": stats.expandDriftFrames, "growPt": num(stats.expandGrowPt, 0),
+                              "resizeLagFrames": stats.expandResizeLagFrames, "belowLagFrames": stats.expandBelowLagFrames,
+                              "belowLagPt": num(stats.expandBelowLagPt, 1)] as [String: Any]
         case .keyboard:
             line["keyboard"] = ["driftPt": num(stats.keyboardDrift, 1), "driftFrames": stats.keyboardDriftFrames] as [String: Any]
         case .reopen(let chat):
@@ -2057,6 +2108,9 @@ final class ChatScrollBench: NSObject {
                 totals["expandTopDriftPt"] = num(most("expand", "topDriftPt"), 1)
                 totals["expandAboveDriftPt"] = num(most("expand", "aboveDriftPt"), 1)
                 totals["expandGrowPt"] = num(most("expand", "growPt"), 0)
+                totals["expandResizeLagFrames"] = num(most("expand", "resizeLagFrames"), 0)
+                totals["expandBelowLagFrames"] = sum("expand", "belowLagFrames")
+                totals["expandBelowLagPt"] = num(most("expand", "belowLagPt"), 1)
             }
             if name == "keyboard" {
                 totals["keyboardDriftPt"] = num(most("keyboard", "driftPt"), 1)
