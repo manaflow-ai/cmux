@@ -1,0 +1,246 @@
+import XCTest
+
+/// The Workspaces list's inline task composer (`InlineTaskComposer`): the capsule at the bottom of the
+/// list opens in place with the keyboard, takes a prompt of several lines, closes keeping the draft,
+/// and starts an agent chat without leaving the list; a start the phone can't make or the Mac
+/// refuses keeps the draft and says why. Every state is saved as a screenshot in light and dark, on
+/// whichever device the run picks (`ios-live test ... device=NAME`), for the PR's matrix.
+final class InlineTaskComposerUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+    }
+
+    @MainActor
+    func testComposeOpenTypeCloseAndStartInLightAndDark() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch()
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30), "the inline composer\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-1-rest")
+
+            // A tap on the capsule opens it with the keyboard; the compose button steps aside.
+            tapCapsule(app)
+            let send = app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch
+            XCTAssertTrue(send.waitForExistence(timeout: 5), "the open composer's send\n\(app.debugDescription)")
+            XCTAssertFalse(send.isEnabled, "send waits for a prompt")
+            XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.agent").firstMatch.exists, "the agent menu")
+            settle()
+            shoot(app, "\(mode)-2-open-empty")
+
+            let editor = waitForField(app)
+            editor.typeText("fix the flaky reconnect test in cmux-tui")
+            XCTAssertTrue(send.isEnabled, "send is on with a prompt")
+            settle()
+            shoot(app, "\(mode)-3-typing")
+
+            editor.typeText("\nthen add a regression flow for it\nand open a PR against feat-cmux-next\nwith before and after numbers")
+            settle()
+            shoot(app, "\(mode)-4-multiline")
+            let tall = cardFrame(app)
+            XCTAssertGreaterThan(tall.height, 140, "the card grew with the draft's lines: \(tall)")
+
+            // Closed by its chevron: the keyboard goes, the draft stays in the capsule.
+            app.buttons.matching(identifier: "workspaces.inlineComposer.close").firstMatch.tap()
+            XCTAssertTrue(waitGone(send), "the composer closed")
+            settle()
+            shoot(app, "\(mode)-5-closed-with-draft")
+            let rest = cardFrame(app)
+            XCTAssertLessThan(rest.height, 80, "the capsule holds one line at rest: \(rest)")
+
+            // Open again and start: the list stays, the new chat's row comes in.
+            tapCapsule(app)
+            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            settle()
+            send.tap()
+            XCTAssertTrue(waitGone(send), "the composer closed after the start")
+            let row = app.staticTexts["fix the flaky reconnect test in cmux-tui"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the new chat's row is in the list\n\(app.debugDescription)")
+            shoot(app, "\(mode)-6-started")
+            XCTAssertTrue(app.navigationBars["Workspaces"].exists || app.staticTexts["Workspaces"].exists,
+                          "the person stays on the list")
+            app.terminate()
+        }
+    }
+
+    /// The Mac refuses the start: the draft comes back in the composer with the Mac's words.
+    @MainActor
+    func testARefusedStartKeepsTheDraftAndSaysWhy() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(["-cmux-mobile-refuse-next-create"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            let send = app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch
+            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            waitForField(app).typeText("summarize today's CI failures")
+            send.tap()
+            // At rest the capsule's mark goes from the started check to the refusal's warning,
+            // one mark at a time (Aziz, 2026-12-14: the two drew over each other mid-swap); the
+            // video records the swap.
+            XCTAssertTrue(waitGone(send), "the composer closed after the start")
+            Thread.sleep(forTimeInterval: 4)
+            shoot(app, "\(mode)-7a-refused-at-rest")
+            // The refusal comes back after the optimistic start: open the composer to read it.
+            let deadline = Date().addingTimeInterval(10)
+            let failure = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.failure").firstMatch
+            while !failure.exists && Date() < deadline {
+                if !send.exists { tapCapsule(app) }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            XCTAssertTrue(failure.exists, "the refusal shows under the draft\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-7-error")
+
+            // Sent again, it starts: the warning gives way to the check, then the agent's mark.
+            send.tap()
+            XCTAssertTrue(waitGone(send), "the composer closed after the second start")
+            Thread.sleep(forTimeInterval: 1)
+            shoot(app, "\(mode)-7b-started-after-refusal")
+            Thread.sleep(forTimeInterval: 3)
+            app.terminate()
+        }
+    }
+
+    /// Send while the Mac's agents are still loading: send turns into a spinner until they come.
+    @MainActor
+    func testSendingWaitsForTheMacsAgents() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(["-cmux-mobile-task-catalog", "slow"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            let send = app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch
+            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            waitForField(app).typeText("bump the iOS deployment target")
+            send.tap()
+            XCTAssertTrue(app.buttons["Starting task"].waitForExistence(timeout: 5), "send shows it is starting\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-8-sending")
+            app.terminate()
+        }
+    }
+
+    /// No Mac offers an agent: the capsule says what to do and opens nothing.
+    @MainActor
+    func testNoAgentsSaysWhatToDo() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(["-cmux-mobile-no-agents"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            settle()
+            shoot(app, "\(mode)-9-no-agents")
+            tapCapsule(app)
+            XCTAssertFalse(app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch.waitForExistence(timeout: 2),
+                           "nothing opens without an agent")
+            app.terminate()
+        }
+    }
+
+    /// Attachments: the open card's attach menu offers photos and files, the draft's attachments
+    /// show in a strip above its text, one removes with its corner button, and at rest the capsule
+    /// keeps a count of them (Aziz, 2026-12-14). The system pickers run outside the app, so the
+    /// draft's photos and files come from the DEBUG `CMUX_MOBILE_TASK_DRAFT_IMAGES|FILES` hooks.
+    @MainActor
+    func testAttachmentsShowInTheCardAndAsACountAtRest() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(environment: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "2", "CMUX_MOBILE_TASK_DRAFT_FILES": "2"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            let count = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.attachmentCount").firstMatch
+            XCTAssertTrue(count.waitForExistence(timeout: 5), "the capsule counts the draft's attachments at rest\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-10-rest-with-attachments")
+
+            tapCapsule(app)
+            let attach = app.buttons.matching(identifier: "workspaces.inlineComposer.attach").firstMatch
+            XCTAssertTrue(attach.waitForExistence(timeout: 5), "the open card's attach button\n\(app.debugDescription)")
+            let photos = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.photo")
+            let files = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.file")
+            XCTAssertEqual(photos.count, 2, "both photos in the strip")
+            XCTAssertEqual(files.count, 2, "the file and the video in the strip")
+            waitForField(app).typeText("match this design")
+            settle()
+            shoot(app, "\(mode)-11-open-with-attachments")
+
+            app.buttons["Remove photo"].firstMatch.tap()
+            XCTAssertTrue(waitUntil { photos.count == 1 }, "the photo is removed")
+
+            attach.tap()
+            XCTAssertTrue(app.buttons["Photos & Videos"].waitForExistence(timeout: 5), "the attach menu offers photos and videos\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Camera"].exists, "the camera (off on a simulator, which has none)")
+            XCTAssertTrue(app.buttons["Files"].exists, "and files")
+            settle()
+            shoot(app, "\(mode)-12-attach-menu")
+            // Dismissing the menu leaves the composer open.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(_ extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment.merge(environment) { _, new in new }
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"] + extra
+        app.launch()
+        app.passFirstRunSetup()
+        return app
+    }
+
+    @MainActor
+    private func waitForField(_ app: XCUIApplication) -> XCUIElement {
+        let id = "workspaces.inlineComposer.field"
+        let view = app.textViews.matching(identifier: id).firstMatch
+        return view.exists ? view : app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor
+    private func tapCapsule(_ app: XCUIApplication) {
+        let card = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer").firstMatch
+        if card.exists { card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { waitForField(app).tap() }
+    }
+
+    @MainActor
+    private func cardFrame(_ app: XCUIApplication) -> CGRect {
+        app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer").firstMatch.frame
+    }
+
+    @MainActor
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while element.exists && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        return !element.exists
+    }
+
+    /// The morph and the keyboard settle in under half a second.
+    private func waitUntil(timeout: TimeInterval = 5, _ check: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !check() && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        return check()
+    }
+
+    private func settle() { Thread.sleep(forTimeInterval: 0.8) }
+
+    @MainActor
+    private func shoot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "inline-composer-\(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
