@@ -1207,6 +1207,10 @@ path = "tests/test_rc_tui_reuse.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_react_doctor_gate.py"
 lane = "linux-guard"
 
