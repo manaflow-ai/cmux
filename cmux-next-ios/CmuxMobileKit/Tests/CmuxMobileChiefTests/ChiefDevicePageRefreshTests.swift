@@ -226,7 +226,7 @@ import Testing
     /// Reads up `pages` pages from the phone's history, waiting after each for the Mac's copy of
     /// it to be read and applied.
     static func readUp(_ phone: Phone, mac: ScriptedChiefMac, transcripts: ConversationTranscriptCache, counts: Counts,
-                       seeded: Seeded, pages: Int) async throws -> [PageResult] {
+                       seeded: Seeded, pages: Int, postersHeld: Int = 0) async throws -> [PageResult] {
         let store = phone.session.store
         var results: [PageResult] = []
         for _ in 0..<pages {
@@ -241,6 +241,14 @@ import Testing
             // What the phone's history gave, before the Mac's copy: the page read back from it.
             let landed = Dictionary(uniqueKeysWithValues: onDevice.messages.map { ($0.id, $0) })
             try await waitUntil("the Mac's copy of the page to be asked for") { mac.daemon.count(of: "conversation-history") > asked }
+            // The Mac answers at once; its copy is decoded off the main actor and applied after
+            // that, which on a busy host outlasted `settle` (it watches the Mac and the store,
+            // not the decode): the first page was read before its posters had come.
+            if postersHeld > 0 {
+                try await waitUntil("the page's \(postersHeld) posters, held by this phone, to show with the Mac's copy") {
+                    store.messages.prefix(onDevice.messages.count).count { $0.attachments.first?.video?.poster != nil } == postersHeld
+                }
+            }
             try await settle(mac, counts)
             let mainMs = Self.mainThreadMs() - mainBefore
             var changed = 0
@@ -294,7 +302,7 @@ import Testing
         #expect(phone.syncedMessages == 230)
         try await Self.settle(mac, counts)
 
-        let pages = try await Self.readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3)
+        let pages = try await Self.readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3, postersHeld: 5)
         Self.record("unchanged", pages)
         for page in pages {
             #expect(page.messages == 50)
