@@ -30,7 +30,9 @@ final class WebPageMenuUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.shell.toolbarPlacement", "top"]
+                                "-devswitch.shell.toolbarPlacement", "top",
+                                // The short menu is the `full` variant; PageMenuVariantsUITests leaves another behind.
+                                "-devswitch.tabs.pageMenu", "full"]
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()

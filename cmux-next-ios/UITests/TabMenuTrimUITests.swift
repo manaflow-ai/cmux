@@ -37,7 +37,7 @@ final class TabMenuTrimUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", a,
                                 "-AppleInterfaceStyle", a == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.shell.toolbarPlacement", "top"]
+                                "-devswitch.shell.toolbarPlacement", "top", "-devswitch.tabs.pageMenu", "full"]
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
