@@ -1,0 +1,158 @@
+// l10n-allow-file: benchmark output, not shipped UI.
+// Settings frame time on Chromium, a production build (React Compiler, minified) of
+// test/browser/settings-frame-time.html: the real page over the in-memory mock host.
+//   switch   ms from a category click to its frame painted, over every category in the list (p50, p95, max, worst 3);
+//   scroll   main-thread ms per frame while each section scrolls 24 px a frame (p50, p95, share over 8.3 ms, 120 Hz);
+//   toggle   ms from a switch's click to its frame painted (p50, p95).
+// LOAD=perSecond,rooms (default 10,200) runs each pass again while the host pushes its lists that
+// often with that many rooms (a busy app); CPU=N (default 4) slows the page's CPU N times.
+//   bun bench/settings-frame-time.bench.ts
+/// <reference types="bun" />
+import type { Page } from "playwright";
+import { chromium } from "./browsers";
+import { gotoBenchPage, requireProductionReact, serveBenchPage } from "./support/benchPage";
+import { installPaintedFrames } from "../test/support/paintedFrames";
+
+declare global {
+  interface Window {
+    benchReady: boolean;
+    benchHostLoad(perSecond: number, rooms: number): void;
+  }
+}
+
+const CPU = Number(process.env.CPU ?? 4);
+const [LOAD_RATE, LOAD_ROOMS] = (process.env.LOAD ?? "10,200").split(",").map(Number);
+const SCROLL_SECTIONS = (process.env.SECTIONS ?? "general,appearance,agents,terminal,sidebar").split(",");
+const SCROLL_FRAMES = Number(process.env.FRAMES ?? 90);
+const ROUNDS = Number(process.env.ROUNDS ?? 2);
+const BUDGET = 1000 / 120;
+
+const pct = (values: number[], p: number) => {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
+};
+const f = (n: number) => n.toFixed(1);
+
+/** ms from `drive` (in a frame's callbacks) until the frame after it has painted. */
+function timedFrame(page: Page, drive: string, arg: string) {
+  return page.evaluate(
+    ({ drive, arg }) =>
+      new Promise<number>((resolve) => {
+        requestAnimationFrame(() => {
+          const started = performance.now();
+          if (drive === "hash") location.hash = arg;
+          else document.querySelectorAll<HTMLElement>(arg)[0]?.click();
+          // Wait until the page has committed and painted: two painted frames after the change.
+          void window
+            .cmuxPaintFrame()
+            .then(() => window.cmuxPaintFrame().then(() => resolve(performance.now() - started)));
+        });
+      }),
+    { drive, arg },
+  );
+}
+
+function scrollPass(page: Page, frames: number, step: number) {
+  return page.evaluate(
+    ({ frames, step }) =>
+      new Promise<number[]>((resolve) => {
+        const scroller = document.querySelector<HTMLElement>("main.content")!;
+        scroller.scrollTop = 0;
+        const work: number[] = [];
+        let started = 0;
+        let frame = 0;
+        window.cmuxAfterPaint(
+          () => {
+            if (frame > 1) work.push(performance.now() - started);
+            if (frame <= frames) return true;
+            resolve(work);
+            return false;
+          },
+          () => {
+            frame++;
+            started = performance.now();
+            scroller.scrollTop += step;
+          },
+        );
+      }),
+    { frames, step },
+  );
+}
+
+async function settle(page: Page) {
+  for (let i = 0; i < 6; i++) await page.evaluate(() => window.cmuxPaintFrame());
+}
+
+async function run(page: Page, label: string) {
+  const sections = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLAnchorElement>("nav a[href*='/settings/']")]
+      .map((a) => a.getAttribute("href")!.replace(/^.*#/, "#"))
+      .filter((href, at, all) => all.indexOf(href) === at),
+  );
+  const switches: Array<{ section: string; ms: number }> = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    for (const section of sections) {
+      const ms = await timedFrame(page, "hash", section);
+      if (round > 0 || ROUNDS === 1) switches.push({ section, ms });
+      await settle(page);
+    }
+  }
+  const switchMs = switches.map((s) => s.ms);
+  const worst = [...switches].sort((a, b) => b.ms - a.ms).slice(0, 3);
+  console.log(
+    `settings-frame-time ${label} switch n=${switchMs.length} p50=${f(pct(switchMs, 0.5))}ms ` +
+      `p95=${f(pct(switchMs, 0.95))}ms max=${f(Math.max(...switchMs))}ms worst=${worst
+        .map((w) => `${w.section.replace("#/settings/", "")}:${f(w.ms)}`)
+        .join(",")}`,
+  );
+  const allScroll: number[] = [];
+  for (const section of SCROLL_SECTIONS) {
+    await timedFrame(page, "hash", `#/settings/${section}`);
+    await settle(page);
+    const work = await scrollPass(page, SCROLL_FRAMES, 24);
+    allScroll.push(...work);
+    const over = work.filter((ms) => ms > BUDGET).length / Math.max(1, work.length);
+    console.log(
+      `settings-frame-time ${label} scroll ${section} p50=${f(pct(work, 0.5))}ms p95=${f(pct(work, 0.95))}ms ` +
+        `over8.3=${Math.round(over * 100)}%`,
+    );
+  }
+  const overAll = allScroll.filter((ms) => ms > BUDGET).length / Math.max(1, allScroll.length);
+  console.log(
+    `settings-frame-time ${label} scroll all p50=${f(pct(allScroll, 0.5))}ms p95=${f(pct(allScroll, 0.95))}ms over8.3=${Math.round(overAll * 100)}%`,
+  );
+  await timedFrame(page, "hash", "#/settings/general");
+  await settle(page);
+  const toggles: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    toggles.push(await timedFrame(page, "click", "main.content [role='switch']:not([disabled])"));
+    await settle(page);
+  }
+  console.log(`settings-frame-time ${label} toggle p50=${f(pct(toggles, 0.5))}ms p95=${f(pct(toggles, 0.95))}ms`);
+}
+
+const browser = await chromium.launch({ headless: true });
+const served = await serveBenchPage("/test/browser/settings-frame-time.html");
+try {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await installPaintedFrames(page);
+  await gotoBenchPage(page, served);
+  await requireProductionReact(page, { dev: served.dev });
+  await page.waitForFunction(() => window.benchReady === true && !!document.querySelector("main.content"));
+  const cdp = await context.newCDPSession(page);
+  if (CPU > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
+  await settle(page);
+  await run(page, `cpu=${CPU}x idle`);
+  await page.evaluate(([rate, rooms]) => window.benchHostLoad(rate!, rooms!), [LOAD_RATE, LOAD_ROOMS]);
+  await run(page, `cpu=${CPU}x load=${LOAD_RATE}/s,${LOAD_ROOMS}rooms`);
+  await page.evaluate(() => window.benchHostLoad(0, 0));
+  if (errors.length) console.log(`page errors: ${errors.slice(0, 3).join(" | ")}`);
+  await context.close();
+} finally {
+  await browser.close();
+  await served.close();
+}
