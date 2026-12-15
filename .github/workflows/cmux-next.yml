@@ -926,7 +926,7 @@ jobs:
     needs: [postmerge-batch]
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (inputs.same_tree_sha == '') }}
     name: cmux-next push head preflight
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/push-head-preflight'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/push-head-preflight'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       actions: write
@@ -4425,6 +4425,10 @@ jobs:
       CMUX_TUI_TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
       # Why: note-245
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'daemon-test' }}
+      # The test targets this job's suites live in (tests/test_cmux_next_daemon_test_products.py). Swift Build links one
+      # statically linked .xctest per test target, so `swift build --build-tests` built every target's bundle and filled
+      # the runner's disk for the 3 bundles the suites run.
+      CMUX_NEXT_DAEMON_TEST_PRODUCTS: CmuxNextDaemonTests CmuxNextMobileTests CmuxNextAppTests
     steps:
       # Why: note-246
       - &bring-the-mirror-checkout-action-from-th-step
@@ -4682,7 +4686,15 @@ jobs:
           # Why: a runner's kept .build held an explicit-module PCM older than a regenerated FFI header ("has been modified
           # since the module file ... was built", run 48130948910); drop those PCMs as scripts/run-tests-v2.sh does.
           rm -rf .build/out/Intermediates.noindex/SwiftExplicitPrecompiledModules .build/*/Intermediates.noindex/SwiftExplicitPrecompiledModules
-          bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
+          build() { bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics$1" -- swift build "${@:2}"; }
+          # The folded generated-files checks read every test target; the suites alone need only their own products.
+          if [[ "$CMUX_NEXT_FOLD_GENERATED" == true ]]; then
+            bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
+          else
+            for product in $CMUX_NEXT_DAEMON_TEST_PRODUCTS; do build "/$product" --product "$product" || exit; done
+          fi
+          # The size this build left on the runner, so a regrowth of .build shows in the step summary.
+          echo "daemon-test .build: $(du -sh .build | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the test build measurement and log
         continue-on-error: true
@@ -4786,7 +4798,14 @@ jobs:
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "900"
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "6"
-        run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --filter '^(CmuxNextDaemonTests|CmuxNextMobileTests)\.|FirstLaunchTests|MarkdownPageFindTests|FileSourceSwitchTests|ClassicImportTests|ClassicMigrationTests|ClassicUpgradeSimulationTests' --skip BranchStateResourcesTests
+        # One run per test product: `swift test --skip-build` without --test-product wants every target's bundle, and
+        # with several --test-product flags it runs only the last. Every run goes, so one red does not hide another.
+        run: |
+          status=0
+          ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --test-product CmuxNextDaemonTests --filter '^CmuxNextDaemonTests\.' --skip BranchStateResourcesTests || status=$?
+          ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --test-product CmuxNextMobileTests --filter '^CmuxNextMobileTests\.' || status=$?
+          ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --test-product CmuxNextAppTests --filter 'FirstLaunchTests|MarkdownPageFindTests|FileSourceSwitchTests|ClassicImportTests|ClassicMigrationTests|ClassicUpgradeSimulationTests' || status=$?
+          exit "$status"
 
       - name: Run state-resource regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
@@ -4794,7 +4813,7 @@ jobs:
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
-        run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter BranchStateResourcesTests
+        run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --test-product CmuxNextDaemonTests --filter BranchStateResourcesTests
 
       # Why: note-58
       - name: Regenerate stale files

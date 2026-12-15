@@ -2177,6 +2177,7 @@ dependencies = [
  "cmux-output-paint",
  "ghostty-vt",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

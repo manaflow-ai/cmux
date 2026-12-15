@@ -179,7 +179,7 @@ public enum ConversationPhotoFlight {
 public enum ConversationPhotoViewerLayout {
     public enum Style: Sendable {
         /// iOS 26: Quick Look's chrome, a "Photo" title with close at the
-        /// trailing edge, Tapback and Reply bottom leading, Share bottom trailing.
+        /// trailing edge, Reply bottom leading, Share bottom trailing.
         case quickLook26
         /// iOS 27 (a real iPhone): close at the leading edge and Share at the
         /// trailing edge of the top bar, nothing else.
@@ -189,7 +189,7 @@ public enum ConversationPhotoViewerLayout {
     /// iOS 26 opens on black with the chrome hidden; a tap shows it.
     public static func opensWithChromeHidden(_ style: Style) -> Bool { style == .quickLook26 }
     public static func showsTitle(_ style: Style) -> Bool { style == .quickLook26 }
-    public static func showsActions(_ style: Style) -> Bool { style == .quickLook26 }
+    public static func showsReply(_ style: Style) -> Bool { style == .quickLook26 }
 
     public static let buttonSize: CGFloat = 44
     public static let sideInset: CGFloat = 16
@@ -222,9 +222,10 @@ public enum ConversationPhotoViewerLayout {
         CGRect(x: sides.left + 76, y: safeTop, width: width - sides.left - sides.right - 152, height: 44)
     }
 
-    /// iOS 26's Tapback/Reply capsule: 111 x 48 pt, 28 pt in from the band's
-    /// left edge, its centre 52 pt above the bottom.
-    public static func actionsFrame(bottom: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
-        CGRect(x: sides.left + 28, y: bottom - 52 - 24, width: 111, height: 48)
+    /// iOS 26's Reply button: 48 pt, 28 pt in from the band's left edge, its centre
+    /// 52 pt above the bottom, across from Share. (Messages' capsule there is 111 pt
+    /// wide and holds Tapback too, which this viewer leaves out.)
+    public static func replyFrame(bottom: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
+        CGRect(x: sides.left + 28, y: bottom - 52 - 24, width: 48, height: 48)
     }
 }

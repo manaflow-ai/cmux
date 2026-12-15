@@ -83,7 +83,7 @@ class DevBuildManifestTests(unittest.TestCase):
         self.assertEqual(len(m["tree_sha"]), 40)
         self.assertEqual(m["active_pr"], 83001)
         self.assertEqual(m["supersede_key"], "pr:83001")
-        self.assertEqual(m["dedup_key"], f"{m['tree_sha'][:16]}:clean:debug")
+        self.assertEqual(m["dedup_key"], f"v2:{m['tree_sha']}:clean:debug")
 
         pr_nums = [p["number"] for p in m["included_prs"]]
         self.assertIn(83001, pr_nums)
@@ -190,6 +190,34 @@ class DevBuildManifestTests(unittest.TestCase):
             explicit = M.build_manifest(self.repo, active_pr=83002)
         self.assertEqual(inferred["active_pr"], 99999)
         self.assertEqual(explicit["active_pr"], 83002)
+
+    def test_empty_inventory_does_not_enumerate_processes(self) -> None:
+        with patch.object(M, "_running_ps_text") as probe:
+            self.assertEqual(M.list_dev_builds(self.tmp / "empty-home",
+                                               include_derived=False,
+                                               include_system_dev=False), [])
+        probe.assert_not_called()
+
+    def test_inventory_distinguishes_idle_from_unobserved_running_state(self) -> None:
+        home = self.tmp / "home"
+        app = home / "Applications/cmux DEV fixture.app"
+        M.write_manifest(M.build_manifest(self.repo), app / M.MANIFEST_REL_PATH)
+        with patch.object(M.subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 5)):
+            records = M.list_dev_builds(home, include_derived=False, include_system_dev=False)
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0]["running"])
+        self.assertIn("UNKNOWN", M.format_list(records))
+        self.assertIsNone(json.loads(json.dumps(records))[0]["running"])
+
+        for process_text, expected, label in (
+            ("", False, "idle"),
+            (f"{app}/Contents/MacOS/cmux DEV", True, "RUNNING"),
+        ):
+            with self.subTest(label=label):
+                records = M.list_dev_builds(home, include_derived=False,
+                                            include_system_dev=False, ps_text=process_text)
+                self.assertIs(records[0]["running"], expected)
+                self.assertIn(label, M.format_list(records))
 
     def test_cmux_dev_info_cli_wrapper(self) -> None:
         app = self.tmp / "cmux DEV cli.app"
