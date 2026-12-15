@@ -283,6 +283,105 @@ class ConditionalReads(unittest.TestCase):
         self.assertEqual(sum("/files" in c for c in calls), 2, calls)
         self.assertEqual(sum(c.endswith("/pulls/1") for c in calls), 5, calls)
 
+    def test_a_head_not_finished_green_is_read_only_to_its_first_pending_or_red_page(self):
+        """A head that is running or red cannot qualify, so the pass needs one pending or red check, not all of
+        them. Every page was read anyway: run 49607048049 made 73 check-runs reads of its 157 calls, on heads of
+        206 to 2,021 latest check runs whose first page already showed a pending or red one."""
+        import os
+        import subprocess
+        import tempfile
+        calls: list[str] = []
+
+        def fake(argv, **_):
+            path = argv[-1]
+            calls.append(path)
+            if "/files" in path:
+                body = json.dumps([f("tests/test_x.py")])
+            elif "/check-runs" in path:
+                first = "page=1&" in path
+                body = json.dumps({"check_runs": [{"name": f"job {i}", "conclusion": None if first and i == 7
+                                                   else "success"} for i in range(100)]})
+            else:
+                body = json.dumps({**pr(1), "head": {"sha": "a" * 40, "repo": {"full_name": "manaflow-ai/cmux"}},
+                                   "base": {"ref": "main", "sha": "c" * 40, "repo": {"full_name": "manaflow-ai/cmux"}}})
+            return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                q._CACHE.clear()
+                v = q.judge_pr("manaflow-ai/cmux", 1, None, 0)
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertTrue(v.in_scope, v.reasons)
+        self.assertFalse(v.qualifies, v.reasons)
+        self.assertEqual(sum("/check-runs" in c and "filter=latest" in c for c in calls), 1, calls)
+
+    def _check_passes(self, counts: list[int]) -> list[list[str]]:
+        """One head_check_runs pass per entry of `counts` over a finished green head of 205 latest check runs;
+        each entry is the head's count of all its check runs (reruns included) during that pass. Returns each
+        pass's check-runs requests."""
+        import os
+        import subprocess
+        import tempfile
+        passes: list[list[str]] = []
+        total = {"all": 0}
+
+        def fake(argv, **_):
+            path = argv[-1]
+            passes[-1].append(path)
+            if "filter=all" in path:
+                body = {"total_count": total["all"], "check_runs": [{"name": "job 0", "conclusion": "success"}]}
+            else:
+                page = int(path.split("&page=")[1].split("&")[0])
+                body = {"total_count": 205, "check_runs": [{"name": f"job {page}-{i}", "conclusion": "success",
+                                                            "check_suite": {"id": page}}
+                                                           for i in range(100 if page < 3 else 5)]}
+            return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\r\n\r\n{json.dumps(body)}", "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for n in counts:
+                    total["all"] = n
+                    passes.append([])
+                    q._CACHE.clear()
+                    got = q.head_check_runs(lambda p: q.gh_api(p, 0), "manaflow-ai/cmux", "a" * 40)
+                    self.assertEqual(len(got), 205)
+                    self.assertTrue(all(c["conclusion"] == "success" for c in got))
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        return passes
+
+    def test_an_unchanged_green_head_is_not_read_again(self):
+        """Each pass, every 15 minutes, re-read all the check runs of heads it had already judged finished green,
+        and most heads stay unchanged for days: run 49607048049 made 73 check-runs reads of its 157 calls, on
+        heads of up to 1,378 latest check runs. An ETag cannot save it (each job's token gets its own ETag; see
+        above). A green head's check runs are kept under its sha, with the count of all its check runs: a rerun
+        or a new check adds a run, so one one-item read says whether anything changed."""
+        passes = self._check_passes([230, 230, 230])
+        self.assertLessEqual(len(passes[1]), 1, passes[1])
+        self.assertLessEqual(len(passes[2]), 1, passes[2])
+
+    def test_a_rerun_on_a_kept_green_head_reads_it_again(self):
+        """A rerun or a new check adds a check run, so the head is read again in full."""
+        passes = self._check_passes([230, 231])
+        self.assertGreaterEqual(sum("filter=latest" in p for p in passes[1]), 3, passes[1])
+
     def _judge_three(self, graphql_ok: bool) -> tuple[list[str], list[dict]]:
         import contextlib
         import io
