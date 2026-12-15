@@ -812,7 +812,7 @@ impl Mux {
         adopted.publish_pending_progress();
         self.publish_adopted_detached_terminal(terminal_id);
         // Clients read tab liveness from the tree: an adopting tab is live now.
-        if self.clear_pending_terminal(terminal_id) {
+        if self.clear_adopted_terminal(terminal_id) {
             self.emit(MuxEvent::TreeChanged);
         }
         // Adoption makes the terminal's resource surface available. Retry
