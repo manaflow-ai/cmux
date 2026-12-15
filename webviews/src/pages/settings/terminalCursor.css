@@ -256,7 +256,7 @@
   gap: var(--ds-space-3);
   min-height: var(--ds-control-row);
   padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-md);
+  border-radius: calc(var(--ds-radius-control) + 0px);
   background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
   border: 1px solid var(--look-line);
   transition:
