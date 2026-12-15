@@ -16,7 +16,8 @@ enum NativeSpinnerImage {
         guard let pixels = reply.pixels, let key = reply.nativeKey, let points = reply.nativePoints else { return nil }
         if let cached = cache[key] { return cached }
         if failed.contains(key) { return nil }
-        let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: points, height: points))
+        let pointSize = CGFloat(points)
+        let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: pointSize, height: pointSize))
         indicator.style = .spinning
         indicator.controlSize = .regular
         indicator.isIndeterminate = true
@@ -27,7 +28,7 @@ enum NativeSpinnerImage {
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        rep.size = NSSize(width: points, height: points)
+        rep.size = NSSize(width: pointSize, height: pointSize)
         indicator.cacheDisplay(in: indicator.bounds, to: rep)
         guard let image = rep.cgImage.flatMap(normalized) else {
             failed.insert(key)

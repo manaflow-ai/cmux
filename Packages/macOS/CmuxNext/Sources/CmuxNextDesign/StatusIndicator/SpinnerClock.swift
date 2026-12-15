@@ -51,13 +51,13 @@ nonisolated struct SpinnerPoint: Decodable, Sendable {
 }
 
 nonisolated struct SpinnerFrameReply: Decodable, Sendable {
-    let phase, beginTime, referenceSize, nativePoints, fit, fontSize: Double?
-    let frames: [String]?
-    let fullCell: String?
-    let cacheLimit, pixels, nativeKey: Int?
-    let brailleKey: SpinnerBrailleKey?
-    let origin: SpinnerPoint?
-    let mask: [UInt8]?
+    let phase, beginTime, referenceSize, nativePoints, fit, fontSize: Double? = nil
+    let frames: [String]? = nil
+    let fullCell: String? = nil
+    let cacheLimit, pixels, nativeKey: Int? = nil
+    let brailleKey: SpinnerBrailleKey? = nil
+    let origin: SpinnerPoint? = nil
+    let mask: [UInt8]? = nil
 }
 
 nonisolated enum SpinnerCore {
