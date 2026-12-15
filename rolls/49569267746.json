@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49569267746",
+  "recorded_at": "2026-12-15T15:07:31Z",
+  "reason": "cmux-tui 7cf1592be74b changes the image's cmux-tui (pinned e9746e884662)",
+  "dry_run": false,
+  "cmux_tui": "7cf1592be74b02d398359b93190e32137d5f65c5",
+  "fixes": [
+    {
+      "sha": "1f9a3a322638815b5de684d146cb6ccf38aa5337",
+      "mergedAt": "2026-12-15T14:18:21Z",
+      "subject": "acpmux: install_gone_exit reads its test override in every build, not only Debug (#84192)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-15T15:07:31Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
