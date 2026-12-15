@@ -164,10 +164,11 @@ final class InlineTaskComposerUITests: XCTestCase {
             tapCapsule(app)
             let attach = app.buttons.matching(identifier: "workspaces.inlineComposer.attach").firstMatch
             XCTAssertTrue(attach.waitForExistence(timeout: 5), "the open card's attach button\n\(app.debugDescription)")
-            let photos = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.photo")
-            let files = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.file")
-            XCTAssertEqual(photos.count, 2, "both photos in the strip")
-            XCTAssertEqual(files.count, 2, "the file and the video in the strip")
+            // Each attachment has its remove button: two photos, a file and a video.
+            let photos = app.buttons.matching(NSPredicate(format: "label == 'Remove photo'"))
+            XCTAssertTrue(waitUntil { photos.count == 2 }, "both photos in the strip: \(photos.count)\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Remove design-spec.pdf"].exists, "the file in the strip\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Remove screen-recording.mov"].exists, "the video in the strip")
             waitForField(app).typeText("match this design")
             settle()
             shoot(app, "\(mode)-11-open-with-attachments")

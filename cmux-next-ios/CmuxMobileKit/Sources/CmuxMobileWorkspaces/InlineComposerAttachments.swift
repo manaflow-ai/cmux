@@ -225,6 +225,9 @@ struct InlineComposerPhoto: View {
             InlineComposerRemove(label: "Remove photo", disabled: disabled, action: remove)
         }
         .task(id: image.id) { thumbnail = await Self.thumbnail(image.data) }
+        // One element per photo (its remove button inside), so the id names the photo once.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Photo")
         .accessibilityIdentifier("workspaces.inlineComposer.photo")
     }
 
