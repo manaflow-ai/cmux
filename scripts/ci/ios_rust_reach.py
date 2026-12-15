@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Whether a change can break the joined cmux-tui Cargo workspace used by the iPhone app's Rust.
+"""Whether a change can break the cmux-next-ios/rust Cargo workspace (the iPhone app's Rust, CmuxMobileLinkFFI).
 
-Before RFD 0240, the phone was a second Cargo workspace beside cmux-tui's: it reached cmux-tui/crates/* by path
+That workspace is a second Cargo workspace beside cmux-tui's: it reaches cmux-tui/crates/* by path
 (cmux-braid-path, cmux-cloud-handlers, cmux-wg, ...), and no pull request's own compile built it, so a cmux-tui PR
 that added a struct field, or two PRs each green on their own base, broke only the TestFlight archive (lane
 ios-compile-breaks-design, part 1: #65536 `Hint`, #59215 `RacePolicy`, #54075 + #50638 `dial::Connected`, #58500 +
 #56625 the `url` dependency, #60612 a duplicate manifest key; 9 TestFlight runs, 11-22..11-29).
 
-The reach is every path the joined workspace compiles: cmux-tui itself, every member its manifests name by path,
+The reach is every path the workspace compiles: cmux-next-ios/rust itself, every crate its manifests name by path,
 followed through those crates' own path dependencies (a `workspace = true` entry resolved against the workspace that
 crate belongs to), each such workspace's root Cargo.toml and Cargo.lock, the toolchain pin, the cargo config, and
 every file outside those crates that one of them compiles in (include_str!/include_bytes! of a literal path).
@@ -29,8 +29,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-WORKSPACE = "cmux-tui"
-ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml", "cmux-next-ios/rust/rust-toolchain.toml")
+WORKSPACE = "cmux-next-ios/rust"
+ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml")
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # A file a reached crate compiles in from outside itself (cmux-region-pick reads cmux-next-ios/backend/src/placement.ts,
 # others schemas/*/vectors.json): a literal path, relative to the file or to CARGO_MANIFEST_DIR.
@@ -55,15 +55,8 @@ def workspace_of(root: Path, crate: str, cache: dict[str, dict]) -> str | None:
     while directory not in ("", "."):
         manifest = posixpath.join(directory, "Cargo.toml")
         data = cache.setdefault(manifest, load(root, manifest))
-        workspace = data.get("workspace")
-        if isinstance(workspace, dict):
+        if isinstance(data.get("workspace"), dict):
             return directory
-        if isinstance(workspace, str):
-            joined = posixpath.normpath(posixpath.join(directory, workspace))
-            joined_manifest = posixpath.join(joined, "Cargo.toml")
-            joined_data = cache.setdefault(joined_manifest, load(root, joined_manifest))
-            if isinstance(joined_data.get("workspace"), dict):
-                return joined
         directory = posixpath.dirname(directory)
     return None
 
@@ -99,7 +92,7 @@ def path_deps(root: Path, crate: str, cache: dict[str, dict]) -> list[str]:
 
 
 def reach(root: Path) -> list[str]:
-    """Directories (with a trailing /) and files whose change can change what the joined workspace compiles."""
+    """Directories (with a trailing /) and files whose change can change what cmux-next-ios/rust compiles."""
     cache: dict[str, dict] = {}
     seen: set[str] = set()
     todo = [WORKSPACE]
