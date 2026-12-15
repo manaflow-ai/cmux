@@ -664,10 +664,13 @@ fn moved_work_outlives_its_turn(answer_late: bool) {
     h.agents.release();
     // Timers too (the re-armed steer deadline): settle alone steps inputs.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    // The late answer is let go once the harness ended the turn, not once the
-    // brain is idle: the runner waits for an asked move's answer before it
-    // returns (`Interrupt::settled_moved_work`), so the brain idles only after
-    // that wait gave up, and the session was ended every run on the base.
+    // "Late" is after the harness ended the turn, while the runner still
+    // waits for the asked move's answer (`Interrupt::settled_moved_work`,
+    // 6 s). acpmux bounds the move request at 5 s, so no answer comes after
+    // that wait: the base test let the answer go only once the brain was
+    // idle, which is after the wait gave up, a case acpmux cannot produce,
+    // and expected the session kept (it failed at the assert below every
+    // run). The idle wait after the answer (below) still holds.
     let ended = |h: &Harness| {
         if answer_late {
             h.agents.inner.lock().unwrap().answered_turns > turns
