@@ -30,6 +30,67 @@ class ChangedTestsFullTree(unittest.TestCase):
         self.assertNotIn("Restore changed test files from the pull request", text)
         self.assertIn("- name: Route every changed test file", text)
 
+    def test_candidates_skips_full_checkout_for_non_runnable_tests(self):
+        import os
+        import stat
+        import subprocess
+        import tempfile
+        import textwrap
+
+        wf = (ROOT / ".github/workflows/changed-tests.yml").read_text(encoding="utf-8")
+        m = re.search(
+            r"- name: Look for test paths in the complete diff\n.*?<<'PY'\n(.*?)\n\s+PY",
+            wf,
+            re.S,
+        )
+        self.assertIsNotNone(m)
+        script = textwrap.dedent(m.group(1))
+        self.assertIn("- name: Checkout changed non-runnable test paths for routing", wf)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            fake_git = fake_bin / "git"
+            fake_git.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "existing = {'webviews/test/foo.test.ts', 'Native/App/Tests/FooTests.swift'}\n"
+                "args = sys.argv[1:]\n"
+                "idx = args.index('--') + 1 if '--' in args else len(args)\n"
+                "found = [p for p in args[idx:] if p in existing]\n"
+                "sys.stdout.write(''.join(p + '\\0' for p in found))\n",
+                encoding="utf-8",
+            )
+            fake_git.chmod(fake_git.stat().st_mode | stat.S_IXUSR)
+            env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+            def run_candidates(changed_paths):
+                paths_file = Path(tmp) / "paths.txt"
+                paths_file.write_text("\n".join(changed_paths) + "\n", encoding="utf-8")
+                res = subprocess.run(
+                    ["python3", "-I", "-c", script, str(paths_file)],
+                    cwd=ROOT,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return res.stdout
+
+            out_js = run_candidates(["webviews/test/foo.test.ts", "Native/App/Tests/FooTests.swift"])
+            self.assertIn("full=false\n", out_js)
+            self.assertIn("non_runnable_sparse=true\n", out_js)
+            self.assertIn("/webviews/test/foo.test.ts\n", out_js)
+            self.assertIn("/Native/App/Tests/FooTests.swift\n", out_js)
+
+            out_py = run_candidates(["webviews/test/foo.test.ts", "tests/test_bar.py"])
+            self.assertIn("full=true\n", out_py)
+            self.assertIn("non_runnable_sparse=false\n", out_py)
+
+            out_deleted = run_candidates(["webviews/test/deleted.test.ts"])
+            self.assertIn("full=false\n", out_deleted)
+            self.assertIn("non_runnable_sparse=false\n", out_deleted)
+
 
 if __name__ == "__main__":
     unittest.main()
