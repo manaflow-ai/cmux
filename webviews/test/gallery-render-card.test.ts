@@ -165,10 +165,9 @@ describe("gallery render-card CLI and HTML assembler", () => {
 
   test("parseOmitLazyDeps defaults to empty and parses explicit gallery-card-omit directives", () => {
     expect([...parseOmitLazyDeps('export default componentEntry({ id: "x" })')]).toEqual([]);
-    expect([...parseOmitLazyDeps("// gallery-card-omit: katex, shiki\nexport default {};")]).toEqual([
-      "katex",
-      "shiki",
-    ]);
+    expect([...parseOmitLazyDeps("// gallery-card-omit: katex, shiki, chat-fonts, emoji\nexport default {};")]).toEqual(
+      ["katex", "shiki", "chat-fonts", "emoji"],
+    );
     expect([...parseOmitLazyDeps("// gallery-card-omit: katex, unknown\nexport default {};")]).toEqual(["katex"]);
   });
 

@@ -24,7 +24,6 @@ import {
 } from "../../dev-server/galleryHost";
 import { readGoldenLooks } from "../../dev-server/goldenLooks";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
-import { katexCss } from "../agent-pane/katexStylePlugin.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
@@ -407,16 +406,16 @@ function generateVirtualEntry(input: {
     .join("\n");
 }
 
-export type LazyDepKind = "katex" | "shiki";
+export type LazyDepKind = "katex" | "shiki" | "chat-fonts" | "emoji";
 
-/** Reads opt-in `// gallery-card-omit: katex, shiki` directives from a gallery entry file. */
+/** Reads opt-in `// gallery-card-omit: katex, shiki, chat-fonts, emoji` directives from a gallery entry file. */
 export function parseOmitLazyDeps(source: string): ReadonlySet<LazyDepKind> {
   const match = /^\s*\/\/\s*gallery-card-omit:\s*([^\n]+)$/m.exec(source);
   if (!match) return new Set();
   const out = new Set<LazyDepKind>();
   for (const token of match[1]!.split(/[,\s]+/)) {
     const clean = token.trim().toLowerCase();
-    if (clean === "katex" || clean === "shiki") out.add(clean);
+    if (clean === "katex" || clean === "shiki" || clean === "chat-fonts" || clean === "emoji") out.add(clean);
   }
   return out;
 }
@@ -445,12 +444,11 @@ function galleryCardPlugin(input: {
     // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
     "virtual:cmux-artifact-runtime": () => "",
   };
-  const trimChatCardAssets = input.host === "agent-pane" || input.host === "component";
   const omitKatex = input.omitLazy.has("katex");
   const omitShiki = input.omitLazy.has("shiki");
-  const shikiAliasPath = path.join(webviewsRoot, "src/agent-session/acpmux/shiki/index.ts");
+  const omitChatFonts = input.omitLazy.has("chat-fonts");
+  const omitEmoji = input.omitLazy.has("emoji");
   const streamingCodePath = path.join(webviewsRoot, "src/agent-session/acpmux/conversation/StreamingCode.tsx");
-  const KATEX_WOFF2_CSS = "\0cmux-gallery-card/katex-woff2.css";
   const STUB_EMPTY_CSS = "\0cmux-gallery-card/empty-css";
   const STUB_KATEX = "\0cmux-gallery-card/katex-stub";
   const STUB_SHIKI_ENGINE = "\0cmux-gallery-card/shiki-engine-stub";
@@ -477,19 +475,14 @@ function galleryCardPlugin(input: {
           if (source === "./HighlightedLines") return STUB_HIGHLIGHTED_LINES;
         }
       }
-      if (trimChatCardAssets) {
-        // Match scripts/cmux-next/build-agent-pane-web.sh: use the shipped 26-language JS-regex
-        // Shiki wrapper instead of full `shiki` + Oniguruma WASM (~10 MiB), and keep woff2-only
-        // KaTeX fonts (katexCss) instead of inlining legacy .woff/.ttf fallbacks (~3 MiB).
-        if (source === "shiki") return shikiAliasPath;
-        if (!omitKatex && source === "katex/dist/katex.min.css") return KATEX_WOFF2_CSS;
-        if (source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_ARRAY;
-        if (
-          source === "./chatFonts/faces" ||
+      if (omitEmoji && source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_ARRAY;
+      if (
+        omitChatFonts &&
+        (source === "./chatFonts/faces" ||
           source.endsWith("/chatFonts/faces") ||
-          source.endsWith("/chatFonts/faces.ts")
-        )
-          return STUB_CHAT_FONTS;
+          source.endsWith("/chatFonts/faces.ts"))
+      ) {
+        return STUB_CHAT_FONTS;
       }
       return null;
     },
@@ -511,7 +504,6 @@ function galleryCardPlugin(input: {
         return `export { PlainCode as HighlightedCode } from ${JSON.stringify(streamingCodePath)};`;
       if (id === STUB_HIGHLIGHTED_LINES)
         return `export { PlainCodeLines as HighlightedLines } from ${JSON.stringify(streamingCodePath)};`;
-      if (id === KATEX_WOFF2_CSS) return katexCss();
       if (id === STUB_CHAT_FONTS) return "export async function loadBundledChatFont() { return undefined; }";
       if (id.startsWith("\0") && Object.hasOwn(virtualData, id.slice(1))) {
         return `export default ${JSON.stringify(virtualData[id.slice(1)]!())};`;
@@ -530,7 +522,7 @@ function galleryCardPlugin(input: {
         }
         return JSON.stringify(kept);
       }
-      if (trimChatCardAssets && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
+      if (omitEmoji && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
         return "[]";
       }
       return null;
