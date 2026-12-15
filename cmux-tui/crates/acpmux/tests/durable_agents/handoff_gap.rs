@@ -525,11 +525,13 @@ async fn handoff_gap_path1_stop_then_start_under_load() {
 }
 
 async fn path1_under_load(mode: Path1) {
-    let (label, file) = match mode {
-        Path1::TakeOver => ("take-over", "handoff-gap-path1.json"),
-        Path1::StopThenStart => ("stop-then-start", "handoff-gap-path1-stop.json"),
+    // One home per mode: the daemon home is named by tag and pid, so the two tests (one process, run at once)
+    // would otherwise share a folder and socket and stop each other.
+    let (label, file, tag) = match mode {
+        Path1::TakeOver => ("take-over", "handoff-gap-path1.json", "hgap1t"),
+        Path1::StopThenStart => ("stop-then-start", "handoff-gap-path1-stop.json", "hgap1s"),
     };
-    let mut daemon = Daemon::new("hgap1", "approve-all");
+    let mut daemon = Daemon::new(tag, "approve-all");
     let (running, idle) = start_load(&daemon).await;
     let watched = new_session(&daemon).await;
     let prompter = tokio::spawn(hold_prompt(daemon.socket.clone(), watched.clone()));
