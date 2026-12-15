@@ -1084,6 +1084,8 @@ pub struct Hub {
     pub(super) mailbox: Mailbox,
     /// The forum log (`forum.rs`, `hub/forum.rs`).
     pub(super) forum: std::sync::OnceLock<crate::forum::Forum>,
+    /// Persistent session-scoped artifacts (`artifact_store.rs`).
+    pub(super) artifacts: std::sync::OnceLock<crate::artifact_store::ArtifactStore>,
     /// The team's hosted forum, set up from the env on first use (`hub/forum_hosted.rs`).
     pub(super) forum_hosted: std::sync::OnceLock<forum_hosted::Slot>,
     pub(super) sessions: StdMutex<HashMap<String, Arc<Session>>>,
@@ -1713,3 +1715,16 @@ pub(super) struct SummaryStamp {
 // Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
 // Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
+
+impl Hub {
+    /// Persistent session-scoped artifact store (in-memory until [`Self::open_artifacts`] is called).
+    pub fn artifacts(&self) -> &crate::artifact_store::ArtifactStore {
+        self.artifacts.get_or_init(crate::artifact_store::ArtifactStore::memory)
+    }
+
+    /// Open the persistent artifact store under `root` (`<ACPMUX_HOME>/artifacts`). Call once before serving.
+    pub fn open_artifacts(&self, root: &std::path::Path) -> anyhow::Result<()> {
+        let store = crate::artifact_store::ArtifactStore::open(root)?;
+        self.artifacts.set(store).map_err(|_| anyhow::anyhow!("the artifact store is already open"))
+    }
+}
