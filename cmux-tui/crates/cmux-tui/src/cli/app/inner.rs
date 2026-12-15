@@ -239,8 +239,21 @@ pub(super) fn parse(rest: &[String], env_tag: Option<&str>) -> Result<Command, U
     Ok(Command { tag, verb })
 }
 
-/// The Computer Use call for a control verb: (tool, args).
+/// How long an acting call waits for a window another driver holds (cmux#84445 `wait_ms`),
+/// instead of failing with `window_leased` and retrying.
+pub(super) const LEASE_WAIT_MS: u64 = 30_000;
+
+/// The Computer Use call for a control verb: (tool, args). The first acting call on the
+/// window claims its lease for this instance's session.
 pub(super) fn cu_call(window: &str, verb: &Verb) -> Option<(&'static str, Value)> {
+    let (tool, mut args) = cu_call_bare(window, verb)?;
+    if tool != "get_ui_tree" {
+        args["wait_ms"] = json!(LEASE_WAIT_MS);
+    }
+    Some((tool, args))
+}
+
+fn cu_call_bare(window: &str, verb: &Verb) -> Option<(&'static str, Value)> {
     Some(match verb {
         Verb::Ax => ("get_ui_tree", json!({ "window_id": window })),
         Verb::ClickElement(id) => {
@@ -288,7 +301,10 @@ fn cu(instance: &Instance, args: &[&str]) -> std::io::Result<std::process::Outpu
     Process::new(self_exe())
         .arg("computer-use")
         .args(args)
+        // One key per driver (instance), baked in so agents never set it by hand: two drivers
+        // sharing a key would be one agent to the lease table and not exclude each other.
         .env("CMUX_COMPUTER_USE_SESSION", instance.cu_session())
+        .env("ACPMUX_COMPUTER_USE_SESSION", instance.cu_session())
         .stdin(Stdio::null())
         .output()
 }
@@ -537,7 +553,11 @@ mod tests {
         let c = parse(&words("click --x 10 --y 20"), None).unwrap();
         let (tool, args) = cu_call("cmux DEV t", &c.verb).unwrap();
         assert_eq!(tool, "click");
-        assert_eq!(args, json!({ "window_id": "cmux DEV t", "x": 10, "y": 20, "observe": false }));
+        assert_eq!(
+            args,
+            json!({ "window_id": "cmux DEV t", "x": 10, "y": 20, "observe": false, "wait_ms": LEASE_WAIT_MS })
+        );
+        assert!(cu_call("w", &Verb::Ax).unwrap().1.get("wait_ms").is_none());
         assert_eq!(cu_call("w", &Verb::Ax).unwrap().0, "get_ui_tree");
         assert!(cu_call("w", &Verb::Perf).is_none());
     }
