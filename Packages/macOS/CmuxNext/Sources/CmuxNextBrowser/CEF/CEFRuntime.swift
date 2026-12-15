@@ -352,7 +352,7 @@ final class CEFRuntime {
     func adopt(stores: BrowserSharedStores, signInCallbacks: CEFSignInCallbacks) {
         self.signInCallbacks = signInCallbacks
         guard stores !== self.stores else { return }
-        self.stores = stores
+        self.stores = stores; observeSiteZoom()
         // An incognito session ended: drop its in-memory contexts, so
         // Chromium destroys their profiles (and data) once no browser uses
         // them.
@@ -369,7 +369,7 @@ final class CEFRuntime {
         self.storage = storage
         self.clock = clock
         libraryLoader = { _ in .failure(.notEmbedded) }
-        state = .ready
+        state = .ready; observeSiteZoom()
     }
 
     /// `cef_log_severity_t` LOGSEVERITY_WARNING for cef.log and every helper.

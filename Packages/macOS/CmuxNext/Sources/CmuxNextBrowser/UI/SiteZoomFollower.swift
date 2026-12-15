@@ -41,8 +41,12 @@ final class SiteZoomFollower {
         let first = host == nil
         host = committed
         // A page's first host with no stored level keeps a zoom the tab
-        // already has (its record restored it, from before zoom per site).
-        if first, let tab, let levels, let committed, levels.level(host: committed, profile: tab.profileID) == nil, abs(tab.state.zoom - 1) > 0.001 {
+        // already has (its record restored it, from before zoom per site),
+        // unless that site (or all sites) was explicitly reset this session.
+        if first, let tab, let levels, let committed,
+           levels.level(host: committed, profile: tab.profileID) == nil,
+           !levels.wasReset(host: committed, profile: tab.profileID),
+           abs(tab.state.zoom - 1) > 0.001 {
             return levels.set(tab.state.zoom, host: committed, profile: tab.profileID)
         }
         apply()

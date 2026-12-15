@@ -47,6 +47,7 @@ extension CEFTab {
         case .loadStart(_, let url, let fromPost):
             // A new document: the link the pointer was over is gone (Chrome clears its bubble too).
             if linkStatus != nil { linkStatus = nil }
+            let previousURL = state.url
             if navigation == nil || !state.isLoading {
                 let id = makeNavigationID()
                 navigation = id
@@ -59,7 +60,7 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
-            zoomDocumentCommitted(committedURL)
+            zoomDocumentCommitted(committedURL, previousStateURL: previousURL)
             adoptedAddress = nil
             adoptedCommitCheck?.cancel()
             adoptedCommitCheck = nil
@@ -119,12 +120,13 @@ extension CEFTab {
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
         case .address(_, let url):
+            let previousURL = state.url
             let next = URL(string: url)
             let changed = next != state.url
             machine.apply(.urlChanged(next))
             // Chromium reports an address only at a commit: a tab adopted after its first load start never
             // heard that commit, and its zoom waits for one.
-            if !zoomSync.committed { zoomDocumentCommitted(next) }
+            if !zoomSync.committed { zoomDocumentCommitted(next, previousStateURL: previousURL) }
             if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
