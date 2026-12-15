@@ -37,6 +37,37 @@ impl HostLauncher {
     }
 }
 
+/// A root-owned file whose presence starts every new agent host with no_new_privs (agents without sudo; off
+/// unless an administrator creates it). The host, its harness and every tool under it then gain no
+/// privilege through a setuid binary, so a lane cannot `sudo` even where its user is a sudoer. It is read at each
+/// start: turning it on needs no daemon restart and leaves running sessions as they are. A file not owned by root is
+/// ignored, and a lane cannot write /etc.
+pub(crate) const AGENTS_NO_NEW_PRIVS_FLAG: &str = "/etc/acpmux/agents-no-new-privs";
+
+/// Whether `flag` turns no_new_privs on: a regular file owned by root (Linux only).
+pub(crate) fn agents_no_new_privs(flag: &std::path::Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(flag).is_ok_and(|m| m.is_file() && m.uid() == 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = flag;
+        false
+    }
+}
+
+/// prctl(PR_SET_NO_NEW_PRIVS): async-signal-safe, for a `pre_exec`.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_no_new_privs() -> std::io::Result<()> {
+    // SAFETY: prctl with integer arguments touches no Rust state.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Start a host for `spec` and return its record once the harness runs.
 ///
 /// The start has no time budget (P-AUSTIN B10). It ends on a signal from the
@@ -109,6 +140,7 @@ pub async fn spawn_with_fds(
         .context("dup the inherited descriptors")?;
     let inherit: Vec<std::os::fd::RawFd> =
         high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
+    let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
     // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
     // leads its own session so it outlives the controller and its group.
     unsafe {
@@ -122,6 +154,12 @@ pub async fn spawn_with_fds(
                     return Err(std::io::Error::last_os_error());
                 }
             }
+            #[cfg(target_os = "linux")]
+            if no_new_privs {
+                set_no_new_privs()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = no_new_privs;
             Ok(())
         });
     }
@@ -277,6 +315,7 @@ type Queries = Arc<std::sync::Mutex<std::collections::HashMap<u64, oneshot::Send
 /// receipt: its lines wait here for its end, or for their request's answer (review 83).
 type Receipts = std::sync::Mutex<std::collections::HashMap<u64, (String, crate::agent::Fence)>>;
 
+// test-hook-allow: holds no hook; the daemon's runtime fences of sent lines, keyed by receipt, which no test replaces
 static RECEIPTS: std::sync::LazyLock<Receipts> = std::sync::LazyLock::new(Default::default);
 
 /// This daemon's next receipt: random high bits, so a receipt a previous daemon left in a
@@ -757,10 +796,17 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                         // does not: its host may still write a line to a descendant that kept
                         // the harness's stdin; its host's own end does (review 87).
                         if let Entry::Tap { dir: TapDir::Out, msg } = &e
-                            && msg["method"] == WRITTEN_METHOD
-                            && let Some(r) = msg["params"]["receipt"].as_u64()
+                            && msg.get("method").and_then(serde_json::Value::as_str)
+                                == Some(WRITTEN_METHOD)
+                            && let Some(params) = msg.get("params")
+                            && let Some(r) =
+                                params.get("receipt").and_then(serde_json::Value::as_u64)
                         {
-                            settle_receipt(r, msg["params"]["written"] == true);
+                            settle_receipt(
+                                r,
+                                params.get("written").and_then(serde_json::Value::as_bool)
+                                    == Some(true),
+                            );
                         }
                         if entries_tx.send((h, e)).await.is_err() {
                             break;

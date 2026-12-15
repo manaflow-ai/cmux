@@ -181,8 +181,12 @@ struct Joystick: View {
             .frame(width: size, height: size)
             // A glass circle under the dot, as classic's nub (`UIGlassEffect`);
             // not interactive: the drag owns the touch. The dot draws on top,
-            // crisp.
-            .glassEffect(engine.gear > 0 ? .regular.tint(Color.white.opacity(0.15)) : .regular, in: .circle)
+            // crisp. While it drives the cursor a light wash fills the circle
+            // over its glass: a tint on the glass itself showed on the keyboard
+            // key's rim beside it (the row's glass is drawn together, see
+            // `KeyCapStyle`).
+            .background(Circle().fill(Color.white.opacity(0.15)).opacity(engine.gear > 0 ? 1 : 0))
+            .glassEffect(.regular, in: .circle)
         .onGeometryChange(for: CGPoint.self) { proxy in
             let frame = proxy.frame(in: .global)
             return CGPoint(x: frame.midX, y: frame.midY)

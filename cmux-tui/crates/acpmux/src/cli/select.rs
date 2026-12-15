@@ -14,7 +14,7 @@ pub(crate) fn parse_fields(text: &str) -> Result<Vec<String>> {
         .map(str::to_owned)
         .collect();
     if fields.is_empty() {
-        return Err(crate::cli::errors::AppError::usage(
+        return Err(crate::errors::AppError::usage(
             "--fields requires a comma-separated field list",
         )
         .into());

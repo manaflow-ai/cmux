@@ -32,7 +32,7 @@ fn no_writer_mints_a_temporary_name_per_write() {
             }
         }
     }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::Path::new(crate::manifest_dir()).join("src");
     let mut found = Vec::new();
     walk(&src, &mut found);
     found.retain(|path| !path.ends_with(std::path::Path::new("store").join("cold.rs")));

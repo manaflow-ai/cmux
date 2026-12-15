@@ -103,7 +103,7 @@ enum TerminalChatHandler {
                let acpmux = QuitAgents.environment(services)?.executable {
                 // action-wait-allow: the terminal's own daemon says what runs in it (a local read, 1 s at most): no fact of the tab says that a hand-off's agent is gone
                 return .waiting(.externalProcess) {
-                    guard TerminalProcessInfoRequest.handOffEnded(await its.connection.readProcessInfo(its.surface, timeout: .seconds(1)), acpmux: acpmux),
+                    guard TerminalProcessInfoRequest.handOffEnded(await its.connection.readProcessInfo(its.surface, timeout: .seconds(1)), acpmux: acpmux), // timeout: a failed probe keeps the hand-off waiting
                           tabs.terminalHandOffs[key]?.tab == made else {
                         if invocation.allowsViewChange { _ = services.revealTab(made) }
                         return nil
@@ -145,7 +145,7 @@ enum TerminalChatHandler {
             let its = held || !TerminalChatRules.closesChat(held: false, watches: follows, shows: order.first, holder: holder?.tab) ? nil
                 : holder.flatMap { liveTerminal($0.tab, onMachine: $0.machine, services: services) }
             let runs = its.map { its in { @MainActor @Sendable in
-                if await its.connection.readProcessInfo(its.surface, timeout: .seconds(1))?.runningProgram != nil { pane.close([id]) }
+                if await its.connection.readProcessInfo(its.surface, timeout: .seconds(1))?.runningProgram != nil { pane.close([id]) } // timeout: close only on a timely liveness answer
             } }
             return try swap(placing(chat: tab.id, terminal: order.first, services), toTerminal: true, then: runs) {
                 guard order.contains(where: { services.revealTab($0) }) else { return false }
@@ -227,7 +227,7 @@ enum TerminalChatHandler {
                                             agent: terminal ? handed?.harness ?? tab.agent?.agent : adopted?.harness,
                                             session: terminal ? handed?.session ?? tab.agent?.harnessSessionID : adopted?.agentSessionId, // a terminal's: its agent's report
                                             cannotStartTerminal: !terminal && (tabs.session(of: tab.id) == nil // a remote chat's run: not ours
-                                                || tabs.remoteMachineID(of: tab.id) != nil || QuitAgents.environment(services) == nil), handsOver: !terminal) // searches paths: last; a terminal's below
+                                                || tabs.remoteMachineID(of: tab.id) != nil || QuitAgents.known(services) == .some(nil)), handsOver: !terminal) // known to have none: no signature check here (hang 40be171618); a terminal's below
         if terminal {
             // A turn the terminal's agent runs, and whether this Mac's acpmux can end that agent (TerminalChatHandOff).
             facts.busy = tab.agent.map { $0.state == .working || $0.state == .blocked } ?? false

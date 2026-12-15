@@ -58,7 +58,18 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// terminal by ``terminalID`` (`resolve-terminal`).
     public private(set) var surface: Int
     /// The Mac terminal's durable id (`terminal_id`, `term_…`), when known.
-    public let terminalID: String?
+    public private(set) var terminalID: String?
+    /// Made from what the phone kept of this tab (`KeptTerminals`), before its Mac's list was read
+    /// in this run: the surface and the terminal id are a guess until the Mac confirms them. The
+    /// first attach asks where the terminal is and goes on only when it is on this surface; any
+    /// other answer waits for the list (``waitsForList``, ``listed(terminalID:)``). False once the
+    /// list named the tab.
+    public private(set) var fromKept: Bool
+    /// The Mac did not confirm the kept terminal on this surface: nothing is attached and nothing
+    /// is tried until the list names the tab (``listed(terminalID:)``).
+    public private(set) var waitsForList = false
+    /// The kept terminal was not confirmed (told once, on the main actor): its owner forgets it.
+    public var onKeptStale: (@MainActor () -> Void)?
     public private(set) var programName: String
     public private(set) var isAlternateScreen = false
     /// The Mac terminal's rows (`vt-state`, `resized`), else the size asked for.
@@ -232,8 +243,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var nextInputBatch = 0
     /// Batches of the failed channel, held until its sends all settle.
     /// `key`: the batch's `send` key (nil: the Mac takes none); `resent`: it
-    /// was already a resend under that key.
-    private var inputFailed: [(number: Int, bytes: Data, at: TimeInterval, written: Bool, typed: Int, key: String?, resent: Bool, paste: Int?)] = []
+    /// was already a resend under that key; `spent`: a resend the input lane
+    /// left unanswered, which does not go again (``inputSettled()``).
+    private var inputFailed: [(number: Int, bytes: Data, at: TimeInterval, written: Bool, typed: Int, key: String?, resent: Bool, spent: Bool, paste: Int?)] = []
     private var inputDrainScheduled = false
     private var handler: (@MainActor (TerminalSessionEvent) -> Void)?
     /// Decodes lines given to `handle(_:)` (the attach stream has its own, off the main actor).
@@ -367,10 +379,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         clientInfo: [String: String] = [:],
         clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
-        openInput: (@Sendable () async throws -> DaemonClient)? = nil
+        openInput: (@Sendable () async throws -> DaemonClient)? = nil,
+        fromKept: Bool = false
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.fromKept = fromKept && terminalID != nil
         self.clock = clock
         instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
@@ -720,6 +734,30 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         Task { await attach() }
     }
 
+    /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
+    /// gives none). The end of ``fromKept``.
+    public func listed(terminalID listed: String?) {
+        guard fromKept else { return }
+        fromKept = false
+        terminalID = listed
+        guard waitsForList else { return }
+        waitsForList = false
+        log.notice("surface \(self.surface, privacy: .public): the list names the tab: attaching")
+        reconnect()
+    }
+
+    /// The Mac did not say the kept terminal is on this surface: nothing is attached. The session
+    /// waits, as a tab does before its list, for the list to name it.
+    private func keptNotConfirmed(_ client: DaemonClient, _ answer: Resolved) {
+        waitsForList = true
+        attachRetries = 0
+        self.client = nil
+        Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "kept terminal not confirmed") }
+        log.notice("surface \(self.surface, privacy: .public): kept terminal \(self.terminalID ?? "-", privacy: .public) not confirmed here (\(String(describing: answer), privacy: .public)): waiting for the list")
+        onKeptStale?()
+        if handler != nil, !ended { handler?(.connection(connectionState)) }
+    }
+
     /// Where the terminal is now, asked by its durable id before a reattach.
     enum Resolved: Equatable {
         case surface(Int)
@@ -865,7 +903,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     // MARK: Attach
 
     private func attach() async {
-        guard !attaching else { return }
+        // A kept terminal the Mac did not confirm attaches only once the list names its tab.
+        guard !attaching, !waitsForList else { return }
         // Whoever attaches now (a new link, Retry, a key) supersedes a pending self-reattach.
         autoReattach?.cancel()
         autoReattach = nil
@@ -891,7 +930,21 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // daemon that restarted numbers its surfaces again, and the old
             // number may now name another terminal (defect 2 of
             // verify/transport-verify-20261019.md).
-            if let terminalID, everAttached || attachRetries > 0 {
+            if let terminalID, fromKept {
+                // Made from what the phone kept, before the list: the Mac says where that terminal
+                // is, and only "on this surface" attaches. Moved, gone, exited, not yet on a
+                // surface, or a daemon that cannot say: the list decides, as it did before.
+                let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
+                guard self.client === client else { return }
+                // The list named the tab while the Mac answered: the attach below is the list's.
+                if fromKept {
+                    let answer = Self.resolved(reply)
+                    guard answer == .surface(surface) else {
+                        keptNotConfirmed(client, answer)
+                        return
+                    }
+                }
+            } else if let terminalID, everAttached || attachRetries > 0 {
                 let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
                 guard self.client === client else { return }
                 switch Self.resolved(reply) {
@@ -1049,7 +1102,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     // A policy that does not pass the size: attach without it.
                     reply = try await attachSurface(nil)
                 } else {
-                    lastSize = size
+                    // `lastSize` is not set back to `size`: a grid the page asked for while this
+                    // attach was on its way (its settled layout) stays the one the session holds,
+                    // and the check after the attach sends it. Set back, it never reached the Mac,
+                    // and the lease renewals and later claims kept the attach's grid (Aziz,
+                    // 2026-12-12: a tab's first open drew its app some rows short until a
+                    // keyboard toggle).
                     attachedWithSize = size
                     lastClaimAt = .now
                 }
@@ -1154,6 +1212,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 markInputDetached()
                 draining = false
                 if handler != nil, !ended { handler?(.connection(connectionState)) }
+            }
+            if fromKept, !everAttached, (error as? LinkError)?.code == "no-link" {
+                // Made at launch, before the link: there is nothing to retry on. The link
+                // reattaches every session when it serves (`LiveCoordinator.finishServing`).
+                attachRetries = 0
+                if let client = self.client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "no link") } }
+                if handler != nil, !ended { handler?(.connection(connectionState)) }
+                return
             }
             if autoReattaching, (error as? LinkError)?.code == "no-link" {
                 // A self-reattach found no link: the link is down, and its
@@ -1731,19 +1797,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     log.error("send failed: \(error, privacy: .public)")
                     // A composer paste the daemon refused: the screen gets its text back.
                     pasteWasNotSent(paste)
-                } else if let paste {
-                    pasteNotSent[paste] = nil
+                } else {
+                    if let paste { pasteNotSent[paste] = nil }
+                    // The Mac's terminal took keys the person typed: the screen
+                    // takes its "keys were not sent" notice down.
+                    if typedBytes > 0 { handler?(.inputSent(bytes: typedBytes)) }
                 }
             } catch {
                 if !written { inputWriting = false }
                 lastError = Self.diagnostic(error)
                 inputRecovering = true
                 if written || target === abandonedInputLane || Self.inputDeliveryUncertain(error) {
-                    inputFailed.append((number, batch, typedAt, written: true, typed: typedBytes, key: key, resent: resent, paste: paste))
+                    inputFailed.append((number, batch, typedAt, written: true, typed: typedBytes, key: key, resent: resent, spent: false, paste: paste))
                 } else {
                     // Never written: safe to send again (on the attach channel
                     // when the lane failed, or after the reattach).
-                    inputFailed.append((number, batch, typedAt, written: false, typed: typedBytes, key: key, resent: resent, paste: paste))
+                    inputFailed.append((number, batch, typedAt, written: false, typed: typedBytes, key: key, resent: resent, spent: false, paste: paste))
                 }
                 if inputClient === target {
                     dropInputLane()
@@ -1778,7 +1847,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         log.error("send on the input lane got no answer; using the attach channel")
         abandonedInputLane = lane
         inputRecovering = true
-        inputFailed.append((number, batch, now(), written: true, typed: typed, key: key, resent: resent, paste: paste))
+        inputFailed.append((number, batch, now(), written: true, typed: typed, key: key, resent: resent, spent: resent, paste: paste))
         if wasWriting { inputWriting = false }
         if inputClient === lane { dropInputLane() }
         inputSettled()
@@ -1788,8 +1857,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Once a failed channel's sends have all settled, its failed batches go
     /// back before newer keys, in order, unless one of them may have been
     /// typed already: then all of them are dropped and the screen is told,
-    /// or, when the Mac takes `send` keys, that one goes again once under
-    /// its key (the Mac types it at most once).
+    /// or, when the Mac takes `send` keys, that one goes again under its key
+    /// (the Mac types a key at most once, and remembers it far longer than
+    /// the hold).
+    ///
+    /// A resend whose channel failed too goes again under the same key, for
+    /// as long as the hold from when it was typed lasts (``expireInput()``):
+    /// when the Mac's terminal daemon dies, the input lane fails first and
+    /// the attach channel is still the dead daemon's, so the first resend
+    /// is written into it and fails at once (pair run L2: 1 of 50 keys lost
+    /// in 1 of 3 kills, with nothing on screen for long enough to read).
+    /// Only a resend the input lane left unanswered for its ten seconds
+    /// does not go again: its hold restarted there, and a second round
+    /// could type a command long after it was typed.
     private func inputSettled() {
         inputInFlight -= 1
         inputProgress += 1
@@ -1815,10 +1895,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let back = failed.filter { $0.typed > 0 }.map {
                 (bytes: $0.bytes, at: $0.at, detached: true, typed: true, key: $0.written || $0.resent ? $0.key : nil, paste: $0.paste)
             }
-            if !uncertain.isEmpty, sendKeys, uncertain.allSatisfy({ $0.key != nil && !$0.resent }) {
-                // Sent again once, from when it was typed: the hold still
-                // drops it if the terminal stays away (``expireInput()``).
-                log.notice("surface \(self.surface, privacy: .public): \(uncertain.count, privacy: .public) batch(es) that may have arrived go again once under their send keys")
+            if !uncertain.isEmpty, sendKeys, uncertain.allSatisfy({ $0.key != nil && !$0.spent }) {
+                // Sent again, from when it was typed: the hold still drops
+                // it if the terminal stays away (``expireInput()``).
+                log.notice("surface \(self.surface, privacy: .public): \(uncertain.count, privacy: .public) batch(es) that may have arrived go again under their send keys")
                 input.insert(contentsOf: back, at: 0)
                 markInputDetached()
             } else if !uncertain.isEmpty {
@@ -1957,6 +2037,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Asks the link to prove itself now (its quick probe), so a link that
     /// really died is redialed at once instead of after its heartbeat.
     public var onLinkSuspect: (@MainActor () -> Void)?
+    /// What the liveness check asks the link before it calls the attach channel stuck
+    /// (``TerminalLinkCheck``). Nil: an unanswered ping alone decides.
+    public var linkCheck: TerminalLinkCheck?
 
     /// The liveness check of the attach channel while it is on screen: a
     /// `send` unanswered for ``livenessSendWait`` or no frame at all for
@@ -1969,6 +2052,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     var livenessSendWait: Duration = .seconds(2)
     var livenessQuietWait: Duration = .seconds(3)
     var livenessPingTimeout: Duration = .seconds(2)
+    /// With a ``linkCheck``: how long the check waits for the link's pong or the channel's answer
+    /// to a second ping before it leaves the silence to the link, and how long the channel's
+    /// answer may trail the link's pong (the daemon's turn after the link's).
+    var livenessLinkWait: Duration = .seconds(6)
+    var livenessLinkGrace: Duration = .milliseconds(500)
     static let livenessTick: Duration = .milliseconds(250)
     /// The oldest `send` written and not answered since (the last answer
     /// moves it), nil with none in flight.
@@ -1986,7 +2074,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// What the running liveness check waits for on ``clock``: its next look at the channel, or
     /// its ping's answer. Nil while it looks at the channel and while no check runs. A test that
     /// moves a test clock moves it again only once the check waits again.
-    enum LivenessWait: Sendable { case tick, ping }
+    enum LivenessWait: Sendable { case tick, ping, link, grace }
     private(set) var livenessWait: LivenessWait?
 
     /// The channel died under an attached session (it ended, a write failed,
@@ -2062,6 +2150,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     position = await client.receivedPosition
                     continue
                 }
+                // The ping may have spanned a link outage, or waits behind an upload's bytes:
+                // the link says which (``TerminalLinkCheck``).
+                if let link = self.linkCheck {
+                    switch await self.askLink(link, client: client) {
+                    case nil: return
+                    case .stuck: break
+                    case .answered:
+                        provenAt = instants.now()
+                        position = await client.receivedPosition
+                        continue
+                    case .linkSilent:
+                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and a second channel's too; the link is checked, the channel stays")
+                        self.onLinkSuspect?()
+                        continue
+                    }
+                }
                 log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
                 self.liveness = nil
                 self.channelEnded(client)
@@ -2069,6 +2173,58 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 return
             }
         }
+    }
+
+    private enum LinkAnswer { case answered, stuck, linkSilent }
+
+    /// After a ping the channel did not answer in time: pings the channel again, then the link
+    /// itself (``TerminalLinkCheck``). The channel answering first: slow, not stuck. The link's
+    /// pong first and no answer within ``livenessLinkGrace`` of it: stuck. Neither within
+    /// ``livenessLinkWait``: the link is silent or full. Nil when the check ended meanwhile.
+    private func askLink(_ link: TerminalLinkCheck, client: DaemonClient) async -> LinkAnswer? {
+        enum Heard: Sendable { case channel, link, late }
+        let clock = clock
+        let wait = livenessLinkWait, grace = livenessLinkGrace
+        let (heard, feed) = AsyncStream<Heard>.makeStream()
+        livenessWait = .link
+        // The channel's ping is written before the link's: the same stream carries them in order.
+        let channelPing = Task {
+            if (try? await client.request("ping", deadline: wait, clock: clock)) != nil { feed.yield(.channel) }
+        }
+        let linkPing = Task { if await link.pong() { feed.yield(.link) } }
+        let timer = Task {
+            try? await clock.sleep(for: wait)
+            feed.yield(.late)
+        }
+        defer {
+            timer.cancel()
+            linkPing.cancel()
+            _ = channelPing
+            feed.finish()
+        }
+        var first: Heard = .late
+        for await next in heard { first = next; break }
+        guard !Task.isCancelled, self.client === client else { return nil }
+        var answer: LinkAnswer
+        switch first {
+        case .channel: answer = .answered
+        case .late: answer = .linkSilent
+        case .link:
+            livenessWait = .grace
+            let graceTimer = Task {
+                try? await clock.sleep(for: grace)
+                feed.yield(.late)
+            }
+            answer = .stuck
+            for await next in heard {
+                if next == .channel { answer = .answered }
+                if next != .link { break }
+            }
+            graceTimer.cancel()
+            guard !Task.isCancelled, self.client === client else { return nil }
+        }
+        livenessWait = nil
+        return answer
     }
 
     private func stopLiveness() {

@@ -37,63 +37,63 @@ final class BrowserTabOpeners {
     /// child agent-driven when its opener is, and a foreground one ends its pane's close relations (`BrowserPageRequests`).
     var inheritsFromOpener: ((SurfaceID, SurfaceID, Bool) -> Void)?
 
-    /// A page's new tab in `pane`: `create(nil)` (the end) without an
-    /// opener; with one, in Chrome's slot, returning once the store shows
-    /// the new tab.
-    func open(_ opener: SurfaceID?, foreground: Bool, in pane: PaneModel, browserTabs: BrowserTabService,
+    /// Places a stand-in synchronously in Chrome's slot and records its opener so rapid link opens chain in order.
+    func standInSlot(after opener: SurfaceID, foreground: Bool, provisional: SurfaceID, in pane: PaneModel) -> SurfaceID {
+        let after = foreground ? opener : slot(after: opener, in: pane.tabs.map(\.surface), pinned: Set(pane.tabs.filter(\.pinned).map(\.surface)))
+        if foreground { forgetAll() }
+        if provisional != opener { openerOf[provisional] = opener }
+        return after
+    }
+    /// Drops a cancelled or failed stand-in from the opener tree, handing any children its own opener.
+    func forgetStandIn(_ standIn: SurfaceID) {
+        let parent = openerOf.removeValue(forKey: standIn)
+        for (child, current) in openerOf where current == standIn { openerOf[child] = parent }
+    }
+    /// A page's new tab in `pane`: `create(nil)` without an opener; with one, in Chrome's slot, returning once settled.
+    func open(_ opener: SurfaceID?, foreground: Bool, in pane: PaneModel, browserTabs: BrowserTabService, replacing standIn: SurfaceID? = nil,
               create: @escaping @MainActor (_ after: SurfaceID?) async throws -> SurfaceID) async throws -> SurfaceID {
         guard let opener else { return try await create(nil) }
         let daemon = browserTabs.daemonForPane(pane)
-        return try await place(opener: opener, foreground: foreground,
+        return try await place(opener: opener, foreground: foreground, replacing: standIn,
                                order: { [weak pane] in pane?.tabs.map(\.surface) ?? [] },
                                pinned: { [weak pane] in Set(pane?.tabs.filter(\.pinned).map(\.surface) ?? []) }) { after in
-            let surface = try await create(after)
-            await browserTabs.settled(daemon)
-            return surface
+            let surface = try await create(after); await browserTabs.settled(daemon); return surface
         }
     }
-
-    /// Creates the opener's new tab through `create(after)` in Chrome's slot
-    /// and records the opener. `order` is the pane's tab order (surfaces) as
-    /// the store shows it now; `pinned` its pinned tabs.
-    func place(opener: SurfaceID, foreground: Bool, order: @escaping @MainActor () -> [SurfaceID],
+    /// Creates the opener's new tab through `create(after)` in Chrome's slot and records the opener.
+    func place(opener: SurfaceID, foreground: Bool, replacing standIn: SurfaceID? = nil, order: @escaping @MainActor () -> [SurfaceID],
                pinned: @escaping @MainActor () -> Set<SurfaceID> = { [] },
                create: @escaping @MainActor (_ after: SurfaceID) async throws -> SurfaceID) async throws -> SurfaceID {
         let previous = queue[opener]
         let placing = Task { [weak self] () async throws -> SurfaceID in
-            // A failed earlier placement does not stop this one.
             _ = try? await previous?.value
             guard let self else { throw CancellationError() }
-            let after = foreground ? opener : self.slot(after: opener, in: order(), pinned: pinned())
-            let child = try await create(after)
-            if foreground { self.forgetAll() }
-            if child != opener {
-                self.openerOf[child] = opener
-                self.inheritsFromOpener?(child, opener, foreground)
-                self.onChildPlaced?(child, opener)
-            }
+            let after = foreground ? opener : self.slot(after: opener, in: order(), pinned: pinned(), daemonOnly: true)
+            let child: SurfaceID
+            do { child = try await create(after) } catch { if let standIn { self.forgetStandIn(standIn) }; throw error }
+            if foreground, standIn == nil { self.forgetAll() }
+            if let standIn { self.rekey(standIn, to: child) }
+            if child != opener { self.openerOf[child] = opener; self.inheritsFromOpener?(child, opener, foreground); self.onChildPlaced?(child, opener) }
             return child
         }
         queue[opener] = placing
         defer { if queue[opener] == placing { queue[opener] = nil } }
         return try await placing.value
     }
-
-    /// The tab a background child goes after: the last tab of the run of
-    /// the opener's descendants that directly follows it, else the opener.
-    func slot(after opener: SurfaceID, in order: [SurfaceID], pinned: Set<SurfaceID> = []) -> SurfaceID {
+    private func rekey(_ standIn: SurfaceID, to real: SurfaceID) {
+        let parent = openerOf.removeValue(forKey: standIn)
+        if let parent, real != parent { openerOf[real] = parent }
+        for (child, current) in openerOf where current == standIn { openerOf[child] = real }
+    }
+    /// The tab a background child goes after (`daemonOnly`: never returns a provisional surface to send to the daemon).
+    func slot(after opener: SurfaceID, in order: [SurfaceID], pinned: Set<SurfaceID> = [], daemonOnly: Bool = false) -> SurfaceID {
         reconcile(with: order)
-        guard let start = order.firstIndex(of: opener) else { return opener }
-        var family: Set<SurfaceID> = [opener]
-        var last: SurfaceID?
-        for tab in order[order.index(after: start)...] {
-            guard let parent = openerOf[tab], family.contains(parent) else {
-                // New tabs go after pinned tabs: a pinned tab never ends the run.
-                if pinned.contains(tab) { continue }
-                break
-            }
-            family.insert(tab)
-            last = tab
+        let scan = daemonOnly ? order.filter { !ProvisionalTab.isProvisional(surface: $0) } : order
+        guard let start = scan.firstIndex(of: opener) else { return opener }
+        var family: Set<SurfaceID> = [opener], last: SurfaceID?
+        for tab in scan[scan.index(after: start)...] {
+            guard let parent = openerOf[tab], family.contains(parent) else { if pinned.contains(tab) { continue }; break }
+            family.insert(tab); last = tab
         }
         return last ?? opener
     }

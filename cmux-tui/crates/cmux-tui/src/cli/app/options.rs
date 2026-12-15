@@ -17,8 +17,8 @@ impl Options {
         let messages = &crate::localization::catalog().app_control;
         let mut options = Options { values: Vec::new(), flags: Vec::new() };
         let mut index = 0;
-        while index < args.len() {
-            let arg = args[index].as_str();
+        while let Some(arg) = args.get(index) {
+            let arg = arg.as_str();
             let Some(name) = arg.strip_prefix("--") else {
                 return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
             };

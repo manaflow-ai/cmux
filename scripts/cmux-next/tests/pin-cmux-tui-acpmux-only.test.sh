@@ -13,7 +13,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 git_q init "$TMP/src"
 mkdir -p "$TMP/src/cmux-tui" "$TMP/src/scripts/cmux-next" "$TMP/src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$TMP/src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$TMP/src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$TMP/src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$TMP/src/scripts/cmux-next/"
 echo reducer > "$TMP/src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$TMP/src"
@@ -55,11 +55,12 @@ printf '%s  cmux-tui-aarch64-apple-darwin\n' "$daemon_sha" > "$TMP/cdn/tree/$key
 printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-acpmux-aarch64-apple-darwin":"%s"}}\n' "$sha" "$daemon_sha" "$acpmux_sha" > "$TMP/cdn/$sha/manifest.json"
 printf '{"commit":"%s"}\n' "$sha" > "$TMP/cdn/tree/$key/source.json"
 
+# The fake tree is a Mac one; on a Linux runner fetch-acpmux would ask for the host's musl target (#83335).
 run() {
   (cd "$TMP/src" && env -u GITHUB_ACTIONS -u CI_JOB_DIR PATH="$TMP/bin:$PATH" \
     REAL_CURL="$real_curl" TEST_CDN_ROOT="$TMP/cdn" TEST_REQUESTS="$TMP/requests" \
     CMUX_TUI_PIN_BASE=https://cdn.test/cmux-tui CMUX_TUI_TREE_KEY="$key" \
-    CMUX_TUI_TREE_WAIT_SECONDS=1 CMUX_TUI_TREE_POLL_SECONDS=1 \
+    CMUX_TUI_TREE_WAIT_SECONDS=1 CMUX_TUI_TREE_POLL_SECONDS=1 CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
     bash scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux 2>&1)
 }
 

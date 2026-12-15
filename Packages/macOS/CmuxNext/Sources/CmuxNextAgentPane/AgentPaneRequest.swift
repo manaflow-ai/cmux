@@ -31,11 +31,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// A new chat's typed text before it has a session (`chat.unsentDraft`, cx-z5vd): the App
     /// keeps it with the tab, so a relaunch opens the chat with it.
     case unsentDraft(String)
-    /// The messages a person sent with Return while their Cloud start was still on its way
-    /// (`chat.cloudStartQueue {text}`, Leo 2026-11-25: "playable vs fully installed... or just go"): the
-    /// started chat's first prompt carries them after the start's own, so nothing waits on the machine.
-    /// Empty text: none queued (a failed start put them back in the composer).
-    case cloudStartQueue(String)
     /// What a new chat leaves when its tab opens another chat (`chat.leftover`, cmux#32276): its
     /// typed text and prompts held for a trust answer, kept for its window's next new chat.
     case newChatLeftover(String)
@@ -61,6 +56,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `command` in `cwd` (``AgentPaneShell``); answers `{id}`. Only with a
     /// real gesture in the pane.
     case shellRun(command: String, cwd: String?)
+    /// An action requested by an isolated offline generative UI frame (`renderAction.runCommand`,
+    /// `renderAction.openUrl`), gated by provenance, strict validation, and a native confirmation sheet.
+    case renderAction(AgentPaneRenderActionRequest)
     /// `harness.update {id}`: the chat card's Update (cx-1mbnu): this Mac's acpmux runs that agent
     /// CLI's own update now and answers `{ok, version?, error?}`. `harness.update {ids}`: the model
     /// menus' Update all (Harness updates available): one click runs every listed agent's update in
@@ -118,7 +116,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `OWNER/REPO` and the chat's own link, each dropped when malformed.
     case runAction(String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
-                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil)
+                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
+                   section: String? = nil)
     /// `editors.list`: the code editors installed on this Mac, the default first (the page's Open In ▸ submenus).
     case editorsList
     /// The new-tab project picker asked for the explicit Browse… fallback.
@@ -167,12 +166,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case setAgentAvatar(String)
     /// `agent.avatar.remove {sessionId}`: Remove Avatar: the session's harness mark again.
     case removeAgentAvatar(String)
-    /// `agent.mini {}`: the agent session the floating mini (the Chief pet) stands for, as
-    /// `sessionId`; null while it is the Chief's. The chat menu's Show in Mini row reads it.
-    case miniSubject
-    /// `agent.mini.show {sessionId}`: Show in Mini for agent session `sessionId`; null gives the
-    /// mini back to the Chief.
-    case showInMini(String?)
     /// `chief.face {chief}`: the name and avatar Chief `chief` (a participant id, `agent_mux` or
     /// `agent_…`) shows in the sidebar and Home, for a message it sent this chat (acpmux
     /// `fromChief`, manaflow-ai/cmux#27914): `name`, and `src` (a small data URL) or `text`.
@@ -198,66 +191,38 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// throwaway Cloud VM, answered with its receipt (``AgentPaneModel/onSandboxRun``). `key` names
     /// the page's send, so its retry after an unclear failure finds the same Run.
     case sandboxRun(task: String, agent: String?, key: String)
-    /// `cloud.startChat {task, cwd, harness?, model?, key}`: a new chat's first send in Cloud (``AgentPaneCloudStart``).
-    case cloudStartChat(AgentPaneCloudStart)
-    /// `cloud.signIn {key}`: signs in, keeping the click for the Cloud start `key`; the page sends
-    /// that start again as `cloud.startChat {..., signedIn: true}` while it still waits for it.
+    /// `cloud.signIn {key}`: signs the app's Cloud account in on the card's click.
     case cloudSignIn(key: String)
-    /// `cloud.setUp {key, action, family}`: the Set up Cloud card's button (Continue with ChatGPT, Set
-    /// up Claude, Add an API key, Open Settings), on its click. Runs that way in, waits for a
-    /// connection serving `family`, and keeps the click for the start `key` like `cloud.signIn`.
-    /// With no `key` (the model picker's set up button, cmux#51731) it only runs that way in and waits: no start keeps the click.
+    /// `cloud.setUp {key?, action, family, machine?, environment?}`: opens Settings > Cloud > Cloud models
+    /// or runs one-click sign-in and waits for a connection serving `family`.
     case cloudSetUp(key: String?, action: String, family: String, machine: String?, environment: String?)
-    /// `cloud.setup.state`: per family a Cloud chat runs, whether a connection serves it now (``CloudSetup/served()``),
-    /// so a new chat's model picker shows Connect before any send. A read: no gesture, no secret.
+    /// `cloud.setup.state`: per family a Cloud chat runs, whether a connection serves it now (`CloudSetup.served()`).
     case cloudSetupState(machine: String?, environment: String?)
-    /// `cloud.connect {family}`: the picker's Connect row opens Settings > Cloud > Cloud models on its click.
-    /// Unlike `cloud.setUp` it belongs to no start: it keeps no click and waits for nothing.
+    /// `cloud.connect {family, machine?, environment?}`: opens Settings > Cloud > Cloud models for `family`.
     case cloudConnect(family: String, machine: String?, environment: String?)
-    /// `cloud.setupState`: the model picker's unscoped read of Cloud family readiness.
-    case cloudPickerSetupState
-    /// `cloud.signInCancel {expired?}`: the page stopped waiting on a `cloud.signIn` (it left Cloud,
-    /// or its deadline passed); that sign-in keeps no click. `expired` also ends the browser sign-in.
+    /// `cloud.signInCancel {expired?}`: withdraws an in-flight `cloud.signIn` or `cloud.setUp` wait.
     case cloudSignInCancel(expired: Bool)
     /// `cloud.plan.subscribe {plan}`: the pricing card's Subscribe (`pro` or `max`), on its click
     /// (``AgentPaneModel/subscribeToCloudPlan(_:)``).
     case cloudPlanSubscribe(plan: String)
-    case cloudReservation(AgentPaneCloudReservationRequest)
-    /// `cloud.repickChat {machine?, name?}`: another machine picked for a Cloud chat whose first send
-    /// has not run (``AgentPaneCloudRepick``, ``AgentPaneModel/onCloudRepickChat``).
-    case cloudRepickChat(AgentPaneCloudRepick)
-    /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
-    /// start asks in its card (``AgentPaneCloudAsks``).
-    case cloudAnswerStart(AgentPaneCloudAnswer)
     /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
     /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
     case cloudInferenceConsent(AgentPaneInferenceConsent)
+    /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit, asked in the app's own
+    /// dialog with the ways to pay past it (``AgentPaneCloudLimitAsk``, ``AgentPaneModel/onCloudLimitAsk``).
+    case cloudLimitAsk(AgentPaneCloudLimitAsk)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
-    /// `cloud.handoffTurn {sessionId}`: before a prompt that starts a turn of this pane's chat on a
-    /// Cloud machine, the hand-off turn it names (``AgentPaneModel/onCloudHandoffTurn``, ``AgentPaneHandoffPrompt``).
-    case cloudHandoffTurn(sessionId: String)
-    /// `cloud.forkFirst {sessionId, permissionId, optionId, machine, clientKey}`: "Fork first" on a risky
-    /// step's card in a Cloud chat (``AgentPaneForkFirst``, ``AgentPaneModel/onCloudForkFirst``).
-    case cloudForkFirst(AgentPaneForkFirst)
-    /// `cloudMachine.list|open|resume`: the account's Cloud machines in the environment picker (``AgentPaneCloudMachineRequest``).
+    /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
-    /// Cloud repository discovery and attachment, forwarded to the authenticated daemon.
+    /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
     case cloudRepository(AgentPaneCloudRepositoryRequest)
     /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
-    /// The composer's Cloud options lists the snapshots a new Cloud chat may boot from (``AgentPaneCloudSnapshotRequest``).
-    case cloudSnapshotList(AgentPaneCloudSnapshotRequest), cloudSpareWarm(AgentPaneCloudSpareWarmRequest)
     /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
     case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
-    /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
-    case tryAnotherApproach(AgentPaneTryAnotherApproach)
-    /// A Cloud chat's whole-machine turn checkpoint, or a rewind to one (`cloud.turnCheckpoints`).
-    case cloudTurnRewind(AgentPaneCloudTurnRewind)
-    /// Sources > Add Folder on a Cloud chat (`cloud.folder.add`, ``AgentPaneModel/onCloudFolderAdd``).
-    case cloudFolderAdd
     /// The new-tab omnibar invoked a host-owned action id.
     case appAction(String)
     /// The chat header's tools and "..." menu: run app action `id` (one of
@@ -324,6 +289,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
+    /// `pane.tabRowTools.popupClosed {id, reason}`: the page closed what a native button opened (AgentPaneTabRowPopups).
+    case tabRowToolsPopupClosed(id: String, reason: String)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
     case btwInline(question: String, sessionId: String)
     /// New side chat: open the fork `sessionId` the page just made beside this chat.

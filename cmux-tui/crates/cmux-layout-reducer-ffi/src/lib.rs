@@ -413,12 +413,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&cmux_bookmarks_core::preview::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
-            b"cloud_agent_check" => {
-                use cmux_cloud_start_core::agent_check;
-                let request: agent_check::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&agent_check::check(&request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_capability_header" => {
                 use cmux_cloud_start_core::capability;
                 let request: capability::HeaderRequest =
@@ -440,24 +434,9 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&approval_answer::next_remembered(&request))
                     .map_err(|_| ERR_INVALID)?
             }
-            // Settings → Cloud → Spending's overage save: the next session call to make, or the outcome
-            // (cmux-cloud-start-core spending_write; cmux-api `usage.cap.set {overage_usd}`).
-            b"cloud_spending_set_next" => {
-                use cmux_cloud_start_core::spending_write;
-                let request: spending_write::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&spending_write::next(&request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_capability_drop" => {
                 cmux_cloud_start_core::capability::forget();
                 b"{}".to_vec()
-            }
-            b"cloud_one_pane" => {
-                use cmux_cloud_start_core::one_pane;
-                let request: one_pane::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&serde_json::json!({ "shown": one_pane::shown(&request) }))
-                    .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_refusal" => {
                 #[derive(serde::Deserialize)]
@@ -483,37 +462,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 });
                 serde_json::to_vec(&serde_json::json!({ "refusal": refusal }))
                     .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_ask_answer" => {
-                use cmux_cloud_start_core::ask;
-                #[derive(serde::Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Request {
-                    #[serde(default)]
-                    origin: Option<String>,
-                    #[serde(default)]
-                    agent_session: Option<String>,
-                    delegated: bool,
-                    selection: String,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let caller =
-                    ask::caller(request.origin.as_deref(), request.agent_session.as_deref());
-                let choice = ask::choice(&request.selection);
-                let verdict = choice.map(|choice| ask::answer(caller, request.delegated, choice));
-                serde_json::to_vec(&serde_json::json!({
-                    "caller": caller, "choice": choice, "verdict": verdict,
-                }))
-                .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_ask_first" => {
-                #[derive(serde::Deserialize)]
-                struct Request {
-                    delegated: bool,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let asks = cmux_cloud_start_core::ask::agent_asks_first(request.delegated);
-                serde_json::to_vec(&serde_json::json!({ "asks": asks })).map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_account_text" => {
                 #[derive(serde::Deserialize)]
@@ -546,21 +494,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
                     .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_start_pane_surface" => {
-                #[derive(serde::Deserialize)]
-                struct Request {
-                    #[serde(default)]
-                    code: String,
-                    #[serde(default)]
-                    message: String,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_cloud_start_core::surface::surface(
-                    &request.code,
-                    &request.message,
-                ))
-                .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_list_wait" => {
                 #[derive(serde::Deserialize)]
@@ -841,10 +774,30 @@ mirror_entry!(
     /// The acceptance table of a drag over the rows of the last view.
     cmux_sidebar_mirror_drag_begin => drag_begin
 );
-mirror_entry!(
-    /// The sections a view request's rows draw (`sidebar_doc::project`).
-    cmux_sidebar_mirror_project => project
-);
+/// The sections a view request's rows draw (`sidebar_doc::project`), from
+/// the mirror's kept view, serialized with no JSON value tree.
+///
+/// # Safety
+///
+/// `mirror` is a live mirror, `json` points to `json_len` readable bytes (or
+/// is null with length 0). Free the result with
+/// `cmux_sidebar_mirror_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_sidebar_mirror_project(
+    mirror: *mut Mirror,
+    json: *const u8,
+    json_len: usize,
+) -> *mut c_char {
+    if mirror.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Some(bytes) = (unsafe { input(json, json_len) }) else { return std::ptr::null_mut() };
+    // SAFETY: a live mirror from cmux_sidebar_mirror_new, used by one thread.
+    let mirror = unsafe { &mut *mirror };
+    let text = catch_unwind(AssertUnwindSafe(|| mirror.project_json(bytes)))
+        .unwrap_or_else(|_| r#"{"error":"panic"}"#.into());
+    CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+}
 mirror_entry!(
     /// The ops of New Subgroup or of a remote group (`sidebar_doc::plan`).
     cmux_sidebar_mirror_plan => plan

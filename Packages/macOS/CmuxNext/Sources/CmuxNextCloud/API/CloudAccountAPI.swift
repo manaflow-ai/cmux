@@ -6,27 +6,25 @@ public import Foundation
 /// usage (`GET /v1/account/usage`) and a credit pack's payment page (`POST /v1/model-route/credits/checkout`).
 ///
 /// Cloud is one address on the API the sign-in names, `<api origin>/v1/cloud/v2` (``mount``), the same one the Cloud
-/// bridge talks to. Every request carries the person's cmux access token as the bearer and again as
-/// ``accountTokenHeader`` (the control plane reads the plan as the account with it; a caller with no live connection
-/// hands it on each call), the team in ``teamHeader`` and, for a tagged dev build, `X-Cmux-Build-Space`. The refresh
-/// token is never sent. Requests are not cached (``Foundation/URLSession/cloudNoStore``) and each has a deadline.
+/// bridge talks to. Every call is the daemon's `cloud.owner.account` (cmux-cloud-api `account.rs`, through the bundled
+/// cmux's `cmux cloud api`): Rust checks the route, sends the person's cmux access token as the bearer and again as the
+/// account token the control plane reads the plan with, the team when one is named and a tagged dev build's space,
+/// uncached and within ``init(baseURL:buildSpace:bearer:team:timeout:machineIO:run:)``'s deadline. This type only
+/// forwards. The refresh token is never sent.
 ///
 /// The answers are the backend's own JSON: this type models none of it, so what the plan offers changes on the server
 /// with no app release.
 public struct CloudAccountAPI: Sendable {
     /// The person's cmux access token, or a throw when signed out.
     public typealias Bearer = @Sendable () async throws -> String
-    /// The team the calls are for; nil sends none (the backend then uses the account's own).
-    public typealias Team = @Sendable () async -> String?
-    /// One HTTP exchange (a fake in tests).
-    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    /// The team the calls are for; nil sends none (the backend then uses the account's own). Throws when the active
+    /// team cannot be used (for example a managed-team restriction).
+    public typealias Team = @Sendable () async throws -> String?
+    /// The `cmux cloud api` child's run: the request on its stdin, its answer line back (a fake in tests).
+    public typealias Run = @Sendable (_ input: Data, _ timeout: Duration) async throws -> Data
 
     /// Where Cloud is mounted on the API origin.
     public static let mount = "v1/cloud/v2"
-    /// The header the control plane takes the person's cmux account token in.
-    public static let accountTokenHeader = "x-cmux-account-token"
-    /// The header that names the team.
-    public static let teamHeader = "x-cmux-team"
     /// A person's own control plane (one run on this computer), in place of the API origin's.
     public static let overrideVariable = "CMUX_CLOUD_V2_URL"
 
@@ -36,23 +34,26 @@ public struct CloudAccountAPI: Sendable {
     private let bearer: Bearer
     private let team: Team
     private let timeout: Duration
-    private let transport: Transport
+    private let machineIO: CloudMachineIO?
+    private let run: Run?
 
     /// - Parameters:
     ///   - baseURL: The control plane (``baseURL(apiOrigin:environment:)``).
     ///   - buildSpace: The build's cloud data space; a misconfigured dev build's calls throw before anything is sent.
     ///   - bearer: The person's cmux access token.
     ///   - team: The active team.
-    ///   - timeout: How long one call may take.
-    ///   - transport: The HTTP exchange; nil sends on ``Foundation/URLSession/cloudNoStore``.
+    ///   - timeout: How long one call may take (Rust holds it to 1 to 60 s).
+    ///   - machineIO: The bundled cmux that runs the daemon's call (``CloudAuth/machineIO``); nil: no call can run.
+    ///   - run: Stands in for the `cmux cloud api` child; nil runs ``machineIO``'s.
     public init(baseURL: URL, buildSpace: CMUXBuildSpaceState, bearer: @escaping Bearer, team: @escaping Team,
-                timeout: Duration = .seconds(15), transport: Transport? = nil) {
+                timeout: Duration = .seconds(15), machineIO: CloudMachineIO? = nil, run: Run? = nil) {
         self.baseURL = baseURL
         self.buildSpace = buildSpace
         self.bearer = bearer
         self.team = team
         self.timeout = timeout
-        self.transport = transport ?? { request in try await URLSession.cloudNoStore.data(for: request) }
+        self.machineIO = machineIO
+        self.run = run
     }
 
     /// Cloud on `apiOrigin` (``mount``), or the address ``overrideVariable`` names (the variable the Cloud bridge
@@ -69,33 +70,22 @@ public struct CloudAccountAPI: Sendable {
         return apiOrigin.appending(path: mount)
     }
 
-    /// The request for `method` on `path` (`v1/account/usage`), with `body` as JSON.
-    public func request(_ method: String, _ path: String, body: Data? = nil, bearer: String, team: String?) throws -> URLRequest {
-        var request = URLRequest(url: baseURL.appending(path: path), timeoutInterval: TimeInterval(timeout.components.seconds) + 1)
-        request.httpMethod = method
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        request.setValue(bearer, forHTTPHeaderField: Self.accountTokenHeader)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let team = team?.trimmingCharacters(in: .whitespacesAndNewlines), !team.isEmpty {
-            request.setValue(team, forHTTPHeaderField: Self.teamHeader)
-        }
-        try buildSpace.apply(to: &request)
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
-        return request
-    }
-
-    /// One call: the HTTP status and the body as the backend sent it. Throws when signed out, when the build has no
-    /// usable data space, on a transport failure and past the deadline; an HTTP refusal is an answer, not a throw.
+    /// One call, `method` on `path` (`v1/account/usage`) with `body` as JSON: the HTTP status and the body as the
+    /// backend sent it. Throws when signed out, when the build has no usable data space, for a route Rust does not
+    /// send, on a transport failure and past the deadline (``CloudAPIError``), and when ``Team`` throws (before
+    /// anything is sent); an HTTP refusal is an answer, not a throw.
     public func send(_ method: String, _ path: String, body: Data? = nil) async throws -> (status: Int, body: Data) {
         try buildSpace.check()
-        let prepared = try request(method, path, body: body, bearer: try await bearer(), team: await team())
-        let transport = transport
-        let (data, response) = try await withDeadline(timeout, label: "\(method) \(path)") { try await transport(prepared) }
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (http.statusCode, data)
+        var args: [String: any Sendable] = ["method": method, "path": path, "timeout_ms": Int(timeout / .milliseconds(1))]
+        if let body { args["body_json"] = String(decoding: body, as: UTF8.self) }
+        // The team is read once, before the daemon: a team that cannot be used throws here and nothing is sent.
+        let named = try await team()?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty // a blank team names none
+        var daemon = CloudDaemon.workerMachines(baseURL: baseURL, accessToken: bearer, teamID: { named },
+                                                machineIO: machineIO, buildSpace: buildSpace)
+        daemon.daemonCall = run
+        struct Reply: Decodable { var status: Int; var body: String }
+        let data = try await daemon.daemon("owner.account", args, timeout: CloudOwnerAPIClient.bound(timeout))
+        let reply = try CloudMachineRules().answer(data, as: Reply.self, context: "cloud.owner.account")
+        return (reply.status, Data(reply.body.utf8))
     }
 }

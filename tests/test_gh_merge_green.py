@@ -1556,12 +1556,15 @@ class MergedHeadChecksRegression(unittest.TestCase):
                 + ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n" if policy_status == -15
                    else f"sys.exit({policy_status})\n")
             )
-        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE"), os.environ.get("GH_MERGE_GREEN_CMUX_CI")
+        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE"), os.environ.get("GH_MERGE_GREEN_CMUX_CI"), os.environ.get("GH_MERGE_GREEN_MERGED_COMPILE")
         HEAD = head
         os.environ.update(
             # No fleet client unless the test gives one (run_with_fleet): the PATH below keeps the host's, and on a
             # machine with cmux-ci installed the gate compiled against this fixture's GitHub and refused as stale.
             GH_MERGE_GREEN_CMUX_CI=saved[5] or str(Path(directory) / "no-cmux-ci"),
+            # With no client the merged compile gate has no verdict, which is no merge (cmux#76836): a test of the
+            # other checks turns the gate off unless it names a client or sets the switch itself.
+            GH_MERGE_GREEN_MERGED_COMPILE=saved[6] or ("1" if saved[5] else "0"),
             GH_MERGE_GREEN_REPO_DIR=str(work),
             CHECK_LOG=str(log),
             LEO_WORKSPACE=str(workspace),
@@ -1578,7 +1581,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
             for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("LEO_WORKSPACE", saved[4]),
-                                ("GH_MERGE_GREEN_CMUX_CI", saved[5])):
+                                ("GH_MERGE_GREEN_CMUX_CI", saved[5]), ("GH_MERGE_GREEN_MERGED_COMPILE", saved[6])):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -1701,12 +1704,38 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertIn(f"--ref {self.MERGE_73303} --app --package CmuxNext", fleet)
             self.assertIn(f"--ref {self.MERGE_73303} --app --release --recipe-version 2", fleet)
 
-    def test_a_fleet_with_no_verdict_warns_and_merges(self):
+    def test_a_fleet_with_no_verdict_after_the_retries_does_not_merge(self):
+        # cmux#76452, #76597, #76603 (2026-12-07): the gate gave no verdict (exit 75), the lander warned and merged,
+        # and each agent added an override. The gate retries itself now; no verdict after that is no merge.
         with tempfile.TemporaryDirectory() as directory:
-            result, marker, _ = self.run_with_fleet(directory, "echo 'controller unreachable'; exit 2\n")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(marker.exists())
-            self.assertIn("merge commit was not compiled", result.stderr)
+            saved = os.environ.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S")
+            os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = "0"
+            try:
+                result, marker, fleet = self.run_with_fleet(directory, "echo 'controller unreachable'; exit 2\n")
+            finally:
+                if saved is None:
+                    os.environ.pop("MERGED_COMPILE_NO_VERDICT_BACKOFF_S", None)
+                else:
+                    os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = saved
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("merge commit of", result.stderr)
+            self.assertIn("was not compiled", result.stderr)
+            # both legs ran (the gate's own retries, manaflow-ai/cmux-infra, run them again before the 75)
+            self.assertGreaterEqual(len(fleet.strip().splitlines()), 2, fleet)
+
+    def test_a_lander_with_no_fleet_client_does_not_merge_a_compile_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            os.environ["GH_MERGE_GREEN_MERGED_COMPILE"] = "1"
+            try:
+                result, marker, _ = self.run_merge(directory, {self.CLOUD_MOVE_CORE: "struct CloudMoveCore {}\n"},
+                                                   api_routes=self.merge_commit_routes)
+            finally:
+                os.environ.pop("GH_MERGE_GREEN_MERGED_COMPILE", None)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("this lander has no cmux-ci client", result.stderr)
+            self.assertIn("GH_MERGE_GREEN_CMUX_CI", result.stderr)
 
     def test_a_test_only_swift_change_uses_a_scoped_file(self):
         with tempfile.TemporaryDirectory() as directory:

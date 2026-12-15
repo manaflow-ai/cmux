@@ -87,6 +87,12 @@ fn only_installed_agents_become_harnesses_and_known_ones_keep_our_ids() {
     // npx and uvx alone never add a harness: running a package is a choice.
     assert_eq!(found.keys().collect::<Vec<_>>(), ["github-copilot-cli", "goose"]);
     assert_eq!(found["goose"].argv, vec!["/u/bin/goose".to_owned(), "acp".into()]);
+    let cli = &found["github-copilot-cli"].argv;
+    assert_eq!(
+        copilot_login("github-copilot-cli", cli).as_deref(),
+        Some("cmux harness login github-copilot-cli")
+    );
+    assert_eq!(copilot_login("github-copilot", cli), None);
     assert_eq!(found["goose"].kind, HarnessKind::Acp);
     assert!(found["goose"].description.as_deref().unwrap().contains("ACP Registry"));
     // A harness found another way keeps its id.
@@ -207,6 +213,35 @@ fn archive_programs_named_apart_from_the_id_start_once_installed() {
             .agents
             .is_empty()
     );
+}
+
+/// The current registry uses archive program names that differ from their ids.
+#[test]
+fn current_binary_archive_names_are_pinned_to_their_registry_agents() {
+    let binary = |id: &str, platform: &str, cmd: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"N","version":"1.0.0","distribution":{{"binary":{{"{platform}":{{"archive":"https://example.com/a","cmd":"{cmd}"}}}}}}}}"#
+        )
+    };
+    for (id, platform, cmd, program) in [
+        ("antigravity-acp", "linux-x86_64", "./antigravity", "antigravity"),
+        ("gitlab-duo", "linux-x86_64", "./duo-linux-x64", "duo-linux-x64"),
+    ] {
+        let reg = one(&binary(id, platform, cmd));
+        let agent = reg.agent(id).unwrap_or_else(|| panic!("{id} kept"));
+        let which = |name: &str| (name == program).then(|| format!("/u/bin/{name}"));
+        assert!(
+            matches!(
+                agent.launch(Some(platform), &which),
+                Launch::Installed { argv, .. } if argv == vec![format!("/u/bin/{program}")]
+            ),
+            "{id} did not use its installed archive program"
+        );
+    }
+    // A similarly named, unpinned PATH binary is still rejected.
+    let reg = one(&binary("gitlab-duo", "linux-x86_64", "./duo"));
+    let agent = reg.agent("gitlab-duo").unwrap();
+    assert_eq!(agent.launch(Some("linux-x86_64"), &on_path(&["duo"])).method(), "download");
 }
 
 /// minion-code 0.1.44's `agent-client-protocol>=0.7.0` lets in acp versions missing names it imports

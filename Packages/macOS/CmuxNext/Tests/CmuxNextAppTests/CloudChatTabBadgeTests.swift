@@ -36,10 +36,14 @@ import Testing
         #expect(item.machineName == Self.lease)
     }
 
-    @Test func nonCloudRemoteTabsKeepTheirMachineName() {
+    /// An SSH or other remote tab draws a computer, not its truncated name ("macbook-", cmux#76980); the name stays
+    /// its text for VoiceOver and its hover card, and the machine's color pick still colors it.
+    @Test func nonCloudRemoteTabsShowAComputerNamedInTheHoverCard() {
         let item = Self.item(cloud: false)
         #expect(item.machineBadge == Self.lease)
-        #expect(item.machineBadgeIcon == nil)
+        #expect(item.machineBadgeIcon == .machineRemote)
+        #expect(item.machineName == Self.lease)
+        #expect(TabHoverCardLines.machineName(item) == Strings.axOnMachine(Self.lease))
     }
 
     @Test func aLocalChatGetsNoBadge() {

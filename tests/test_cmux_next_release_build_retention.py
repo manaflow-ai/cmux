@@ -44,6 +44,9 @@ touch "$1/compiled.o"
         for name in ("check-release-compile.sh", "check-cmux-scheme-compile.sh"):
             self.write_executable(scripts / name, build)
         self.write_executable(scripts / "check-app-personalities.sh", "#!/bin/bash\n")
+        # The DEV app's NIGHTLY parts (#80238) fetch and build engines; these tests pin the compile's
+        # placement, so a stub stands in for them.
+        self.write_executable(scripts / "dev-product-components.sh", "#!/bin/bash\n")
         # The DEV step builds through compile-dev-release.sh; without the compilation cache (unset
         # here) it builds per runner instance, the path these tests pin.
         for name in ("release-derived-data-path.sh", "compile-dev-release.sh", "host_build_lock.py",
@@ -63,7 +66,7 @@ touch "$1/compiled.o"
             "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if (s.get("name") or "") == step or (s.get("name") or "").startswith(step + " ("))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():

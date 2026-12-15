@@ -452,6 +452,72 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
 }
 
 #[test]
+fn trim_lets_go_of_answered_noticed_messages_never_read_past_the_bound() {
+    // A chat whose notices carried its messages into turns that ended, few of them read: none
+    // was let go, so its inbox and its point grew with every message.
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP * 4 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        // All but the last are answered; one errored notice keeps its message to go in again.
+        if n + 1 < KEEP * 4 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        }
+        if n == 7 {
+            i.answered = Some(Err(RpcError::internal("the agent died")).into());
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP, "the bound holds for unread answered messages");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest go first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-7"), "an errored notice's message stays");
+    let last = format!("m-{}", KEEP * 4 - 1);
+    assert!(inbox.items.iter().any(|i| i.prompt_id == last), "an unanswered one stays");
+}
+
+#[test]
+fn trim_lets_go_of_read_ones_before_unread_ones() {
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP + 2 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        // Two read ones, newest of all: they go before the older unread ones.
+        i.read = n >= KEEP;
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP);
+    assert!(inbox.items.iter().all(|i| !i.read), "the read ones went first");
+}
+
+/// Under duress: the inbox of one chat fed 20,000 messages, each carried by a notice that
+/// ended, a few read. Before the fix it held every unread one; after, at most [`KEEP`].
+#[test]
+fn inbox_stays_flat_under_a_long_run_of_answered_notices() {
+    let mut inbox = Inbox::default();
+    let mut peak = 0usize;
+    let text = "y".repeat(1024);
+    for n in 0..20_000u64 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n, &text);
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        i.read = n % 50 == 0;
+        inbox.items.push(i);
+        trim(&mut inbox);
+        peak = peak.max(inbox.items.len());
+    }
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    eprintln!(
+        "inbox duress: 20000 answered notices, peak {peak} items, end {} items, {bytes} text bytes",
+        inbox.items.len()
+    );
+    assert!(peak <= KEEP + 1, "peak {peak} items");
+    assert!(bytes <= KEEP_BYTES);
+}
+
+#[test]
 fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
     let mut inbox = Inbox::default();
     let big = "x".repeat(KEEP_BYTES / 4);
@@ -2574,4 +2640,71 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
+}
+
+/// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
+/// answered: its messages wait again on the refused backoff. Any other error still answers them.
+#[tokio::test]
+async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
+    for (error, lost) in [
+        (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
+        (RpcError::internal("the agent died"), false),
+    ] {
+        let (hub, session) = hub_with_chat(if lost { "lost-conv" } else { "died-conv" });
+        let notice = "inbox-notice-lost";
+        {
+            let mut inbox = session.inbox();
+            let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+            it.noticed = true;
+            inbox.items.push(it);
+            inbox.written.push(notice.to_owned());
+        }
+        assert_eq!(agent_lost_conversation(&Err(error.clone())), lost);
+        hub.notice_done(&session, notice, &["p1".to_owned()], Err(error));
+        let inbox = session.inbox();
+        let p1 = inbox.items.iter().find(|i| i.prompt_id == "p1").expect("kept");
+        assert_eq!(p1.answered.is_none(), lost, "lost: {lost}");
+        assert_eq!(!p1.noticed, lost, "lost: {lost}");
+        assert_eq!(inbox.refusals, u32::from(lost));
+    }
+}
+
+/// A notice whose turn is cut is held by the automatic continuation, then answered by that
+/// continuation's result rather than by the first transport error.
+#[tokio::test]
+async fn a_notice_waits_for_its_automatic_continuation() {
+    let (hub, session) = hub_with_chat("retry-notice");
+    let notice = "inbox-notice-retry";
+    {
+        let mut inbox = session.inbox();
+        let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+        it.noticed = true;
+        inbox.items.push(it);
+        inbox.written.push(notice.to_owned());
+        inbox.carrying.push(Carry {
+            notice: notice.to_owned(),
+            ids: vec!["p1".to_owned()],
+            steer: false,
+            waiters: Vec::new(),
+        });
+    }
+    hub.set_ending_for_test(&session, Some("cut"));
+    let cut = RpcError::internal("stream disconnected");
+    hub.notice_done(&session, notice, &["p1".to_owned()], Err(cut));
+    {
+        let inbox = session.inbox();
+        assert!(inbox.written.iter().any(|id| id == notice));
+        assert!(inbox.carrying.iter().any(|carry| carry.notice == notice));
+        assert!(inbox.items[0].answered.is_none());
+    }
+
+    hub.set_ending_for_test(&session, None);
+    hub.inbox_auto_resume_done(&session, notice, Ok(json!({"stopReason": "end_turn"})));
+    let inbox = session.inbox();
+    assert!(inbox.written.is_empty());
+    assert!(inbox.carrying.is_empty());
+    assert_eq!(
+        inbox.items[0].answered.as_ref().unwrap().as_ref().as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
 }

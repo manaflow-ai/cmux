@@ -19,7 +19,7 @@
 //! - A scope over its budget is warned once in its chat, and a chat once for all its scopes
 //!   (each background command is a scope of its own), again only when a scope's use doubles
 //!   the last one it was told about (`Watch::warned`). One over its budget while the home
-//!   filesystem's free space is under the host's floor (registry `lanes.free_gb_floor`, else
+//!   filesystem's free space is under the host's floor (registry floor `placement::disk_floor`: `lanes.min_free_gb`, `lane_place.min_free_gb`, else
 //!   10 GB) has its top writer's process group stopped (SIGSTOP: throttled, not killed), unless
 //!   that group is one of the scope's own (`Known::protected`: the groups it held when the
 //!   watcher first saw it, the harness or a task's runner): then it is only

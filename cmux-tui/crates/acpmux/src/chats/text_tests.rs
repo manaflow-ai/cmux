@@ -803,3 +803,126 @@ fn an_unreadable_chat_is_not_read_again_until_it_changes() {
     assert_eq!(reads.get(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A chat read by the `read` a test passes (a Gemini chat is not followed, `follow.rs`).
+fn read_chat(id: &str, updated_ms: i64) -> IndexedChat {
+    let mut chat = chat(id, updated_ms);
+    chat.entry.harness = AdapterKind::Gemini;
+    chat
+}
+
+fn visited(text: &ChatText) -> usize {
+    std::mem::take(&mut lock(&text.inner).visited)
+}
+
+/// The text thread ran a whole pass after every index change: each agent turn walked every chat
+/// on the machine (29,321 on Lawrence's Mac, 2026-12-06), cloned each, and checked each
+/// unreadable transcript's file again. A batch of changes reads only the chats it names.
+#[test]
+fn a_change_reads_only_the_chats_it_names_not_every_chat() {
+    let text = index();
+    let mut chats: Vec<IndexedChat> =
+        (0..300).map(|i| read_chat(&format!("c{i}"), 1_000 - i)).collect();
+    let unreadable = |entry: &ChatEntry| entry.session_id.ends_with('7');
+    let reads = Cell::new(0);
+    let read = |entry: &ChatEntry| {
+        reads.set(reads.get() + 1);
+        (!unreadable(entry)).then(|| vec![turn(&format!("prompt {}", entry.session_id), "answer")])
+    };
+    text.follow(&chats, &read);
+    assert_eq!(visited(&text), 300);
+    reads.set(0);
+
+    // c5 has a new turn: it is read, nothing else is looked at.
+    chats[5].entry.updated_ms = 5_000;
+    let changed = chats[5].clone();
+    let read_new = |entry: &ChatEntry| {
+        reads.set(reads.get() + 1);
+        Some(vec![turn("prompt c5", "answer"), turn("zanzibar", "ok")])
+            .filter(|_| entry.session_id == "c5")
+    };
+    assert!(text.follow_changes(&[changed], &[], &read_new), "one held chat changed");
+    assert_eq!(reads.get(), 1, "only the changed chat is read");
+    assert_eq!(visited(&text), 1, "only the changed chat is looked at");
+    assert!(text.search(&needle("zanzibar")).contains_key("gemini:c5"), "its new words are found");
+
+    // c9 is removed: its text goes, at once, and no other chat is looked at.
+    assert!(text.search(&needle("prompt c9")).contains_key("gemini:c9"));
+    assert!(text.follow_changes(&[], &["gemini:c9".to_owned()], &read_new));
+    assert_eq!(visited(&text), 0);
+    assert!(!text.search(&needle("prompt c9")).contains_key("gemini:c9"), "a removed chat is gone");
+
+    // A new chat is read.
+    let fresh = read_chat("new", 6_000);
+    let read_fresh = |_: &ChatEntry| Some(vec![turn("quokka", "ok")]);
+    assert!(text.follow_changes(&[fresh], &[], &read_fresh));
+    assert!(text.search(&needle("quokka")).contains_key("gemini:new"));
+    let _ = std::fs::remove_file(&text.path);
+}
+
+/// Before the first whole pass, and at the bound, a batch is not enough: the caller runs a whole
+/// pass, which lets the oldest chats go.
+#[test]
+fn before_the_first_pass_or_past_the_bound_a_change_asks_for_a_whole_pass() {
+    let text = ChatText::with_total(
+        std::env::temp_dir().join(format!("acpmux-text-{}.json", uuid::Uuid::now_v7())),
+        64,
+    );
+    let read = |entry: &ChatEntry| Some(vec![turn(&entry.session_id, "0123456789")]);
+    assert!(!text.follow_changes(&[read_chat("a", 2)], &[], &read), "not filled yet");
+    text.follow(&[read_chat("a", 2), read_chat("b", 1)], &read);
+    let big = |_: &ChatEntry| Some(vec![turn(&"x ".repeat(40), "y")]);
+    let mut grown = read_chat("a", 3);
+    grown.entry.updated_ms = 3;
+    assert!(!text.follow_changes(&[grown], &[], &big), "past the bound: a whole pass");
+    let _ = std::fs::remove_file(&text.path);
+}
+
+/// What the text thread costs per index change at Lawrence's scale (29,321 chats, a tenth of
+/// them unreadable): a whole pass against a batch of one changed chat (manual:
+/// `cargo test -p acpmux --lib text_pass_cost_bench -- --ignored --nocapture`).
+#[test]
+#[ignore = "bench"]
+fn text_pass_cost_bench() {
+    let text = index();
+    let dir = std::env::temp_dir().join(format!("acpmux-pass-bench-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut chats: Vec<IndexedChat> = (0..29_321)
+        .map(|i| {
+            let mut chat = read_chat(&format!("c{i}"), 2_000_000 - i);
+            chat.entry.source_path = dir.join(format!("c{i}.json"));
+            chat.roots = vec!["gemini:/root".to_owned()];
+            chat.entry.cwd = Some(format!("/Users/someone/project-{}", i % 400));
+            chat
+        })
+        .collect();
+    for chat in &chats {
+        std::fs::write(&chat.entry.source_path, b"{").expect("write");
+    }
+    let read = |entry: &ChatEntry| {
+        (!entry.session_id.ends_with('7'))
+            .then(|| vec![turn(&format!("prompt {}", entry.session_id), "answer")])
+    };
+    text.follow(&chats, &read);
+    let rounds = 20;
+    let started = Instant::now();
+    for round in 0..rounds {
+        chats[0].entry.updated_ms = 3_000_000 + round;
+        // What the whole pass also paid before it: every chat cloned out of the index.
+        let listed: Vec<IndexedChat> = chats.clone();
+        text.follow(&listed, &read);
+    }
+    let whole = started.elapsed() / rounds as u32;
+    let started = Instant::now();
+    for round in 0..rounds {
+        chats[0].entry.updated_ms = 4_000_000 + round;
+        assert!(text.follow_changes(std::slice::from_ref(&chats[0]), &[], &read));
+    }
+    let batch = started.elapsed() / rounds as u32;
+    println!(
+        "text pass per change over {} chats: whole {whole:?}, batch of one {batch:?}",
+        chats.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&text.path);
+}

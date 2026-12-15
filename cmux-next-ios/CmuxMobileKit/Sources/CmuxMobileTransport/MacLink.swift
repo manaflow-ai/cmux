@@ -88,6 +88,31 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the Workspaces list's lane (PROTOCOL.md "Lanes", `list`): a list load
+    /// then sits in front of no keystroke, and nothing a chat or a file sends in front of the
+    /// list. A link or a Mac without that lane opens what ``openInputChannel(service:args:)``
+    /// does, as the list's channel was before the lane.
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens the chats' `acpmux` channel. The real link splits it by what is on screen
+    /// (PROTOCOL.md "Lanes", `chat` and `body`; cmux-mobile-link `chat_split`): the chats on
+    /// screen and a prompt's images each get an acpmux connection of their own, and the channel
+    /// is then an ``OnScreenChats``. A link without that opens the ordinary channel.
+    func openChatsChannel(args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the open chat's lane (PROTOCOL.md "Lanes", `chat`) for a service
+    /// other than the chats' own: a conversation on screen whose words must wait behind no
+    /// background chat, list or file (Chief's). The lane is fixed for the channel's life. A
+    /// link or a Mac without that lane opens an ordinary channel.
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the lane for large bodies (PROTOCOL.md "Lanes", `body`): a file or a
+    /// video, which then waits behind no chat and no chat behind it. A link without one opens an
+    /// ordinary channel.
+    func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Whether ``openInputChannel(service:args:)`` reaches the same Mac on a lane of this link's own
+    /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
+    /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
+    var hasInputLane: Bool { get }
+    /// Whether the link has the open chat's own stream now (PROTOCOL.md "Lanes", `chat`).
+    var hasChatLane: Bool { get }
     func ping() async throws -> UInt32
     /// Whether the link is alive within `timeout`: the round trip on the pong,
     /// nil when other frames from the Mac came first (the pong trails a busy
@@ -118,6 +143,9 @@ public protocol MacLink: AnyObject, Sendable {
     /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
     /// nil when the link cannot say.
     var linkReading: LinkReading? { get }
+    /// What the link measured since the last call, which takes it (``LinkProofSample``); nil when
+    /// the link measures none of it. One caller: the link's controller, for its latency records.
+    func takeLinkProof() -> LinkProofSample?
 }
 
 /// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
@@ -136,11 +164,14 @@ public struct LinkReading: Equatable, Sendable {
     public var echoSamples: UInt64
     public var sendBytesPerSecond: UInt64
     public var receiveBytesPerSecond: UInt64
+    /// What a transport change should move (``LinkProofReading``).
+    public var proof: LinkProofReading
 
     public init(transport: String, path: String, localCandidate: String? = nil, remoteCandidate: String? = nil,
                 rttMillis: UInt32? = nil, rttP50Millis: UInt32? = nil, echoMillis: UInt32? = nil,
                 echoP50Millis: UInt32? = nil, echoSamples: UInt64 = 0, sendBytesPerSecond: UInt64 = 0,
-                receiveBytesPerSecond: UInt64 = 0) {
+                receiveBytesPerSecond: UInt64 = 0, proof: LinkProofReading = LinkProofReading()) {
+        self.proof = proof
         self.transport = transport
         self.path = path
         self.localCandidate = localCandidate
@@ -155,11 +186,121 @@ public struct LinkReading: Equatable, Sendable {
     }
 }
 
+/// What a transport change should move, as the Rust link measured it since the link came up
+/// (`cmux_mobile_link::link_proof::ProofReading`): a timing is its latest sample, its median and how
+/// many it has; everything is zero or nil until there is something to say.
+public struct LinkProofReading: Equatable, Sendable {
+    /// One series: the latest sample, the median, and how many were taken.
+    public struct Timing: Equatable, Sendable {
+        public var millis: UInt32?
+        public var p50Millis: UInt32?
+        public var samples: UInt64
+
+        public init(millis: UInt32? = nil, p50Millis: UInt32? = nil, samples: UInt64 = 0) {
+            self.millis = millis
+            self.p50Millis = p50Millis
+            self.samples = samples
+        }
+    }
+
+    /// A frame out on the input lane to the Mac's reply on it.
+    public var inputRoundTrip: Timing
+    /// A ping on the main stream while it carries a transfer.
+    public var busyRoundTrip: Timing
+    /// A path change to the next pong on the main stream.
+    public var afterPathChange: Timing
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there, unanswered.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    public var probesFailed: UInt64
+    /// The rate of uploads the link held back; nil when none was.
+    public var heldUploadBytesPerSecond: UInt64?
+    public var peakSendBytesPerSecond: UInt64
+    public var peakReceiveBytesPerSecond: UInt64
+    /// The tunnel's loss repair (times Auto turned it on, datagrams rebuilt); nil off the tunnel.
+    public var repairTurnOns: UInt64?
+    public var repairRebuilt: UInt64?
+
+    public init(inputRoundTrip: Timing = Timing(), busyRoundTrip: Timing = Timing(), afterPathChange: Timing = Timing(),
+                probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0, probesFailed: UInt64 = 0,
+                heldUploadBytesPerSecond: UInt64? = nil, peakSendBytesPerSecond: UInt64 = 0,
+                peakReceiveBytesPerSecond: UInt64 = 0, repairTurnOns: UInt64? = nil, repairRebuilt: UInt64? = nil) {
+        self.inputRoundTrip = inputRoundTrip
+        self.busyRoundTrip = busyRoundTrip
+        self.afterPathChange = afterPathChange
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.probesFailed = probesFailed
+        self.heldUploadBytesPerSecond = heldUploadBytesPerSecond
+        self.peakSendBytesPerSecond = peakSendBytesPerSecond
+        self.peakReceiveBytesPerSecond = peakReceiveBytesPerSecond
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+    }
+}
+
+/// What a link measured since it was last asked (`cmux_mobile_link::link_proof::ProofWindow`), for
+/// the app's latency records: counts and durations only, zero or empty when there is nothing to say.
+public struct LinkProofSample: Equatable, Sendable {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up at 30 s.
+    public var busyRoundTripMillis: [UInt32]
+    public var busyGivenUp: UInt64
+    /// After each path change, until the main stream answered (ms), and those given up at 60 s.
+    public var afterPathChangeMillis: [UInt32]
+    public var afterPathChangeGivenUp: UInt64
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    /// How long the main stream wrote with a backlog behind it, and the bytes it took then.
+    public var heldMillis: UInt64
+    public var heldBytes: UInt64
+    /// The best single second each way (bytes).
+    public var peakSendBytes: UInt64
+    public var peakReceiveBytes: UInt64
+    /// The tunnel's loss repair: times it turned on, datagrams rebuilt.
+    public var repairTurnOns: UInt64
+    public var repairRebuilt: UInt64
+    /// The link closed since the last sample; then whether a transfer was in flight, and whether a
+    /// probe had failed in the 5 s before.
+    public var closed: Bool
+    public var closedBusy: Bool
+    public var closedAfterProbe: Bool
+
+    public init(busyRoundTripMillis: [UInt32] = [], busyGivenUp: UInt64 = 0, afterPathChangeMillis: [UInt32] = [],
+                afterPathChangeGivenUp: UInt64 = 0, probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0,
+                heldMillis: UInt64 = 0, heldBytes: UInt64 = 0, peakSendBytes: UInt64 = 0, peakReceiveBytes: UInt64 = 0,
+                repairTurnOns: UInt64 = 0, repairRebuilt: UInt64 = 0, closed: Bool = false, closedBusy: Bool = false,
+                closedAfterProbe: Bool = false) {
+        self.busyRoundTripMillis = busyRoundTripMillis
+        self.busyGivenUp = busyGivenUp
+        self.afterPathChangeMillis = afterPathChangeMillis
+        self.afterPathChangeGivenUp = afterPathChangeGivenUp
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.heldMillis = heldMillis
+        self.heldBytes = heldBytes
+        self.peakSendBytes = peakSendBytes
+        self.peakReceiveBytes = peakReceiveBytes
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+        self.closed = closed
+        self.closedBusy = closedBusy
+        self.closedAfterProbe = closedAfterProbe
+    }
+}
+
 extension MacLink {
     public var linkReading: LinkReading? { nil }
+    public func takeLinkProof() -> LinkProofSample? { nil }
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
+    public var hasInputLane: Bool { false }
+    public var hasChatLane: Bool { false }
     public var trafficAgo: Duration? { nil }
 
     /// A link that only pings: the pong or nothing.
@@ -167,9 +308,49 @@ extension MacLink {
         try await ping()
     }
 
+    public func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openInputChannel(service: service, args: args)
+    }
+
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
     }
+
+    public func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: "acpmux", args: args)
+    }
+
+    public func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+
+    public func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+}
+
+/// Where a file's bytes travel (PROTOCOL.md "Lanes", `body`): an attachment on its way up and a
+/// file preview on its way down. Their channels open on the lane for large bodies, the last in
+/// the tunnel's order: behind keystrokes, the tab on screen, the Workspaces list and the other
+/// chats, and never on the input lane or the tab on screen's. There is no switch: a link or a
+/// Mac without the lane opens an ordinary channel on the main stream itself
+/// (``MacLink/openBodyChannel(service:args:)``).
+public enum BodyRouting {
+    /// Opens `service`'s channel for a file's bytes on `link`.
+    public static func open(on link: any MacLink, service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await link.openBodyChannel(service: service, args: args)
+    }
+}
+
+/// A chats channel that gives the open chats an acpmux connection of their own
+/// (``MacLink/openChatsChannel(args:)``). It reads which chats are open from the client's own
+/// `_cmux/open_chats` as it passes.
+public protocol OnScreenChats: AnyObject, Sendable {
+    /// Once the connection for open chats is up (or will not be): the chats on the wrong
+    /// connection, each named once (open but attached on the shared one, or closed and detached
+    /// from the other). Each is attached again from its last record, which moves it. Asked
+    /// after each `_cmux/open_chats`.
+    func chatsToMove() async -> [String]
 }
 
 /// One multiplexed channel inside a link.

@@ -104,7 +104,11 @@ class ChiefCacheRepairTests(unittest.TestCase):
         # copies it; an in-tree build runs the generator with --check only.
         bundles = BUNDLES.read_text(encoding="utf-8")
         from_branch = bundles.split('if [ "$MODE" = from ]; then', 1)[1].split("\nfi\n", 1)[0]
-        self.assertIn('cmp -s "$FROM_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"', from_branch)
+        # inspector_page_current: cmp against the checkout's page, or HEAD's blob in a sparse checkout without it.
+        self.assertIn('inspector_page_current "$FROM_ROOT/$INSPECTOR/index.html"', from_branch)
+        current = bundles.split("inspector_page_current() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('cmp -s "$1" "$ROOT/$INSPECTOR/index.html"', current)
+        self.assertIn('rev-parse -q --verify "HEAD:$INSPECTOR/index.html"', current)
         self.assertNotRegex(from_branch, r'(cp|mv|install|rsync)\b[^\n]*\$INSPECTOR')
         # The builders run at once (#67426): a write is the generator's call, alone or as `spawn NAME CMD`.
         writes = [line.strip() for line in bundles.splitlines()

@@ -46,6 +46,9 @@ IFS=, read -ra list < <(printf '%s\n' "$loops")
 # warm build printed nothing for 68 min, the controller stopped the step as hung, and no report.json came back.
 beat_s="${DLC_HEARTBEAT_S:-300}"
 loop_max_s="${DLC_LOOP_MAX_S:-7200}"
+# debug_link rebuilds the whole app once per arm (a setting change invalidates every module): 3 arms on an M4 Pro
+# are ~2 h of builds, so it gets 4 h.
+[[ -z "${DLC_LOOP_MAX_S:-}" && ",$loops," == *,debug_link,* ]] && loop_max_s=14400
 set -m
 for loop in "${list[@]}"; do
   script="$here/$loop.sh"
@@ -65,7 +68,7 @@ for loop in "${list[@]}"; do
     now=$(date +%s)
     if (( now - start >= loop_max_s )); then
       over=1
-      echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2
+      ( trap '' PIPE; echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2 ) || true
       kill -TERM -- "-$pid" 2>/dev/null
       sleep 15
       kill -KILL -- "-$pid" 2>/dev/null
@@ -89,5 +92,8 @@ for loop in "${list[@]}"; do
   else
     echo "dev-loop-ceiling: $loop done in $(( $(date +%s) - start )) s"
   fi
+  # The loop's own result lines ("<loop> ...") into the step log: they survive when the artifact does not come
+  # back (debug_link step e07450a3, 2026-12-08: cache 404).
+  grep -E "^$loop[: ]" "$out/$loop.log" | cut -c1-600 || true
 done
 python3 "$here/bound.py" "$out" --loops "$loops"

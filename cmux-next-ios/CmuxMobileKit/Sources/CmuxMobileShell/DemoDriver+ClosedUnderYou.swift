@@ -37,7 +37,9 @@ extension DemoDriver {
             switch name {
             case "closed-terminal-typing":
                 // The UI test taps the composer and types; the Mac closes the tab 1.5 s after.
-                model.toggleKeyboard()
+                // Focus, never a toggle: on a slow host the test's tap can come first, and a
+                // toggle would then put the keyboard away under its typing.
+                model.focusComposer()
                 await closeWhenDrafted { !model.composerText.isEmpty }
             case "closed-terminal-draft":
                 model.demoFillComposer("npm run deploy -- --prod", attachments: false)
@@ -85,7 +87,7 @@ extension DemoDriver {
         case "closed-workspace-tab", "closed-workspace-draft":
             await openClosedStrip("t-strip-solo")
             if name == "closed-workspace-draft", let model = await terminalModel("t-strip-solo") {
-                model.toggleKeyboard()
+                model.focusComposer()
                 await closeWhenDrafted { !model.composerText.isEmpty }
             } else {
                 await closeAfterState()

@@ -365,7 +365,7 @@ async fn bind_quiet(socket: &Path, shared: &Shared) -> Option<OwnedUnixListener>
 }
 
 /// The next connection on the quiet socket; never, without one.
-async fn accept_on(listener: Option<&OwnedUnixListener>) -> std::io::Result<UnixStream> {
+async fn accept_on(listener: Option<&OwnedUnixListener>) -> io::Result<UnixStream> {
     match listener {
         Some(listener) => listener.listener().accept().await.map(|(stream, _)| stream),
         None => std::future::pending().await,

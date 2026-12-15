@@ -218,6 +218,9 @@ struct TabsToolbar: View {
     static let defaultPlaceholder = "Search or enter website"
 
     private var showsStrip: Bool { strip != nil && !chrome.editing && theme.metrics.barEdge == .top }
+    /// Back and Tabs are the host bar's items (`TabsKitTheme.Metrics.hostBar`): the kit draws neither
+    /// (editing keeps its Cancel, which closes the field).
+    private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
     /// Over the active page's top color the bar takes its light or dark, as the status bar does:
     /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
@@ -284,34 +287,40 @@ struct TabsToolbar: View {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
-                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, centerX: safeLeading + bandWidth / 2,
+                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
+                              frame: frame, centerX: safeLeading + bandWidth / 2,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
                                   if features.contains(.pageMenu) { onTabDrawer(capsule) }
                               }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss,
+                              onNewTabUnavailable: strip.onNewTabUnavailable, quick: strip.quick,
                               follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
-            backSlot(layout.back)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(features.contains(.history) ? sideOpacity : 0)
-                .position(x: layout.back.midX, y: layout.back.midY)
-                .allowsHitTesting(historyState.visible)
-                .accessibilityHidden(!historyState.visible)
+            if !hostOwnsSides {
+                backSlot(layout.back)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(features.contains(.history) ? sideOpacity : 0)
+                    .position(x: layout.back.midX, y: layout.back.midY)
+                    .allowsHitTesting(historyState.visible)
+                    .accessibilityHidden(!historyState.visible)
+            }
             if !showsStrip {
                 capsule(layout.capsule)
                     .position(x: layout.capsule.midX, y: layout.capsule.midY)
             }
-            rightButton(layout.right)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(chrome.editing ? 1 : sideOpacity)
-                .position(x: layout.right.midX, y: layout.right.midY)
-                .allowsHitTesting(chrome.editing || sideOpacity > 0)
-                .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            if !hostOwnsSides || chrome.editing {
+                rightButton(layout.right)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(chrome.editing ? 1 : sideOpacity)
+                    .position(x: layout.right.midX, y: layout.right.midY)
+                    .allowsHitTesting(chrome.editing || sideOpacity > 0)
+                    .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            }
             if pageControls.dock {
                 dock()
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: theme.metrics.controlsAtTop ? .topLeading : .bottomLeading)))
@@ -857,8 +866,13 @@ struct ToolbarStrip {
     var newTabMenu: [TabsKitNewTabOption]? = nil
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     var onNewTabMenuDismiss: () -> Void = {}
+    /// A tap on the New Tab chip asks it first: true when no tab can be made and the source said
+    /// why (`PagedTabStrip.onNewTabUnavailable`).
+    var onNewTabUnavailable: () -> Bool = { false }
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
+    /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).
+    var drawerToken: Int = 0
     var onMove: (CGFloat) -> Void
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.

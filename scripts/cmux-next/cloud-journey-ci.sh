@@ -44,6 +44,33 @@ if [ -z "${CMUX_DOGFOOD_STACK_EMAIL:-}" ] || [ -z "${CMUX_DOGFOOD_STACK_PASSWORD
   exit 1
 fi
 phase="${JOURNEY_PHASE:-}"
+# The cmux-platform commit this journey ran against: its machines are created and claimed by the platform behind
+# cloud-api. cmux-platform#3529 (cmux#75518, cmux#75520) deleted every platform-side journey, so this verdict is the
+# only one left on a platform commit; NOW's cloud_deploy_gate reads it from LIVE_TITLE ("Cloud journey live commit",
+# `target=T commit=<sha|unknown>`), the same annotation journey-live.yml wrote. Read before and after the run;
+# `unknown` when they differ (a platform deploy landed mid-run) or health did not answer.
+platform_health() {
+  case "$TARGET" in
+    staging) echo https://cmux-platform-staging.debussy.workers.dev/v1/health ;;
+    prod) echo https://cmux-platform-production.debussy.workers.dev/v1/health ;;
+  esac
+}
+platform_commit() {
+  local url; url="$(platform_health)"
+  [ -n "$url" ] || return 0
+  curl -s -m 10 -o /dev/null -D - "$url" 2>/dev/null | tr -d '\r' \
+    | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true
+}
+platform_before=""
+if [ "$phase" != baseline ]; then platform_before="$(platform_commit)"; fi
+platform_live() {
+  [ "$phase" = baseline ] && return 0
+  [ -n "$(platform_health)" ] || return 0
+  local after; after="$(platform_commit)"
+  local commit=unknown
+  if [ -n "$platform_before" ] && [ "$platform_before" = "$after" ]; then commit="$after"; fi
+  echo "::notice title=Cloud journey live commit::target=$TARGET commit=$commit"
+}
 status=0
 regressed=0
 # Set when a failed run's final attempt has a red that is not capacity (cloud-journey.ts --capacity-only): a run the
@@ -206,11 +233,27 @@ run() { # label, extra args...
     elif [ "$rc" != 0 ]; then echo "::warning title=Cloud journey::compare failed (exit $rc); not rolling back"; fi
   fi
 }
+# Production in the cmux-next-cloud-journey environment (cmux-vm.yml journey-production): the production probe account's
+# sweep (cloud-test-sweep.ts, the same run cloud-prod-test-sweep.yml dispatches: machines paused or idle past 6 h)
+# before the first run, the way the HQ app-chat probe sweeps before its first row. Run 48857611300 (2026-12-11) went
+# red on both attempts at the capacity preflight, quota_machines held 80/80 with 0 leaving soon: Cloud chat leases
+# left on the account, which only that manual workflow deletes. A sweep that fails is a warning, never the journey's
+# red; it is bounded so a hung sweep cannot eat the journey's time.
+if [ "$TARGET" = prod ] && [ "${CMUX_SWEEP_ENVIRONMENT:-}" = cmux-next-cloud-journey ]; then
+  sweep_bound=()
+  if command -v timeout >/dev/null 2>&1; then sweep_bound=(timeout --signal=TERM --kill-after=15 "${JOURNEY_SWEEP_TIMEOUT_S:-180}"); fi
+  if ${sweep_bound[@]+"${sweep_bound[@]}"} bun "$here/cloud-test-sweep.ts" --backend prod --production-probe-account --min-age-hours 6 --out "$out/sweep"; then
+    { printf '### probe account sweep (before the journey)\n\n'; cat "$out/sweep/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
+  else
+    echo "::warning title=Cloud journey sweep::the production probe account's sweep failed (exit $?); the journey runs anyway, and its capacity preflight says what is held"
+  fi
+fi
 run test-team
 if [ -n "${PRODUCT_TEAM:-}" ]; then
   run product-team --team "$PRODUCT_TEAM"
 fi
 if [ "$phase" = baseline ]; then exit 0; fi
+platform_live
 if [ "$regressed" = 1 ]; then verdict regressed; exit 3; fi
 if [ "$status" = 0 ]; then verdict pass; elif [ "$own_red" = 0 ]; then verdict not-run; else verdict red; fi
 exit "$status"

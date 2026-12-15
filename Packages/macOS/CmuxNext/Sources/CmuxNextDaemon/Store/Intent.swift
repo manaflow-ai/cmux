@@ -45,11 +45,11 @@ public enum Intent: Sendable, Hashable {
     /// `set-row-heights` (`rows-v1`): every row of `column`, in permille.
     /// A row divider release (plans/cmux-next/rows.md Z1).
     case setRowHeights(column: ColumnID, heights: [RowHeightValue])
-    /// A tab the client is creating (an agent chat tab, `new-conversation-tab`): `provisional`
-    /// shows at the end of `pane` until the daemon's tab replaces it (the intent settles) or the
-    /// creation fails. Its id and surface come from a ``ProvisionalTab``,
-    /// so neither can name a daemon tab.
-    case createTab(pane: PaneID, provisional: TabSnapshot)
+    /// A tab the client is creating (an agent chat tab, `new-conversation-tab`, or a browser tab):
+    /// `provisional` shows right after `after` (or at the end of `pane` when nil) until the daemon's
+    /// tab replaces it (the intent settles) or the creation fails. Its id and surface come from a
+    /// ``ProvisionalTab``, so neither can name a daemon tab.
+    case createTab(pane: PaneID, provisional: TabSnapshot, after: SurfaceID? = nil)
     /// `bind-conversation-tab-session`: agent chat tab `surface` shows acpmux `session` (the
     /// compare-and-swap's new value) and `harness` (when given) until the daemon's record has
     /// them or refuses them.
@@ -77,6 +77,12 @@ public enum Intent: Sendable, Hashable {
     /// shows in the input's turn until the daemon's layout places the pane with that id or the
     /// move is refused (``ProvisionalDock``).
     case dockTab(surface: SurfaceID, pane: PaneID, provisional: ProvisionalPane, dock: DockSnapshot, standIn: TabSnapshot?)
+    /// `move-tab-to-split {pane_id}` (`tab-split-client-pane-v1`, Move Tab to New Split): tab `surface` of `pane`, which
+    /// keeps another tab, moves into a new pane split off `target` in `direction` (before it when `provisional` is
+    /// placed before) under `provisional`'s client-minted pane id. It shows in the input's turn until the daemon's
+    /// layout places the pane with that id or the move is refused: then the stand-in pane goes and the tab is back in
+    /// `pane` at its index (``ProvisionalTabSplit``).
+    case splitTab(surface: SurfaceID, pane: PaneID, target: PaneID, direction: SplitDirection, provisional: ProvisionalPane)
     /// `close-pane` of a pane still opening (a dock's stand-in pane; ``DaemonStore/intendStandInPaneClose(_:)``): the
     /// pane leaves the visible records in the input's turn, and so does the daemon's pane that takes it over (the same
     /// public `paneID`, or the pane of Cmd-N's workspace `workspace` that holds its first tab), until the daemon's
@@ -95,7 +101,7 @@ public enum Intent: Sendable, Hashable {
     /// under the id the daemon keeps.
     var standInTab: TabSnapshot? {
         switch self {
-        case .createTab(_, let provisional): provisional
+        case .createTab(_, let provisional, _): provisional
         case .createWorkspace(let provisional, _): provisional.tab
         case .splitPane(_, _, _, let provisional): provisional.tab
         case .dockTab(_, _, _, _, let standIn): standIn
@@ -103,10 +109,10 @@ public enum Intent: Sendable, Hashable {
         }
     }
 
-    /// The provisional pane a split or a dock shows until the daemon's pane with its public id.
+    /// The provisional pane a split, a dock or a tab's split shows until the daemon's pane with its public id.
     var provisionalPane: ProvisionalPane? {
         switch self {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _): provisional
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional): provisional
         default: nil
         }
     }

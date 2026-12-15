@@ -7,14 +7,12 @@ use super::{StdinAck, StdinChunk, forward_stdin_chunks};
 
 type Sent = Rc<RefCell<Vec<(u64, Vec<u8>, bool)>>>;
 type Acks = Rc<RefCell<Vec<oneshot::Sender<bool>>>>;
+/// One write's answer from the fake daemon: a future of its acknowledgement.
+type Answer = std::pin::Pin<Box<dyn Future<Output = Option<StdinAck<'static>>>>>;
 
 /// A fake daemon: records each write in send order and holds its
 /// acknowledgement until the test releases it.
-fn fake_send(
-    sent: Sent,
-    acks: Acks,
-) -> impl FnMut(u64, Vec<u8>, bool) -> std::pin::Pin<Box<dyn Future<Output = Option<StdinAck<'static>>>>>
-{
+fn fake_send(sent: Sent, acks: Acks) -> impl FnMut(u64, Vec<u8>, bool) -> Answer {
     move |write_id, data, eof| {
         sent.borrow_mut().push((write_id, data, eof));
         let (ack, acked) = oneshot::channel();

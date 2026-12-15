@@ -113,7 +113,7 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                 C.tap(C.any(app, "chief.question.bar"), "question bar")
             },
             Scene(group: g, id: "chief-initial-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 2.2),
-            Scene(group: g, id: "chief-live-bubble", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5),
+            Scene(group: g, id: "chief-working", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5),
             Scene(group: g, id: "chief-stale-try-again", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-stale-demo"], settle: 5),
             Scene(group: g, id: "chief-settings-page", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7),
             Scene(group: g, id: "chief-settings-scrolled", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7) { app in
@@ -139,7 +139,7 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "message-about-sheet", args: ["-cmux-mobile-tab", "workspaces"]) { app in
                 C.steps([
                     { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
-                    { C.tap(C.label(app, contains: "Send Message"), "Send Message item") },
+                    { C.tap(C.label(app, contains: "Mention in Chief"), "Mention in Chief item") },
                 ])
             },
         ])

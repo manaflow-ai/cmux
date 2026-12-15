@@ -18,10 +18,10 @@ fn main() {
 fn browser_names() {
     let manifest =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let registry = manifest.join(
-        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json",
-    );
-    println!("cargo:rerun-if-changed={}", registry.display());
+    const REGISTRY: &str = "../../../Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json";
+    let registry = manifest.join(REGISTRY);
+    // Package-relative path so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed={REGISTRY}");
     println!("cargo:rerun-if-env-changed=CMUX_NO_BROWSER_DATA_IMPORT");
     let compiled_out =
         std::env::var_os("CMUX_NO_BROWSER_DATA_IMPORT").is_some_and(|value| !value.is_empty());
@@ -38,6 +38,9 @@ fn browser_names() {
         }
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("browser_names.rs");
-    std::fs::write(&out, format!("&[\n{rows}]\n"))
-        .unwrap_or_else(|error| panic!("write {}: {error}", out.display()));
+    let content = format!("&[\n{rows}]\n");
+    if std::fs::read(&out).ok().as_deref() != Some(content.as_bytes()) {
+        std::fs::write(&out, content)
+            .unwrap_or_else(|error| panic!("write {}: {error}", out.display()));
+    }
 }

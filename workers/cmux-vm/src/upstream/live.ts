@@ -6,7 +6,7 @@
  * no-restricted-imports) lets only src/upstream/, src/proofs/ and the
  * composition root src/index.ts import this module.
  */
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Redacted, Schema } from "effect";
 import { makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
@@ -27,11 +27,12 @@ import {
   UpstreamVm,
   type FileRead,
   type SizeRequest,
+  type StartSlot,
   type UpstreamClientService,
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
 import { awaitBackground, BACKGROUND_AFTER_HEADER, BACKGROUND_AFTER_SECS, DEFAULT_BACKGROUND_POLL_MS } from "./live-background.ts";
-import { timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { noteAdmission, timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
 import { afterResponse } from "../db/sql.ts";
 
 const DirListing = Schema.Struct({
@@ -79,6 +80,10 @@ export interface UpstreamConfig {
   readonly backgroundOutageMs?: number;
   /** How often a disk grow re-reads a VM that is still starting (GROW_START_POLLS times); tests set 1. */
   readonly startPollMs?: number;
+  /** How long a person's start waits on the provider's answer before it reads the VM (START_HEDGE_MS); tests set it lower. */
+  readonly startHedgeMs?: number;
+  /** The first wait between those reads (START_HEDGE_POLL_MS; doubling to START_HEDGE_POLL_MAX_MS); tests set 1. */
+  readonly startHedgePollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
   /**
@@ -91,6 +96,34 @@ export interface UpstreamConfig {
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Booting, snapshotting and shutting down can take longer than a read. */
 const SLOW_TIMEOUT_MS = 120_000;
+/**
+ * A person's start (not a background one) waits this long on the provider's answer, then reads the VM instead of
+ * holding the person for the call's whole SLOW_TIMEOUT_MS: a start the provider held open for that bound, then
+ * failed, held a resume that long before the platform's own retry. A normal start call answers well under a second,
+ * so a call still open after 1 s is in the tail; the read it costs is one GET. The read decides: `running` answers
+ * with that VM at once, `starting` is read again until it runs, and `paused` or `stopped` (the start never reached
+ * the VM) sends the start once more, with the first still in flight; whichever answers or reads running first wins.
+ *
+ * A second start cannot make a second VM: it names an existing VM id. The provider's start (upstream/openapi.json,
+ * POST /v5/vms/{id}/start) answers 200 "The starting VM" and lists 409 only for an ephemeral VM deleted at shutdown or
+ * no capacity, not for a VM already starting or running. What a resend can cost is one more place in the provider's
+ * start queue while that queue is the slow part: so it is one resend, only to a VM that still reads paused or
+ * stopped, and never for a background start (a warm spare, a prewarm), which has no person waiting.
+ */
+export const START_HEDGE_MS = 1_000;
+export const START_HEDGE_POLL_MS = 250;
+const START_HEDGE_POLL_MAX_MS = 2_000;
+/** The states that show the start has not reached the VM yet (src/api.ts VmState). */
+const START_NOT_REACHED: ReadonlySet<string> = new Set(["paused", "stopped"]);
+/**
+ * The states a start can be stuck behind past START_HEDGE_MS: the provider's own `starting`, or a `pausing` (an idle
+ * pause still in flight). The provider's only remedy that keeps the VM's memory is the start itself (openapi.json
+ * `POST /v5/vms/{id}/start`: boot a stopped VM or resume a paused one); a stop and start would boot it cold. A start
+ * that landed behind a hung pause read `starting` at the bound and the hedge only polled; it now resends there too.
+ */
+const START_STUCK: ReadonlySet<string> = new Set(["starting", "pausing"]);
+/** Starts resent at most past the first: one at the bound, one more once a pause in flight has landed. */
+const START_RESENDS_MAX = 2;
 /** File transfers stream; this bounds a stuck one. */
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
@@ -192,10 +225,70 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   const getVmById = (operation: string, id: UpstreamId) =>
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
+  const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
+    // The queue's answer (in flight, queued ahead, its wait) goes on the request's vm_start line beside admitMs.
+    const facts: Record<string, unknown> = {};
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, facts, priority.background, priority.tenant, undefined, "start").pipe(
+      Effect.tap(() => {
+        const { admitInFlight: inFlight, admitQueued: queued, admitQueueMs: queueMs } = facts;
+        return typeof inFlight === "number" && typeof queued === "number" && typeof queueMs === "number"
+          ? noteAdmission({ inFlight, queued, queueMs })
+          : Effect.void;
+      }),
+    );
+    return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
+  };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
     send(operation, vmPath(id, `/${action}`), { method: "POST", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(json(operation, UpstreamVm)),
     );
+
+  /**
+   * A person's start (START_HEDGE_MS). Before the bound the first call's answer, success or failure, is the start's,
+   * unchanged. Past it the VM is read: running answers at once; paused, stopped, starting or pausing sends one more
+   * start; a later read that finds it paused or stopped after a resend sent at starting or pausing sends one more
+   * (START_RESENDS_MAX). It is read again (START_HEDGE_POLL_MS, doubling) until a call answers or a read shows it
+   * running. A call's failure (a resend refused 409 while a pause is in flight) ends the start only when no other call
+   * is still open. Both calls end by SLOW_TIMEOUT_MS, so the start does too. A call still
+   * open when the start answers runs on in its own fiber; the provider carries out a start whose caller has gone.
+   */
+  const hedgedStart = (id: UpstreamId): Effect.Effect<UpstreamVm, UpstreamError> => Effect.gen(function* () {
+    const hedgeMs = config.startHedgeMs ?? START_HEDGE_MS;
+    const first = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
+    const early = yield* Fiber.await(first).pipe(Effect.timeoutOption(hedgeMs));
+    if (Option.isSome(early)) return yield* early.value;
+    const resent: Array<Fiber.RuntimeFiber<UpstreamVm, UpstreamError>> = [];
+    let resentAt: string | null = null;
+    let pollMs = config.startHedgePollMs ?? START_HEDGE_POLL_MS;
+    for (;;) {
+      const read = yield* getVmById("startVm", id).pipe(Effect.option);
+      if (Option.isSome(read) && read.value.state === "running") return read.value;
+      const state = Option.isSome(read) ? read.value.state : null;
+      const resend =
+        state !== null &&
+        resent.length < START_RESENDS_MAX &&
+        (resentAt === null
+          ? START_NOT_REACHED.has(state) || START_STUCK.has(state)
+          : START_NOT_REACHED.has(state) && !START_NOT_REACHED.has(resentAt));
+      if (resend) {
+        yield* Effect.logWarning("cmux-vm start resent: the first start is unanswered and the VM has not started").pipe(
+          Effect.annotateLogs({ state, resend: String(resent.length + 1) }),
+        );
+        resent.push(yield* Effect.forkDaemon(vmAction("startVm", id, "start")));
+        resentAt = state;
+      }
+      const calls = [first, ...resent];
+      yield* Effect.raceAll([Effect.sleep(pollMs), ...calls.map((call) => Effect.asVoid(Fiber.await(call)))]);
+      pollMs = Math.min(pollMs * 2, START_HEDGE_POLL_MAX_MS);
+      const exits = yield* Effect.forEach(calls, (call) => Fiber.poll(call));
+      const answered = exits.find((exit) => Option.isSome(exit) && Exit.isSuccess(exit.value));
+      if (answered !== undefined && Option.isSome(answered)) return yield* answered.value;
+      if (exits.every(Option.isSome)) {
+        const firstExit = exits[0];
+        if (firstExit !== undefined && Option.isSome(firstExit)) return yield* firstExit.value;
+      }
+    }
+  });
 
   const deleteById = (operation: string, path: string): Effect.Effect<"deleted" | "gone", UpstreamError> =>
     send(operation, path, { method: "DELETE", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
@@ -256,14 +349,16 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),
 
+    admitStart,
+
     startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
       const id = yield* idOf(owns);
-      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant, undefined, "start");
-      const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
+      const release = yield* (priority?.slot ?? admitStart({ ...(priority?.tenant === undefined ? {} : { tenant: priority.tenant }), background: priority?.background === true }));
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
       // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
-      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release())));
+      const start = priority?.background === true ? vmAction("startVm", id, "start") : hedgedStart(id);
+      return yield* start.pipe(Effect.ensuring(afterResponse(release())));
     }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),

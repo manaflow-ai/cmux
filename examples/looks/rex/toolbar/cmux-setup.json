@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "description": "Inset panes with top tabs.",
   "settings": {
-    "appearance.chromeStyle": "panes",
+    "appearance.chromeStyle": "flat",
     "appearance.borders": "default",
     "layout.paneSeparation": "borders",
     "layout.panePadding": 4,

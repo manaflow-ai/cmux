@@ -9,7 +9,8 @@
 # This script builds those files in parallel with the same Sparkle release's
 # BinaryDelta and the same parameters generate_appcast would pick: format 4
 # (the default, which generate_appcast selects for old apps whose Sparkle
-# framework version is at least 2041) and default compression. Like
+# framework version is at least 2041) and SPARKLE_DELTA_COMPRESSION (default
+# lzfse, ~2.8x faster create and ~3x faster apply than lzma). Like
 # generate_appcast, it keeps a delta only after applying it to the old app
 # succeeds; BinaryDelta apply checks the result against the new tree's hash.
 #
@@ -93,6 +94,9 @@ extracted_app() { cat "$work_dir/app.$1" 2>/dev/null; }
 plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
 
 # Image 0 is the new archive; 1.. are the earlier builds generate_appcast will diff from.
+# When SPARKLE_NEW_APP_DIR points at the already-stapled .app on local disk, clone it directly
+# into $work_dir/apps/0 instead of mounting and ditto-ing the new DMG (~20-27 s saved and lets
+# delta construction overlap Round 2 outer-DMG notarization).
 images=("$NEW_ARCHIVE")
 for dmg in "$ARCHIVES_DIR"/*.dmg; do
   [[ -f "$dmg" && "$dmg" != "$NEW_ARCHIVE" ]] || continue
@@ -100,7 +104,23 @@ for dmg in "$ARCHIVES_DIR"/*.dmg; do
   images+=("$dmg")
 done
 extracting=()
+if [[ -n "${SPARKLE_NEW_APP_DIR:-}" && -d "$SPARKLE_NEW_APP_DIR" && -f "$SPARKLE_NEW_APP_DIR/Contents/Info.plist" ]]; then
+  (
+    dest="$work_dir/apps/0/$(basename "$SPARKLE_NEW_APP_DIR")"
+    mkdir -p "$(dirname "$dest")"
+    if cp -c -R "$SPARKLE_NEW_APP_DIR" "$dest" 2>/dev/null || ditto "$SPARKLE_NEW_APP_DIR" "$dest"; then
+      printf '%s\n' "$dest" > "$work_dir/app.0"
+    else
+      log "could not copy local app from $SPARKLE_NEW_APP_DIR"
+    fi
+  ) &
+  extracting+=("$!")
+  start_index=1
+else
+  start_index=0
+fi
 for index in "${!images[@]}"; do
+  (( index >= start_index )) || continue
   extract_app "$index" "${images[$index]}" &
   extracting+=("$!")
 done
@@ -142,12 +162,54 @@ if ! [[ "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   (( jobs <= cpus )) || jobs="$cpus"
   (( jobs >= 1 )) || jobs=1
 fi
-log "building up to ${MAX_DELTAS} delta(s), ${jobs} at a time"
+compression="${SPARKLE_DELTA_COMPRESSION:-lzfse}"
+case "$compression" in
+  default|lzma|lzfse|lz4) ;;
+  *)
+    log "unsupported SPARKLE_DELTA_COMPRESSION '${compression}'; falling back to lzfse"
+    compression="lzfse"
+    ;;
+esac
+compression_args=()
+if [[ "$compression" != "default" ]]; then
+  compression_args=(--compression "$compression")
+fi
+log "building up to ${MAX_DELTAS} delta(s), ${jobs} at a time (${compression})"
 
 pids=()
 outputs=()
 built=0
-# Waits for every started delta; bash 3.2 (macOS /bin/bash) has no `wait -n`.
+# Reap finished workers so a slow delta never blocks the next base from starting
+# once another slot opens; bash 3.2 (macOS /bin/bash) has no `wait -n`.
+reap_finished() {
+  local index next_pids next_outputs
+  next_pids=()
+  next_outputs=()
+  for index in ${pids[@]+"${!pids[@]}"}; do
+    if kill -0 "${pids[$index]}" 2>/dev/null; then
+      next_pids+=("${pids[$index]}")
+      next_outputs+=("${outputs[$index]}")
+      continue
+    fi
+    if wait "${pids[$index]}"; then
+      built=$((built + 1))
+      log "built $(basename "${outputs[$index]}")"
+    else
+      rm -f "${outputs[$index]}"
+      log "failed to build $(basename "${outputs[$index]}"); generate_appcast will create it"
+    fi
+  done
+  pids=(${next_pids[@]+"${next_pids[@]}"})
+  outputs=(${next_outputs[@]+"${next_outputs[@]}"})
+}
+wait_for_slot() {
+  while [[ "${#pids[@]}" -ge "$jobs" ]]; do
+    reap_finished
+    if [[ "${#pids[@]}" -ge "$jobs" ]]; then
+      sleep 0.2
+    fi
+  done
+}
 wait_started() {
   local index
   for index in ${pids[@]+"${!pids[@]}"}; do
@@ -175,20 +237,18 @@ while IFS= read -r entry; do
   if [[ -e "$delta" ]]; then
     continue
   fi
+  wait_for_slot
   (
     staging="$work_dir/${new_version}-${old_version}.delta"
     applied="$work_dir/applied-${old_version}/$(basename "$new_app")"
     mkdir -p "$(dirname "$applied")"
-    "$BINARY_DELTA" create "$old_app" "$new_app" "$staging" || exit 1
+    "$BINARY_DELTA" create "$old_app" "$new_app" "$staging" ${compression_args[@]+"${compression_args[@]}"} || exit 1
     "$BINARY_DELTA" apply "$old_app" "$applied" "$staging" || exit 1
     rm -rf "$(dirname "$applied")"
     mv "$staging" "$delta"
   ) &
   pids+=("$!")
   outputs+=("$delta")
-  if [[ "${#pids[@]}" -ge "$jobs" ]]; then
-    wait_started
-  fi
 done < <(printf '%s\n' ${candidates[@]+"${candidates[@]}"} | sort -rn | awk '!seen[$1]++' | head -n "$MAX_DELTAS")
 wait_started
 log "built ${built} delta(s) in $(( $(date +%s) - started ))s"

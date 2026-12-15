@@ -46,8 +46,10 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// Close every workspace in the group. A pinned group stays as an empty,
     /// collapsed saved group; an unpinned one disappears.
     case closeGroup(GroupID)
-    /// Reopen an empty pinned group (clicking its header). The App restores
-    /// its workspaces; the sidebar applies no local change.
+    /// Reopen an empty pinned group. Sent when a command goes to one (Go to
+    /// Workspace, Next and Previous Workspace Group), never by a click or
+    /// Space on its header: those fold or open it. Nothing restores
+    /// workspaces for it yet; the sidebar applies no local change.
     case openGroup(GroupID)
     case toggleCollapse(CollapseTarget)
     case close([WorkspaceID])
@@ -114,4 +116,18 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     case toggleLayoutSection(LayoutSectionID)
     /// Edit mode's Add Items: the App opens App Store Features (its Sidebar cards; the Sidebar filter comes with #22903).
     case addItems
+}
+
+extension SidebarIntent {
+    /// Whether the direct new-workspace control should mark its daemon reply as user-requested.
+    ///
+    /// Other structural intents remain outside this issue's reproduced surface until their
+    /// missing-animation path is observed independently.
+    var marksNewWorkspaceUserIntent: Bool {
+        switch self {
+        case .newWorkspace: true
+        default:
+            false
+        }
+    }
 }

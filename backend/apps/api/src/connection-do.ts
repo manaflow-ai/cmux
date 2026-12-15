@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { canonicalJson, LEDGER_RETENTION_MS, type OwnerFrame, type Principal, type RejectFrame } from "@cmux/ownership"
 import { cloudOpByName, PENDING_CONNECTION_TTL_MS, type Connection, type IntegrationProvider } from "@cmux/protocol"
 import { chiefJobsEvent } from "./chief-brain-cc/jobs-upstash.ts"
-import { connectionsDomain, expiredForgets, githubInstallationOf, githubRepoAllowed, lockNoticePending, lockOf, mayUse, pendingExpiries, policyOf, providerAllowed, type ConnectionsState } from "./domains/connections.ts"
+import { asSeen, connectionsDomain, expiredForgets, githubInstallationOf, githubRepoAllowed, lockNoticePending, lockOf, mayUse, pendingExpiries, policyOf, providerAllowed, type ConnectionsState } from "./domains/connections.ts"
 import { decodeParams } from "./domains/common.ts"
 import { discoverGithubNow, GITHUB_DISCOVERY_TTL_MS, refreshGithubRepos, type GithubDiscoveryHost } from "./github-discovery.ts"
 import { personalTeamIdFor } from "./domains/user.ts"
@@ -98,8 +98,11 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     if (op === "integration.policy.get") return { ok: true, value: policyOf(state), revision: "" }
     if (op === "integration.approval.get") return approvalView(this.ctx.storage.sql, principal, _params, Date.now())
     if (op !== "integration.list") return { ok: false, code: "validation.invalid", message: `unknown read ${op}` }
+    const now = Date.now()
+    // A pending connect past its lifetime reads as expired before the expiry alarm commits it.
     const connections = Object.values(state.connections)
       .filter((c) => mayUse(c, principal))
+      .map((c) => asSeen(c, now))
       .sort((a, b) => a.created_at - b.created_at)
     const configured = (Object.keys(providers) as Array<IntegrationProvider>).map((provider) => ({ provider, configured: Boolean(this.env.INTEGRATIONS_KEK) && providers[provider].configured(this.env) }))
     return { ok: true, value: { connections, providers: configured }, revision: "" }
@@ -487,7 +490,8 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       register: (p, at) => this.env.USER_DO.get(this.env.USER_DO.idFromName(p.user!)).registerSocket(p.user!, p.install!, p.grant, "ConnectionDO", team, at),
       audit: (record) => void this.runSystem("integration.github.token_minted", record, `ghtok:${String(record.token_id)}`),
       needsReauth: this.markNeedsReauth,
-      installActive: this.installActive
+      installActive: this.installActive,
+      userToken: (conn, user, now, forceRefresh) => ghUser.userAccessTokenWithExpiry(this.ctx.storage.sql, this.env, this.http, conn, user, now, { forceRefresh })
     }
   }
 
@@ -535,11 +539,11 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
    * team_policy, so from then on only TeamDO's pushes change them (review P1-1).
    * Idempotent: a repeated call replays the lock and returns the locked values.
    */
-  async adoptIntegrationPolicy(team: string): Promise<{ ok: true; policy: { allowed_providers: ReadonlyArray<string> | null; github: { scope: string; require_org_admin: boolean; repo_allowlist: ReadonlyArray<string> | null; allow_workflows?: boolean } }; managed_by: "sso" | "mdm" | null } | { ok: false; message: string }> {
+  async adoptIntegrationPolicy(team: string): Promise<{ ok: true; policy: { allowed_providers: ReadonlyArray<string> | null; github: { scope: string; require_org_admin: boolean; repo_allowlist: ReadonlyArray<string> | null; allow_workflows?: boolean; allow_personal_login_proxy?: boolean } }; managed_by: "sso" | "mdm" | null } | { ok: false; message: string }> {
     const engine = this.bind(team)
     const fields = (p: ReturnType<typeof policyOf>) => ({
       allowed_providers: p.allowed_providers,
-      github: { scope: p.github.scope, require_org_admin: p.github.require_org_admin, repo_allowlist: p.github.repo_allowlist, ...(p.github.allow_workflows ? { allow_workflows: true } : {}) }
+      github: { scope: p.github.scope, require_org_admin: p.github.require_org_admin, repo_allowlist: p.github.repo_allowlist, ...(p.github.allow_workflows ? { allow_workflows: true } : {}), ...(p.github.allow_personal_login_proxy === false ? { allow_personal_login_proxy: false } : {}) }
     })
     const current = fields(policyOf(engine.currentState))
     const res = this.submitSystem("integration.policy.apply_managed", { source: "team_policy", policy: current, applied_by: "team_policy:adopt" }, `integration-adopt:${team}`)

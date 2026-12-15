@@ -93,6 +93,16 @@ impl Stamp {
     }
 }
 
+/// What a pass did with one chat (`ChatText::visit`).
+enum Visit {
+    /// Held: its key, its text's bytes, and whether its text changed.
+    Held { key: String, bytes: usize, changed: bool },
+    /// Not held: unreadable, or a followed chat with no doc to edit.
+    Skip,
+    /// Past the bound: the pass ends here.
+    Stop,
+}
+
 /// A transcript file's size and modified time (None: not there), what tells that it changed.
 fn source_stamp(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -629,6 +639,9 @@ struct Inner {
     /// How many saves were written and their bytes (tests count a pass's writes with it).
     #[cfg(test)]
     saves: (usize, usize),
+    /// How many chats passes looked at (tests count a pass's work with it).
+    #[cfg(test)]
+    visited: usize,
     /// How many docs searches read (tests count a query's work with it).
     #[cfg(test)]
     scanned: usize,
@@ -846,6 +859,138 @@ impl ChatText {
         self.update_with(chats, read, true);
     }
 
+    /// Brings the text up to one batch of index changes: reads only the chats in `upserted`
+    /// (each as the index holds it now) and drops the ones in `removed` (by chat key). False when
+    /// the batch cannot stand for a whole pass, so the caller runs [`Self::follow`] over every
+    /// chat: before the first pass, with a chat past the bound, or past the bound after it.
+    pub fn follow_changes(
+        &self,
+        upserted: &[IndexedChat],
+        removed: &[String],
+        read: &dyn Fn(&ChatEntry) -> Option<Vec<Turn>>,
+    ) -> bool {
+        {
+            let inner = lock(&self.inner);
+            if !inner.filled || inner.edge.is_some() {
+                return false;
+            }
+        }
+        let mut gone = false;
+        for key in removed {
+            gone |= lock(&self.inner).docs.remove(key).is_some();
+            lock(&self.follows).remove(key);
+            lock(&self.unreadable).remove(key);
+        }
+        let mut changed = false;
+        for chat in upserted {
+            // No room bound here: past it, the whole pass below lets the oldest chats go.
+            if let Visit::Held { changed: true, .. } = self.visit(chat, usize::MAX, true, read) {
+                changed = true;
+            }
+        }
+        let mut inner = lock(&self.inner);
+        if changed || gone {
+            self.publish(&mut inner);
+        }
+        let held: usize = inner.docs.values().map(|doc| doc.text.len()).sum();
+        if held > self.total {
+            return false;
+        }
+        self.save_if_due(inner, gone);
+        true
+    }
+
+    /// One chat of a pass with `room` bytes left: read when its text is missing or older than its
+    /// entry, then held while it fits. [`Visit::Stop`] after it set the bound's edge.
+    fn visit(
+        &self,
+        chat: &IndexedChat,
+        room: usize,
+        following: bool,
+        read: &dyn Fn(&ChatEntry) -> Option<Vec<Turn>>,
+    ) -> Visit {
+        #[cfg(test)]
+        {
+            lock(&self.inner).visited += 1;
+        }
+        let key = key_text(&chat.entry.key());
+        let stamp = Stamp::of(&chat.entry);
+        let (held, has_doc, edge) = {
+            let inner = lock(&self.inner);
+            let doc = inner.docs.get(&key);
+            let edge = inner
+                .edge
+                .as_ref()
+                .filter(|(edge, at, _)| *edge == key && *at == stamp)
+                .map(|(_, _, bytes)| *bytes);
+            (doc.filter(|doc| doc.stamp == stamp).map(|doc| doc.text.len()), doc.is_some(), edge)
+        };
+        // The chat that did not fit last pass, unchanged since: while it still does not fit it
+        // is not read, only to be let go of again.
+        if !has_doc && edge.is_some_and(|bytes| bytes > room) {
+            return Visit::Stop;
+        }
+        let (bytes, changed) = match held {
+            Some(bytes) => (bytes, false),
+            None => {
+                let source = source_stamp(&chat.entry.source_path);
+                if lock(&self.unreadable).get(&key) == Some(&(stamp, source)) {
+                    return Visit::Skip;
+                }
+                let family = follow::family(chat.entry.harness).filter(|_| following);
+                let Some(edit) = (match family {
+                    Some(family) => self.follow_one(&key, family, &chat.entry, has_doc),
+                    None => read(&chat.entry).map(|turns| follow::Read::Whole { first: 0, turns }),
+                }) else {
+                    lock(&self.unreadable).insert(key, (stamp, source));
+                    return Visit::Skip;
+                };
+                lock(&self.unreadable).remove(&key);
+                let mut inner = lock(&self.inner);
+                match edit {
+                    follow::Read::Whole { first, turns } => {
+                        let mut doc = Doc::of_turns(stamp, &turns, first);
+                        let bytes = doc.text.len();
+                        if bytes > room {
+                            inner.edge = Some((key, stamp, bytes));
+                            return Visit::Stop;
+                        }
+                        let same = inner.docs.get(&key).filter(|old| old.same_content(&doc));
+                        let changed = same.is_none();
+                        // Unchanged: still served from the saved copy, not the read's copy.
+                        if let Some(old) = same.filter(|old| old.text.is_mapped()) {
+                            doc.text = old.text.clone();
+                        }
+                        inner.docs.insert(key.clone(), Arc::new(doc));
+                        (bytes, changed)
+                    }
+                    follow::Read::Tail { from, first, turns } => {
+                        // Edited in place: the kept search answer is let go of first, so it
+                        // holds no copy of the doc and the edit copies nothing (a search
+                        // still running elsewhere keeps its own copy).
+                        let (bytes, changed) = {
+                            let Some(doc) = inner.docs.get_mut(&key) else { return Visit::Skip };
+                            let doc = Arc::make_mut(doc);
+                            let before = doc.clone();
+                            doc.stamp = stamp;
+                            doc.edit(from, &turns, first);
+                            (doc.text.len(), !before.same_content(doc))
+                        };
+                        if changed {
+                            inner.answer = None;
+                        }
+                        (bytes, changed)
+                    }
+                }
+            }
+        };
+        if bytes > room {
+            lock(&self.inner).edge = Some((key, stamp, bytes));
+            return Visit::Stop;
+        }
+        Visit::Held { key, bytes, changed }
+    }
+
     fn update_with(
         &self,
         chats: &[IndexedChat],
@@ -856,97 +1001,21 @@ impl ChatText {
         let mut kept: HashSet<String> = HashSet::new();
         let mut read_since_publish = 0_usize;
         for chat in chats {
-            let key = key_text(&chat.entry.key());
-            let stamp = Stamp::of(&chat.entry);
-            let (held, has_doc, edge) = {
-                let inner = lock(&self.inner);
-                let doc = inner.docs.get(&key);
-                let edge = inner
-                    .edge
-                    .as_ref()
-                    .filter(|(edge, at, _)| *edge == key && *at == stamp)
-                    .map(|(_, _, bytes)| *bytes);
-                (
-                    doc.filter(|doc| doc.stamp == stamp).map(|doc| doc.text.len()),
-                    doc.is_some(),
-                    edge,
-                )
-            };
-            // The chat that did not fit last pass, unchanged since: while it still does not fit it
-            // is not read, only to be let go of again.
-            if !has_doc && edge.is_some_and(|bytes| bytes > room) {
-                break;
-            }
-            let bytes = match held {
-                Some(bytes) => bytes,
-                None => {
-                    let source = source_stamp(&chat.entry.source_path);
-                    if lock(&self.unreadable).get(&key) == Some(&(stamp, source)) {
-                        continue;
-                    }
-                    let family = follow::family(chat.entry.harness).filter(|_| following);
-                    let Some(edit) = (match family {
-                        Some(family) => self.follow_one(&key, family, &chat.entry, has_doc),
-                        None => {
-                            read(&chat.entry).map(|turns| follow::Read::Whole { first: 0, turns })
-                        }
-                    }) else {
-                        lock(&self.unreadable).insert(key, (stamp, source));
-                        continue;
-                    };
-                    lock(&self.unreadable).remove(&key);
-                    let mut inner = lock(&self.inner);
-                    let (bytes, changed) = match edit {
-                        follow::Read::Whole { first, turns } => {
-                            let mut doc = Doc::of_turns(stamp, &turns, first);
-                            let bytes = doc.text.len();
-                            if bytes > room {
-                                inner.edge = Some((key, stamp, bytes));
-                                break;
-                            }
-                            let same = inner.docs.get(&key).filter(|old| old.same_content(&doc));
-                            let changed = same.is_none();
-                            // Unchanged: still served from the saved copy, not the read's copy.
-                            if let Some(old) = same.filter(|old| old.text.is_mapped()) {
-                                doc.text = old.text.clone();
-                            }
-                            inner.docs.insert(key.clone(), Arc::new(doc));
-                            (bytes, changed)
-                        }
-                        follow::Read::Tail { from, first, turns } => {
-                            // Edited in place: the kept search answer is let go of first, so it
-                            // holds no copy of the doc and the edit copies nothing (a search
-                            // still running elsewhere keeps its own copy).
-                            let (bytes, changed) = {
-                                let Some(doc) = inner.docs.get_mut(&key) else { continue };
-                                let doc = Arc::make_mut(doc);
-                                let before = doc.clone();
-                                doc.stamp = stamp;
-                                doc.edit(from, &turns, first);
-                                (doc.text.len(), !before.same_content(doc))
-                            };
-                            if changed {
-                                inner.answer = None;
-                            }
-                            (bytes, changed)
-                        }
-                    };
+            match self.visit(chat, room, following, read) {
+                Visit::Stop => break,
+                Visit::Skip => {}
+                Visit::Held { key, bytes, changed } => {
                     if changed {
                         read_since_publish += 1;
                         if read_since_publish >= BATCH {
-                            self.publish(&mut inner);
+                            self.publish(&mut lock(&self.inner));
                             read_since_publish = 0;
                         }
                     }
-                    bytes
+                    room -= bytes;
+                    kept.insert(key);
                 }
-            };
-            if bytes > room {
-                lock(&self.inner).edge = Some((key, stamp, bytes));
-                break;
             }
-            room -= bytes;
-            kept.insert(key);
         }
         lock(&self.follows).retain(|key, _| kept.contains(key));
         {
@@ -990,6 +1059,12 @@ impl ChatText {
                 inner.dirty = was_dirty;
             }
         }
+        self.save_if_due(inner, gone);
+    }
+
+    /// Writes the saved copy when the text changed since and it is due: at once after a chat
+    /// went, else at most every [`SAVE_EVERY`].
+    fn save_if_due(&self, mut inner: MutexGuard<'_, Inner>, gone: bool) {
         // A chat gone leaves the saved copy at once, not at the next timed save: its text is not
         // kept on disk past it. A chat let go of for room is still listed and its transcript still
         // on disk: it waits for the timed save, so at the bound the copy is rewritten at most every

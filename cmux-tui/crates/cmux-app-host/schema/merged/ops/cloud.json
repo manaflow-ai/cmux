@@ -6,14 +6,14 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "fd6ef0a7e2628c8e"
+      "digest": "cd0909cf06283c3f"
     },
     "cloud.allotment.set": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "4f036d40b60b6a45"
+      "digest": "44ecea74e22bb47d"
     },
     "cloud.artifacts.read": {
       "source": "local",
@@ -32,7 +32,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "a5fe0856a56f4a54"
+      "digest": "cb2864567631ac8b"
     },
     "cloud.browser.open": {
       "source": "app",
@@ -46,35 +46,35 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "8016db7a2797589b"
+      "digest": "fd44c353f98a5607"
     },
     "cloud.environment.build": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "c4400bc2e6a28574"
+      "digest": "d1dfba48a250d30f"
     },
     "cloud.environment.delete": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "destructive",
-      "digest": "67e142cf73bdfda7"
+      "digest": "5c30f4e1acddc1cc"
     },
     "cloud.environment.list": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "aaca3f24434fb0cd"
+      "digest": "d4ff6752b53bd387"
     },
     "cloud.environment.set": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "5a2e8f5f7f52fb6c"
+      "digest": "bc51b36438d86ceb"
     },
     "cloud.file.pull": {
       "source": "app",
@@ -151,14 +151,14 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "destructive",
-      "digest": "07ca5b0015f5a24b"
+      "digest": "79209984ea573c82"
     },
     "cloud.machine.board": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "8011b74e05581e83"
+      "digest": "17e1cb962bbf229c"
     },
     "cloud.machine.chat_access": {
       "source": "local",
@@ -192,21 +192,21 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "ca1abdb1dd4c5cb2"
+      "digest": "de95c0d77a8fb00d"
     },
     "cloud.machine.create": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "a96f9f3e0b0f1063"
+      "digest": "aeb5e60901d2a1e2"
     },
     "cloud.machine.delete": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "destructive",
-      "digest": "80969fb10f784046"
+      "digest": "fd64e5fba75ed629"
     },
     "cloud.machine.disconnect": {
       "source": "app",
@@ -225,14 +225,14 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "5ef74f309d1ffe1a"
+      "digest": "a8c4642a83f048c7"
     },
     "cloud.machine.idle_policy.set": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "181ba52fb03e6a57"
+      "digest": "103b7f6ba9c6a46e"
     },
     "cloud.machine.io": {
       "source": "local",
@@ -244,28 +244,28 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "4a8712e5e37b993e"
+      "digest": "7840c20e17ef5d81"
     },
     "cloud.machine.link_token": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "execute",
-      "digest": "a969e5aa7babbb34"
+      "digest": "4dea458be06964b7"
     },
     "cloud.machine.list": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "862a96ce2928e31c"
+      "digest": "aaf5a1721d3a5501"
     },
     "cloud.machine.pause": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "97ecbf916aa42cd9"
+      "digest": "3cdb1c6788215ec5"
     },
     "cloud.machine.pause_all": {
       "source": "app",
@@ -274,26 +274,19 @@
       "risk": "mutate-shared",
       "digest": "86f0a6736b97ebcc"
     },
-    "cloud.machine.place": {
-      "source": "cloud",
-      "owner": "cloud:CloudDO",
-      "class": "mutation",
-      "risk": "money",
-      "digest": "4f235e93d9b15507"
-    },
     "cloud.machine.rename": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "372f119dd56640ae"
+      "digest": "a6963e92abecd541"
     },
     "cloud.machine.resize": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "3c827d8a272d39a1"
+      "digest": "e8c971d3dc00b6eb"
     },
     "cloud.machine.setup_desktop": {
       "source": "local",
@@ -310,14 +303,14 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "4c52efb42d898fb3"
+      "digest": "a9990affe245c3f3"
     },
     "cloud.machine.upgrade": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "execute",
-      "digest": "12cc7fad928576fe"
+      "digest": "4c4eac3b0e504e57"
     },
     "cloud.machine.watch": {
       "source": "app",
@@ -331,14 +324,19 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-own",
-      "digest": "8e2a671dad5afd78"
+      "digest": "073eaba029e1d53c"
     },
     "cloud.migration.status": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "cd20633181c7f61b"
+      "digest": "8befad610b321a02"
+    },
+    "cloud.owner.account": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "7dccbe57bdae2078"
     },
     "cloud.owner.acpmux_keyed_start": {
       "source": "local",
@@ -349,6 +347,11 @@
       "source": "local",
       "class": "mutation",
       "digest": "810aed2ab9770c55"
+    },
+    "cloud.owner.flags": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "c6083333a0273e94"
     },
     "cloud.owner.fork_run": {
       "source": "local",
@@ -445,7 +448,7 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "288c304741b24f78"
+      "digest": "055d6e32992bbf35"
     },
     "cloud.port.close": {
       "source": "app",
@@ -495,7 +498,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "10c1c95149529011"
+      "digest": "36a87bf8e9292a7c"
     },
     "cloud.runs.cancel": {
       "source": "local",
@@ -527,56 +530,56 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "execute",
-      "digest": "28a65e56802099bf"
+      "digest": "cadf2ccea684ce1e"
     },
     "cloud.snapshot.create": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "ae29d26dd2bf6cfc"
+      "digest": "a2f9c476abb21780"
     },
     "cloud.snapshot.delete": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "destructive",
-      "digest": "3b82313482824417"
+      "digest": "da53055f1912fffc"
     },
     "cloud.snapshot.list": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "9259664c5a3feca6"
+      "digest": "86bc6d17bd94b9ed"
     },
     "cloud.snapshot.restore": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "5de0202225c4b411"
+      "digest": "d32375ce1dc8c906"
     },
     "cloud.surge.create": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "a94d9fec6dffd635"
+      "digest": "b78672e03c8ca696"
     },
     "cloud.surge.preview": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "498711a0b2046067"
+      "digest": "c5cb998aa28d47aa"
     },
     "cloud.usage.current": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "eee5fd726629e4e8"
+      "digest": "81e354e64572efd2"
     },
     "cloud.vm.agent_key_create": {
       "source": "local",

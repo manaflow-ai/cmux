@@ -81,7 +81,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   const settings = await import("../src/agent-session/acpmux/composerSettings");
-  act(() => settings.setComposerSettings({ attachmentView: "strip" }));
+  act(() => settings.setComposerSettings(settings.DEFAULT_COMPOSER));
   localStorage.clear();
   act(() => root?.unmount());
   root = undefined;

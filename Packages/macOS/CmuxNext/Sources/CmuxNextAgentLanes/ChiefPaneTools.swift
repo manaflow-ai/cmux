@@ -107,7 +107,10 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
     func actionsMenu() -> NSMenu? {
         guard let registry else { return nil }
         let menu = NSMenu()
-        for id in Self.actions { if let item = registry.makeMenuItem(for: id) { menu.addItem(item) } }
+        for id in Self.actions {
+            if id == "home.newChief", registry.unavailableReason(for: id) != nil { continue }
+            if let item = registry.makeMenuItem(for: id) { menu.addItem(item) }
+        }
         return menu
     }
 }

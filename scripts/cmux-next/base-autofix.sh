@@ -62,6 +62,8 @@
 #     acpmux-abi.surface.json, written by acpmux's own protocol tests with ACPMUX_PROTOCOL_BLESS=1
 #     (with --acpmux-ir). The surface is written only when every ABI break has a rule in
 #     acpmux-abi.compat.json; when the tests still fail both files are put back and the run reports it.
+#     The same flag regenerates the wire manifests (cmux-tui/spec/wire: acpmux.json, cmux-remote.json,
+#     relay-frame.json) with each protocol's own manifest test and CMUX_UPDATE_WIRE_MANIFEST=1.
 #   - the CLI request fixture: cmux-tui/spec/fixtures/cli-action-requests.json, the action.run requests the CLI
 #     encodes for each CLI action in plans/cmux-next/action-surfaces.json, written by cmux-tui's own contract test
 #     with CMUX_UPDATE_CLI_ACTION_REQUESTS=1 (with --cli-requests). The app's ArgumentActionContractTests read it.
@@ -156,12 +158,28 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # minutes compiling acpmux's tests cold for a bless that then failed, with the job's commit and push still ahead. Past
 # the budget the step fails like any other, so its files are put back and it is left; the line it adds to the step's
 # log names the budget for the left: message.
+# CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
+# steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
 cargo_step() {
-  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" status=0
+  cargo_repair_step "cargo $1" cargo "$@"
+}
+
+# Some generators invoke cargo themselves. Bound their whole operation with
+# the same clock as direct cargo invocations, including time spent in children.
+cargo_repair_step() {
+  local label="$1"
+  shift
+  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" deadline="${CMUX_BASE_AUTOFIX_CARGO_DEADLINE:-0}" status=0 left
   [[ "$budget" =~ ^[0-9]+$ ]] || budget=0
-  if ((budget == 0)); then cargo "$@"; return; fi
-  timeout --kill-after=30 "$budget" cargo "$@" || status=$?
-  if ((status == 124 || status == 137)); then echo "error: cargo $1 ran past its ${budget}s budget (no warm build)"; fi
+  [[ "$deadline" =~ ^[0-9]+$ ]] || deadline=0
+  if ((deadline > 0)); then
+    left=$((deadline - $(date +%s)))
+    if ((left <= 0)); then echo "error: $label ran past its 0s budget (the job's cargo deadline had passed)" >&2; return 124; fi
+    if ((budget == 0 || left < budget)); then budget=$left; fi
+  fi
+  if ((budget == 0)); then "$@"; return; fi
+  timeout --kill-after=30 "$budget" "$@" || status=$?
+  if ((status == 124 || status == 137)); then echo "error: $label ran past its ${budget}s budget (no warm build)" >&2; fi
   return "$status"
 }
 
@@ -217,8 +235,11 @@ PY
   # pinned FFI did not have yet: the committed export keeps the old value until the re-pin. A pointer whose value
   # the regenerated export changed from the committed one (HEAD) is settled, which swift_parity reports as "the re-pin
   # landed, so take /x out". The re-pin rarely takes them out (117 had piled up by 11-26, the exports unregenerated
-  # since 11-24), so a marker loses its settled lines here and goes once none are left. A /surfacePlan/ pointer is also
-  # checked against action-surfaces.json, which this does not read, so it stays for a person.
+  # since 11-24), so a marker loses its settled lines here and goes once none are left. A /surfacePlan/ pointer is
+  # settled the same way: both exports are regenerated here from the same pin, so action-surfaces.json moved with it.
+  # Skipping them left 404 /surfacePlan/contextMenus and contextMenuExemption lines and bindings/scoped_defaults behind
+  # after base autofix 2c6e09ec8b7 (12-10), and swift_parity stayed red on feat-cmux-next until #81737 took them out.
+  # Every other kind swift_parity reads is settled below too: bindings/, members/, family/, shortcut/, shortcut-removal/.
   while IFS=$'\t' read -r kind stale pointer; do
     [[ -n "$stale" ]] || continue
     if frozen "$stale"; then echo "skipped (frozen): $stale"; continue; fi
@@ -274,12 +295,102 @@ for id in sorted(n for n in os.listdir(d) if not n.startswith(".")) if os.path.i
         pointers = [p for p in (line.split("#", 1)[0].strip() for line in f) if p]
     if id not in new or id not in old or not pointers:
         continue  # a gone row or an empty marker is swift_parity's to name
-    settled = [p for p in pointers if not p.startswith("/surfacePlan/") and at(new[id], p) != at(old[id], p)]
+    settled = [p for p in pointers if at(new[id], p) != at(old[id], p)]
     if settled and len(settled) == len(pointers):
         print(f"rm\t{rel}\t")
     else:
         for p in settled:
             print(f"edit\t{rel}\t{p}")
+# An aliases/<id> marker marks changed palette.aliases[<id>] awaiting the FFI re-pin.
+def palette_aliases(text):
+    try:
+        aliases = json.loads(text)["palette"]["aliases"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return aliases if isinstance(aliases, dict) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_aliases = palette_aliases(f.read())
+    old_aliases = palette_aliases(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                                 check=True).stdout)
+except (OSError, subprocess.CalledProcessError):
+    new_aliases = old_aliases = None
+if new_aliases is not None and old_aliases is not None:
+    ad = os.path.join(repo, markers, "aliases")
+    for id in sorted(n for n in os.listdir(ad) if not n.startswith(".")) if os.path.isdir(ad) else []:
+        if new_aliases.get(id) != old_aliases.get(id):
+            print(f"rm\t{markers}/aliases/{id}\t")
+# A tier/<list>/<id> marker marks an id added to palette.daily or palette.niche awaiting the FFI re-pin.
+def palette_tier(text, list_name):
+    try:
+        items = json.loads(text)["palette"][list_name]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return set(items) if isinstance(items, list) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_export_text = f.read()
+except OSError:
+    new_export_text = None
+if new_export_text is not None:
+    for list_name in ("daily", "niche"):
+        items = palette_tier(new_export_text, list_name)
+        td = os.path.join(repo, markers, "tier", list_name)
+        if items is not None and os.path.isdir(td):
+            for id in sorted(n for n in os.listdir(td) if not n.startswith(".")):
+                if id in items:
+                    print(f"rm\t{markers}/tier/{list_name}/{id}\t")
+# The other kinds swift_parity reads, each settled as its "the re-pin landed" failure says (swift_parity.rs).
+try:
+    new_doc = json.loads(new_export_text) if new_export_text is not None else None
+    old_doc = json.loads(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                        check=True).stdout)
+except (ValueError, subprocess.CalledProcessError):
+    new_doc = old_doc = None
+def files(kind):
+    d = os.path.join(repo, markers, kind)
+    return sorted(n for n in os.listdir(d) if not n.startswith(".") and os.path.isfile(os.path.join(d, n))) if os.path.isdir(d) else []
+if isinstance(new_doc, dict) and isinstance(old_doc, dict):
+    # bindings/<list>: pointers into key_binding_defaults.<list> (`/` is the whole list), settled like fields/.
+    for name in files("bindings"):
+        rel = f"{markers}/bindings/{name}"
+        with open(os.path.join(repo, rel)) as f:
+            pointers = [p for p in (line.split("#", 1)[0].strip() for line in f) if p]
+        base = lambda doc: (doc.get("key_binding_defaults") or {}).get(name, MISSING) if isinstance(doc.get("key_binding_defaults"), dict) else MISSING
+        new_list, old_list = base(new_doc), base(old_doc)
+        if not pointers or new_list is MISSING or old_list is MISSING:
+            continue
+        whole = lambda value, p: value if p == "/" else at(value, p)
+        settled = [p for p in pointers if whole(new_list, p) != whole(old_list, p)]
+        if settled and len(settled) == len(pointers):
+            print(f"rm\t{rel}\t")
+        else:
+            for p in settled:
+                print(f"edit\t{rel}\t{p}")
+    # members/<name>: a top-level member the dump did not have; settled once it does.
+    for name in files("members"):
+        if name in new_doc:
+            print(f"rm\t{markers}/members/{name}\t")
+    # family/<family>/<id>: a palette family member the dump did not have; settled once the family lists it.
+    fd = os.path.join(repo, markers, "family")
+    families = {f.get("id"): f.get("members") or [] for f in ((new_doc.get("palette") or {}).get("families") or [])
+                if isinstance(f, dict)} if isinstance(new_doc.get("palette"), dict) else {}
+    for family in sorted(n for n in os.listdir(fd) if not n.startswith(".")) if os.path.isdir(fd) else []:
+        for id in files(f"family/{family}"):
+            if id in families.get(family, []):
+                print(f"rm\t{markers}/family/{family}/{id}\t")
+    # shortcut/<id> and shortcut-removal/<id>: settled when the regenerated row gains, or loses, its default
+    # shortcut against the committed one.
+    def shortcuts(doc):
+        return {r["id"]: r.get("defaultShortcut") for r in doc.get("actions") or []
+                if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    new_keys, old_keys = shortcuts(new_doc), shortcuts(old_doc)
+    for id in files("shortcut"):
+        if id in new_keys and id in old_keys and new_keys[id] is not None and new_keys[id] != old_keys[id]:
+            print(f"rm\t{markers}/shortcut/{id}\t")
+    for id in files("shortcut-removal"):
+        if id in new_keys and id in old_keys and new_keys[id] is None and old_keys[id] is not None:
+            print(f"rm\t{markers}/shortcut-removal/{id}\t")
 FIELDS
   )
 fi
@@ -291,8 +402,17 @@ if [[ -n "$package_dump" ]]; then
     echo "skipped (frozen): $graph"
   else
     before="$(cksum < "$repo/$graph" 2>/dev/null || true)"
-    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null
-    [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    graph_status=0
+    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null || graph_status=$?
+    if ((graph_status == 3)); then
+      # The dump lacks a target the manifest still declares (it read another manifest): keep the
+      # committed graph, never a graph without it (0355502c4020 dropped CmuxNextFeedbackTests).
+      echo "left: $graph (the package dump drops a target Package.swift still declares; see the error above)"
+    elif ((graph_status != 0)); then
+      exit "$graph_status"
+    else
+      [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    fi
   fi
 fi
 
@@ -681,6 +801,48 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
   fi
 fi
 
+# 5b'. The wire manifests (cmux-tui/spec/wire/*.json, RFD 0048: derived from the code, so the bot writes them), from
+# the same registries as the IR: acpmux's protocol and capabilities, cmux-remote-protocol's frames, cmux-transport's
+# relay frame. Each protocol's own `manifest_is_current` test writes its file with CMUX_UPDATE_WIRE_MANIFEST=1. Those
+# tests run only in the post-merge batch (RFD 0200 tier 3), so a pull request that adds a method or a capability
+# leaves its manifest stale: #73930, #74929, d94c509488 and 162b23975c did between 12-04 and 12-06, and the batch's
+# acpmux and cmux-remote-protocol manifest tests stayed red until #76146 regenerated them by hand. Writing a manifest
+# judges nothing: whether a new name sits behind a new capability stays wire-lockstep's (push tier) on this commit.
+wire_dir=cmux-tui/spec/wire
+if (( acpmux_ir )) && [[ -d "$repo/$wire_dir" ]]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $wire_dir not regenerated (no cargo on PATH)"
+  else
+    # package, test target (--lib or --test NAME), the test that writes the manifest, the file it writes
+    wire_repairs=(
+      "acpmux|--test wire_lockstep|manifest_is_current|acpmux.json"
+      "cmux-remote-protocol|--lib|wire_lockstep::wire_lockstep_manifest_is_current|cmux-remote.json"
+      "cmux-transport|--test wire_lockstep|wire_lockstep_manifest_is_current|relay-frame.json"
+    )
+    for repair in "${wire_repairs[@]}"; do
+      IFS='|' read -r wire_pkg wire_target wire_test wire_file < <(printf '%s\n' "$repair")
+      rel="$wire_dir/$wire_file"
+      [[ -f "$repo/$rel" && -f "$repo/cmux-tui/crates/$wire_pkg/Cargo.toml" ]] || continue
+      wire_log="$(mktemp)"
+      # shellcheck disable=SC2086 # wire_target is one or two words
+      if (cd "$repo/cmux-tui" && CMUX_UPDATE_WIRE_MANIFEST=1 cargo_step test --locked -p "$wire_pkg" $wire_target -- --exact "$wire_test" >"$wire_log" 2>&1); then
+        if ! git -C "$repo" diff --quiet -- "$rel" 2>/dev/null; then
+          if frozen "$rel"; then
+            git -C "$repo" checkout --quiet -- "$rel"
+            echo "skipped (frozen): $rel (stale; CMUX_UPDATE_WIRE_MANIFEST=1 cargo test -p $wire_pkg $wire_target $wire_test in cmux-tui)"
+          else
+            echo "fixed: regenerated $rel"
+          fi
+        fi
+      else
+        git -C "$repo" checkout --quiet -- "$rel" 2>/dev/null || true
+        echo "left: $rel not regenerated (CMUX_UPDATE_WIRE_MANIFEST=1 cargo test -p $wire_pkg $wire_target $wire_test failed; see the job log): $(grep -m1 -E 'panicked at|ran past its [0-9]+s budget|^error' "$wire_log" || tail -n 1 "$wire_log")"
+      fi
+      rm -f "$wire_log"
+    done
+  fi
+fi
+
 # 5b1. The CLI request fixture, from the action export the CLI encodes its requests by. The base autofix regenerates
 # that export on a Mac (--generated) and lands it; this repair sees the landed export on the next run's tree, whose
 # areas name it. 0ed36ace9d18 regenerated the export after #61161 dropped accounts.connect and accounts.remove, nothing
@@ -716,11 +878,18 @@ fi
 # phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
 # by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
 # (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
-# both files are put back and the break is left to a person.
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+# both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
+# target, so the step is gated on its file, not only the crate: else every run printed "no test target named
+# `phone_api_contract`" as a left (base autofix run 48353199152).
+# The missing-test case is reported below as a left, so the gate here is the flag only.
+if (( phone_api )); then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
-  if ! command -v cargo >/dev/null 2>&1; then
+  if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+    # #73277 put cmux-mobile-host back to 11-22, before this test: asking cargo for it failed the step ("no test
+    # target named phone_api_contract", run 48434772571). The repair comes back with the test.
+    echo "left: $phone_api_dir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)"
+  elif ! command -v cargo >/dev/null 2>&1; then
     echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
   else
     phone_log="$(mktemp)"
@@ -787,7 +956,7 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
     echo "left: $ffi_swift not regenerated (no cargo on PATH)"
   else
     ffi_log="$(mktemp)"
-    if out="$(bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
+    if out="$(cargo_repair_step "bindings generation" bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
       grep '^fixed: ' < <(printf '%s\n' "$out") || true
     else
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"

@@ -467,6 +467,9 @@ pub struct OutboxState {
     /// or hung disk does.
     #[cfg(test)]
     stall: StdMutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// Milliseconds every write waits, as a slow disk does (`outbox_tests.rs`).
+    #[cfg(test)]
+    slow_write_ms: std::sync::atomic::AtomicU64,
     /// Injected once, at the journal write, before the usual rollback.
     #[cfg(test)]
     pub(crate) next_write_error: StdMutex<Option<std::io::Error>>,
@@ -870,14 +873,17 @@ impl OutboxState {
     /// Projection intents and team receipts are bookkeeping, not messages, and are left out.
     pub fn list(&self, caller: Option<&str>, limit: usize) -> (Vec<Delivery>, usize) {
         let book = self.book();
-        let mut out: Vec<Delivery> = book
+        // Sort references rather than copying every request and proof under the book lock.
+        let mut out: Vec<&Delivery> = book
             .deliveries
             .values()
             .filter(|d| !d.is_team_receipt() && !d.projection_only())
             .filter(|d| caller.is_none_or(|c| d.caller.as_deref() == Some(c)))
-            .cloned()
             .collect();
         let waiting = out.iter().filter(|d| !d.settled()).count();
+        if limit == 0 {
+            return (Vec::new(), waiting);
+        }
         out.sort_by(|a, b| {
             a.settled()
                 .cmp(&b.settled())
@@ -885,7 +891,15 @@ impl OutboxState {
                 .then_with(|| b.id.cmp(&a.id))
         });
         out.truncate(limit);
-        (out, waiting)
+        let selected = out
+            .into_iter()
+            .inspect(|_| {
+                #[cfg(test)]
+                LIST_CLONES.with(|c| c.set(c.get() + 1));
+            })
+            .cloned()
+            .collect();
+        (selected, waiting)
     }
 
     /// Deliveries a peer accepted and its journal was not seen to hold yet (`open_on_peer`), of
@@ -931,9 +945,19 @@ impl OutboxState {
     }
 
     pub fn get(&self, id: &str) -> Option<Delivery> {
+        self.with_delivery(id, Delivery::clone)
+    }
+
+    /// Inspect a delivery without copying its request or proof. The reader runs under the
+    /// book lock and must only compute an owned result, without waiting or reentering the book.
+    pub(crate) fn with_delivery<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&Delivery) -> T,
+    ) -> Option<T> {
         // Receipt metadata is readable only through the team-authorized mesh status path.
         // In particular, disabling the relay must not expose it as an ordinary delivery.
-        self.book().deliveries.get(id).filter(|d| !d.is_team_receipt()).cloned()
+        self.book().deliveries.get(id).filter(|d| !d.is_team_receipt()).map(read)
     }
 
     /// Changes delivery `id` with `f` and marks it for the next write: the change's number and
@@ -1087,6 +1111,10 @@ impl OutboxState {
                 // go on fails its own wait instead of hanging the worker.
                 let _ = go_on.recv_timeout(std::time::Duration::from_secs(30));
             }
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(
+                self.slow_write_ms.load(std::sync::atomic::Ordering::Relaxed),
+            ));
             #[cfg(test)]
             if let Some(error) =
                 self.next_write_error.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -1447,4 +1475,6 @@ mod tests;
 thread_local! {
     /// Tests only: open deliveries [`Outbox::open_on_peers_where`] cloned on this thread.
     pub(crate) static OPEN_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests only: deliveries cloned for a bounded status listing on this thread.
+    static LIST_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

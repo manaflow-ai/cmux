@@ -11,8 +11,7 @@ extension MachineRegistry {
         let wanted = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return nil }
         let matches = { (names: [String]) in names.contains { $0.lowercased() == wanted } }
-        return sshMachine(named: [wanted])?.machineID ?? cloud.first { matches([$0.machine.title]) }?.machineID
-            ?? servers.first { matches([$0.name]) }?.machineID
+        return sshMachine(named: [wanted])?.machineID ?? servers.first { matches([$0.name]) }?.machineID
     }
 
     /// The SSH machine whose host, short host or sidebar name is one of `names` (any case, a
@@ -51,7 +50,7 @@ extension MachineRegistry {
     var priorityMachines: [SidebarPriorityMachine] {
         remoteDaemons.compactMap { daemon in
             guard self.daemon(machine: daemon.machineID) != nil else { return nil }
-            return SidebarPriorityMachine(name: tabBadge(daemon.machineID).flatMap { _ in machineName(daemon.machineID) }, store: daemon.store)
+            return SidebarPriorityMachine(name: tabBadge(daemon.machineID).flatMap { _ in machineName(daemon.machineID) }, store: daemon.store, machineID: daemon.machineID)
         }
     }
 }

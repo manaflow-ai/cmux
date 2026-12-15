@@ -7,6 +7,8 @@
   "paths": [
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ComposeRecipientField.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/BottomEdgeShelf.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ComposeListInsets.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ScrollEdgeProbe.swift",

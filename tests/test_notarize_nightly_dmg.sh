@@ -6,6 +6,13 @@ SCRIPT="$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Actions derives a keychain name from the runner and job. The fixture uses
+# build.keychain for both the recorded commands and the password file.
+export CMUX_SIGNING_KEYCHAIN=build.keychain
+export CMUX_KEYCHAIN_DIR="$TMP_DIR/keychains"
+export CMUX_SIGNING_KEYCHAIN_STATE_DIR="$TMP_DIR/keychain-state"
+export CMUX_SIGNING_LEASE_DIR="$TMP_DIR/leases"
+
 if [ ! -x "$SCRIPT" ]; then
   echo "FAIL: executable nightly notarization helper is required" >&2
   exit 1
@@ -26,6 +33,11 @@ cat > "$FAKE_BIN/create-dmg" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'create-dmg %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# The DMG holds the app as it is when packaged: a staple added later is not inside it.
+if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ]; then
+  rm -rf "$CMUX_TEST_DMG_APP_SNAPSHOT"
+  cp -R "$2" "$CMUX_TEST_DMG_APP_SNAPSHOT"
+fi
 printf 'create-dmg-umask %s\n' "$(umask)" >> "$CMUX_TEST_CALL_LOG"
 output_dir="${@: -1}"
 mkdir -p "$output_dir"
@@ -61,6 +73,26 @@ cat > "$FAKE_BIN/xcrun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'xcrun %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# stapler writes an app's ticket into Contents/CodeResources, and validate finds it only there.
+if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ "${1:-}" = stapler ] && [[ "${3:-}" == *.app ]]; then
+  if [ "${2:-}" = validate ] && [ ! -f "$3/Contents/CodeResources" ]; then
+    echo "$(basename "$3") does not have a ticket stapled to it." >&2
+    exit 65
+  fi
+fi
+# CMUX_TEST_STAPLE_FAILS=N: the first N `stapler staple` calls fail with Error 73, the way stapler
+# answers when Apple accepted the submission but its ticket is not readable yet (run 47269332043).
+if [ -n "${CMUX_TEST_STAPLE_FAILS:-}" ] && [ "${1:-} ${2:-}" = "stapler staple" ]; then
+  n=$(( $(cat "$CMUX_TEST_STAPLE_COUNT" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$CMUX_TEST_STAPLE_COUNT"
+  if [ "$n" -le "$CMUX_TEST_STAPLE_FAILS" ]; then
+    echo "The staple and validate action failed! Error 73." >&2
+    exit 73
+  fi
+fi
+if [ "${1:-} ${2:-}" = "stapler staple" ] && [[ "${3:-}" == *.app ]]; then
+  : > "$3/Contents/CodeResources"
+fi
 if [ "${1:-}" = "notarytool" ]; then
   key="" key_id="" issuer="" prev=""
   for arg in "$@"; do
@@ -133,7 +165,12 @@ case "${1:-}" in
     ;;
   attach)
     mount_dir="${@: -1}"
-    cp -R "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
+    # A real mount exposes the packaged modes regardless of the caller's umask.
+    if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ -d "$CMUX_TEST_DMG_APP_SNAPSHOT" ]; then
+      cp -pR "$CMUX_TEST_DMG_APP_SNAPSHOT" "$mount_dir/cmux NIGHTLY.app"
+    else
+      cp -pR "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
+    fi
     ;;
   detach)
     if [ "${2:-}" != "-force" ] && [ ! -f "$CMUX_TEST_DETACH_STATE" ]; then
@@ -154,6 +191,10 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$CMUX_TEST_CALL_LOG"
 [ "${CMUX_TEST_FAIL_TOOL:-}" != "$(basename "$0")" ]
 EOF
 done
+cat >> "$FAKE_BIN/spctl" <<'EOF'
+echo "${@: -1}: accepted" >&2
+echo "source=${CMUX_TEST_SPCTL_SOURCE:-Notarized Developer ID}" >&2
+EOF
 
 chmod +x "$FAKE_BIN"/*
 
@@ -161,6 +202,9 @@ FIXTURE_P8_BASE64="$(printf 'fixture-p8' | base64)"
 
 run_helper() {
   local app="${1:-$APP}" dmg="${2:-$DMG}" immutable="${3:-$IMMUTABLE}"
+  # Each run starts from a freshly signed app with no ticket.
+  rm -f "$app/Contents/CodeResources"
+  CMUX_TEST_DMG_APP_SNAPSHOT="$TMP_DIR/dmg-app-snapshot" \
   CMUX_TEST_CALL_LOG="$LOG" \
   CMUX_TEST_SOURCE_APP="$app" \
   CMUX_TEST_DETACH_STATE="$TMP_DIR/detach-retried" \
@@ -185,7 +229,11 @@ run_helper() {
   "$SCRIPT" "$app" "$dmg" "$immutable"
 }
 
-run_helper
+# The mounted app must be readable even on a runner with a private umask.
+(
+  umask 077
+  run_helper
+)
 
 if ! grep -q '^notary-key ' "$LOG"; then
   echo "FAIL: notarytool did not authenticate with the team API key" >&2
@@ -253,6 +301,12 @@ if ! [ "$submit_line" -lt "$app_staple_line" ] \
   echo "FAIL: notarization, ticket, and delivered-DMG checks ran out of order" >&2
   exit 1
 fi
+# One round packages the DMG before the ticket exists, so the app inside it is unstapled (nightly-next run
+# 48510828754 failed exit 65 asking it for a staple); Gatekeeper must still call it notarized, online.
+if grep -Fq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG"; then
+  echo "FAIL: one-round mode asked the app packaged before its ticket for a staple" >&2
+  exit 1
+fi
 
 if [ "$(grep -c '^smoke ' "$LOG")" -ne 4 ]; then
   echo "FAIL: source and mounted apps must each run GUI and direct launch smokes" >&2
@@ -317,6 +371,39 @@ if grep -Fq 'xcrun stapler staple' "$LOG"; then
   exit 1
 fi
 
+# Apple can answer Accepted before its ticket is readable: sign-live-code-variant in nightly-next
+# run 47269332043 (2026-12-04) printed "accepted ticket covers arm64 CDHash ..." and then lost the
+# build to "The staple and validate action failed! Error 73." A staple is retried, bounded.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$TMP_DIR/staple-count" "$IMMUTABLE" \
+  "$DMG.notarization.state" "$DMG.notarization.log"
+if ! CMUX_TEST_STAPLE_FAILS=2 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" CMUX_STAPLE_RETRY_SECONDS=0 \
+  run_helper >/dev/null 2>"$TMP_DIR/staple-retry.err"; then
+  echo "FAIL: a staple that fails twice before the ticket is readable must still notarize" >&2
+  cat "$TMP_DIR/staple-retry.err" >&2
+  exit 1
+fi
+if [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 3 ] || [ ! -f "$IMMUTABLE" ]; then
+  echo "FAIL: the app staple must be tried three times and the DMG then published" >&2
+  exit 1
+fi
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$TMP_DIR/staple-count" "$IMMUTABLE" \
+  "$DMG.notarization.state" "$DMG.notarization.log"
+if CMUX_TEST_STAPLE_FAILS=99 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" CMUX_STAPLE_RETRY_SECONDS=0 \
+  CMUX_STAPLE_ATTEMPTS=3 run_helper >/dev/null 2>"$TMP_DIR/staple-never.err"; then
+  echo "FAIL: a staple that never succeeds must fail the notarization" >&2
+  exit 1
+fi
+if [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 3 ] || [ -e "$IMMUTABLE" ] \
+  || grep -Fq "xcrun stapler staple $DMG" "$LOG" || ! grep -q "failed 3 times" "$TMP_DIR/staple-never.err"; then
+  echo "FAIL: a staple that never succeeds must stop after CMUX_STAPLE_ATTEMPTS and publish nothing" >&2
+  cat "$TMP_DIR/staple-never.err" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/staple-count"
+echo "PASS: a staple that fails before Apple's ticket is readable is retried, bounded"
+
 # Apple's timestamp service failing for a moment costs a second signature, not
 # the nightly: nightly-next run 46975378741 (2026-12-02 21:51Z) signed its app
 # on the second try, then failed on the DMG's own signature with "A timestamp
@@ -352,6 +439,16 @@ if [ "$(grep -cxF "$dmg_signature" "$LOG" || true)" != 1 ] || grep -q '^xcrun no
 fi
 echo "PASS: the DMG's signature survives one failed timestamp and fails at once on any other codesign error"
 
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if CMUX_TEST_SPCTL_SOURCE="Developer ID" run_helper >/dev/null 2>"$TMP_DIR/not-notarized.err" \
+  || ! grep -q "but not as notarized" "$TMP_DIR/not-notarized.err"; then
+  echo "FAIL: one-round mode shipped a mounted app Gatekeeper did not call notarized" >&2
+  cat "$TMP_DIR/not-notarized.err" >&2
+  exit 1
+fi
+echo "PASS: one-round mode checks the unstapled delivered app as notarized online"
+
 # The shipped DMG carries the stapled app (CMUX_STAPLE_APP_IN_DMG=true, the
 # default). After Apple accepts the first DMG, the app is stapled from that
 # ticket, a new DMG is built around it, signed with a fresh keychain that is
@@ -371,6 +468,29 @@ run_stapled() {
   APPLE_CERTIFICATE_PASSWORD=fixture-password \
   run_helper "$@"
 }
+# Apple has accepted round one, but its ticket is temporarily unreadable.
+# Preserve the exact submitted DMG and accepted id even if every staple fails.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log" "$TMP_DIR/staple-count"
+if CMUX_TEST_STAPLE_FAILS=99 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" \
+  CMUX_STAPLE_ATTEMPTS=3 CMUX_STAPLE_RETRY_SECONDS=0 run_stapled >/dev/null 2>"$TMP_DIR/accepted-staple-failure.err"; then
+  echo "FAIL: an accepted first submission whose staple fails must stop" >&2
+  exit 1
+fi
+if [ ! -s "$DMG.notarization.state" ] || [ ! -s "$DMG.notarization.log" ] \
+  || ! grep -Fxq 'submission_id=fixture-id' "$DMG.notarization.state" \
+  || ! grep -Fxq 'status=Accepted' "$DMG.notarization.state" \
+  || ! grep -Fxq "dmg_sha256=$(shasum -a 256 "$DMG" | awk '{print $1}')" "$DMG.notarization.state" \
+  || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" -ne 1 ] \
+  || [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" -ne 3 ] \
+  || [ -e "$IMMUTABLE" ]; then
+  echo "FAIL: retain accepted first-round evidence and publish nothing after ticket failure" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/staple-count" "$DMG.notarization.log"
+echo "PASS: accepted first-round submission survives exhausted staple retries"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
 if ! run_stapled >/dev/null 2>"$TMP_DIR/stapled.err"; then
@@ -1032,6 +1152,35 @@ if [ ! -f "$FAST_IMMUTABLE" ] || ! cmp -s "$FAST_DMG" "$FAST_IMMUTABLE"; then
   exit 1
 fi
 echo "PASS: fast dogfood packaging skips notarization but retains signing"
+
+# Exercise clone success and fallback through the production copy call,
+# independently of the host filesystem. The signed bytes and original path
+# must remain intact, and the two files must not be hard links.
+mkdir -p "$TMP_DIR/copy-fixture"
+cat > "$TMP_DIR/copy-fixture/cp" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -c ]; then
+  echo clone-attempt >> "$CMUX_COPY_LOG"
+  shift
+  [ "$CMUX_CLONE_OK" = true ] || exit 1
+else
+  echo regular-copy >> "$CMUX_COPY_LOG"
+fi
+exec /bin/cp "$@"
+EOF
+chmod +x "$TMP_DIR/copy-fixture/cp"
+for clone_ok in true false; do
+  copy_log="$TMP_DIR/copy-$clone_ok.log"
+  rm -f "$FAST_DMG" "$FAST_IMMUTABLE"
+  PATH="$TMP_DIR/copy-fixture:$PATH" CMUX_COPY_LOG="$copy_log" CMUX_CLONE_OK="$clone_ok" \
+    CMUX_SKIP_NOTARIZATION=true run_helper "$APP" "$FAST_DMG" "$FAST_IMMUTABLE"
+  grep -Fxq clone-attempt "$copy_log"
+  if [ "$clone_ok" = false ]; then grep -Fxq regular-copy "$copy_log"; fi
+  cmp -s "$FAST_DMG" "$FAST_IMMUTABLE"
+  [ ! "$FAST_DMG" -ef "$FAST_IMMUTABLE" ]
+done
+echo "PASS: signed DMG staging prefers a clone and retains the ordinary copy fallback"
+
 
 # release.yml's thin variants submit the DMG around the stapled app without a
 # wait (CMUX_STAPLED_DMG_HANDOFF_FILE); finish-stapled-app-dmgs.sh then waits

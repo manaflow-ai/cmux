@@ -5,17 +5,33 @@ fn only_the_known_agents_install() {
     assert_eq!(agent("claude").unwrap().0, "Claude Code");
     assert_eq!(agent("codex").unwrap().0, "Codex");
     assert_eq!(agent("antigravity").unwrap().0, "Antigravity CLI");
+    assert_eq!(agent("muse").unwrap().0, "Muse Code");
+    assert_eq!(agent("kiro").unwrap().0, "Kiro");
+    assert_eq!(agent("deepseek").unwrap().0, "DeepSeek");
+    assert_eq!(agent("openclaw").unwrap().0, "OpenClaw");
     let err = agent("gemini").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
+    assert!(
+        err.contains(
+            "installs claude, codex, antigravity, muse, opencode, pi, deepseek, openclaw, kiro"
+        ),
+        "{err}"
+    );
     let err = agent("aider").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
+    assert!(
+        err.contains(
+            "installs claude, codex, antigravity, muse, opencode, pi, deepseek, openclaw, kiro"
+        ),
+        "{err}"
+    );
 }
 
 /// Every supported harness the model picker offers an Install for has one here (lifecycle audit
 /// part 1: opencode and pi had none, so `acpmux harness install` refused them).
 #[test]
 fn every_picker_harness_installs() {
-    for id in ["claude", "codex", "antigravity", "opencode", "pi"] {
+    for id in
+        ["claude", "codex", "antigravity", "muse", "opencode", "pi", "deepseek", "openclaw", "kiro"]
+    {
         assert!(agent(id).is_ok(), "{id}");
     }
 }
@@ -27,7 +43,12 @@ fn npm_installs_end_on_the_program_discovery_runs() {
     let last = |id| npm_packages(id).last().unwrap().0;
     assert_eq!(last("opencode"), "opencode");
     assert_eq!(last("pi"), "pi-acp");
+    assert_eq!(last("deepseek"), "dsh");
+    assert_eq!(last("openclaw"), "openclaw");
     assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
+    // Every dsh release is a prerelease: only its dist-tag names one (2026-12-14, ETARGET for `*`).
+    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh@latest")]);
+    assert_eq!(npm_packages("openclaw"), &[("openclaw", "openclaw")]);
     assert!(npm_packages("claude").is_empty());
     assert!(npm_packages("gemini").is_empty());
 }
@@ -37,7 +58,7 @@ fn npm_installs_end_on_the_program_discovery_runs() {
 fn only_an_executable_file_counts_as_installed() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("claude");
+    let file = dir.path().join("opencode");
     std::fs::write(&file, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!is_executable(&file));
@@ -79,6 +100,9 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
         CLAUDE_INSTALLER,
         // Antigravity's installer script (200, no redirect; 2026-11-30)
         ANTIGRAVITY_INSTALLER,
+        // Kiro CLI's installer script (200, no redirect) and its release archive host
+        KIRO_INSTALLER,
+        "https://prod.download.cli.kiro.dev/stable/3.9.0/kirocli-universal-darwin.tar.gz",
         // OpenCode's installer and where it redirects (307, measured 2026-11-30)
         OPENCODE_INSTALLER,
         "https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/v1/install",
@@ -93,4 +117,32 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
             "{host} is not in docs/privacy.md's connects table"
         );
     }
+}
+
+#[test]
+fn pi_installs_the_maintained_cli_and_adapter() {
+    assert_eq!(
+        npm_packages("pi"),
+        &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unusable_launcher_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode");
+    std::fs::write(&path, "#!/bin/sh\nexit 126\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for id in ["opencode", "muse"] {
+        assert!(result_line(id, &path).is_err(), "{id}");
+    }
+}
+
+/// A full Hermes install took 570 s with a 191 MB Chromium and a 66 MB cua-driver (install sweep,
+/// 2026-12-13): a bound under 15 minutes ends a slow install that would have finished.
+#[test]
+fn an_install_may_run_at_least_fifteen_minutes() {
+    assert!(super::INSTALL_LIMIT >= std::time::Duration::from_secs(15 * 60));
 }

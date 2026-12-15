@@ -193,7 +193,7 @@ public enum CmuxMobileMenuCustomization {
     public static let menus: [Menu] = [
         Menu(id: "workspaceRow", title: String(localized: "Workspace rows"), items: [
             Item(id: "workspaceRow.tabs", title: String(localized: "Tabs"), systemImage: "square.on.square"),
-            Item(id: "workspaceRow.sendMessage", title: String(localized: "Send Message…"), systemImage: "paperplane"),
+            Item(id: "workspaceRow.sendMessage", title: String(localized: "Mention in Chief…"), systemImage: "paperplane"),
             Item(id: "workspaceRow.arrange", title: String(localized: "Pin, Appearance, Options, Group and Move"), systemImage: "pin"),
             Item(id: "workspaceRow.rename", title: String(localized: "Rename"), systemImage: "pencil"),
             Item(id: "workspaceRow.duplicate", title: String(localized: "Duplicate Workspace"), systemImage: "plus.square.on.square"),

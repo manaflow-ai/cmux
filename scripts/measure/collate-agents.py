@@ -39,6 +39,9 @@ def clean_env(env=None):
         if k.startswith("GIT_") and k not in ("GIT_TERMINAL_PROMPT",):
             del env[k]
     env.setdefault("GIT_CONFIG_NOSYSTEM", "1")
+    # A pool worker has no git identity: the seed repos commit as the bench.
+    env.update(GIT_AUTHOR_NAME="collate-bench", GIT_AUTHOR_EMAIL="bench@localhost",
+               GIT_COMMITTER_NAME="collate-bench", GIT_COMMITTER_EMAIL="bench@localhost")
     return env
 
 

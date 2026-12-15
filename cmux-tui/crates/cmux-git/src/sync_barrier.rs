@@ -63,16 +63,27 @@ pub enum Probe {
     Incomplete,
 }
 
+/// Snapshot of a path's synchronization barrier returned by [`observe`], without
+/// creating or retaining creation-lease files in `/tmp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarrierState {
+    Ready,
+    HeadReady,
+    Syncing,
+    Incomplete,
+}
+
 /// Wait until repository synchronization is complete, or until `timeout`.
 ///
-/// Hook callers use this as a synchronous pre-tool gate. The returned read
-/// lease is intentionally released before the caller executes the tool; a
-/// caller that must serialize the write itself should retain [`Ready`] from
+/// Hook callers use this as a synchronous pre-tool gate. Because no read lease
+/// is retained after returning, this observes existing creation leases without
+/// creating new `/tmp/cmux-repo-sync-*.lock` files for unsynced folders; a
+/// caller that must serialize a write itself should retain [`Ready`] from
 /// [`probe`] through its mutation instead.
 pub fn wait_ready(path: &Path, timeout: Duration) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        match probe_within(path, deadline)? {
+        match probe_with(path, deadline, false, |_, _| Ok(false))? {
             Probe::Ready(ready) => {
                 drop(ready);
                 return Ok(());
@@ -120,6 +131,17 @@ fn partial_note(folder: &Path) -> io::Result<PathBuf> {
 pub fn partial(folder: &Path) -> Option<String> {
     let note = partial_note(&resolved(folder).ok()?).ok()?;
     std::fs::read_to_string(note).ok().filter(|reason| !reason.trim().is_empty())
+}
+
+/// The partial folder ([`partial`]) that holds `path`, the folder itself or one of its
+/// ancestors, with its note: the innermost one, as the tool reads it. None when every synced
+/// folder holding `path` is whole, or none is synced.
+pub fn partial_within(path: &Path) -> Option<(PathBuf, String)> {
+    let path = resolved(path).ok()?;
+    path.ancestors().filter(|folder| folder.parent().is_some()).find_map(|folder| {
+        let note = std::fs::read_to_string(partial_note(folder).ok()?).ok()?;
+        (!note.trim().is_empty()).then(|| (folder.to_path_buf(), note.trim().to_owned()))
+    })
 }
 
 /// Whether `ledger` (the lines of a `<marker>.filled`) holds `relative`, a path below the
@@ -472,14 +494,31 @@ pub fn probe(path: &Path) -> io::Result<Probe> {
 /// ancestor, not a full wait each, so a caller with its own deadline (a hook answered within its
 /// registered timeout) is never held past it. A wait that runs out is a [`LockWaitElapsed`].
 pub fn probe_within(path: &Path, deadline: Instant) -> io::Result<Probe> {
-    probe_with(path, deadline, |_, _| Ok(false))
+    probe_with(path, deadline, true, |_, _| Ok(false))
+}
+
+/// Non-leasing barrier observation for callers that only check whether a sync is
+/// active (and do not retain a [`Ready`] guard across a subsequent write).
+/// Existing creation locks are still respected up to [`LOCK_WAIT`], and active
+/// [`Sync::begin`] markers are always caught because `Sync::begin` creates and
+/// locks the repository marker before taking the creation lock.
+pub fn observe(path: &Path) -> io::Result<BarrierState> {
+    match probe_with(path, Instant::now() + LOCK_WAIT, false, |_, _| Ok(false))? {
+        Probe::Ready(_) => Ok(BarrierState::Ready),
+        Probe::HeadReady => Ok(BarrierState::HeadReady),
+        Probe::Syncing => Ok(BarrierState::Syncing),
+        Probe::Incomplete => Ok(BarrierState::Incomplete),
+    }
 }
 
 /// [`probe`], where a folder still syncing past its head counts as ready when `held` says
 /// so, given that folder and the resolved `path` (the folder's ledger holds it).
+/// When `create_lease` is false (non-retaining waiters/observers), existing creation
+/// locks are still acquired shared, but missing ones are not created in `/tmp`.
 fn probe_with(
     path: &Path,
     deadline: Instant,
+    create_lease: bool,
     mut held_there: impl FnMut(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<Probe> {
     let path = resolved(path)?;
@@ -488,7 +527,18 @@ fn probe_with(
     for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
         if folder != path.as_path() || leases_itself(folder) {
             let budget = deadline.saturating_duration_since(Instant::now());
-            held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+            let lock_file = if create_lease {
+                Some(creation_lock(folder)?)
+            } else {
+                match open(&creation_lock_path(folder), false) {
+                    Ok(file) => Some(file),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(error),
+                }
+            };
+            if let Some(lock_file) = lock_file {
+                held.push(wait_take(lock_file, Kind::Shared, budget)?);
+            }
         }
         let file = match open(&marker(folder)?, false) {
             Ok(file) => file,
@@ -542,7 +592,7 @@ fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result
     let mut asked: Option<Instant> = None;
     loop {
         let ask = asked.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
-        let state = probe_with(path, deadline, |folder, path| {
+        let state = probe_with(path, deadline, false, |folder, path| {
             let relative = path.strip_prefix(folder).unwrap_or(Path::new(""));
             let relative = relative.to_string_lossy();
             // A path not there yet may be a folder still to come (`a/b` while only `a/`'s

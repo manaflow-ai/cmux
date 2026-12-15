@@ -1,10 +1,10 @@
-// The heading outline rail: one short dash per heading at the left of the document, shorter and
-// further in for deeper levels, the reader's current section brighter. Pointing at the rail (or a
-// click, or Return on it) opens the table of contents over it, the headings by name; a heading there
-// scrolls to its section. A file with fewer than two headings shows no rail. The contents stay
-// mounted while closed (inert, hidden), so opening and closing both animate (styles.css). A long
-// outline stays within a set height: the rail and the list scroll to keep the current heading in
-// sight, and an edge with more headings beyond it fades out.
+// The heading outline rail: one short dash per heading overlaid on the left margin, flush-left and
+// shorter for deeper levels, dash 1 aligned with the opening H1, the current section brighter.
+// Pointing at the rail (or a click, or Return on it) opens the table of contents over it, the
+// headings by name; a heading there scrolls to its section. A file with fewer than two headings
+// shows no rail. The contents stay mounted while closed (inert, hidden), so opening and closing
+// both animate (styles.css). A long outline stays within a set height: the rail and the list
+// scroll to keep the current heading in sight, and an edge with more headings beyond it fades out.
 import {
   useEffect,
   useLayoutEffect,
@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
@@ -52,23 +53,15 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
   const nav = useRef<HTMLElement | null>(null);
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
+  // Leaving the hover panel while a button is held (e.g. dragging a long outline's scrollbar thumb)
+  // keeps it open until the pointer releases outside it.
+  const [dragging, setDragging] = useState(false);
   // Opened by Return or Space on the rail: the card covers the rail, so the focus moves to the current heading.
   const [focusList, setFocusList] = useState(false);
   const show = headings.length >= 2;
   // Above the first heading the reader is in the first section: its dash and row are the current ones.
   const current = Math.max(active, 0);
   useEffect(() => (show ? outline.attach() : undefined), [outline, show]);
-  // The rail's box is centered in the page (styles.css): the nav tells it how far down the page it
-  // starts, again whenever its height changes (the window, or a note above the document).
-  useLayoutEffect(() => {
-    const element = nav.current;
-    if (!show || !element) return;
-    const place = () => element.style.setProperty("--md-outline-nav-top", `${element.getBoundingClientRect().top}px`);
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [show]);
   // The rail follows the reader; the list shows the current heading each time it opens.
   useLayoutEffect(() => centerChild(rail.current, current), [current, headings]);
   useLayoutEffect(() => {
@@ -81,10 +74,29 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       list.current?.querySelector<HTMLElement>("[aria-current]") ?? list.current?.querySelector<HTMLElement>("button");
     focusRoute(target ?? null, "person", "Return on the outline rail opened the contents");
   }, [focusList, open]);
+  useEffect(() => {
+    if (!dragging || open !== "hover") return;
+    const finish = (event: PointerEvent) => {
+      setDragging(false);
+      const target = event.target as Node | null;
+      if (!target || !nav.current?.contains(target)) {
+        setOpen((current) => (current === "hover" ? null : current));
+      }
+    };
+    // ui-allow: closes a hover outline after a scrollbar or pointer drag finishes outside it.
+    window.addEventListener("pointerup", finish, true);
+    // ui-allow: closes a hover outline if a drag is cancelled outside it.
+    window.addEventListener("pointercancel", finish, true);
+    return () => {
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+    };
+  }, [dragging, open]);
   if (!show) return null;
   const top = Math.min(...headings.map((heading) => heading.level));
   const label = strings.t(L.outlineLabel);
   const close = (focusRail: boolean) => {
+    setDragging(false);
     setOpen(null);
     if (focusRail) focusRoute(rail.current, "person", "Escape closed the outline contents");
   };
@@ -99,7 +111,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
     close(true);
   };
   return (
-    <div className="md-outline-host">
+    <div className="md-outline-host" data-open={open ?? undefined}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the contents from any of its buttons, and leaving the outline closes a hover-opened panel. */}
       <nav
         ref={nav}
@@ -107,7 +119,15 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
         aria-label={label}
         data-open={open ?? undefined}
         data-from={state.from ?? undefined}
-        onPointerLeave={() => setOpen((state) => (state === "hover" ? null : state))}
+        onPointerEnter={() => setDragging(false)}
+        onPointerLeave={(event: ReactPointerEvent<HTMLElement>) => {
+          if (open !== "hover") return;
+          if (event.buttons !== 0) {
+            setDragging(true);
+            return;
+          }
+          setOpen(null);
+        }}
         onKeyDown={onKeyDown}
       >
         <button
@@ -138,9 +158,10 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
                   data-depth={Math.min(heading.level - top, 3)}
                   aria-current={index === current ? "location" : undefined}
                   onClick={(event) => {
-                    // The card covers the dashes: a pointer click over the rail's column still pins, as on the rail.
-                    const edge = rail.current?.getBoundingClientRect().right ?? 0;
-                    if (event.detail > 0 && event.clientX < edge) {
+                    // The hover card covers the dashes: a pointer click over the left strip before the heading label still pins, as on the rail.
+                    const railRect = rail.current?.getBoundingClientRect();
+                    const edge = railRect ? Math.min(railRect.right, railRect.left + 14) : 0;
+                    if (open === "hover" && event.detail > 0 && event.clientX < edge) {
                       toggle(event);
                       return;
                     }

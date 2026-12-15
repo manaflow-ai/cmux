@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ToControl } from "@cloud-ts/protocol";
 import { terminalArgv } from "../apps/cmux-bridge/src/config.ts";
-import { TERM_FRESH_MS, TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
+import { TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -44,6 +44,7 @@ test("a waking machine: the status shows, typed keys wait, and the shell gets th
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
   expect(h.sent.slice(1)).toEqual([
     { op: "term.resize", termId: "t_1", cols: 101, rows: 40 },
+    { op: "term.input", termId: "t_1", data: b64("\x0c") },
     { op: "term.input", termId: "t_1", data: b64("ls\n") },
   ]);
   // The status line is erased, not left above the prompt.
@@ -201,7 +202,8 @@ test("--run: the command is typed once the shell answers, after the keys that wa
   h.run.socket("open");
   h.run.input(Buffer.from("a"));
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
-  expect(h.sent.slice(-3)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "a"), input("t_1", "ls -la\n")]);
+  // No resize: the shell started at this size.
+  expect(h.sent.slice(1)).toEqual([input("t_1", "a"), input("t_1", "ls -la\n")]);
   h.sent.length = 0;
   h.run.message({ op: "term.data", termId: "t_1", data: b64("out") });
   h.run.socket("closed");
@@ -218,7 +220,31 @@ test("a status line drawn before the terminal started is erased by the shell's f
   expect(h.screen()).toBe("\x1b[H\x1b[2J$ ");
 });
 
-test("a fresh shell resized before anyone typed (its tab moved into a split) is asked to redraw once; never after a key, later, or with --run", () => {
+test("the size the open carried is not sent again when the shell answers; another size is, with one redraw before the keys typed ahead", () => {
+  const same = harness();
+  same.run.socket("open");
+  same.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  // The shell started at this size: a second resize to it would only make bash draw its prompt again.
+  expect(same.sent.filter((m) => m.op === "term.resize")).toEqual([]);
+  // Laid out between the open and the answer (the bug: the prompt twice in a pane 52 wide): the new size, then
+  // a redraw, then what was typed meanwhile.
+  const moved = harness();
+  moved.run.socket("open");
+  moved.run.input(Buffer.from("ls\n"));
+  moved.resizeTo(52, 30);
+  moved.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(moved.sent.slice(1)).toEqual([
+    { op: "term.resize", termId: "t_1", cols: 52, rows: 30 },
+    { op: "term.input", termId: "t_1", data: b64("\x0c") },
+    { op: "term.input", termId: "t_1", data: b64("ls\n") },
+  ]);
+  // Typed ahead: the screen is the person's from then on.
+  moved.resizeTo(40, 30);
+  moved.run.resize();
+  expect(moved.sent.at(-1)).toEqual({ op: "term.resize", termId: "t_1", cols: 40, rows: 30 });
+});
+
+test("a shell nobody typed into is asked to redraw after a resize, however late; never after a key or with --run", () => {
   const redraw = (h: ReturnType<typeof harness>) => h.sent.filter((m) => m.op === "term.input" && Buffer.from((m as { data: string }).data, "base64").toString() === "\x0c").length;
   const fresh = harness();
   fresh.run.socket("open");
@@ -230,13 +256,14 @@ test("a fresh shell resized before anyone typed (its tab moved into a split) is 
   fresh.run.input(Buffer.from("l"));
   fresh.run.resize();
   expect(redraw(fresh)).toBe(1);
-  // Later: a program may be in front.
+  // However late: a tab moved into a split seconds after it opened, or a pane narrowed by a split beside it.
   const late = harness();
   late.run.socket("open");
   late.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
-  late.run.tick(TERM_FRESH_MS + 1);
+  late.run.tick(60_000);
+  late.resizeTo(52, 24);
   late.run.resize();
-  expect(redraw(late)).toBe(0);
+  expect(redraw(late)).toBe(1);
   // `--run`: the command's output is on the screen.
   const ran = harness({ run: "pwd" });
   ran.run.socket("open");

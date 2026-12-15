@@ -106,16 +106,7 @@ enum PaletteSourcesBridge {
             guard rows.isEmpty, let title = services.registry.title(for: "machine.add") else { return rows }
             return [PaletteTargetOption(id: "add-machine", title: title, symbol: "plus", recovery: PaletteTargetRecovery(action: "machine.add", title: title))]
         }
-        // Switch Host…: every row of the Hosts section (`MachineSectionRow.rows`), SSH, Cloud, joined and this Mac, connected or not.
-        let hosts = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "hosts" }.map(\.id)), next: ssh) { [weak services] in
-            (services?.hostsSidebar.rows() ?? []).map { PaletteTargetOption(id: $0.id, title: $0.name, symbol: $0.symbol ?? "server.rack") }
-        }
-        let cloud = CloudPaletteTargetSource(
-            actions: Set(descriptors.filter { $0.paletteTargetSource == "cloud" }.map(\.id)), next: hosts,
-            machines: { [weak services] in services?.machines.cloud.map(\.machine) ?? [] },
-            refresh: { [weak services] in _ = await services?.cloud.refresh() },
-            ask: { CloudHandlerRules().ask("cloud_handler_palette_targets", $0) })
-        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: cloud))
+        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: ssh))
     }
 
     /// The active window's focused objects when the palette opens: the
@@ -157,7 +148,8 @@ enum PaletteSourcesBridge {
             let subagents = ChiefSubagentIDs.live
             let closing = TabSearchFactsBuilder.closing(services), resolver = TabTitleResolver(services: services)
             let lastActive = TabSearchFactsBuilder.lastActive(services)
-            return services.machines.allWorkspaces.map { workspace, daemon in // another machine's rows name it
+            let windows = services.windows
+            return services.machines.allWorkspaces.filter { !windows.isOfOtherInstance($0.0.id) }.map { workspace, daemon in // another machine's rows name it; a separate window's are its own
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                 // A lone tab is its workspace (Go to Workspace lists no row of its own): its words find this row.
                 let live = tabs.filter { !closing.contains($0.id) }, lone = live.count == 1 && !HomeRules.isHome(workspace) ? live.first : nil
@@ -217,7 +209,8 @@ enum PaletteSourcesBridge {
             let selected = services.windows.active?.focusedPane?.selectedTab?.id
             // The strip's title rule: an agent chat by its chat, never its record's `about:blank`.
             var titles = TabTitleResolver(services: services)
-            return services.machines.allWorkspaces.map(\.0).flatMap { workspace in
+            let windows = services.windows
+            return services.machines.allWorkspaces.map(\.0).filter { !windows.isOfOtherInstance($0.id) }.flatMap { workspace in // a separate window's are its own
                 titles.workspaceName = AgentChatTabTitle.workspaceName(workspace)
                 return workspace.screens.flatMap(\.panes).flatMap(\.tabs).map { tab in
                     PaletteTab(id: tab.id, title: titles.title(tab),
@@ -252,7 +245,7 @@ extension AgentChatDestinations {
     init(services: AppServices) {
         let (host, machines) = (services.agentTabs.host, services.agentTabs.cloudMachines)
         self.init(localTitle: WorkspaceVerbStrings.thisMac, peers: { try await host.chatPeers() }, cloud: {
-            await machines.list?() ?? .init(signedIn: false, loaded: false, machines: [])
+            AgentPaneCloudEnvironmentsFlag.cloudReleased ? await machines.list?() ?? .init(signedIn: false, loaded: false, machines: []) : .init(signedIn: false, loaded: false, machines: []) // none while Cloud's release gate is closed
         })
     }
 }

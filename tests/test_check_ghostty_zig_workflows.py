@@ -533,24 +533,15 @@ def test_consumer_diagnostic_uses_run_content_line() -> None:
     ], failures
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_non_executing_mentions_do_not_require_ghostty()
-    test_executing_consumer_before_init_fails()
-    test_initialized_consumer_passes()
-    test_release_architecture_selection_remains_analyzed()
-    test_wrapped_and_prefixed_consumer_execution_fails()
-    test_submodule_update_without_init_does_not_satisfy_guard()
-    test_retrying_init_script_satisfies_guard()
-    test_function_body_runs_at_invocation_not_definition()
-    test_bash_conditional_path_check_is_not_execution()
-    test_setup_zig_ignores_non_run_mentions()
-    test_setup_zig_resolver_must_execute_helper()
-    test_non_tui_setup_zig_is_not_ghostty_specific()
-    test_setup_zig_resolver_must_propagate_multiline_helper_failure()
-    test_consumer_diagnostic_uses_run_content_line()
-    test_ghostty_next_init_satisfies_the_guard()
-    test_an_unrelated_submodule_does_not_satisfy_the_guard()
-    test_retrying_init_script_for_ghostty_next_satisfies_the_guard()
-    test_an_unparseable_step_that_runs_no_zig_consumer_is_not_a_failure()
-    test_one_step_initializing_both_ghostty_sources_is_one_init()
-    print("all Ghostty Zig workflow guard tests passed")
+    import unittest
+
+    unittest.main()

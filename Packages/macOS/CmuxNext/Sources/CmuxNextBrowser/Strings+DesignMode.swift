@@ -87,6 +87,49 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)
     }
 
+    /// The dock's Send button: every pick goes to the chosen chat, terminal or Chief.
+    public var dockSend: String {
+        String(localized: "browser.designMode.dockSend", defaultValue: "Send", bundle: .localizedModule)
+    }
+
+    /// The tooltip of the caret beside Send, and its menu's heading ("Send to Claude" in Send's tooltip).
+    public var dockSendTo: String {
+        String(localized: "browser.designMode.dockSendTo", defaultValue: "Send to", bundle: .localizedModule)
+    }
+
+    /// The dock's drag handle.
+    public var dockMove: String {
+        String(localized: "browser.designMode.dockMove", defaultValue: "Move", bundle: .localizedModule)
+    }
+
+    /// The dock's count of picks in words ("1 annotation", "3 annotations"), as the markdown viewer's dock.
+    public func dockCount(_ count: Int) -> String {
+        String(localized: "browser.designMode.dockCount", defaultValue: "\(count) annotations", bundle: .localizedModule)
+    }
+
+    /// The count's words for the runtime, which counts as picks come and go: per plural sample its
+    /// words with `{n}` for the number; the runtime picks the sample whose plural rule matches.
+    public var dockCountForms: [String: String] {
+        var forms: [String: String] = [:]
+        for sample in [0, 1, 2, 3, 5, 11, 21, 101, 1_000_000] {
+            let words = dockCount(sample)
+            let digits = String(sample)
+            guard words.contains(digits) else { continue }
+            forms[digits] = words.replacingOccurrences(of: digits, with: "{n}")
+        }
+        return forms
+    }
+
+    /// The language the dock's words are in, for the runtime's plural rule.
+    public var dockLocale: String {
+        Bundle.localizedModule.preferredLocalizations.first ?? "en"
+    }
+
+    /// The browser's notice when the chosen target could not take the picks.
+    public var sendTargetFailed: String {
+        String(localized: "browser.designMode.sendTargetFailed", defaultValue: "That pane did not take the annotations", bundle: .localizedModule)
+    }
+
     /// The right-click menu's row that opens the element's comment bubble.
     public var menuComment: String {
         String(localized: "browser.designMode.menuComment", defaultValue: "Comment", bundle: .localizedModule)

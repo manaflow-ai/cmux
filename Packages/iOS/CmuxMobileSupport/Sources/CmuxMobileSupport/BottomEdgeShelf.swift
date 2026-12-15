@@ -18,8 +18,39 @@ public import UIKit
 /// edge on iOS 27.2 (ChatKeyboardDock), so an empty label spanning the shelf stands for the bar. The
 /// bar's own controls cannot: they may be hidden (Chief's microphone with voice off) or clear (its
 /// send button with no draft).
+///
+/// iOS 26 only (``isNeeded``): hosts call ``bottomEdge(following:of:)``, which on iOS 27 makes the bar
+/// its own container again.
 @available(iOS 26.0, *)
 public final class BottomEdgeShelf: UIView {
+    /// Whether a bar's glass has to stay out of its bottom scroll edge container: iOS 26 only.
+    ///
+    /// iOS 27 draws glass in a container as it draws it outside, at every size (ComposerTallRimUITests
+    /// passes on the iOS 27.2 simulator with the bar as its own container). There, the shelf's label
+    /// as the edge's only element turns New Message's automatic edge hard: the rows under the message
+    /// bar were cut off in a line at the shelf's top instead of fading into the bar's glass (iOS 27.2,
+    /// light and dark, NewMessageScrollEdgeUITests). So on iOS 27 the bar stays its own container,
+    /// as before the shelf.
+    public static var isNeeded: Bool {
+        if #available(iOS 27.0, *) { return false }
+        return true
+    }
+
+    /// `scrollView`'s bottom scroll edge follows `bar`. iOS 26: through a new shelf, returned for the
+    /// caller to lay behind the bar's glass over the same rect. iOS 27: `bar` is the container itself
+    /// (``isNeeded``), replacing a bottom container it had, and nil is returned.
+    public static func bottomEdge(following bar: UIView, of scrollView: UIScrollView) -> BottomEdgeShelf? {
+        if isNeeded { return BottomEdgeShelf(scrollView: scrollView) }
+        for case let old as UIScrollEdgeElementContainerInteraction in bar.interactions where old.edge == .bottom {
+            bar.removeInteraction(old)
+        }
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = scrollView
+        edge.edge = .bottom
+        bar.addInteraction(edge)
+        return nil
+    }
+
     private let edge = UIScrollEdgeElementContainerInteraction()
 
     public init(scrollView: UIScrollView) {

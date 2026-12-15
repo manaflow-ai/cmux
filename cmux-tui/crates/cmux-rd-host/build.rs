@@ -1,5 +1,6 @@
 // Compiles the x264 shim only when the `x264` feature is on.
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=csrc/x264_shim.c");
     if std::env::var_os("CARGO_FEATURE_X264").is_none() {
         return;

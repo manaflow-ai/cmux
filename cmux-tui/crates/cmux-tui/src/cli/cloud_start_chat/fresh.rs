@@ -412,8 +412,8 @@ const RELEASE_EVERY: Duration = Duration::from_secs(3);
 /// the run's deadline.
 ///
 /// With `looked` (a stuck machine), the machine is first asked [`LOOK`], once, so what it says outlives it; one
-/// that answers it has chats, or that the service says was made before `run_began` (so not this run's), is kept
-/// ([`keep_reason`]).
+/// that answers it has chats, whose link the app holds, or that the service says was made before `run_began` (so not
+/// this run's), is kept ([`keep_reason`]).
 fn release(
     runner: &mut dyn Runner,
     name: &str,
@@ -424,7 +424,7 @@ fn release(
     let until = runner.now() + deadline.bound(runner, RELEASE_WAIT);
     let mut guest = (!looked).then_some(Value::Null);
     loop {
-        let mut released = release_once(runner, name, &mut guest, deadline, run_began);
+        let mut released = release_once(runner, name, &mut guest, deadline, looked, run_began);
         if released.gone || !not_yet(&released) || runner.now() + RELEASE_EVERY > until {
             released.guest = guest.filter(|guest| !guest.is_null());
             return released;
@@ -516,6 +516,7 @@ fn release_once(
     name: &str,
     guest: &mut Option<Value>,
     deadline: Deadline,
+    stuck: bool,
     run_began: Option<SystemTime>,
 ) -> Released {
     let listed = match list_machines(runner) {
@@ -566,7 +567,7 @@ fn release_once(
     // One kept machine keeps them all: a kept agent machine's work machine is its chat's.
     let kept = found.iter().enumerate().find_map(|(index, (kept_id, row))| {
         let looked = if index == 0 { guest.as_ref() } else { None };
-        keep_reason(row, looked, run_began).map(|reason| (kept_id.clone(), reason))
+        keep_reason(row, looked, stuck, run_began).map(|reason| (kept_id.clone(), reason))
     });
     if let Some((kept_id, reason)) = kept {
         runner.say(&format!(
@@ -619,9 +620,17 @@ const MADE_SLACK: Duration = Duration::from_secs(60);
 /// takes it for one it makes ([`own`]); stuck, it would be deleted with the lane's chat on it. A machine whose look
 /// counts chats on it ([`LOOK`]'s `chats:` line), or that the service lists as made before this run began, is
 /// someone's: it is kept and named, never deleted.
+///
+/// A stuck machine (`stuck`: given up at the bound or on the app's stuck answer, not a refused start's rollback)
+/// whose link the app holds (the row's `linked`) is kept too, whatever its look said: someone has access to it, and a
+/// look that failed or timed out counts no chats though a chat may be on it. Lane `cloud-lane-vm-vanishes`
+/// (2026-11-29): a live lane machine a short list left out was taken for one this run made, so a stuck start could
+/// delete it with its chat on it; such a machine is up and linked. A truly stuck machine (no link, no chats, made by
+/// this run) is still deleted.
 fn keep_reason(
     row: &Value,
     guest: Option<&Value>,
+    stuck: bool,
     run_began: Option<SystemTime>,
 ) -> Option<String> {
     let chats = guest
@@ -631,6 +640,9 @@ fn keep_reason(
         .unwrap_or(0);
     if chats > 0 {
         return Some(format!("it has {chats} chat(s) on it"));
+    }
+    if stuck && at(row, "linked").as_bool() == Some(true) {
+        return Some("the app's link to it is held, so someone has access to it".to_owned());
     }
     let made_ms = made_ms(row)?;
     let began_ms = run_began?

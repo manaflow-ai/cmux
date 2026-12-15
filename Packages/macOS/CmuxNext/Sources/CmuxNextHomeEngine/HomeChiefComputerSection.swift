@@ -125,7 +125,7 @@ public final class HomeChiefComputerSection: NSStackView {
     /// The next read, on the source's clock.
     private var next: DemandTimer?
 
-    static let screenCorner: CGFloat = 14
+    static let screenCorner: CGFloat = 10
     let screen = HomeChiefComputerScreenView()
     /// Light on the dark card in both themes.
     let message = NSTextField(labelWithString: "")
@@ -136,7 +136,7 @@ public final class HomeChiefComputerSection: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .centerX
-        spacing = Metrics.space4
+        spacing = Metrics.space2
         caption.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         caption.ink = .secondary
         caption.alignment = .center
@@ -188,8 +188,8 @@ public final class HomeChiefComputerSection: NSStackView {
             note.centerYAnchor.constraint(equalTo: screen.centerYAnchor),
             note.widthAnchor.constraint(lessThanOrEqualTo: screen.widthAnchor, constant: -2 * Metrics.space4),
             // Inset from the card's rounded corner, clear of its edge.
-            expandButton.topAnchor.constraint(equalTo: screen.topAnchor, constant: Metrics.space4),
-            expandButton.trailingAnchor.constraint(equalTo: screen.trailingAnchor, constant: -Metrics.space4),
+            expandButton.topAnchor.constraint(equalTo: screen.topAnchor, constant: 8),
+            expandButton.trailingAnchor.constraint(equalTo: screen.trailingAnchor, constant: -8),
         ])
         isHidden = true
     }
@@ -272,15 +272,13 @@ public final class HomeChiefComputerSection: NSStackView {
         }
     }
 
-    override public func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyScreenFill()
-    }
+    override public func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyScreenFill() }
 
-    /// A running screen is black glass; with no frame, a dark card behind the note in both themes
-    /// (Lawrence's reference, 2026-11-04: the Chief's screen is a dark card, waking or asleep).
+    /// A running screen is black glass; with no frame, a dark card behind the note in both themes.
     private func applyScreenFill() {
         screen.layer?.backgroundColor = (screen.image == nil ? Self.cardFill : NSColor.black).cgColor
+        screen.layer?.borderWidth = Metrics.lineWidth(1 / (window?.backingScaleFactor ?? 2))
+        performWithTheme { screen.layer?.borderColor = Palette.paneBorder.cgColor }
     }
 
     static let cardFill = NSColor(white: 0.12, alpha: 1)  // colour-allow: an unlit monitor, dark in both themes

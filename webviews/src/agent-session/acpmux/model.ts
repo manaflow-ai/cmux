@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -443,6 +445,8 @@ export type QueuedPrompt = {
 /// `width`/`height` are its natural size when recorded, so the thumbnail is shaped before loading.
 export type PromptImage = {
   id: string;
+  /// Stable composer attachment identity preserved across acpmux echo so the <img> node does not remount.
+  attachmentId?: string;
   mimeType: string;
   name?: string;
   width?: number;
@@ -788,6 +792,10 @@ export type AcpmuxRow = {
   frame?: string;
   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
   live?: boolean;
+  /// An ended turn's row drawn as its live turn drew it until it is off screen
+  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
+  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
+  turnEndKept?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -924,6 +932,12 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+  /// `person` (the person's Stop or Esc), `requested` (another agent or client), `message` (its agent
+  /// was interrupted to read a message and went on in the next turn), `moved`, `quit`, `restart`,
+  /// `agent` (its harness ended it). The fold says "You stopped after" only for `person`
+  /// (conversation/turns.ts `turnTimeKey`).
+  stopCause?: string;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -938,8 +952,9 @@ export type AcpmuxRow = {
   /// again, so a Retry failing as fast as the first (a gateway outage) is not read as a dead click
   /// (cmux#34369).
   failedAgain?: true;
-  /// A failed turn a later turn finished after (conversation/turns.ts `markRecovered`): the chat went on
-  /// (Continue, fork, new message), so its error card no longer draws (cmux#48434).
+  /// A failed turn the chat went on past (conversation/turns.ts `markRecovered`): a later turn finished,
+  /// or the agent answered in one (Continue, acpmux's continuation, fork, new message), so its error
+  /// card or capacity wait no longer draws (cmux#48434; Lawrence, 2026-12-07).
   recovered?: true;
   /// The latest stopped turn with no successor: the empty composer can offer Resume. Eligibility
   /// metadata only; no footer control or height.
@@ -1179,9 +1194,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;
@@ -1240,6 +1252,8 @@ export type AcpmuxCatalogModel = {
   release?: string;
   /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
   included?: string;
+  /** That note in full, its tooltip ("Included with your plan · zero data retention"). */
+  includedTitle?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
@@ -1549,6 +1563,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;
@@ -1707,6 +1722,15 @@ export type AcpmuxSnapshot = {
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
+    /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
+     * stored catalog turns it into checking; only acpmux's answer clears it. */
+    refusalConfirmed?: true;
+    /** `unavailable` is the agent's own sign-in, which its login clears (`probeSignIn`,
+     * recovery::probe_wants_sign_in): the picker offers that login, whatever the refusal's words. */
+    signInRefusal?: true;
+    /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
+     * unavailable. The picker says Checking… */
+    checking?: true;
     /** `_acpmux/harnesses` named no default harness (default_harness.rs): New Tab starts on no agent until
      * one is picked. */
     noDefault?: true;
@@ -1765,6 +1789,12 @@ export type AcpmuxSnapshot = {
    * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
    */
   noOlderTurns?: boolean;
+  /**
+   * True when older history pages in as whole-turn windows (the daemon offers `turn-window-v1`, direct.ts
+   * `pagesByTurnWindow`): the room above the rows covers the next window only, not the whole chat. Absent with
+   * an older daemon, which keeps the `beforeSeq` page and the whole-chat scrollbar.
+   */
+  turnWindowHistory?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
@@ -2139,13 +2169,41 @@ function noteHeight(text: string | undefined, width: number): number {
 /// chat (`sessionId`) and a thought's id (`thought`, TurnRows.tsx `${rowId}:thought:<n>`). Without them a step is
 /// estimated closed.
 type StepState = { sessionId?: string; thought?: string };
+
+/// The chat's transcript view (transcriptView.ts) as its rows open by: Normal, Thinking (thoughts open, and the runs
+/// and groups that hold one) or Verbose (every run, group and call's output open too). Read once per layout
+/// (`layoutConversation`), as the scale is.
+let chatView: TranscriptView = "normal";
+/// Whether line `key` draws open, as `useTranscriptDisclosure` reads it (transcriptDisclosureModel.ts): the reader's
+/// choices are kept per view (`<chat>#<view>` outside Normal), and `verboseOpen` lines open by default in Verbose. The
+/// estimate read Normal's choices and defaults in every view, so at Verbose each run drawn open (its 228 px scroll
+/// box) was estimated as its closed line, and every such row grew by that much as it mounted above the reader
+/// scrolling up: the offset had to follow each one (Leo, 2026-12-10, of Lucas's screen: "a lot of tool calls in the
+/// transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit ... the tool calling not
+/// being calculated correctly").
+function lineOpen(
+  sessionId: string | undefined,
+  key: string,
+  defaultOpen: boolean,
+  verboseOpen: boolean,
+  links?: Parameters<typeof disclosureOpen>[3],
+): boolean {
+  const session = sessionId && chatView !== "normal" ? `${sessionId}#${chatView}` : sessionId;
+  return disclosureOpen(session, key, defaultOpen || (verboseOpen && chatView === "verbose"), links);
+}
+
 function activityStepHeight(item: AcpmuxActivity, width: number, state: StepState = {}): number {
   const tool = item.tool;
   if (!tool) {
     if (item.kind === "note") return noteHeight(item.text, width);
-    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened.
+    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened: the reader's choice,
+    // kept per view, else open in Thinking and Verbose (ThoughtRow.tsx `open`).
     if (isThought(item)) {
-      const open = state.thought !== undefined && thoughtChoices.get(state.thought) === true;
+      const open =
+        state.thought !== undefined &&
+        (chatView === "normal"
+          ? thoughtChoices.get(state.thought) === true
+          : thoughtChoices.get(`${chatView}:${state.thought}`) !== false);
       return toolRowHeight() + (open ? openThoughtBody(item.text, width) : 0);
     }
     return callRow();
@@ -2187,10 +2245,10 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     case "move":
     case "fileChange":
     case "search":
-      return toolRowHeight();
+      return toolRowHeight() + openCallBody(tool, state.sessionId);
     // A web call's sources chip draws a 24px line 4px below it (WebSources.tsx).
     case "fetch":
-      return toolRowHeight() + (webSources(tool).length ? 28 : 0);
+      return toolRowHeight() + (webSources(tool).length ? 28 : 0) + openCallBody(tool, state.sessionId);
     default:
       return callRow();
   }
@@ -2257,8 +2315,20 @@ function noticeHeight(text: string, width: number): number {
 /// PREVIEW_LINES before the box scrolls; a long output's Show all (toolOutputModel.ts `outputTail`, ShellBlock.tsx
 /// `OutputMore`) is 4px over a 16px line, same height shown or not. Closed: nothing.
 const SHELL_LINE = 18;
+/// An opened call that is not a shell (ToolRow.tsx, its row disclosure; Verbose opens every one): the fold's gap over
+/// its output, or its diff, on 18px lines up to PREVIEW_LINES before the box scrolls, in a card with 12px padding.
+/// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
+/// Verbose run of them (each drawn open) was estimated a few hundred px short.
+function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
+  const text = tool.diffs?.length
+    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
+    : (tool.output ?? "");
+  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
+  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
+}
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
-  if (!tool.command || !disclosureOpen(sessionId, callDisclosureKey(tool.id))) return 0;
+  if (!tool.command || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
   // A monospace cell is about 0.6 of the 12px font; the card's sides take 12px padding.
   const perLine = Math.max(20, Math.floor((width - 24) / 7.2));
   const command = tool.command
@@ -2285,7 +2355,7 @@ function openSendBody(
   if (!sends) return 0;
   let height = 0;
   for (const send of sends) {
-    if (!send.text?.trim() || !disclosureOpen(sessionId, sendDisclosureKey(tool.id, send.index))) continue;
+    if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
     if (openedPrepared.size > 256) openedPrepared.clear();
     height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
   }
@@ -2323,7 +2393,9 @@ function foldedRunSteps(
     const start = stretchStart(row, stretch);
     const runKey = runDisclosureKey(stretch, row.id);
     if (stretch.fold) {
-      const open = disclosureOpen(sessionId, runKey, start.lineOpen, {
+      // ToolRun.tsx: Thinking opens a run that holds a thought; Verbose, every run.
+      const holdsThought = chatView === "thinking" && stretch.items.some(isThought);
+      const open = lineOpen(sessionId, runKey, start.lineOpen || holdsThought, true, {
         ...runLinks(stretch, row.id),
         members: callDisclosureKeys(stretch.items),
       });
@@ -2339,11 +2411,18 @@ function foldedRunSteps(
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
-            inherits: edits ? undefined : [runKey],
-            closedBy: edits ? undefined : [runKey],
-            members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-          });
+          lineOpen(
+            sessionId,
+            key,
+            (!edits && !start.groupsClosed) ||
+              (chatView === "thinking" && "items" in group && group.items.some(isThought)),
+            true,
+            {
+              inherits: edits ? undefined : [runKey],
+              closedBy: edits ? undefined : [runKey],
+              members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+            },
+          );
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -2926,9 +3005,13 @@ const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || 
 /// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
 const drawsNothing = (row: AcpmuxRow) =>
   row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+// Edge styling skips zero-height overlays while layout carry keeps them in its row sequence. This
+// separation preserves cold-open anchors and keeps footer, reply-room, status, and step edges stable.
+const drawsNothingForEdges = (row: AcpmuxRow) =>
+  drawsNothing(row) || row.kind === DATE || (row.kind === SINCE_DIVIDER && !row.since?.recap);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];
+  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothingForEdges(rows[next]!)) return rows[next];
   return undefined;
 }
 /// Rows a mounted row's frame props are read from (step joins, footer and status edges, reply room):
@@ -2936,14 +3019,14 @@ export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxR
 /// when nothing follows, so an appended row changes the window too.
 export function rowPropsWindow(rows: readonly AcpmuxRow[], index: number): { first: number; last: number } {
   let first = index - 2;
-  while (first > 0 && drawsNothing(rows[first]!)) first -= 1;
+  while (first > 0 && drawsNothingForEdges(rows[first]!)) first -= 1;
   let last = index + 1;
-  while (last < rows.length && drawsNothing(rows[last]!)) last += 1;
+  while (last < rows.length && drawsNothingForEdges(rows[last]!)) last += 1;
   return { first: Math.max(0, first), last };
 }
 /// The drawn row above `index` (`statusEdge` reads it).
 export function prevDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothing(rows[prev]!)) return rows[prev];
+  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothingForEdges(rows[prev]!)) return rows[prev];
   return undefined;
 }
 /// The chat's last footer ends at the message gap, not the turn gap: no band over the composer
@@ -2977,6 +3060,7 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
 }
 /// turns.ts isEmptyFooter, which this module cannot import.
 const isBlankFooter = (row: AcpmuxRow) =>
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||
@@ -3161,8 +3245,9 @@ function fallbackRowHeight(
   // "Worked for" box (WorkingFor.tsx).
   if (row.kind === WORKED || row.kind === WORKING) return finish(toolRowHeight() + WORKED_GAP_PT * chromeScale);
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
-  // The 20px date line with 8px above it.
-  if (row.kind === DATE) return finish(20);
+  // The date line takes no height (conversation/DateLine.tsx: it lies centered in the gap above
+  // its turn, like SINCE_DIVIDER), so appearing or going never layout-shifts the transcript.
+  if (row.kind === DATE) return finish(0);
   // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
   if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
@@ -4210,6 +4295,7 @@ export function layoutConversation(
   const scale = gridScale();
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
+  chatView = transcriptViewOf(viewChat(sessionId));
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
@@ -4806,7 +4892,9 @@ import {
   callDisclosureKeys,
   disclosureOpen,
   sendDisclosureKey,
+  viewChat,
 } from "./conversation/transcriptDisclosureModel";
+import { transcriptViewOf, type TranscriptView } from "./conversation/transcriptView";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";

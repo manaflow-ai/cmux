@@ -179,7 +179,12 @@ public final class ConnectivityIncidentReporter {
     /// Whether the signed-in account is the cmux team's (connectivity telemetry's audience).
     private let isTeam: @MainActor () -> Bool
     /// Developer network simulations that are on now (`relay_only`, `block_udp`).
-    public var simulations: [String] = []
+    public var simulations: [String] = [] {
+        didSet { ledger?.simulations = simulations }
+    }
+    /// The connection ledger, fed the same events and ticked by this reporter's one foreground tick. It
+    /// runs for everyone: the team gate above is for incident reports only.
+    public let ledger: ConnectionLedgerRecorder?
     private var tickTask: Task<Void, Never>?
     private var flushTask: Task<Void, Never>?
     /// The one wait for the outbox head's backoff.
@@ -191,7 +196,7 @@ public final class ConnectivityIncidentReporter {
 
     public init(file: URL?, app: ConnectivityIncidentApp = .current(), rules: ConnectivityIncidentDetector.Rules = .init(),
                 clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() },
-                watches: Bool = true,
+                watches: Bool = true, ledger: ConnectionLedgerRecorder? = nil,
                 isTeam: @escaping @MainActor () -> Bool = { ConnectivityTelemetry.shared.audience == .team },
                 check: @escaping Check, send: @escaping Send) {
         detector = ConnectivityIncidentDetector(rules: rules)
@@ -199,6 +204,7 @@ public final class ConnectivityIncidentReporter {
         self.app = app
         self.clock = clock
         self.now = now
+        self.ledger = watches ? ledger : nil
         // A reporter that does not watch (a headless coordinator) never checks or opens anything.
         if watches {
             self.isTeam = isTeam
@@ -234,7 +240,13 @@ public final class ConnectivityIncidentReporter {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let kind = Self.networkKind(path)
-            Task { @MainActor in self?.currentNetwork(kind) }
+            let flags = ConnectionLedger.PathFlags(
+                constrained: path.isConstrained, expensive: path.isExpensive,
+                vpn: (kind == "wifi" || kind == "cellular") && path.usesInterfaceType(.other))
+            Task { @MainActor in
+                self?.ledger?.path(flags)
+                self?.currentNetwork(kind)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "dev.cmux.mobile.connectivity-incidents.path"))
         pathMonitor = monitor
@@ -255,21 +267,30 @@ public final class ConnectivityIncidentReporter {
     public func appActive(_ active: Bool) {
         if active != detector.isActive { log.info("app \(active ? "in front" : "in the background", privacy: .public)") }
         handle(detector.appActive(active, at: now()))
+        ledger?.appActive(active)
         if active { startTicking() } else { stopTicking() }
     }
 
     public func network(_ kind: String?) {
         handle(detector.network(kind, at: now()))
+        ledger?.network(kind)
     }
 
     /// The current network as the app's own path monitor sees it (not a change by itself).
     public func currentNetwork(_ kind: String?) {
         handle(detector.network(kind, at: now(), changed: false))
+        ledger?.network(kind, changed: false)
     }
 
-    /// A dial to the Mac failed with `reason`.
-    public func dialFailed(macID: String, reason: String) {
+    /// What the service says about a Mac's liveness (`LiveAPI.Mac.awake`), for the connection ledger.
+    public func macPresence(macID: String, online: Bool, awake: Bool?) {
+        ledger?.macPresence(macID: macID, online: online, awake: awake)
+    }
+
+    /// A dial to the Mac failed with `reason` (display text) and the link's error `code`.
+    public func dialFailed(macID: String, reason: String, code: String? = nil) {
         detector.dialFailed(macID: macID, reason: reason)
+        if let code { ledger?.dialFailed(macID: macID, code: code) }
     }
 
     /// The kind of network a path uses: `wifi`, `cellular` or `other`; nil when it is not usable.
@@ -280,17 +301,21 @@ public final class ConnectivityIncidentReporter {
         return "other"
     }
 
-    public func link(macID: String, name: String, _ state: ConnectivityIncidentDetector.LinkState) {
+    /// `path` is the connected link's path, for the ledger (`LinkPathKind`'s raw value).
+    public func link(macID: String, name: String, _ state: ConnectivityIncidentDetector.LinkState, path: String? = nil) {
         handle(detector.link(macID: macID, name: name, state, at: now()))
+        ledger?.link(macID: macID, state, path: path)
     }
 
     public func dropped(macID: String, reason: String) {
         handle(detector.dropped(macID: macID, reason: reason, at: now()))
+        ledger?.dropped(macID: macID)
     }
 
     /// Time passed (the tick loop calls it; tests call it directly).
     public func tick() {
         handle(detector.tick(at: now()))
+        ledger?.tick()
         // Open incidents' last-seen time, for relaunch recovery: every tick (5 s) while one is open, so an
         // end after a kill says how long the person really waited (a small file, rewritten only then).
         if !outbox.open.isEmpty {
@@ -308,6 +333,7 @@ public final class ConnectivityIncidentReporter {
         lifecycleObservers = []
         pathMonitor?.cancel()
         pathMonitor = nil
+        ledger?.stop()
         handle(detector.appActive(false, at: now()).map { output in
             guard case .report(var incident) = output else { return output }
             incident.endReason = .signedOut

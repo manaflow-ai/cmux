@@ -374,6 +374,7 @@ async fn run_registration_once(
             Some(ack) = pausing.recv() => {
                 nonce = nonce.wrapping_add(1);
                 liveness.hold(Instant::now(), PAUSE_HOLD);
+                standbys.pause();
                 pausing_ack = Some((nonce, ack));
                 match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
                     Ok(()) => continue,
@@ -399,7 +400,7 @@ async fn run_registration_once(
                 continue;
             }
             _ = tokio::time::sleep_until(renew_at.unwrap_or_else(far)),
-                if renew_at.is_some() && renewal.is_none() =>
+                if renew_at.is_some() && renewal.is_none() && !liveness.is_held() =>
             {
                 renew_at = None;
                 renewal = Some(Box::pin(authenticate_daemon_control(config, credentials, tls)));
@@ -415,6 +416,7 @@ async fn run_registration_once(
                         retire_until = Instant::now() + config.control_timeout;
                         liveness = registration_liveness(control.lease_seconds);
                         renew_at = control.renew_at;
+                        standbys.resume(&ticket);
                     }
                     Err(error) => {
                         if let Some(label) = &log.label {
@@ -449,7 +451,14 @@ async fn run_registration_once(
                 continue;
             }
             _ = interval.tick() => {
-                match liveness.check(Instant::now(), wall_now()) {
+                let check = liveness.check(Instant::now(), wall_now());
+                if !liveness.is_held()
+                    && standbys.is_paused()
+                    && !matches!(check, Check::Resumed | Check::Dead)
+                {
+                    standbys.resume(&ticket);
+                }
+                match check {
                     Check::Idle => continue,
                     Check::Stalled(gap) => {
                         if let Some(label) = &log.label {
@@ -490,6 +499,7 @@ async fn run_registration_once(
                 liveness.on_inbound();
                 match message {
                     RelayControl::Incoming { circuit, lane, generation, join_ticket } => {
+                        standbys.resume(&ticket);
                         spawn_incoming(
                             circuits,
                             &daemon,
@@ -548,6 +558,7 @@ async fn run_registration_once(
         ticket = control.ticket;
         liveness = registration_liveness(control.lease_seconds);
         renew_at = control.renew_at;
+        standbys.resume(&ticket);
     }
 }
 

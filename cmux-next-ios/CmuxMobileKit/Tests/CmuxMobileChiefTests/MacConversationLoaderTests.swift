@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import CmuxMobileTransport
 import Testing
@@ -86,3 +87,4 @@ import Testing
         #expect(loader.session == nil)
     }
 }
+#endif

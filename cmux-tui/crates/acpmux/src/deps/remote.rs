@@ -152,13 +152,13 @@ impl Remote {
     /// The joined machine's hub origin and credential (`install_share.rs` calls
     /// the same hub with it), or None when this machine is not joined.
     pub fn joined_bearer() -> Result<Option<(String, String)>> {
-        let Some(record) = crate::cli::cloud_join::machine_credential()? else {
+        let Some(record) = crate::machine_record::machine_credential()? else {
             return Ok(None);
         };
         if record.revoked || !record.credential.starts_with("cmm_") {
             return Ok(None);
         }
-        let origin = crate::cli::cloud_join::hub_origin(&record.hub_origin)?;
+        let origin = crate::hub_origin::checked(&record.hub_origin)?;
         Ok(Some((origin, record.credential)))
     }
 

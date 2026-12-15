@@ -17,7 +17,33 @@ fn known_harnesses_resume_valid_sessions_only() {
         resume_command("muse", "01a14ec1-9cca-7b72-832c-5148ab7bcd41", None).as_deref(),
         Some("muse resume 01a14ec1-9cca-7b72-832c-5148ab7bcd41")
     );
-    assert_eq!(resume_command("opencode", "abc", None), None);
+    assert_eq!(
+        resume_command("opencode", "ses_d9bb0c53", None).as_deref(),
+        Some("opencode --session ses_d9bb0c53")
+    );
+    assert_eq!(resume_command("opencode", "a;b", None), None);
+}
+
+/// 2026-12-11: loginwindow SIGTERMed the owner daemon at
+/// an update's relaunch, and the opencode in a surviving shell with it.
+#[cfg(unix)]
+#[test]
+fn an_agent_lost_while_away_names_the_owner_stop_only_when_recent() {
+    let stop = r#"{"at_ms":1000,"daemon_pid":76725,"event":"daemon_signal","sender":{"name":"loginwindow","parent_name":null,"ppid":1},"sender_pid":414,"sender_uid":0,"signal":15}"#;
+    let log = format!("{stop}\n{{\"event\":\"terminal_respawned\",\"at_ms\":1500}}\nnot json\n");
+    assert_eq!(owner_stop_in(&log, 4000).as_deref(), Some("SIGTERM from loginwindow"));
+    assert_eq!(owner_stop_in(&log, 1000 + OWNER_STOP_WINDOW_MS + 1), None);
+    assert_eq!(owner_stop_in(&log, 999), None);
+    assert_eq!(owner_stop_in("{\"event\":\"terminal_respawned\"}\n", 4000), None);
+    let unnamed = stop.replace("loginwindow", "");
+    assert_eq!(owner_stop_in(&unnamed, 4000).as_deref(), Some("SIGTERM"));
+    let (title, body) = lost_agent_notice("opencode", Some("SIGTERM from loginwindow"));
+    assert_eq!(title, "opencode resumed");
+    assert_eq!(
+        body,
+        "opencode ended while cmux restarted (SIGTERM from loginwindow). cmux started its session again in this tab."
+    );
+    assert_eq!(lost_agent_notice("antigravity", None).0, "agy resumed");
 }
 
 #[test]
@@ -172,12 +198,10 @@ fn argv_is_quoted_for_one_shell_line() {
     assert_eq!(shell_quoted(&[]), None);
 }
 
-/// A terminal rebuilt from a host replay knows it sits at a prompt only from
-/// the host's shell state (the replay has no marks), so what the person typed
-/// after it has no input marks: a resume run with Return first erases the line
-/// (^U), so it never runs joined to their text; a real mark ends that.
+/// Replays carry the prompt phase but lose input marks. A line editor can
+/// have a draft on both sides of its cursor even when input looks absent.
 #[test]
-fn a_resume_on_a_restored_prompt_erases_the_line_first() {
+fn prefill_leaves_restored_prompts_alone_until_a_live_mark() {
     let prefill = Prefill {
         kind: Prefilled::Harness,
         text: "claude --resume a".into(),
@@ -185,19 +209,36 @@ fn a_resume_on_a_restored_prompt_erases_the_line_first() {
         note: None,
     };
     let mut source = screen(PROMPT);
-    let mut rebuilt = ghostty_vt::Terminal::new(60, 5, 1_000, Default::default()).unwrap();
-    rebuilt.vt_write(&source.vt_replay().unwrap().into_self_contained_bytes());
+    let mut rebuilt = screen(&source.vt_replay().unwrap().into_self_contained_bytes());
     rebuilt.restore_prompt_phase(true);
-    rebuilt.vt_write(b"rm -rf build");
-    assert_eq!(
-        prefill.input(&mut rebuilt, true).as_deref(),
-        Some("\u{15}claude --resume a\r"),
-        "the person's unmarked text is erased, never run before the resume"
-    );
-    let last = Prefill { run: false, ..prefill.clone() };
-    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("claude --resume a"));
+    assert!(rebuilt.prompt_is_marked());
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    rebuilt.vt_write(b"draft\x1b[2D");
+    assert_eq!(rebuilt.latest_input_text(0), None);
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    assert_eq!(skipped(&mut rebuilt, true), "no_marked_prompt");
+    let last = last_command_prefill("cargo test").unwrap();
+    assert_eq!(last.input(&mut rebuilt, true), None);
+
     rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
     assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
+    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("cargo test"));
+    rebuilt.vt_write(b"new draft");
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+}
+
+#[test]
+fn prefill_preserves_a_draft_carried_across_a_resize() {
+    let mut source = screen(PROMPT);
+    source.vt_write(b"draft\x1b[2D");
+    let mut rebuilt = screen(&source.vt_replay().unwrap().into_self_contained_bytes());
+    rebuilt.carry_prompt_phase_from(&source);
+    assert!(rebuilt.prompt_is_marked());
+    assert!(rebuilt.prompt_phase_is_restored());
+    let resume =
+        Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
+    assert_eq!(resume.input(&mut rebuilt, true), None);
+    assert_eq!(Prefill { run: true, ..resume }.input(&mut rebuilt, true), None);
 }
 
 /// agy resumes as `agy --conversation <id>` with its flags; a conversation
@@ -259,4 +300,98 @@ fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
         resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
         Some("claude --resume c1")
     );
+}
+
+#[test]
+fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disabled() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "codex".into(),
+        session_id: "abc-123".into(),
+        account_directory: Some("/account one".into()),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = "CODEX_HOME='/account one' codex resume abc-123";
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    assert_eq!(running.input(&mut screen(PROMPT), false), None);
+    assert_eq!(running.input(&mut screen(b"question"), true), None);
+    assert!(!classic_prefill(&agent, false).unwrap().run);
+    agent.auto_resume = false;
+    let ended = classic_prefill(&agent, true).unwrap();
+    assert_eq!(ended.input(&mut screen(PROMPT), true).as_deref(), Some(text));
+    agent.session_id = "bad\ncommand".into();
+    assert!(classic_prefill(&agent, true).is_none());
+    agent.session_id = "--last".into();
+    assert!(classic_prefill(&agent, true).is_none());
+}
+
+#[test]
+fn classic_agy_uses_its_conversation_without_an_account_override() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "antigravity".into(),
+        session_id: "a12907f0-4506-48bd-abec-f72c05ac2b51".into(),
+        account_directory: None,
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = format!("agy --conversation {}", agent.session_id);
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    agent.auto_resume = false;
+    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(text));
+    agent.account_directory = Some("/ignored".into());
+    assert!(classic_prefill(&agent, true).is_none());
+}
+
+#[test]
+fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
+    for (kind, command) in [
+        ("claude", "claude --resume"),
+        ("codex", "codex resume"),
+        ("muse", "muse resume"),
+        ("antigravity", "agy --conversation"),
+        ("grok", "grok -r"),
+        ("pi", "pi --session"),
+        ("omp", "omp --session"),
+        ("campfire", "campfire --session"),
+        ("amp", "amp threads continue"),
+        ("cursor", "cursor-agent --resume"),
+        ("gemini", "gemini --resume"),
+        ("kiro", "kiro-cli chat --resume-id"),
+        ("opencode", "opencode --session"),
+        ("rovodev", "acli rovodev run --restore"),
+        ("hermes-agent", "hermes --resume"),
+        ("copilot", "copilot --resume"),
+        ("codebuddy", "codebuddy --resume"),
+        ("factory", "droid --resume"),
+        ("qoder", "qodercli --resume"),
+        ("kimi", "kimi --resume"),
+    ] {
+        let mut agent = cmux_classic_import::model::Agent {
+            harness: kind.into(),
+            session_id: "saved-123".into(),
+            account_directory: None,
+            working_directory: None,
+            auto_resume: true,
+        };
+        let running = classic_prefill(&agent, true).unwrap();
+        let text = format!("{command} saved-123");
+        assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+        assert!(!classic_prefill(&agent, false).unwrap().run);
+        agent.auto_resume = false;
+        let ended = classic_prefill(&agent, true).unwrap();
+        assert_eq!(ended.input(&mut screen(PROMPT), true), Some(text));
+        agent.auto_resume = true;
+        for invalid in ["--last", "..", "a;b", "a\nb", "/tmp/session", "$(id)"] {
+            agent.session_id = invalid.into();
+            assert!(classic_prefill(&agent, true).is_none(), "{kind}: {invalid}");
+        }
+        if kind == "gemini" {
+            for selector in ["latest", "1"] {
+                agent.session_id = selector.into();
+                assert!(classic_prefill(&agent, true).is_none());
+            }
+        }
+    }
 }

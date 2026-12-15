@@ -291,7 +291,7 @@ async fn a_failed_agent_says_why_and_its_resume_runs_it_again() {
     assert_eq!(
         out.iter().map(|(_, u)| u.clone()).collect::<Vec<_>>(),
         vec![
-            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "acp-1/toolu_1", "state": "running", "agentId": "a8e1b68b93aac9d16"})
+            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "acp-1/toolu_1", "state": "running", "agentId": "a8e1b68b93aac9d16", "background": true})
         ]
     );
     // Its lines still stream under its own session, and its next end, by the SendMessage
@@ -341,12 +341,12 @@ async fn a_failed_foreground_agent_says_why() {
     assert!(out[1].1["error"].as_str().unwrap().contains("529"), "{out:?}");
 }
 
-/// Past `MAX_FAILED_AGENTS` failures the oldest is forgotten, never the newer ones: a resume of
+/// Past `MAX_ENDED_AGENTS` failures the oldest is forgotten, never the newer ones: a resume of
 /// a newer one still says it runs again, and one forgotten still streams as its own.
 #[tokio::test]
 async fn failed_agents_past_the_limit_forget_only_the_oldest() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
-    for n in 0..=MAX_FAILED_AGENTS {
+    for n in 0..=MAX_ENDED_AGENTS {
         let (tool, task) = (format!("toolu_{n}"), format!("a{n}"));
         t.inbound(&background_spawn_line(&tool)).await;
         t.inbound(&failed_503(&task, &tool)).await;
@@ -370,4 +370,64 @@ async fn a_spawn_names_its_model_and_the_chats_permission_mode() {
     let out = updates(&t.inbound(&line).await);
     assert_eq!(out[0].1["model"], "haiku");
     assert_eq!(out[0].1["permissionMode"], "plan");
+}
+
+/// A coordinator continues a helper that finished with SendMessage ("Good work. Next, ..."): the
+/// helper runs again and says so, as a failed one's resume does, so the hub counts it as work below
+/// the chat and the idle pass leaves the harness up. Before, only a failed agent was kept to
+/// resume: a continued finished one was never counted, and the idle pass hibernated the harness
+/// 15 s after the turn ended, killing the helper (a coordinator's helper, 2026-12-09).
+#[tokio::test]
+async fn a_finished_agent_continued_by_send_message_runs_again() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&background_spawn_line("toolu_1")).await;
+    t.inbound(&tool_result("toolu_1")).await;
+    let started = json!({"type": "system", "subtype": "task_started", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_1", "is_backgrounded": true, "task_type": "local_agent"});
+    t.inbound(&started).await;
+    let done = json!({"type": "system", "subtype": "task_notification", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_1", "status": "completed", "output_file": "", "summary": "done"});
+    let out = updates(&t.inbound(&done).await);
+    assert_eq!(ended(&out), vec![("acp-1/toolu_1".to_owned(), "completed".to_owned())]);
+    // SendMessage continues it: its task starts again under the SendMessage call.
+    let resumed = json!({"type": "system", "subtype": "task_started", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_send", "is_backgrounded": true, "task_type": "local_agent"});
+    let out = updates(&t.inbound(&resumed).await);
+    assert_eq!(
+        out.iter().map(|(_, u)| u.clone()).collect::<Vec<_>>(),
+        vec![
+            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "acp-1/toolu_1", "state": "running", "agentId": "a57b56c0648a39f3a", "background": true})
+        ]
+    );
+    // Its next end, by the SendMessage call's id, ends that same subagent.
+    let done = json!({"type": "system", "subtype": "task_notification", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_send", "status": "completed", "output_file": "", "summary": "done again"});
+    let out = updates(&t.inbound(&done).await);
+    assert_eq!(ended(&out), vec![("acp-1/toolu_1".to_owned(), "completed".to_owned())]);
+}
+
+/// After a restart the new harness never saw the helper's Agent call: a SendMessage that continues
+/// it names only the SendMessage call, and its first line names its Agent call. From that line it
+/// runs again under its own session and counts, and its end ends it. Before, nothing counted it
+/// and the idle pass hibernated the harness again 1-4 min after each restart (the same helper,
+/// 2026-12-09 17:12Z, 18:24Z, 18:30Z).
+#[tokio::test]
+async fn a_helper_a_harness_before_ran_continued_after_a_restart_runs_again() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let resumed = json!({"type": "system", "subtype": "task_started", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_send", "is_backgrounded": true, "task_type": "local_agent"});
+    assert!(updates(&t.inbound(&resumed).await).is_empty(), "its Agent call is not known yet");
+    let line = json!({"type": "assistant", "agent_id": "a57b56c0648a39f3a", "parent_tool_use_id": "toolu_orig",
+        "message": {"content": [{"type": "text", "text": "Resuming."}]}});
+    let out = updates(&t.inbound(&line).await);
+    let running: Vec<_> =
+        out.iter().filter(|(_, u)| u["sessionUpdate"] == "subagent_state_update").collect();
+    assert_eq!(running.len(), 1, "{out:?}");
+    assert_eq!(running[0].0, "acp-1", "the state update is the chat's own: {out:?}");
+    assert_eq!(
+        running[0].1,
+        json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "acp-1/toolu_orig", "state": "running", "agentId": "a57b56c0648a39f3a", "background": true})
+    );
+    // Its text still streams under its own session, and a second line says nothing more.
+    assert!(out.iter().any(|(sid, _)| sid == "acp-1/toolu_orig"), "{out:?}");
+    let out = updates(&t.inbound(&line).await);
+    assert!(out.iter().all(|(_, u)| u["sessionUpdate"] != "subagent_state_update"), "{out:?}");
+    let done = json!({"type": "system", "subtype": "task_notification", "task_id": "a57b56c0648a39f3a", "tool_use_id": "toolu_send", "status": "completed", "output_file": "", "summary": "done"});
+    let out = updates(&t.inbound(&done).await);
+    assert_eq!(ended(&out), vec![("acp-1/toolu_orig".to_owned(), "completed".to_owned())]);
 }
