@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 import Foundation
 
 /// Measures the rule a chat keeps while it opens (I36, Aziz 2026-12-03: "when the GUI chat opens it

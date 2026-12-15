@@ -60,6 +60,13 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
             providers: [.apt(["libsqlite3-dev"])]
         )
     )
-    package.targets.first { $0.name == "CmuxAuthRuntime" }?.dependencies.append("SQLite3")
+    // CryptoKit is Apple only: the Linux build takes the same API from swift-crypto (`import Crypto`).
+    package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"))
+    package.targets.first { $0.name == "CmuxAuthRuntime" }?.dependencies.append(contentsOf: [
+        "SQLite3", .product(name: "Crypto", package: "swift-crypto"),
+    ])
+    package.targets.first { $0.name == "CmuxAuthRuntimeTests" }?.dependencies.append(
+        .product(name: "Crypto", package: "swift-crypto")
+    )
 }
 #endif

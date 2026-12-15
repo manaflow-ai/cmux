@@ -1,5 +1,10 @@
 import Foundation
 
+#if !canImport(ObjectiveC)
+/// No Objective-C runtime (Linux): nothing autoreleases, so the pool is just the body.
+private func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
+#endif
+
 /// Rows a long list dropped from memory, kept on disk while the app runs so scrolling back
 /// brings them back without holding them in RAM (Chrome's Memory Saver, for list rows).
 ///

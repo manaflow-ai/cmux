@@ -1,6 +1,13 @@
 import CMUXAuthCore
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto  // swift-crypto, the Linux shape
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import CmuxAuthRuntime
 

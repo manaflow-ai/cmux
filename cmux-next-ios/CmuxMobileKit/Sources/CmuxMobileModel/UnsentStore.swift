@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto  // swift-crypto, the Linux shape
+#endif
 import Foundation
 
 /// Messages the phone sent that the other side has not taken yet, kept on disk with their media,
@@ -166,7 +170,7 @@ public final class UnsentStore: @unchecked Sendable {
                     writes.append((file, item.data))
                 }
                 entries.append(Entry(id: id, key: key, payload: payload, at: at, blobs: blobs, failure: nil, lostMedia: false))
-                files.async { Self.write(writes, in: folder) }
+                files.async { [writes] in Self.write(writes, in: folder) }
             }
             persist(folder, removing: [])
             return true

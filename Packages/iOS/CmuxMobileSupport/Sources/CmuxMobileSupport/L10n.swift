@@ -8,6 +8,7 @@ public import Foundation
 public struct L10n {
     private init() {}
 
+#if canImport(Darwin)
     /// Resolve a localized string by key from an explicit bundle.
     ///
     /// - Parameters:
@@ -28,6 +29,17 @@ public struct L10n {
     public static func string(_ key: StaticString, defaultValue: String.LocalizationValue) -> String {
         string(key, defaultValue: defaultValue, bundle: .main)
     }
+#else
+    /// Foundation outside Apple platforms has no string catalogs (`String.LocalizationValue`): the
+    /// English default is the string there, which is what the portable package tests read.
+    public static func string(_ key: StaticString, defaultValue: String, bundle: Bundle) -> String {
+        defaultValue
+    }
+
+    public static func string(_ key: StaticString, defaultValue: String) -> String {
+        defaultValue
+    }
+#endif
 
     /// A localized unread label for VoiceOver and row summaries: the exact
     /// count when the Mac reports one ("3 unread"), the plain "Unread"
