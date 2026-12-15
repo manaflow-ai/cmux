@@ -1450,11 +1450,12 @@ jobs:
           FEEDS: ${{ steps.compose.outputs.feeds }}
         run: |
           set -euo pipefail
-          args=()
+          # Starts with the one flag every run passes, so it is never empty (macOS bash 3.2 aborts on an empty
+          # "${args[@]}" under set -u; scripts/measure/tests/empty-array-bash32.test.py).
+          args=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           for dmg in release-stage/cmux-macos.dmg release-stage/cmux-macos-arm64.dmg release-stage/cmux-macos-x86_64.dmg; do
             [ -f "$dmg" ] && args+=(--immutable "$dmg")
           done
-          args+=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           if compgen -G 'release-stage/remote-daemon-assets/cmuxd-remote-*' >/dev/null; then
             args+=(--immutable 'release-stage/remote-daemon-assets/cmuxd-remote-*')
           fi

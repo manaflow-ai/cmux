@@ -313,7 +313,6 @@
     "stable-next-update-e2e.yml:update",
     "stable-next.yml:report",
     "stable-next.yml:slack-crash-class",
-    "stable-next.yml:slack-perf-budgets",
     "stable-next.yml:slack-sign",
     "stable-next.yml:slack-smoke-26",
     "stable-next.yml:slack-smoke-27",

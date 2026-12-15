@@ -361,6 +361,7 @@ pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
 pub(crate) mod hub_origin;
+pub(crate) mod hub_parts;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
