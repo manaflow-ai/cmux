@@ -253,3 +253,112 @@ fn verify_speaks_mcp_and_pings_the_app() {
     let report = verify::verify(&env, Agent::Codex);
     assert_eq!(report["ok"], json!(false));
 }
+
+/// An entry that runs cmux's server but holds what cmux would drop or could not put back (a
+/// secret env key, a token argument, `--all-tools`, an agent setting, a server turned off) is
+/// the person's: install and uninstall leave it as it is.
+#[test]
+fn entries_with_the_persons_settings_are_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = fake_cmux(dir.path(), 0);
+    let env = scratch_env(dir.path(), &cli);
+    let c = cli.to_string_lossy();
+    let cases: Vec<(Agent, &str, String)> = vec![
+        (
+            Agent::Gemini,
+            ".gemini/settings.json",
+            format!(
+                r#"{{"mcpServers": {{"cmux": {{"command": "{c}", "args": ["mcp", "serve"], "env": {{"CMUX_SOCKET_PASSWORD": "pw"}}}}}}}}"#
+            ),
+        ),
+        (
+            Agent::Cursor,
+            ".cursor/mcp.json",
+            format!(
+                r#"{{"mcpServers": {{"cmux": {{"command": "{c}", "args": ["mcp", "serve", "--token=abc"]}}}}}}"#
+            ),
+        ),
+        (
+            Agent::Qwen,
+            ".qwen/settings.json",
+            format!(
+                r#"{{"mcpServers": {{"cmux": {{"command": "{c}", "args": ["mcp", "serve"], "trust": true}}}}}}"#
+            ),
+        ),
+        (
+            Agent::OpenCode,
+            ".config/opencode/opencode.json",
+            format!(
+                r#"{{"mcp": {{"cmux": {{"type": "local", "command": ["/old/cmux", "mcp", "serve"], "enabled": false}}}}}}"#
+            ),
+        ),
+    ];
+    for (agent, rel, text) in &cases {
+        let path = env.home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(state(&status(&env), agent.id()), "foreign", "{}", agent.id());
+        let done = write(&env, &[*agent], true, false);
+        assert_eq!(done["errors"].as_array().unwrap().len(), 1, "{done}");
+        let removed = write(&env, &[*agent], false, false);
+        assert_eq!(removed["errors"].as_array().unwrap().len(), 1, "{removed}");
+        assert_eq!(&std::fs::read_to_string(&path).unwrap(), text, "{}", agent.id());
+    }
+    // Codex: a per-server setting of the person's keeps the entry theirs.
+    let codex = env.home.join(".codex/config.toml");
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    let text = format!(
+        "[mcp_servers.cmux]\ncommand = \"{c}\"\nargs = [\"mcp\", \"serve\"]\nstartup_timeout_sec = 30\n"
+    );
+    std::fs::write(&codex, &text).unwrap();
+    assert_eq!(state(&status(&env), "codex"), "foreign");
+    assert_eq!(write(&env, &[Agent::Codex], false, false)["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), text);
+    // verify starts no server it did not write.
+    assert!(verify::verify(&env, Agent::Codex)["error"].as_str().unwrap().contains("left alone"));
+}
+
+/// The backup is the file as it was before cmux first changed it: a later change keeps it.
+#[test]
+fn the_first_backup_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = fake_cmux(dir.path(), 0);
+    let env = scratch_env(dir.path(), &cli);
+    let gemini = env.home.join(".gemini/settings.json");
+    std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+    std::fs::write(&gemini, "{\"theme\": \"dark\"}\n").unwrap();
+    assert_eq!(write(&env, &[Agent::Gemini], true, false)["errors"], json!([]));
+    assert_eq!(write(&env, &[Agent::Gemini], false, false)["errors"], json!([]));
+    let backup = env.home.join(".gemini/settings.json.cmux-backup");
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), "{\"theme\": \"dark\"}\n");
+}
+
+/// A server whose child keeps its stdout open (a launcher that starts the real server) and never
+/// answers is a bounded failure, not a hang: verify ends the whole process group.
+#[test]
+fn verify_ends_a_server_that_never_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = fake_cmux(dir.path(), 0);
+    let env = scratch_env(dir.path(), &cli);
+    let silent = dir.path().join("bin/cmux-silent");
+    std::fs::write(&silent, "#!/bin/sh\nsleep 600 &\nwait\n").unwrap();
+    std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gemini = env.home.join(".gemini/settings.json");
+    std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+    // Named cmux-* so it reads as cmux's server; another binary than this one: outdated.
+    let renamed = dir.path().join("bin/cmux-next");
+    std::fs::rename(&silent, &renamed).unwrap();
+    std::fs::write(
+        &gemini,
+        format!(
+            r#"{{"mcpServers": {{"cmux": {{"command": "{}", "args": ["mcp", "serve"]}}}}}}"#,
+            renamed.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(state(&status(&env), "gemini"), "outdated");
+    let started = std::time::Instant::now();
+    let report = verify::verify(&env, Agent::Gemini);
+    assert_eq!(report["ok"], json!(false));
+    assert!(started.elapsed() < std::time::Duration::from_secs(40), "{report}");
+}

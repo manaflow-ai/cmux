@@ -76,6 +76,8 @@ public final class SettingsTerminalAgentsMcp: PageProvider {
             let id = try Self.agent(params["id"])
             guard let cli = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
             if action == "verify" { checks[id] = .string("running") }
+            // A new preview replaces the one shown: the page never confirms an older diff.
+            if action == "preview", previews[id] != nil { previews[id] = nil }
             let argv = action == "preview" ? ["--json", "mcp", "install", id, "--dry-run"] : ["--json", "mcp", "verify", id]
             let reply = try? await awaitConcurrently({ try await runCLI(cli, argv) })
             let answer = reply.flatMap { try? JSONValue.parse($0.1) }
@@ -103,12 +105,31 @@ public final class SettingsTerminalAgentsMcp: PageProvider {
                 ids = [try Self.agent(params["id"])]
             }
             guard !ids.isEmpty else { throw PageError.invalidParams("ids must name at least one agent") }
+            guard busy == nil else { throw PageError.invalidParams("another change is running") }
             guard let cli = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
             busy = ids.count == 1 ? ids[0] : "all"
             defer { busy = nil }
-            let reply = try? await awaitConcurrently({ try await runCLI(cli, ["--json", "mcp", action] + ids) })
+            var writing = ids
+            if action == "install" {
+                // Writes only the change the person reviewed: an agent whose file changed since its
+                // preview gets the new preview to review instead.
+                let plan = try? await awaitConcurrently({ try await runCLI(cli, ["--json", "mcp", "install"] + ids + ["--dry-run"]) })
+                let planned = plan.flatMap { try? JSONValue.parse($0.1) }?["agents"]?.arrayValue ?? []
+                writing = ids.filter { id in
+                    let now = planned.first(where: { $0["id"]?.stringValue == id })?["preview"]
+                    guard let shown = previews[id], let now, now == shown else {
+                        if let now, now != .null { previews[id] = now }
+                        errors[id] = "The file changed since you reviewed it. Review the new change, then connect."
+                        return false
+                    }
+                    return true
+                }
+                guard !writing.isEmpty else { return state }
+            }
+            let targets = writing
+            let reply = try? await awaitConcurrently({ try await runCLI(cli, ["--json", "mcp", action] + targets) })
             let answer = reply.flatMap { try? JSONValue.parse($0.1) }
-            for id in ids {
+            for id in writing {
                 if previews[id] != nil { previews[id] = nil }
                 if checks[id] != nil { checks[id] = nil }
                 errors[id] = answer == nil ? "cmux did not answer." : Self.refusal(answer, id: id)

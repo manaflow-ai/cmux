@@ -40,7 +40,11 @@ pub(super) fn verify(env: &Env, agent: Agent) -> Value {
         report
     };
     let entry = match (found.state, found.entry.as_ref()) {
-        (State::Connected | State::Outdated | State::Foreign, Some(entry)) => entry.clone(),
+        (State::Connected | State::Outdated, Some(entry)) => entry.clone(),
+        (State::Foreign, _) => {
+            // cmux starts only a server it wrote: another program named cmux is the person's.
+            return fail(report, found.detail.unwrap_or_else(|| "that entry is not cmux's".into()));
+        }
         (State::Unreadable, _) => {
             return fail(report, found.detail.unwrap_or_else(|| "config can't be read".into()));
         }
@@ -92,7 +96,14 @@ pub(super) fn verify(env: &Env, agent: Agent) -> Value {
             .to_owned();
         return fail(report, why);
     }
-    match ping(Path::new(&command), &vars) {
+    // The cmux the entry runs, when it names one (not a package runner such as npx): else this one.
+    let pinged = match super::super::cmux_serve::cmux_serve(&command, &args) {
+        Some(super::super::cmux_serve::CmuxServe::Path(path)) if Path::new(path).is_absolute() => {
+            path.to_owned()
+        }
+        _ => env.cli.clone(),
+    };
+    match ping(Path::new(&pinged), &vars) {
         Ok(()) => report["app"] = json!(true),
         Err(why) => {
             return fail(report, format!("the server starts, but it does not reach cmux: {why}"));
@@ -118,6 +129,9 @@ fn handshake(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
+        // Its own process group, so ending it ends what it started too (an npx or a launcher's
+        // node), which may hold its stdout open.
+        .process_group(0)
         .spawn()
         .map_err(|error| format!("could not start {command}: {error}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
@@ -133,10 +147,10 @@ fn handshake(
             }
         });
         let result = talk(&mut stdin, &rx);
-        // The reader ends when the pipe closes: end the server before the scope joins it.
+        // The reader ends when the pipe closes: end the server's whole group (the `cmux_process`
+        // drop: SIGTERM, then SIGKILL) before the scope joins the reader.
         drop(stdin);
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(child);
         result
     })
 }

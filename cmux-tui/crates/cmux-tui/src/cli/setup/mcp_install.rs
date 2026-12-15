@@ -304,12 +304,44 @@ pub(in crate::cli) fn canonical(agent: Agent, entry: &Value) -> Value {
     entry.clone()
 }
 
-/// What an entry named `cmux` is, for this cmux (`cli`).
-pub(in crate::cli) fn classify(agent: Agent, entry: &Value, cli: &str) -> State {
-    let entry = canonical(agent, entry);
+/// cmux's own `env` keys an entry of its may carry, none of them a secret (as `setup/mcp.rs`
+/// `RESTORABLE_ENV`): any other key may hold one, so its entry is never cmux's to replace.
+const RESTORABLE_ENV: [&str; 4] =
+    ["CMUX_NEXT_CONFIG_FILE", "CMUX_TAG", "CMUX_BUNDLE_ID", "CMUX_TUI_SOCKET"];
+/// The env keys of the guest entry `cmux acp desktop link` writes.
+const GUEST_KEYS: [&str; 2] = [GUEST_ENV, "ACPMUX_HOME"];
+
+/// The keys an entry of cmux's has in `agent`'s config: what install writes again. Any other
+/// (Codex `enabled_tools` or `startup_timeout_sec`, Gemini `trust`, a `cwd`) is the person's
+/// setting, and an entry with one is never replaced or removed.
+fn known_keys(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::OpenCode => &["type", "command", "environment", "enabled"],
+        _ => &["type", "command", "args", "env"],
+    }
+}
+
+/// What an entry named `cmux` is, for this cmux (`cli`). Cmux's own (`Connected`, `Outdated`)
+/// only when it runs cmux's server (or is the guest entry) and holds nothing cmux would drop or
+/// could not put back: no other key, no env key but cmux's own, no other argument (a token in
+/// one, `--all-tools`), not turned off.
+pub(in crate::cli) fn classify(agent: Agent, raw: &Value, cli: &str) -> State {
+    let Some(fields) = raw.as_object() else { return State::Foreign };
+    if fields.keys().any(|k| !known_keys(agent).contains(&k.as_str()))
+        || fields.get("enabled").is_some_and(|on| on != &Value::Bool(true))
+        || fields.get("type").is_some_and(|t| t != "stdio" && t != "local")
+    {
+        return State::Foreign;
+    }
+    let entry = canonical(agent, raw);
     let env = entry.get("env").and_then(Value::as_object);
-    if env.and_then(|env| env.get(GUEST_ENV)).is_some_and(Value::is_string) {
-        return State::Outdated;
+    if env.into_iter().flatten().any(|(_, v)| !v.is_string()) {
+        return State::Foreign;
+    }
+    let keys_in =
+        |allowed: &[&str]| env.into_iter().flatten().all(|(k, _)| allowed.contains(&k.as_str()));
+    if env.is_some_and(|env| env.contains_key(GUEST_ENV)) {
+        return if keys_in(&GUEST_KEYS) { State::Outdated } else { State::Foreign };
     }
     let Some(command) = entry.get("command").and_then(Value::as_str) else {
         return State::Foreign;
@@ -321,15 +353,13 @@ pub(in crate::cli) fn classify(agent: Agent, entry: &Value, cli: &str) -> State 
         .flatten()
         .filter_map(|a| a.as_str().map(str::to_owned))
         .collect();
-    if super::cmux_serve::cmux_serve(command, &args).is_none() {
+    if args != SERVE
+        || super::cmux_serve::cmux_serve(command, &args).is_none()
+        || !keys_in(&RESTORABLE_ENV)
+    {
         return State::Foreign;
     }
-    // An env key that is not cmux's own may hold a secret cmux could not put back.
-    if env.into_iter().flatten().any(|(k, v)| !k.starts_with("CMUX_") || !v.is_string()) {
-        return State::Foreign;
-    }
-    let plain = env.is_none_or(serde_json::Map::is_empty);
-    if plain && args == SERVE && same_file(command, cli) {
+    if env.is_none_or(serde_json::Map::is_empty) && same_file(command, cli) {
         State::Connected
     } else {
         State::Outdated
@@ -366,7 +396,7 @@ fn find(env: &Env, agent: Agent) -> Found {
             found.state = classify(agent, &entry, &env.cli);
             if found.state == State::Foreign {
                 found.detail = Some(format!(
-                    "{} already has an MCP server named {NAME} that cmux did not write; it is left alone",
+                    "{} already has an MCP server named {NAME} with settings cmux did not write; it is left alone",
                     env.shown(&found.config)
                 ));
             }
@@ -465,8 +495,8 @@ fn why(env: &Env, found: &Found, error: &anyhow::Error) -> String {
     }
 }
 
-/// Keeps the file as it is now beside it, before cmux changes it; the copy's path, or None when
-/// there was no file.
+/// Keeps the file beside it before cmux first changes it (a later change keeps that copy); the
+/// copy's path, or None when there was no file.
 fn backup(path: &Path) -> Result<Option<PathBuf>, String> {
     if !path.is_file() {
         return Ok(None);
@@ -474,6 +504,10 @@ fn backup(path: &Path) -> Result<Option<PathBuf>, String> {
     let mut copy = path.as_os_str().to_owned();
     copy.push(BACKUP_SUFFIX);
     let copy = PathBuf::from(copy);
+    // The first copy stays: the file as it was before cmux first changed it.
+    if copy.exists() {
+        return Ok(Some(copy));
+    }
     std::fs::copy(path, &copy).map_err(|e| format!("keeping a copy as {}: {e}", copy.display()))?;
     Ok(Some(copy))
 }
@@ -508,7 +542,7 @@ fn change(env: &Env, agent: Agent, install: bool, dry_run: bool) -> (Value, Opti
         return (out, None);
     }
     let written = if agent == Agent::ClaudeCode {
-        claude_write(env, &found, entry.as_ref()).map(|()| None)
+        claude_write(env, &found, entry.as_ref())
     } else {
         backup(&found.config).and_then(|copy| {
             desktop_link::edit_server(
@@ -537,20 +571,42 @@ fn change(env: &Env, agent: Agent, install: bool, dry_run: bool) -> (Value, Opti
 }
 
 /// Claude Code's own CLI, which writes `~/.claude.json`: the old entry of ours out, the new in.
-fn claude_write(env: &Env, found: &Found, entry: Option<&Value>) -> Result<(), String> {
+/// The entry is read again just before (one that is no longer cmux's is left alone), the file is
+/// kept as `.cmux-backup` first, and an add that fails after the remove puts the old entry back.
+fn claude_write(
+    env: &Env,
+    found: &Found,
+    entry: Option<&Value>,
+) -> Result<Option<PathBuf>, String> {
     let Some(claude) = &found.cli else {
         return Err(format!(
             "the claude command is not on PATH; run it yourself: {}",
             env.manual(Agent::ClaudeCode)
         ));
     };
-    if found.state.ours() {
+    let now = find(env, Agent::ClaudeCode);
+    if now.state == State::Foreign || now.state == State::Unreadable {
+        return Err(now.detail.unwrap_or_else(|| "the entry changed; it was left alone".into()));
+    }
+    let copy = backup(&found.config)?;
+    let old = now.entry.filter(|_| now.state.ours());
+    if old.is_some() {
         run_bounded(claude, &["mcp", "remove", "--scope", "user", NAME])?;
     }
-    if let Some(entry) = entry {
-        run_bounded(claude, &["mcp", "add-json", "--scope", "user", NAME, &entry.to_string()])?;
+    if let Some(entry) = entry
+        && let Err(why) =
+            run_bounded(claude, &["mcp", "add-json", "--scope", "user", NAME, &entry.to_string()])
+    {
+        let back = old.map(|old| {
+            run_bounded(claude, &["mcp", "add-json", "--scope", "user", NAME, &old.to_string()])
+        });
+        return Err(match back {
+            Some(Err(lost)) => format!("{why}; putting the old entry back failed too: {lost}"),
+            Some(Ok(())) => format!("{why}; the old entry was put back"),
+            None => why,
+        });
     }
-    Ok(())
+    Ok(copy)
 }
 
 /// Runs `program` with `args` within [`CLI_TIMEOUT`] (`cmux_process`: at the bound its process

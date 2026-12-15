@@ -232,11 +232,14 @@ function ConfirmAll({
   ids: string[];
 }) {
   const rows = state.agents.filter((row) => ids.includes(row.id));
-  const ready = rows.every((row) => state.previews[row.id]);
+  // An agent whose change was refused (its error shows in its section) is left out; the others
+  // still connect.
+  const ready = ui.preparing !== "all" && rows.some((row) => state.previews[row.id]);
+  const writable = rows.filter((row) => state.previews[row.id]);
   return (
     <div className="terminal-mcp-confirm" data-terminal-mcp-confirm="all">
       <div className="row-help terminal-mcp-wrap">{t("settingsWindow.terminalMcp.all.title")}</div>
-      {ui.preparing === "all" && !ready && (
+      {ui.preparing === "all" && (
         <div className="row-help">{t("settingsWindow.terminalMcp.preview.loading")}</div>
       )}
       {/* visible-only-ok: at most the six terminal agents cmux knows. */}
@@ -254,10 +257,10 @@ function ConfirmAll({
         </details>
       ))}
       <ConfirmActions
-        ready={ready && rows.length > 0}
+        ready={ready}
         ui={ui}
         on={on}
-        label={t("settingsWindow.terminalMcp.connectAll", rows.length)}
+        label={t("settingsWindow.terminalMcp.connectAll", writable.length)}
       />
     </div>
   );
@@ -780,12 +783,20 @@ export function TerminalAgentsMcpCard({
     onConfirm: () => {
       const confirm = ui.confirm;
       if (!confirm) return;
-      const ids = confirm.kind === "one" ? [confirm.id] : confirm.ids;
+      // Only the agents whose change the person is looking at.
+      const ids = (confirm.kind === "one" ? [confirm.id] : confirm.ids).filter((id) => state?.previews[id]);
+      if (ids.length === 0) return;
       setUi((prev) => ({ ...prev, working: true }));
       void (async () => {
         const next = await run({ action: "install", ids });
         const done = ids.filter((id) => next?.agents.find((row) => row.id === id)?.state === "connected");
-        setUi((prev) => ({ ...prev, working: false, confirm: null, installed: done }));
+        // An agent whose file changed since its preview comes back with the new one: it stays open
+        // for the person to review again.
+        const again = ids.filter((id) => !done.includes(id) && next?.previews[id]);
+        const [first] = again;
+        const reopen: TerminalMcpUi["confirm"] =
+          first === undefined ? null : again.length === 1 ? { kind: "one", id: first } : { kind: "all", ids: again };
+        setUi((prev) => ({ ...prev, working: false, confirm: reopen, installed: done }));
         for (const id of done) await test(id);
       })().catch(() => setUi((prev) => ({ ...prev, working: false })));
     },
