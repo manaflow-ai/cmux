@@ -41,12 +41,15 @@ final class TerminalSendKeepsTextUITests: XCTestCase {
         var sawSending = false
         var frames: [String] = []
         for index in 1...8 {
-            let label = send.label, value = Self.text(field), frame = field.frame
+            // The field and the attachments first, the label last: a label still "Sending" after
+            // them means they were read while it sent (the upload can end between two reads).
+            let value = Self.text(field), frame = field.frame, attached = attachment.exists
+            let label = send.label
             frames.append("\(index) \(label) \(frame) \(value.debugDescription)")
             guard label == "Sending" else { break }
             sawSending = true
             XCTAssertTrue(value.contains(draft), "frame \(index): the text stays while it sends: \(value.debugDescription)")
-            XCTAssertTrue(attachment.exists, "frame \(index): the attachments stay while they send")
+            XCTAssertTrue(attached, "frame \(index): the attachments stay while they send")
             XCTAssertEqual(frame.height, before.height, accuracy: 0.5, "frame \(index): the field keeps its height")
             XCTAssertEqual(frame.minY, before.minY, accuracy: 0.5, "frame \(index): the field stays in place")
             XCTAssertTrue(app.keyboards.firstMatch.exists, "frame \(index): the keyboard stays up")
@@ -55,7 +58,9 @@ final class TerminalSendKeepsTextUITests: XCTestCase {
                 // A key typed while it sends neither joins the text on its way nor is lost in it.
                 field.typeText("x")
                 let after = Self.text(field)
-                XCTAssertEqual(after, value, "the field takes no edits while it sends")
+                if send.label == "Sending" {
+                    XCTAssertEqual(after, value, "the field takes no edits while it sends")
+                }
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
