@@ -331,16 +331,27 @@ def cycle_evidence(workspace, source, other, front_tab, front_visible, loading_t
     h = status.get("hibernation") or {}
     phases = h.get("page_phases") or {}
     expected = "mountedVisible" if front_visible else "mountedHidden"
-    if focused_workspace() != workspace or phases.get(front_tab) != expected:
+    topology = rpc("snapshot.get").get("topology") or {}
+    if (topology.get("focus") or {}).get("workspace") != workspace or phases.get(front_tab) != expected:
         raise RuntimeError("workspace focus/front-page visibility did not match the requested state")
+    # Focus and actions use public IDs. debug.themes reports the mounted controllers' model keys.
+    keys = {}
+    for item in topology.get("workspaces") or []:
+        public_id, key = item.get("id"), item.get("key")
+        if public_id in (source, other):
+            if public_id in keys or not isinstance(key, str) or not key.strip():
+                raise RuntimeError("invalid workspace identity in snapshot: " + public_id)
+            keys[public_id] = key
+    if len(set(keys.values())) != 2:
+        raise RuntimeError("snapshot did not identify two distinct workspace controllers")
     windows = rpc("debug.themes").get("windows") or []
-    matches = [window for window in windows if source in
+    matches = [window for window in windows if keys[source] in
                {item.get("workspace") for item in window.get("workspaces", [])}]
     if len(matches) != 1:
         raise RuntimeError("source workspace mounted controller is not retained")
     window = matches[0]
     mounted = {item.get("workspace"): item.get("shown") for item in window.get("workspaces", [])}
-    if mounted.get(source) is not front_visible or mounted.get(other) is not (not front_visible):
+    if mounted.get(keys[source]) is not front_visible or mounted.get(keys[other]) is not (not front_visible):
         raise RuntimeError("mounted workspace visibility did not match the requested state")
     for key in ("parked_workspaces", "hibernated_workspaces", "workspaces_hibernated_total"):
         if not isinstance(status.get(key), int):
@@ -357,7 +368,7 @@ def cycle_evidence(workspace, source, other, front_tab, front_visible, loading_t
         pending = sum(not (_readable([connection], 0), [], [])[0] for connection in never_connections)
     if pending != (1 if loading_tab else 0):
         raise RuntimeError("outstanding loading image requests do not match the requested phase")
-    return {"focused_workspace": workspace, "window_number": window.get("window_number"),
+    return {"focused_workspace": workspace, "workspace_keys": keys, "window_number": window.get("window_number"),
             "mounted_workspaces": mounted, "front_tab": front_tab, "front_phase": phases[front_tab],
             "loading_tab": loading_tab, "loading_phase": phases.get(loading_tab), "pending_image_requests": pending,
             "parked_workspaces": status["parked_workspaces"], "hibernated_workspaces": status["hibernated_workspaces"],

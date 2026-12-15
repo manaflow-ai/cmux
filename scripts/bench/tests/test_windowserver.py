@@ -178,7 +178,7 @@ class WindowServerTest(unittest.TestCase):
 
         namespace = self.production_functions("browser-idle-cost-live.py", {
             "cycle_evidence", "measure_workspace_cycle"}, dict(
-                rpc=rpc, focused_workspace=lambda: "wrong" if invalid[0] == "focus" else focused[0],
+                rpc=rpc,
                 never_lock=threading.Lock(), never_connections=set(),
                 _readable=lambda fds, timeout: fds if invalid[0] == "request" else [],
                 switch_workspace=switch, opts=SimpleNamespace(settle_s=0), time=Mock(),
