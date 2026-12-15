@@ -4,6 +4,7 @@ import CmuxMobileModel
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
+private let newWorkspaceTitle = String(localized: "mobile.workspaces.new", defaultValue: "New Workspace", bundle: .module)
 
 /// New Workspace: the compose button at the bottom trailing corner of Workspaces, above the tab bar,
 /// where Slack puts its compose button (Aziz, 2026-12-07: "make the + button at the bottom right the
@@ -236,14 +237,16 @@ struct WorkspaceComposeButton: View, Equatable {
         // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
         // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
-        .accessibilityLabel("New Workspace")
+        .accessibilityLabel(newWorkspaceTitle)
         .accessibilityHint(pillHint)
         .accessibilityIdentifier(open ? "workspaces.new.primary" : "workspaces.new")
     }
 
     private var pillHint: String {
         guard let mac = target else { return "No Mac can take a new workspace now" }
-        guard isOpen else { return "Shows the ways to start a workspace" }
+        guard isOpen else {
+            return String(localized: "mobile.workspaces.new.hint", defaultValue: "Shows the ways to start a workspace", bundle: .module)
+        }
         return tap?.opensAgentChat == true
             ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
             : "Creates a workspace with a terminal on \(displayName(mac))"
@@ -540,7 +543,7 @@ struct ComposePillLabel: View {
                     .opacity(fades.swapped ? 1 : Self.hidden)
             }
             .accessibilityHidden(true)
-            Text("New Workspace")
+            Text(newWorkspaceTitle)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
