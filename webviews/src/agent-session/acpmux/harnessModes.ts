@@ -21,6 +21,29 @@ export const OPENCODE_ACCESS_ROWS: readonly HarnessModeRow[] = [
   },
 ];
 
+/** DeepSeek's (`dsh --profile acp`): no mode over ACP, but it asks through
+ * `session/request_permission`, so its chat takes the same two policy picks (acpmux
+ * `hub/policy_access.rs`). */
+const DEEPSEEK_ACCESS_ROWS: readonly HarnessModeRow[] = [
+  {
+    id: OPEN_CODE_ASK,
+    name: "Ask for approval",
+    description: "Ask when DeepSeek requests permission",
+    icon: "hand",
+  },
+  {
+    id: OPEN_CODE_FULL,
+    name: "Full access",
+    description: "Automatically approve DeepSeek requests in this chat",
+    icon: "shield-alert",
+  },
+];
+
+/** The policy-pick rows of a chat whose enforcement reports `openCodeAccess`, by its family. */
+export function policyAccessRows(family: string | undefined): readonly HarnessModeRow[] {
+  return family === "deepseek" ? DEEPSEEK_ACCESS_ROWS : OPENCODE_ACCESS_ROWS;
+}
+
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
 
 export type HarnessModeRow = {

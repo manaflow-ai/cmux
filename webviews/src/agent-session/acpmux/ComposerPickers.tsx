@@ -181,6 +181,7 @@ import {
   harnessModeMenu,
   highestMode,
   OPENCODE_ACCESS_ROWS,
+  policyAccessRows,
   remoteStartMode,
   shownModes,
 } from "./harnessModes";
@@ -1445,7 +1446,7 @@ export function ComposerPickers({
     !asksStart &&
       onThisMac &&
       (modes.some((choice) => unrestricted(choice.id)) ||
-        (summary?.harness === "opencode" && summary.openCodeAccess === true) ||
+        summary?.openCodeAccess === true ||
         extraOptions.some((option) => option.options.some((choice) => unrestricted(choice.value)))),
   );
   // Full access managed off bounds only chats this Mac's daemon runs (review 37).
@@ -1598,16 +1599,15 @@ export function ComposerPickers({
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
   // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
   const openCodeCurrent =
-    !startsChat &&
-    !switching &&
-    !cloudAsking &&
-    onThisMac &&
-    summary?.sessionId &&
-    summary.harness === "opencode" &&
-    summary.openCodeAccess === true
+    !startsChat && !switching && !cloudAsking && onThisMac && summary?.sessionId && summary.openCodeAccess === true
       ? OPENCODE_ACCESS_ROWS.find((row) => openCodePolicy(row.id) === summary.enforcement?.policy)?.id
       : undefined;
-  const accessModes = openCodeCurrent ? [...OPENCODE_ACCESS_ROWS] : cloudAsking ? [] : modes;
+  // OpenCode's and DeepSeek's chats (acpmux `hub/policy_access.rs`, which sets `openCodeAccess`).
+  const accessModes = openCodeCurrent
+    ? [...policyAccessRows(summary?.family ?? summary?.harness)]
+    : cloudAsking
+      ? []
+      : modes;
   const pendingAccessModes: ModeChoice[] = (() => {
     // A New Tab with no snapshot harness still names one on its chips (the picker's face) and its pick
     // starts that one, so the chip is a live menu, never the inert placeholder (probe

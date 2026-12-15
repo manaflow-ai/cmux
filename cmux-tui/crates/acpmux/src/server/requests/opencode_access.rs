@@ -26,7 +26,7 @@ pub(super) async fn apply(
         || meta.remote_origin
         || meta.restricted
     {
-        return Err(RpcError::invalid_params("expected a local OpenCode chat"));
+        return Err(RpcError::invalid_params("expected a local OpenCode or DeepSeek chat"));
     }
     // Neither a stale menu nor a hand-written request can replace a locked or
     // intermediate policy with one of the two composer choices.
