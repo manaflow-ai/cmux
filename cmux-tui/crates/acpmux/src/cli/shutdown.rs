@@ -380,7 +380,9 @@ async fn run_on(
         crate::daemon::Exited::Released => {}
         // A daemon that still runs still owns its hosts: none is touched.
         crate::daemon::Exited::StillHeld => {
-            let pid = stopping.map(|owner| format!(" (pid {})", owner.pid())).unwrap_or_default();
+            let pid = stopping
+                .map(|owner| format!(" (pid {})", owner.pid()))
+                .unwrap_or_default();
             return Err(anyhow!(
                 "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
             ));

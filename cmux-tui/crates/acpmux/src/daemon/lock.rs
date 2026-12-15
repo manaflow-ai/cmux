@@ -154,7 +154,11 @@ fn holder_owner(file: &std::fs::File) -> Option<LockOwner> {
     Some(LockOwner {
         pid: pid as u32,
         start_time: lines.next().and_then(|value| value.trim().parse().ok()),
-        boot_id: lines.next().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned),
+        boot_id: lines
+            .next()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -274,7 +278,7 @@ fn record_pid(file: &std::fs::File) {
         crate::config::socket_path().display(),
         crate::daemon_priority::own_cgroup().unwrap_or_default(),
         identity.as_ref().map_or(String::new(), |value| value.start_time.to_string()),
-        identity.as_ref().map_or(String::new(), |value| value.boot_id.clone())
+        identity.as_ref().map_or(String::new(), |value| value.boot_id.clone()),
     );
     if file.set_len(0).is_ok() {
         let _ = file.write_at(pid.as_bytes(), 0);
@@ -420,7 +424,11 @@ pub(super) async fn wait_for_exit_of(
 
 /// Windows: no pid to follow; only a free lock counts.
 #[cfg(windows)]
-pub(super) async fn wait_for_exit_of(lock: PathBuf, _old: Option<LockOwner>, budget: Duration) -> Exited {
+pub(super) async fn wait_for_exit_of(
+    lock: PathBuf,
+    _old: Option<LockOwner>,
+    budget: Duration,
+) -> Exited {
     if wait_for_lock_release_with_budget(lock, Some(budget)).await {
         Exited::Released
     } else {
@@ -608,7 +616,11 @@ mod tests {
         let started = std::time::Instant::now();
         let exited = wait_for_exit_of(
             lock.clone(),
-            Some(LockOwner { pid: old_pid, start_time: None, boot_id: None }),
+            Some(LockOwner {
+                pid: old_pid,
+                start_time: None,
+                boot_id: None,
+            }),
             Duration::from_secs(10),
         )
         .await;
@@ -618,7 +630,11 @@ mod tests {
         drop(successor);
         let freed = wait_for_exit_of(
             lock.clone(),
-            Some(LockOwner { pid: old_pid, start_time: None, boot_id: None }),
+            Some(LockOwner {
+                pid: old_pid,
+                start_time: None,
+                boot_id: None,
+            }),
             Duration::from_secs(1),
         )
         .await;
@@ -643,7 +659,11 @@ mod tests {
         let held = acquire_lock(&lock).unwrap();
         let exited = wait_for_exit_of(
             lock.clone(),
-            Some(LockOwner { pid: old, start_time: None, boot_id: None }),
+            Some(LockOwner {
+                pid: old,
+                start_time: None,
+                boot_id: None,
+            }),
             Duration::from_millis(300),
         )
         .await;
@@ -674,8 +694,12 @@ mod tests {
             boot_id: Some(current.boot_id),
         };
         for _ in 0..256 {
-            let exited =
-                wait_for_exit_of(lock.clone(), Some(old.clone()), Duration::from_millis(50)).await;
+            let exited = wait_for_exit_of(
+                lock.clone(),
+                Some(old.clone()),
+                Duration::from_millis(50),
+            )
+            .await;
             assert_eq!(exited, Exited::Succeeded(None));
         }
         drop(held);
