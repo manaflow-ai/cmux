@@ -123,4 +123,59 @@ struct ChatLongBody: View {
         }
     }
 }
+
+/// A long notice, folded: one quiet line in the transcript, as the background task's own line
+/// (`BackgroundTaskLine`) and the CLIs draw a command's output: an icon (red when a nonzero exit failed
+/// it), the notice's title on one line, how many lines it holds, a chevron. A tap opens the whole card
+/// in place, through the transcript's disclosure (the tapped row's top holds); its Show less folds it
+/// back to this line.
+struct NoticeFoldLine: View {
+    let summary: ChatLongFold.Summary
+    let rowID: String
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var hold
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button {
+            guard let disclosures else { return }
+            toggleDisclosure(hold, key: ChatLongFold.key(rowID: rowID), in: disclosures, snaps: true) {
+                disclosures.set(ChatLongFold.key(rowID: rowID), true)
+            }
+        } label: {
+            HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 14))
+                    .foregroundStyle(summary.failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .frame(width: 18)
+                Text(summary.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
+                Text(Self.lines(summary.lines))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps), as `BackgroundTaskLine`.
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
+        .padding(.vertical, -6)
+        .transaction { $0.animation = nil }
+        .accessibilityLabel(summary.title)
+        .accessibilityValue("Collapsed, \(Self.lines(summary.lines))")
+        .accessibilityHint("Shows the whole notice")
+        .accessibilityIdentifier("chat.longBody.line")
+    }
+
+    static func lines(_ count: Int) -> String { count == 1 ? "1 line" : "\(count.formatted()) lines" }
+}
 #endif

@@ -125,4 +125,24 @@ import Testing
         let decoded = try JSONDecoder().decode(AgentIncoming.self, from: JSONEncoder().encode(old))
         #expect(!decoded.isNotice)
     }
+
+    /// Folded, a long notice is one line: its title without the `[notice from …]` head or the output,
+    /// how many lines it holds, and a nonzero exit as a failure (Aziz, 2026-12-15: "the most minimal
+    /// presentation, like the CLI and apps do").
+    @Test func foldedNoticeIsOneLine() {
+        let raw = ChatLongFold.summary(notice(lines: 2_000))
+        #expect(raw.title == "Background command finished: cargo test (exit 0).")
+        #expect(raw.lines == 2_001)
+        #expect(!raw.failed)
+
+        let fenced = AgentIncoming.fencingOutput(notice(lines: 20).replacingOccurrences(of: "(exit 0)", with: "(exit 101)"))
+        let failed = ChatLongFold.summary(fenced)
+        #expect(failed.title == "Background command finished: cargo test (exit 101).")
+        #expect(failed.lines == 21)
+        #expect(failed.failed)
+
+        let titled = ChatLongFold.summary("**Background command finished: make (exit 0; this command's exit may not be its own)**\n\nLast 3 lines of its output:")
+        #expect(titled.title == "Background command finished: make (exit 0; this command's exit may not be its own)")
+        #expect(!titled.failed)
+    }
 }

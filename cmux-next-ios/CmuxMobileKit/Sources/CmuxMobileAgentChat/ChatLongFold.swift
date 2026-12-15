@@ -150,6 +150,30 @@ enum ChatLongFold {
         return count
     }
 
+    /// A folded notice's one line, as CLIs and agent apps draw a command's output (Aziz, 2026-12-15: "the most
+    /// minimal presentation, like the CLI and apps do"): its title without the `[notice from …]` head or the
+    /// output, how many lines it holds, and whether a nonzero exit failed it.
+    struct Summary: Equatable {
+        var title: String
+        var lines: Int
+        var failed: Bool
+    }
+
+    static func summary(_ text: String) -> Summary {
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let first = all.first { !$0.allSatisfy(\.isWhitespace) }.map(String.init) ?? ""
+        var title = first.replacingOccurrences(of: "**", with: "")
+        if let head = title.range(of: #"^\[notice from [^\]]{1,80}\][ \t]*"#, options: .regularExpression) { title.removeSubrange(head) }
+        if let output = title.range(of: #"[ \t]*Last \d+ lines? of (?:its|the) output:.*$"#, options: .regularExpression) {
+            title.removeSubrange(output)
+        }
+        title = title.trimmingCharacters(in: .whitespaces)
+        if title.isEmpty { title = "Notice" }
+        let lines = all.filter { fenceMark($0) == nil && !$0.allSatisfy(\.isWhitespace) }.count
+        let exit = text.firstMatch(of: #/\(exit (-?\d+)[;)]/#).flatMap { Int($0.1) }
+        return Summary(title: title, lines: max(lines, 1), failed: exit.map { $0 != 0 } ?? false)
+    }
+
     /// The Show more row's words: "Show more", and how much is left ("1,240 more lines").
     static func moreLabel(_ shown: Shown) -> String { "Show more" }
 

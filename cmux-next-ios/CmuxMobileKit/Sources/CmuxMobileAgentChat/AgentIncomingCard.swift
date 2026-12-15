@@ -17,13 +17,26 @@ struct AgentIncomingCard: View {
     /// The transcript row it draws: keys how far its long bodies are open (`ChatLongBody`).
     var foldRowID: String? = nil
     @State private var open: Set<Int> = []
+    @Environment(\.chatDisclosures) private var disclosures
 
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
             chiefBubble(message)
+        } else if let rowID = foldedNoticeRow {
+            // A long notice, folded: one line; opened, the card below with Show less.
+            NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID)
         } else {
             card
         }
+    }
+
+    /// The row of a long notice that is folded in the transcript (nil anywhere else: a short notice, an
+    /// opened one, or no transcript around it, where `ChatLongBody` folds it in the card).
+    private var foldedNoticeRow: String? {
+        guard incoming.isNotice, incoming.messages.count == 1, let foldRowID, disclosures != nil,
+              ChatLongFold.folds(incoming.messages[0].text),
+              ChatLongFold.level(rowID: foldRowID, in: disclosures) == 0 else { return nil }
+        return foldRowID
     }
 
     /// A message a Chief's turn sent this chat (acpmux `fromChief`), as the person asked (CMUX-51: "if
