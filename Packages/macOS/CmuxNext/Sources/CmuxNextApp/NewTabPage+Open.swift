@@ -150,24 +150,18 @@ extension NewTabPage {
         if let profile, !services.browserProfiles.isKnown(profile) {
             return services.registry.refuse(BrowserProfileAppStrings.noProfile(profile))
         }
-        // The page closes one frame after the new tab shows, so the frame that builds the
-        // terminal surface does not also pay for the page (R81: 17.8 ms frames at 120 Hz).
-        // A page beside a lone chat, the main pane: the pick takes the page's place, then the chat docks left and the
-        // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to open it up in the
-        // main pane").
+        // Defer closing one frame so building the terminal does not also pay for the page.
         let docksChat = !keep && request.docksLoneChat && Self.docksChat(pane) // not a navigation, nor the create buttons
         let close: @MainActor (SurfaceID) -> Void = { [weak pane] surface in
             guard !keep else { return }
             closeFrame.scheduleFrame { BenchSpans.measure("newTab.closePage") { pane?.close([StripTabID(key)]) } }
             if docksChat, let pane { MainPaneLayout.dockChat(of: pane, keeping: surface, focus: true, services: services) }
         }
-        if case .terminal = request.kind, request.run, command(request.text) == nil { return }; if request.cloudTerminal != nil { return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false) } // opens nothing; a Cloud v2 chat's Terminal opens on the chat's right and the chat stays
-        // The pick lands where links do, in the pane on the right (Lawrence 2026-10-19); the Debug toggle
-        // `newTab.picksFollowLinks` off keeps it in the page's place, like a browser's new tab (Leo 2026-10-20), as do the page's create buttons (`inPlace`)
-        // and a browser pick, a navigation (Lawrence 2026-11-11: `navigatesInPlace`; Option-Return's `beside` opens where links go).
-        // A page in the chat dock, the main pane: the pick opens in the strip beside it, whatever else the dock
-        // holds (Leo 2026-10-30: "not to open it up in the main pane"). A setup action's `keep`
-        // (Log In, Update, Open in Terminal) goes there too and leaves the page or chat in place.
+        if request.kind == .terminal, request.run, command(request.text) == nil { return }
+        if request.cloudTerminal != nil || request.splitsForSetup {
+            return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false)
+        }
+        // The dock uses its adjacent strip even when normal links open in place.
         if ChatColumnPlacement.pagePick(from: pane) != nil,
            case .beside(let closesPage) = ChatColumnPlacement.DockPick.resolve(hasStrip: true, keep: keep) {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: closesPage)
@@ -242,6 +236,10 @@ extension NewTabPage {
         }
         let make: LinkOpener.Make = { makeTab($0, $1, nil) }
         if request.cloudTerminal != nil, CloudChatFocus.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
+        if request.splitsForSetup, ChatColumnPlacement.pagePick(from: pane) == nil {
+            _ = services.linkOpener.openInSplit(of: pane, edge: .right, make)
+            return
+        }
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 

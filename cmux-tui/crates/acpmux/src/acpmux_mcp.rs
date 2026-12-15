@@ -125,7 +125,7 @@ mod send_status;
 #[path = "acpmux_mcp_settings_ask.rs"]
 mod settings_ask;
 #[path = "acpmux_mcp_start.rs"]
-mod start;
+pub(crate) mod start;
 #[path = "acpmux_mcp_watch.rs"]
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
@@ -136,8 +136,6 @@ mod workspace_roster;
 mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;

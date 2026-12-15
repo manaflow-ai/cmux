@@ -542,6 +542,7 @@ pub fn parse_request(v: &Value) -> Result<(CallContext, String, Value), String> 
             call_id: v.get("call_id").and_then(Value::as_str).map(str::to_string),
             origin,
             tag: v.get("tag").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string),
+            scope: None,
         },
         name,
         v.get("arguments").cloned().unwrap_or(json!({})),

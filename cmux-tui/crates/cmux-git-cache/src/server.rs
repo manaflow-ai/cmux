@@ -65,7 +65,7 @@ pub struct Config {
     /// Only a filesystem smaller than this (bytes) keeps a repository cloned partially here
     /// partial-only (`Mirrors::mark_partial_only`, `PARTIAL_ONLY_BELOW`).
     pub partial_only_below: u64,
-    /// Whether a mirror's first fill and full repack wait for a quiet host on an interactive Mac
+    /// Whether a mirror's first fill and all repacks wait for a quiet host on an interactive Mac
     /// (`quiet`). On by default; the proxy's integration tests turn it off so a busy CI Mac's load
     /// does not hold their small fills (a fleet Mac at load 16.4 on 14 cores, 2026-12-10).
     pub quiet_gate: bool,

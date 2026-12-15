@@ -278,6 +278,11 @@ pub struct Holder {
     accept_stalled: bool,
     /// The socket file, removed when the holder exits.
     socket: Option<PathBuf>,
+    /// The socket file's (device, inode) when this holder bound it: a file
+    /// at the path with another identity is another holder's.
+    socket_id: Option<(u64, u64)>,
+    /// When [`Self::keep_socket`] last looked at the socket file.
+    socket_checked: Instant,
     token: [u8; 32],
     link: Option<Link>,
     /// Links the holder had: the next one's [`Link::id`] is one more.
@@ -324,6 +329,39 @@ pub const UNADOPTABLE_GRACE: Duration = Duration::from_secs(60);
 
 /// How often an orphaned holder reads its token file.
 const TOKEN_FILE_RECHECK: Duration = Duration::from_secs(10);
+
+/// How often a holder with terminals checks that its socket file is still
+/// there ([`Holder::keep_socket`]).
+const SOCKET_RECHECK: Duration = Duration::from_secs(10);
+
+/// A new nonblocking listener at `path` when nothing is there (its 0700
+/// folder made again too), with the new file's (device, inode). `None` when
+/// a file is there or the bind fails: an existing file is never replaced.
+pub(crate) fn rebind_if_gone(path: &Path) -> Option<(UnixListener, (u64, u64))> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    if let Some(dir) = path.parent() {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    }
+    let listener = UnixListener::bind(path).ok()?;
+    let id = file_id(path);
+    match (listener.set_nonblocking(true), id) {
+        (Ok(()), Some(id)) => Some((listener, id)),
+        _ => {
+            let _ = std::fs::remove_file(path);
+            None
+        }
+    }
+}
+
+/// A file's (device, inode), not following a symlink.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
+}
 
 /// False only when gone or naming another token; read errors adopt.
 pub(crate) fn token_file_adopts(path: &Path, token: &[u8; 32]) -> bool {
@@ -455,7 +493,9 @@ impl Holder {
         Ok(Self {
             listener,
             accept_stalled: false,
+            socket_id: socket.as_deref().and_then(file_id),
             socket,
+            socket_checked: Instant::now(),
             token,
             link: None,
             links: 0,
@@ -523,9 +563,7 @@ impl Holder {
             self.turn()?;
             let idle_over = self.idle_since.is_some_and(|since| since.elapsed() >= self.idle_exit);
             if idle_over || TERMINATE.load(Ordering::Relaxed) {
-                if let Some(socket) = &self.socket {
-                    let _ = std::fs::remove_file(socket);
-                }
+                self.remove_own_socket();
                 return Ok(());
             }
         }
@@ -646,6 +684,7 @@ impl Holder {
         self.pump();
         self.retire_closed();
         self.end_orphans(now);
+        self.keep_socket(now);
         // Last: only a turn frees descriptors.
         if self.accept_stalled {
             self.accept();
@@ -653,6 +692,37 @@ impl Holder {
         let idle = self.terminals.is_empty() && self.link.is_none();
         self.idle_since = if idle { Some(self.idle_since.unwrap_or(now)) } else { None };
         Ok(())
+    }
+
+    /// Bind the socket again when its file is gone. Something deleted it (a
+    /// /tmp sweeper took the socket folder)
+    /// while this holder still listened on the unlinked inode: no daemon
+    /// could reach it, the next daemon started a second holder, and every
+    /// terminal of this one read as ended while its processes still ran.
+    /// A file there with another identity is another holder's: left alone.
+    fn keep_socket(&mut self, now: Instant) {
+        if self.terminals.is_empty()
+            || now.saturating_duration_since(self.socket_checked) < SOCKET_RECHECK
+        {
+            return;
+        }
+        self.socket_checked = now;
+        let Some(path) = &self.socket else { return };
+        if let Some((listener, id)) = rebind_if_gone(path) {
+            self.listener = listener;
+            self.accept_stalled = false;
+            self.socket_id = Some(id);
+        }
+    }
+
+    /// Remove the socket file if it is still the one this holder bound.
+    fn remove_own_socket(&self) {
+        if let Some(socket) = &self.socket
+            && self.socket_id.is_some()
+            && file_id(socket) == self.socket_id
+        {
+            let _ = std::fs::remove_file(socket);
+        }
     }
 
     /// Past the orphan grace, CLOSE all terminals (2 s SIGKILL); then idle exit.
@@ -722,7 +792,13 @@ impl Holder {
         let recheck = self.orphan_since.filter(|_| open && self.token_file.is_some()).map(|_| {
             self.token_checked.map_or_else(Instant::now, |(at, _)| at + TOKEN_FILE_RECHECK)
         });
+        let socket = self
+            .socket
+            .as_ref()
+            .filter(|_| !self.terminals.is_empty())
+            .map(|_| self.socket_checked + SOCKET_RECHECK);
         kill.into_iter()
+            .chain(socket)
             .chain(handshake)
             .chain(idle)
             .chain(orphan)
@@ -760,9 +836,8 @@ impl Holder {
                 // every new shell would start without user lookups (login(1):
                 // "Login incorrect"). End as on logout. The socket goes first,
                 // so this daemon's relaunch never meets it.
-                if let Some(socket) = self.socket.take() {
-                    let _ = std::fs::remove_file(socket);
-                }
+                self.remove_own_socket();
+                self.socket = None;
                 TERMINATE.store(true, Ordering::Relaxed);
                 return;
             }

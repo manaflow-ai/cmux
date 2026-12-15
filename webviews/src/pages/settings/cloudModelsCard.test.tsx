@@ -5,6 +5,7 @@ import type { ModelsState } from "./ops";
 import type { ModelsRetry } from "./store";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
+import { actTurn, until } from "../../../test/support/until";
 
 const restore = installDom();
 afterAll(() => restore());
@@ -1151,9 +1152,9 @@ test("an unavailable Models push after a read re-reads quietly instead of showin
   await act(async () => rendered.provider.setModels(unavailable));
   rendered.provider.models = loaded;
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
-  for (let i = 0; i < 200 && ids(rendered).length === 0; i++) {
+  await until(() => {
     expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
-  }
+    return ids(rendered).length > 0;
+  }, actTurn);
   expect(ids(rendered)).toEqual(["claude-token"]);
 });

@@ -80,23 +80,30 @@ impl Rng {
     }
 }
 
+/// Owns both relay tasks for one transfer. Dropping the JoinSet aborts them on every exit path.
+struct Relay {
+    addr: SocketAddr,
+    _tasks: tokio::task::JoinSet<()>,
+}
+
 /// A UDP relay between one client and `server`: ONE_WAY delay each way, LOSS during the window.
-async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> SocketAddr {
+async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> Relay {
     let sock = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
     let addr = sock.local_addr().unwrap();
     let client: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
     // One FIFO per direction keeps order: every datagram waits the same ONE_WAY.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Instant, SocketAddr, Vec<u8>)>();
+    let mut tasks = tokio::task::JoinSet::new();
     {
         let sock = sock.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             while let Some((due, to, buf)) = rx.recv().await {
                 tokio::time::sleep_until(due).await;
                 let _ = sock.send_to(&buf, to).await;
             }
         });
     }
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut rng = Rng(seed | 1);
         let mut buf = vec![0u8; 65536];
         loop {
@@ -121,7 +128,28 @@ async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> So
             }
         }
     });
-    addr
+    Relay { addr, _tasks: tasks }
+}
+
+#[tokio::test]
+async fn loss_burst_relay_releases_its_state_when_dropped() {
+    let weak = {
+        let loss = Arc::new(LossWindow {
+            start_nanos: AtomicU64::new(u64::MAX),
+            epoch: Instant::now(),
+            lossy: false,
+        });
+        let weak = Arc::downgrade(&loss);
+        let _relay = spawn_relay((Ipv4Addr::LOCALHOST, 0).into(), loss, 1).await;
+        weak
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while weak.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dropping the relay releases the receive task's state");
 }
 
 struct Run {
@@ -148,7 +176,9 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
     });
     let relay = spawn_relay(server_addr, loss.clone(), seed).await;
 
-    let serving = tokio::spawn(async move {
+    // Like the relay, the server task belongs to this transfer, including early errors.
+    let mut serving = tokio::task::JoinSet::new();
+    serving.spawn(async move {
         let conn = server.accept().await.ok_or("no incoming")?.await.map_err(|e| e.to_string())?;
         let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
         let mut ask = [0u8; 1];
@@ -169,7 +199,7 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
         noq::Endpoint::client((Ipv4Addr::LOCALHOST, 0).into()).map_err(|e| e.to_string())?;
     client.set_default_client_config(client_config);
     let conn = client
-        .connect(relay, "localhost")
+        .connect(relay.addr, "localhost")
         .map_err(|e| e.to_string())?
         .await
         .map_err(|e| e.to_string())?;
@@ -195,7 +225,6 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
         return Err(format!("short read: {got} of {BYTES} (seed {seed})"));
     }
     conn.close(0u32.into(), b"done");
-    drop(serving);
     client.wait_idle().await;
     Ok(Run { total, progress })
 }
@@ -237,6 +266,82 @@ fn pct(sorted: &[Duration], q: f64) -> Duration {
     sorted[((sorted.len() - 1) as f64 * q).round() as usize]
 }
 
+/// Completed samples and failure diagnostics overlap when a transfer stalls.
+#[derive(Default)]
+struct LossyResults {
+    attempted: usize,
+    totals: Vec<Duration>,
+    recoveries: Vec<Duration>,
+    failures: Vec<String>,
+}
+
+impl LossyResults {
+    fn attempts(&self) -> usize {
+        self.attempted
+    }
+
+    fn record(
+        &mut self,
+        seed: u64,
+        result: Result<(Duration, Duration), String>,
+        stall_bound: Duration,
+    ) {
+        self.attempted += 1;
+        match result {
+            Ok((total, rec)) => {
+                if rec > stall_bound {
+                    self.failures.push(format!(
+                        "seed {seed}: recovery {rec:?} > bound {stall_bound:?} (total {total:?})"
+                    ));
+                }
+                self.totals.push(total);
+                self.recoveries.push(rec);
+            }
+            Err(e) => self.failures.push(format!("seed {seed}: {e}")),
+        }
+    }
+}
+
+/// Percentiles of sorted samples, if any.
+fn sample_stats(sorted: &[Duration]) -> Option<(Duration, Duration, Duration)> {
+    let max = *sorted.last()?;
+    Some((pct(sorted, 0.5), pct(sorted, 0.99), max))
+}
+
+#[test]
+fn loss_burst_attempts_count_each_outcome_once() {
+    let bound = Duration::from_secs(3);
+    let mut results = LossyResults::default();
+    results.record(1_000, Ok((bound, Duration::ZERO)), bound);
+    results.record(1_001, Ok((bound * 2, bound * 2)), bound);
+    results.record(1_002, Err("transfer failed".into()), bound);
+
+    assert_eq!(results.attempts(), 3);
+    assert_eq!(results.totals.len(), 2);
+    assert_eq!(results.recoveries.len(), 2);
+    assert_eq!(results.failures.len(), 2);
+    assert!(results.failures.iter().any(|f| f.contains("seed 1001")));
+    assert!(results.failures.iter().any(|f| f.contains("seed 1002")));
+}
+
+#[test]
+fn loss_burst_all_errors_have_no_sample_percentiles() {
+    let mut results = LossyResults::default();
+    results.record(1_000, Err("transfer failed".into()), Duration::ZERO);
+    assert_eq!(results.attempts(), 1);
+    assert_eq!(sample_stats(&results.totals), None);
+    assert_eq!(sample_stats(&results.recoveries), None);
+    assert_eq!(results.failures, vec!["seed 1000: transfer failed"]);
+}
+
+#[test]
+fn loss_burst_sample_percentiles_are_unchanged() {
+    let a = Duration::from_secs(1);
+    let b = Duration::from_secs(2);
+    let c = Duration::from_secs(3);
+    assert_eq!(sample_stats(&[a, b, c]), Some((b, c, c)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn quic_window_climbs_back_after_a_loss_burst() {
     let runs = env_usize("CMUX_LOSS_BURST_RUNS", 100);
@@ -252,53 +357,42 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
     let clean_bps = BYTES as f64 / clean_median.as_secs_f64();
     let stall_bound = clean_median * 4 + Duration::from_secs(2);
 
-    let mut totals = Vec::new();
-    let mut recoveries = Vec::new();
-    let mut failures = Vec::new();
+    let mut results = LossyResults::default();
     let mut seed = 1_000u64;
-    while totals.len() + failures.len() < runs {
-        let n = conc.min(runs - totals.len() - failures.len()) as u64;
+    while results.attempts() < runs {
+        let n = conc.min(runs - results.attempts()) as u64;
         for (i, r) in batch(true, seed..seed + n).await.into_iter().enumerate() {
-            match r {
-                Ok(run) => {
-                    let rec = recovery(&run, clean_bps * 0.9);
-                    if rec > stall_bound {
-                        failures.push(format!(
-                            "seed {}: recovery {rec:?} > bound {stall_bound:?} (total {:?})",
-                            seed + i as u64,
-                            run.total
-                        ));
-                    }
-                    totals.push(run.total);
-                    recoveries.push(rec);
-                }
-                Err(e) => failures.push(e),
-            }
+            let sample = r.map(|run| (run.total, recovery(&run, clean_bps * 0.9)));
+            results.record(seed + i as u64, sample, stall_bound);
         }
         seed += n;
     }
-    totals.sort();
-    recoveries.sort();
-    let within_2x = recoveries.iter().filter(|r| **r <= clean_median * 2).count();
-    eprintln!(
-        "loss-burst recovery: clean median {clean_median:?} ({:.1} MB/s, {conc} at once); {runs} lossy runs \
-         ({}% loss for {BURST:?}, {ONE_WAY:?} each way): total p50 {:?} p99 {:?} max {:?}; recovery to 90% \
-         of clean rate p50 {:?} p99 {:?} max {:?}; within 2x clean {within_2x}/{}; stalls {}",
-        clean_bps / 1e6,
-        (LOSS * 100.0) as u32,
-        pct(&totals, 0.5),
-        pct(&totals, 0.99),
-        totals.last().unwrap(),
-        pct(&recoveries, 0.5),
-        pct(&recoveries, 0.99),
-        recoveries.last().unwrap(),
-        recoveries.len(),
-        failures.len(),
-    );
+    results.totals.sort();
+    results.recoveries.sort();
+    let within_2x = results
+        .recoveries
+        .iter()
+        .filter(|r| **r <= clean_median * 2)
+        .count();
+    if let (Some((total_p50, total_p99, total_max)), Some((rec_p50, rec_p99, rec_max))) =
+        (sample_stats(&results.totals), sample_stats(&results.recoveries))
+    {
+        eprintln!(
+            "loss-burst recovery: clean median {clean_median:?} ({:.1} MB/s, {conc} at once); {runs} lossy runs \
+             ({}% loss for {BURST:?}, {ONE_WAY:?} each way): total p50 {total_p50:?} p99 {total_p99:?} max {total_max:?}; recovery to 90% \
+             of clean rate p50 {rec_p50:?} p99 {rec_p99:?} max {rec_max:?}; within 2x clean {within_2x}/{}; failures {}",
+            clean_bps / 1e6,
+            (LOSS * 100.0) as u32,
+            results.recoveries.len(),
+            results.failures.len(),
+        );
+    } else {
+        eprintln!("loss-burst recovery: no completed transfers out of {runs}; no sample percentiles");
+    }
     assert!(
-        failures.is_empty(),
-        "{} of {runs} runs stalled after the loss burst:\n{}",
-        failures.len(),
-        failures.join("\n")
+        results.failures.is_empty(),
+        "{} of {runs} runs failed after the loss burst:\n{}",
+        results.failures.len(),
+        results.failures.join("\n")
     );
 }

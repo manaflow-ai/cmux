@@ -92,7 +92,7 @@
     "owned-elastic-runners": {
       "kind": "reconciler",
       "serves": [
-        "cmux-lane-host-linux",
+        "cmux-agent-host-linux",
         "cmux-linux-*vcpu",
         "cmux-s",
         "cmux-m",
@@ -105,7 +105,7 @@
         "cmux-has-docker",
         "cmux-linux-nightly"
       ],
-      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-*vcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits cmux-has-netem and cmux-has-docker. The nightly tip build's cmux-linux-nightly, which every owned Linux pool host serves first (NIGHTLY_LINUX_LABEL; .github/single-host-fallbacks.json).",
+      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-*vcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-agent-host-linux, formerly cmux-lane-host-linux), and the traits cmux-has-netem and cmux-has-docker. The nightly tip build's cmux-linux-nightly, which every owned Linux pool host serves first (NIGHTLY_LINUX_LABEL; .github/single-host-fallbacks.json).",
       "runs_on": [
         "owned Linux hosts: owned-elastic-runners.service under systemd"
       ]

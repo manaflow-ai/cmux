@@ -429,6 +429,19 @@ def runs_for(plan_: dict) -> list[dict]:
     return list(out.values())
 
 
+_BUN_FOOTER = re.compile(r"^Bun v\d+\.\d+")
+
+
+def _error_tail(text: str, limit: int = 300) -> str:
+    """Last meaningful error lines of a failing bench's output, skipping runtime version footers like `Bun v1.4.4 (Linux x64)`."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    while len(lines) > 1 and _BUN_FOOTER.match(lines[-1]):
+        lines.pop()
+    if not lines:
+        return ""
+    return " | ".join(lines[-2:])[:limit]
+
+
 def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, str, str]:
     """One run of a bench command: (status, seconds, how it was measured, detail)."""
     t = time.perf_counter()
@@ -439,11 +452,11 @@ def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, s
     except OSError as err:
         return MISSING, None, "", str(err)
     wall = time.perf_counter() - t
-    tail = (res.stderr or res.stdout).strip().splitlines()[-1:] or [""]
+    tail = _error_tail(res.stderr or res.stdout)
     if res.returncode == 127 or "No such file or directory" in res.stderr and res.returncode != 0:
-        return MISSING, None, "", tail[0][:200]
+        return MISSING, None, "", tail
     if res.returncode != 0:
-        return ERROR, None, "", f"exit {res.returncode}: {tail[0][:200]}"
+        return ERROR, None, "", f"exit {res.returncode}: {tail}"
     found = MEASURED.findall(res.stdout)
     return OK, (float(found[-1]) if found else wall), ("bench" if found else "wall"), ""
 
@@ -470,26 +483,54 @@ def run_one(run: dict, timeout: float, root: Path = ROOT, repeats: int = 1) -> d
 
 
 def run_benches(plan_: dict, timeout: float = 120, root: Path = ROOT, repeats: int = 1,
-                baseline_docs: dict | None = None, base_root: Path | None = None) -> list[dict]:
+                baseline_docs: dict | None = None, base_root=None) -> list[dict]:
     """Every bench the plan's areas name. With baseline_docs (baselines.fetch), each result also carries its
     baseline and the 3-repeat verdict; only a REGRESSED verdict changes an OK status.
 
     A bench with no baseline for this machine class and a base_root (the pull request's base, checked out on this
     same runner) runs there too, `repeats` times, and its median is the baseline: verdict BASE_REGRESSED or
     within-baseline, with baseline_source "base". That compare is a notice, never a red (fail open: no recorded
-    baseline means the check warns and passes)."""
+    baseline means the check warns and passes).
+
+    A bench REGRESSED against its nightly baseline also runs at base_root, when there is one, before it is red: when
+    the head is within THRESHOLD of the base's median on this same runner, the verdict is RUNNER_SLOW, a notice (the
+    runner is slow, not the change). cmux#81588 (2026-12-12) changed only a TOML table and was red at 0.340 s and
+    0.390/0.406/0.502 s against a 0.222 s nightly baseline, while the base measured 0.535/0.407/0.331 s on one fleet
+    host. A base that is as slow keeps the red: the base run must say the head is no slower than it, never the other
+    way. base_root is a Path, or a callable that makes one on first use (None when it cannot), so a run with every
+    bench inside its baseline checks out no base."""
     results = [run_one(r, timeout, root, repeats) for r in runs_for(plan_)]
     if baseline_docs is None:
         return results
     from . import baselines
+    made: list = []
+
+    def base_dir() -> Path | None:
+        if not callable(base_root):
+            return base_root
+        if not made:
+            made.append(base_root())
+        return made[0]
+
     for r in results:
         value, area = baselines.lookup(baseline_docs, r["areas"], r["cmd"])
         measured = r["status"] in (OK, OVER)
         verdict = baselines.judge(r.get("repeats_s") or [], value) if measured else baselines.NO_MEASURE
         r.update(baseline_s=value, baseline_area=area or None, verdict=verdict,
                  baseline_source="nightly" if value is not None else None)
-        if verdict == baselines.NO_BASELINE and base_root is not None and measured:
-            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_root, repeats)
+        if verdict == baselines.REGRESSED and base_root is not None and r["status"] == OK and base_dir() is not None:
+            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_dir(), repeats)
+            reps = base.get("repeats_s") or []
+            if base["status"] == OK and len(reps) >= baselines.REPEATS:
+                at_base = round(statistics.median(reps), 4)
+                r.update(base_s=at_base, base_repeats_s=reps)
+                if baselines.judge(r["repeats_s"], at_base) == baselines.PASSED:
+                    verdict = baselines.RUNNER_SLOW
+                    r.update(verdict=verdict)
+            else:
+                r.update(base_detail=f"base run {base['status']} {base.get('detail', '')}".strip())
+        if verdict == baselines.NO_BASELINE and base_root is not None and measured and base_dir() is not None:
+            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_dir(), repeats)
             reps = base.get("repeats_s") or []
             if base["status"] == OK and len(reps) >= baselines.REPEATS:
                 value = round(statistics.median(reps), 4)

@@ -61,6 +61,7 @@ WORST = {
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
     "behindAtEnd", "offscreenShiftMax", "scrollTailMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
+    "otherPageBodies",
 }
 
 
@@ -254,6 +255,7 @@ COLUMNS = [
     ("cpuLateFramesHeld", "late frames", 0),
     ("cpuLeadMs", "response ms", 0),
     ("cpuHarnessMs", "harness ms", 0),
+    ("otherPageBodies", "other pages' bodies", 0),
     ("hostWaitMsPerSecond", "host wait ms/s", 1),
     ("hostPerformanceShare", "on P cores", 2),
     ("cpuLate120MsPerSecond", "@120", 1),

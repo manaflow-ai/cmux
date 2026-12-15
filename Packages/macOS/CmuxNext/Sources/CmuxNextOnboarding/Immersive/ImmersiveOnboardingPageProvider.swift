@@ -24,6 +24,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private let cachedMemberName = { $0.isEmpty ? "EXPLORER" : $0.uppercased() }(NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines))
     private let cachedChromeStyles = ChromeStyle.allCases.map { ImmersivePagePayload.ChromeStyleItem(id: $0.rawValue, name: $0 == .flat ? "Flat" : ($0 == .shell ? "Shell" : "Tab sheet")) }
     private lazy var cachedLanguages: [ImmersivePagePayload.LanguageItem] = state.appLanguageChoices.map { .init(id: $0.id, name: $0.name) }
+    private var spentAgentGesture: TimeInterval?
 
     init(state: ImmersiveOnboardingState, surface: Surface) {
         self.state = state
@@ -35,38 +36,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         let agentsModel = state.model.agents
         let shouldSendAgents = isOverlay && state.stage == .agents
         let signIn = shouldSendAgents ? agentsModel.source?.onboardingSignIn?.state() : nil
-        let agentPayloads: [ImmersivePagePayload.AgentItem] = shouldSendAgents
-            ? (agentsModel.agents + agentsModel.installable).map { agent -> ImmersivePagePayload.AgentItem in
-                let installState: String?
-                let installMessage: String?
-                switch agentsModel.installs[agent.id] {
-                case .installing:
-                    installState = "installing"
-                    installMessage = nil
-                case .failed(let message):
-                    installState = "failed"
-                    installMessage = message
-                case nil:
-                    installState = nil
-                    installMessage = nil
-                }
-                let iconURI: String? = if let img = state.agentIcons[agent.id] ?? state.host?.agentIcon(agent, side: 24) {
-                    dataURI(for: img, cacheKey: "agent:\(agent.id)", side: 48)
-                } else {
-                    nil
-                }
-                return .init(
-                    id: agent.id,
-                    name: agent.name,
-                    installed: agent.installed,
-                    signedIn: state.isAgentSignedIn(agent),
-                    accountLabel: state.agentAccountLabel(agent),
-                    installState: installState,
-                    installMessage: installMessage,
-                    icon: iconURI
-                )
-            }
-            : []
+        let agents = shouldSendAgents
+            ? OnboardingPageState.agents(agentsModel, importImages, immersiveSignIn: state.isAgentSignedIn)
+            : nil
 
         let curatedBackdrops: [(id: String?, name: String)] = [
             (nil, "None"),
@@ -92,7 +64,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             && (state.stage == .importData
                 || ((state.stage == .permissions || state.stage == .mobileQR) && importerModel.phase != .idle))
         let importerPayload: OnboardingPageState.Importer? = shouldSendImporter
-            ? OnboardingPageState.importer(importerModel, importImages, installedBrowsersOnly: true)
+            ? OnboardingPageState.importer(importerModel, importImages)
             : nil
         let shouldSendPermissionIcons = isOverlay && state.stage == .permissions
 
@@ -156,8 +128,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             appIcon: shouldSendPermissionIcons ? dataURI(for: state.appIcon, cacheKey: "appIcon", side: 152) : nil,
             computerUseIcon: shouldSendPermissionIcons ? state.computerUseIcon.flatMap { dataURI(for: $0, cacheKey: "cuIcon", side: 128) } : nil,
             splashReplayNonce: state.splashReplayNonce,
-            agentsLoaded: shouldSendAgents ? agentsModel.loaded : false,
-            agents: agentPayloads,
+            agents: agents,
             signInAccounts: signIn?.accounts ?? .null,
             signInReadiness: signIn?.readiness ?? .null,
             launchAtLogin: state.launchAtLogin,
@@ -204,7 +175,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
             return [:]
         }
-        if let reply = try await agentsCall(op, params) { return reply }
+        if let reply = try await agentsCall(op, params, context: context) { return reply }
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
@@ -236,8 +207,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
-        case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
-        case "cmuxSignIn": state.sound.play(.interact); state.onSignInToCmux?()
         case "nudgeContinue":
             state.triggerContinueNudge()
         case "goBack":
@@ -267,16 +236,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
         case "toggleLaunchAtLogin":
             state.toggleLaunchAtLogin()
-        case "agentSignIn":
-            if let id = params["id"]?.stringValue, !id.isEmpty {
-                state.sound.play(.interact)
-                state.model.agents.signIn(id)
-            }
-        case "agentInstall":
-            if let id = params["id"]?.stringValue, !id.isEmpty {
-                state.sound.play(.interact)
-                state.model.agents.install(id)
-            }
+        case "agentSignIn", "agentInstall":
+            let operation = action == "agentSignIn" ? "signIn" : "install"
+            _ = try await agentsCall("cmux.onboarding.agents.\(operation)", params, context: context)
         case "setInlineSignInActive":
             state.isAgentsInlineSignInActive = params["active"]?.boolValue == true
         case "allowPermission":
@@ -297,9 +259,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 // task-owner: one sign-in refresh on returning from handoff; ends with the read.
                 Task { [model = state.model] in await model.agents.source?.onboardingSignIn?.refresh() }
             }
-        case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
+        case "cmuxSignIn" where context.userGesture:
+            state.sound.play(.interact)
+            if let signIn = state.onSignInToCmux { signIn() } else { state.model.account.signInToCmux() }
         case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
-            state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
+            let plan = params["plan"]?.stringValue
+            state.sound.play(.interact)
+            if let openBilling = state.onOpenBilling { openBilling(plan) } else { state.model.account.openBilling(plan: plan) }
         case "importDetect":
             state.sound.play(.interact)
             state.model.importer.redetect()
@@ -416,29 +382,30 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         return [:]
     }
 
-    /// The card's Agents ops, which the shared list sends (`ops.ts` `OPS.signIn`, `OPS.install`,
-    /// `OPS.accountsRun`): only on the Agents stage. Nil for any other op.
-    private func agentsCall(_ op: String, _ params: JSONValue) async throws -> JSONValue? {
+    /// Gestures from the shared Agents list and the inline sign-in card.
+    private func agentsCall(_ op: String, _ params: JSONValue, context: PageCallContext) async throws -> JSONValue? {
         let agents = state.model.agents
         switch op {
         case "cmux.onboarding.agents.signIn", "cmux.onboarding.agents.install":
-            guard state.stage == .agents else { throw PageError.invalidParams("\(op) is the Agents stage's") }
+            try spendAgentGesture(op, context)
             guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id is required") }
             state.sound.play(.interact)
             if op.hasSuffix(".signIn") { agents.signIn(id) } else { agents.install(id) }
             return [:]
         case "cmux.onboarding.agents.openPage":
-            // A missing agent's setup guide (the vendor's install page beside Install): only those pages, in
-            // another app, so the stage steps aside for it first (the hand-off route's external link).
+            try spendAgentGesture(op, context)
             guard let raw = params["url"]?.stringValue, let url = URL(string: raw),
-                  OnboardingAgent.installPages.values.contains(url) else { throw PageError.invalidParams("not an agent's install page") }
-            state.model.handoff.begin(.externalLink)
-            state.model.services.openExternal(url)
+                  OnboardingAgent.installPages.values.contains(url) || raw == "https://chatgpt.com/settings/usage"
+            else { throw PageError.invalidParams("not an agent setup or account page") }
+            state.model.account.openExternal(url)
             return [:]
         case OnboardingSignIn.op:
-            guard state.stage == .agents, let signIn = agents.source?.onboardingSignIn else { throw PageError.unknownOp(op) }
+            guard surface == .overlay, state.stage == .agents, let signIn = agents.source?.onboardingSignIn
+            else { throw PageError.unknownOp(op) }
+            let action = params["action"]?.stringValue ?? ""
+            if !OnboardingSignIn.followUps.contains(action) { try spendAgentGesture(op, context) }
             let reply = try await signIn.forward(params)
-            if params["action"]?.stringValue == "signInFinish", reply["finished"] != nil {
+            if action == "signInFinish", reply["finished"] != nil {
                 state.model.agents.refresh(recheck: true)
                 state.refreshClaudeCLISignIn()
                 state.sound.play(.granted)
@@ -447,6 +414,14 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         default:
             return nil
         }
+    }
+
+    private func spendAgentGesture(_ op: String, _ context: PageCallContext) throws {
+        guard surface == .overlay, state.stage == .agents else { throw PageError.invalidParams("\(op) is the Agents stage's") }
+        guard context.userGesture, let event = context.gestureEvent, event != spentAgentGesture else {
+            throw PageError(code: PageNativeOp.userOnlyCode, message: "\(op) runs only on its own click or key in the window")
+        }
+        spentAgentGesture = event
     }
 
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
