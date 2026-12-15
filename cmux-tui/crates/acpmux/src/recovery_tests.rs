@@ -137,6 +137,7 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
     for (message, dead, want) in [
         ("Not logged in · Please run /login", false, Some(kind::AUTH_SIGNED_OUT)),
         ("Invalid API key · Fix external API key", false, Some(kind::AUTH_SIGNED_OUT)),
+        ("log in to Muse before opening a session", false, Some(kind::AUTH_SIGNED_OUT)),
         (
             "agent process closed (claude): Not logged in · Please run /login",
             true,
