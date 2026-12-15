@@ -609,6 +609,21 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
     assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
+    // A gateway's own 5xx is an outage that ends when the gateway answers again: waited out, not
+    // used up (2026-12-14: two Codex lanes used up every attempt on this 502 and sat failed).
+    for gateway in [
+        "unexpected status 502 Bad Gateway: upstream request failed, url: http://gw.invalid/v1/responses",
+        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}}",
+        "unexpected status 504 Gateway Timeout",
+    ] {
+        assert_eq!(
+            crate::turn_errors::resume_cause(gateway, gateway).and_then(RetryReason::from_cause),
+            Some(RetryReason::Transport),
+            "{gateway}"
+        );
+        assert!(super::waits_it_out(RetryReason::Transport, gateway, &delays), "{gateway}");
+        assert!(!super::waits_it_out(RetryReason::Transport, gateway, &[]), "{gateway}");
+    }
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
     assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
     assert!(!super::waits_it_out(RetryReason::Transport, refused, &[]));

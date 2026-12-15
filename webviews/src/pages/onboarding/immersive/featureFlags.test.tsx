@@ -87,7 +87,7 @@ test("StepDots keeps Cloud and billing out of onboarding even when legacy flags 
     featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn")).toHaveLength(5);
 
   await push(
     makePayload({
@@ -95,13 +95,13 @@ test("StepDots keeps Cloud and billing out of onboarding even when legacy flags 
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(8);
-  expect(labels[4]).toContain("iPhone");
+  expect(labels).toHaveLength(6);
+  expect(labels[2]).toBe("Step 3: iPhone");
   expect(labels.some((l) => l?.includes("Plans"))).toBe(false);
   expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn")).toHaveLength(5);
 });
 
 test("StepDots filters legacy Plans entries from configured stages", async () => {

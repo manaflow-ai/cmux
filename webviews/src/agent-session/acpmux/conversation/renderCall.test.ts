@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { mcpCall } from "./mcpCalls";
-import { renderCall, renderId, renderPages } from "./renderCall";
+import { renderCall, renderId, renderPages, renderVersions, type RenderPage } from "./renderCall";
 import { noteKeptPrefix } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -198,6 +198,49 @@ describe("renderPages identity", () => {
     expect(renderPages(nextA)).toBe(aPages);
     expect(aPages.get("b-call")).toBeUndefined();
     expect(bPages.get("a-call")).toBeUndefined();
+  });
+
+  test("unrelated streaming reuses the selected render card's version projection", () => {
+    const html = "<p>First</p>";
+    const initial = tool({ id: "first", inputSummary: JSON.stringify({ html }) });
+    const updates = Array.from({ length: 512 }, (_, index) =>
+      tool({
+        id: `update-${index}`,
+        inputSummary: JSON.stringify({ html: `<p>Version ${index}</p>`, id: renderId(html) }),
+      }),
+    );
+    const first = [activity("row", initial, ...updates), reply("one")];
+    const artifact = { kind: "html", lang: "html", code: html, render: "first" } as const;
+    const pages = renderPages(first);
+    const versions = renderVersions(pages, artifact);
+    expect(versions).toHaveLength(513);
+    const next = [first[0]!, reply("two")];
+    noteKeptPrefix(next, first, 1, true);
+    expect(renderVersions(renderPages(next), artifact)).toBe(versions);
+
+    const changed = tool({
+      id: "new",
+      inputSummary: JSON.stringify({ html: "<p>Newest</p>", id: renderId(html) }),
+    });
+    const nextPages = renderPages([activity("row", initial, ...updates, changed)]);
+    const nextVersions = renderVersions(nextPages, artifact);
+    expect(nextVersions).toHaveLength(514);
+    expect(nextVersions?.at(-1)?.code).toBe("<p>Newest</p>");
+    expect(renderVersions(pages, artifact)).toBe(versions);
+    expect(versions).toHaveLength(513);
+
+    const alias = { ...artifact, render: "update-0" };
+    expect(renderVersions(pages, alias)?.every((version) => version.render === alias.render)).toBe(true);
+    expect(renderVersions(pages, artifact)?.every((version) => version.render === artifact.render)).toBe(true);
+  });
+
+  test("a caller-supplied mutable render map still reads its current calls", () => {
+    const page: RenderPage = { first: "first", id: "id", calls: [{ html: "<p>One</p>" }] };
+    const pages = new Map([["first", page]]);
+    const artifact = { kind: "html", lang: "html", code: "<p>One</p>", render: "first" } as const;
+    expect(renderVersions(pages, artifact)).toHaveLength(1);
+    page.calls.push({ html: "<p>Two</p>" });
+    expect(renderVersions(pages, artifact)).toHaveLength(2);
   });
 
   test("an unrelated tool update inside a render row retains the map, while a render update replaces it", () => {
