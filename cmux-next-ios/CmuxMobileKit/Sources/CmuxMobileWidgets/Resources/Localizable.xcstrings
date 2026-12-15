@@ -15,18 +15,18 @@
         "ja": {"stringUnit": {"state": "translated", "value": "Mac を cmux とペアリングすると、エージェントがウィジェットを作成できます。"}}
       }
     },
-    "Chief isn't connected. Open Chief and try again.": {
+    "Chief isn't connected. Open Chief on your Mac to write widgets.": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't connected. Open Chief and try again."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Chief ist nicht verbunden. Öffne Chief und versuche es erneut."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’est pas connecté. Ouvrez Chief et réessayez."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "Chief غير متصل. افتح Chief وحاول مرة أخرى."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Chief no está conectado. Abre Chief e inténtalo de nuevo."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 未連線。請開啟 Chief 後再試一次。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 未连接。请打开 Chief 后重试。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Chief에 연결되어 있지 않습니다. Chief를 열고 다시 시도하세요."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Chief に接続されていません。Chief を開いてもう一度お試しください。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't connected. Open Chief on your Mac to write widgets."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief ist nicht verbunden. Öffne Chief auf deinem Mac, um Widgets zu erstellen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’est pas connecté. Ouvrez Chief sur votre Mac pour créer des widgets."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief غير متصل. افتح Chief على جهاز Mac لإنشاء الودجات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no está conectado. Abre Chief en tu Mac para crear widgets."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 未連線。請在 Mac 上開啟 Chief 以建立小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 未连接。请在 Mac 上打开 Chief 以构建小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에 연결되어 있지 않습니다. 위젯을 만들려면 Mac에서 Chief를 여세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief に接続されていません。ウィジェットを作成するには Mac で Chief を開いてください。"}}
       }
     },
     "Couldn't send your request to Chief.": {
@@ -43,18 +43,18 @@
         "ja": {"stringUnit": {"state": "translated", "value": "リクエストを Chief に送信できませんでした。"}}
       }
     },
-    "Chief didn't answer in 4 minutes.": {
+    "Chief hasn't finished this widget yet.": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Chief didn't answer in 4 minutes."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Chief hat innerhalb von 4 Minuten nicht geantwortet."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’a pas répondu en 4 minutes."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "لم يردّ Chief خلال 4 دقائق."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Chief no respondió en 4 minutos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 在 4 分鐘內沒有回應。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 在 4 分钟内没有响应。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Chief가 4분 안에 응답하지 않았습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Chief が 4 分以内に応答しませんでした。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Chief hasn't finished this widget yet."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief hat dieses Widget noch nicht fertiggestellt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’a pas encore terminé ce widget."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم ينتهِ Chief من هذه الودجة بعد."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief aún no ha terminado este widget."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 尚未完成這個小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 尚未完成这个小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief가 아직 이 위젯을 완성하지 않았습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief はまだこのウィジェットを完成させていません。"}}
       }
     },
     "%@ needs a fix": {

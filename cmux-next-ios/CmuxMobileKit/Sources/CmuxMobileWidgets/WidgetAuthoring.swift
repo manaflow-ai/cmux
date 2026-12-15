@@ -124,7 +124,7 @@ public struct WidgetAuthorUnavailable: Error, LocalizedError, Sendable {
 }
 
 extension WidgetAuthorUnavailable {
-    public static var agentOffline: Self { Self(reason: String(localized: "Chief isn't connected. Open Chief and try again.", bundle: .module)) }
+    public static var agentOffline: Self { Self(reason: String(localized: "Chief isn't connected. Open Chief on your Mac to write widgets.", bundle: .module)) }
     public static var notSent: Self { Self(reason: String(localized: "Couldn't send your request to Chief.", bundle: .module)) }
-    public static var noAnswer: Self { Self(reason: String(localized: "Chief didn't answer in 4 minutes.", bundle: .module)) }
+    public static var noAnswer: Self { Self(reason: String(localized: "Chief hasn't finished this widget yet.", bundle: .module)) }
 }

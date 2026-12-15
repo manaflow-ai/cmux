@@ -263,6 +263,7 @@ public struct AgentWidgetStudioScreen: View {
     @State private var showsCode = false
     @State private var sentInitial = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: WidgetStudioModel, initialRequest: String? = nil, demo: Bool = false) {
         self.model = model
@@ -320,7 +321,7 @@ public struct AgentWidgetStudioScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.lines.count) {
-                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -404,7 +405,7 @@ public struct AgentWidgetStudioScreen: View {
             .frame(maxWidth: .infinity)
             .frame(minHeight: model.family == .large && model.draft != nil ? 426 : 214)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .animation(.snappy, value: model.family)
+            .animation(reduceMotion ? nil : .snappy, value: model.family)
         }
     }
 
