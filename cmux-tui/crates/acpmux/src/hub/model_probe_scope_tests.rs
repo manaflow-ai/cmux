@@ -34,14 +34,19 @@ async fn the_copilot_tab_keeps_only_github_copilots_models() {
     hub.remember_models_from("github-copilot", Some(&options), None, hub.model_lists.stamp());
     assert_eq!(
         ids(&hub, "github-copilot"),
-        ["github-copilot/gpt-5-mini", "github-copilot/claude-opus-5.5", "github-copilot-enterprise/gpt-5.5"]
+        [
+            "github-copilot/gpt-5-mini",
+            "github-copilot/claude-opus-5.5",
+            "github-copilot-enterprise/gpt-5.5"
+        ]
     );
 }
 
 #[tokio::test]
 async fn the_openrouter_tab_keeps_only_openrouters_models() {
     let hub = copilot_hub();
-    let options = model_options(&["opencode/big-pickle", "openrouter/openai/gpt-5.4-mini", "morph-ultra/x"]);
+    let options =
+        model_options(&["opencode/big-pickle", "openrouter/openai/gpt-5.4-mini", "morph-ultra/x"]);
     hub.remember_models_from("openrouter", Some(&options), None, hub.model_lists.stamp());
     assert_eq!(ids(&hub, "openrouter"), ["openrouter/openai/gpt-5.4-mini"]);
 }
@@ -80,4 +85,23 @@ for line in sys.stdin:
     assert!(crate::recovery::probe_wants_sign_in(&message), "{message}");
     assert!(message.contains("opencode auth login --provider github-copilot"), "{message}");
     assert!(ids(&hub, "github-copilot").is_empty());
+}
+
+/// A disk copy kept before scoping (the person's: 87 `opencode/*` and 3 `morph-ultra/*` models
+/// under Copilot) is served with only Copilot's models, never the borrowed ones.
+#[test]
+fn a_kept_copilot_list_serves_only_copilots_models() {
+    let mut list = crate::live_models::AcpModelList {
+        models: vec![
+            ("opencode/big-pickle".into(), "Big Pickle".into()),
+            ("morph-ultra/x".into(), "X".into()),
+            ("github-copilot/gpt-5-mini".into(), "GPT-5 mini".into()),
+        ],
+        efforts: [("opencode/big-pickle".to_owned(), vec!["high".to_owned()])].into(),
+        ..Default::default()
+    };
+    super::super::provider_scope::scope_list("github-copilot", &mut list);
+    let ids: Vec<_> = list.models.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["github-copilot/gpt-5-mini"]);
+    assert!(list.efforts.is_empty());
 }

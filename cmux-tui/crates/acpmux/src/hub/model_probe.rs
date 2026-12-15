@@ -136,6 +136,8 @@ impl Hub {
         fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
+        let (opts, listed) = provider_scope::scope_for(&self.config, agent, config_options, models);
+        let (config_options, models) = (opts.as_ref(), listed.as_ref());
         let options = config_options.and_then(Value::as_array);
         let mut list = options
             .and_then(|opts| {
@@ -254,7 +256,9 @@ impl Hub {
                 if entry.profile != AcpCache::profile_key(profile) {
                     return None;
                 }
-                Some((name.clone(), entry.list.clone()))
+                let mut list = entry.list.clone();
+                provider_scope::scope_list(&crate::config::derive_family(name, profile), &mut list);
+                Some((name.clone(), list))
             })
             .collect();
         drop(cached);
@@ -985,6 +989,8 @@ mod efforts;
 mod early_options;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
+#[path = "provider_scope.rs"]
+mod provider_scope;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_parity_tests.rs"]
