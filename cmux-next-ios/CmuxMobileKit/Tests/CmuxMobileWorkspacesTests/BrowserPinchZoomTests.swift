@@ -25,6 +25,23 @@ import UIKit
         #expect(PagePinch.decide(couldZoomOut: false, scale: 1.02) == .rejected)
     }
 
+    /// The workspace reads its own web page's zoom; a terminal never keeps the pinch.
+    @Test func theWorkspaceReadsItsWebPagesZoom() throws {
+        let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory([:])), workspaceID: "ws-cmux")
+        source.opened()
+        source.activate("t-docs")
+        source.warmAhead("t-docs")
+        let scroll = try #require(source.existingBrowser("t-docs")).webView.scrollView
+        #expect(!source.contentCanZoomOut("t-docs"), "a page just loaded is at its smallest zoom")
+        // A smallest zoom under the page's current one: the page can zoom out.
+        scroll.minimumZoomScale = 0.5
+        #expect(source.contentCanZoomOut("t-docs"))
+        scroll.minimumZoomScale = scroll.zoomScale
+        #expect(!source.contentCanZoomOut("t-docs"))
+        #expect(!source.contentCanZoomOut("t-zsh"), "a terminal keeps opening the grid")
+        #expect(!source.contentCanZoomOut("t-claude"))
+    }
+
     @Test func aPageAHairAboveItsSmallestZoomIsAtIt() {
         #expect(TabsKitPageZoom.canZoomOut(zoomScale: 2.5, minimumZoomScale: 1))
         #expect(!TabsKitPageZoom.canZoomOut(zoomScale: 1.004, minimumZoomScale: 1))

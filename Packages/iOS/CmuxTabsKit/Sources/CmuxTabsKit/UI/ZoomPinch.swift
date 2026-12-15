@@ -19,6 +19,9 @@ struct PinchSample: Equatable {
 /// getting theirs; the screen decides per gesture whether
 /// the pinch drives the tab zoom.
 struct ZoomPinchGesture: UIGestureRecognizerRepresentable {
+    /// A finger comes down while no pinch runs: the moment a pinch is initiated, before the page's
+    /// own pinch has moved its zoom (`ZoomPinchSession.touchDownCanZoomOut`).
+    var onTouchDown: () -> Void = {}
     var onSample: (PinchSample) -> Void
 
     func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
@@ -27,7 +30,12 @@ struct ZoomPinchGesture: UIGestureRecognizerRepresentable {
         g.delaysTouchesBegan = false
         g.delaysTouchesEnded = false
         g.delegate = context.coordinator
+        context.coordinator.onTouchDown = onTouchDown
         return g
+    }
+
+    func updateUIGestureRecognizer(_ g: UIPinchGestureRecognizer, context: Context) {
+        context.coordinator.onTouchDown = onTouchDown
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -45,7 +53,15 @@ struct ZoomPinchGesture: UIGestureRecognizerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onTouchDown: () -> Void = {}
+
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        /// Each finger of a pinch about to start (never one added to a running pinch).
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g.state == .possible { onTouchDown() }
+            return true
+        }
     }
 }
 
@@ -54,11 +70,17 @@ struct ZoomPinchGesture: UIGestureRecognizerRepresentable {
 final class ZoomPinchSession {
     enum Decision { case pending, engaged, rejected }
     /// Pinch-in past this (relative scale) drives the zoom.
-    static let engageIn: CGFloat = 0.96
+    static let engageIn: CGFloat = PagePinch.engageIn
     /// Pinch-out on a grid card past this opens it.
     static let engageOut: CGFloat = 1.04
     /// The decision window from the gesture's start.
     static let decisionWindow: CFTimeInterval = 0.04
+
+    /// The active page could still zoom out when the latest finger came down (no pinch running):
+    /// the pinch it starts belongs to the page (`PagePinch`). Kept across `reset()`, taken at begin.
+    var touchDownCanZoomOut: Bool?
+    /// The page could zoom out when this pinch began; never re-read while it runs.
+    var pageCouldZoomOut = false
 
     var decision: Decision = .pending
     var start: PinchSample?
@@ -72,6 +94,7 @@ final class ZoomPinchSession {
 
     func reset() {
         decision = .pending
+        pageCouldZoomOut = false
         start = nil
         movementStart = nil
         tracker = nil

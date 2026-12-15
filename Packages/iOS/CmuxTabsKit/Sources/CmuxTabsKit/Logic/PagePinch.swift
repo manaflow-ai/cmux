@@ -17,7 +17,7 @@ enum PagePinch {
     /// The decision for one sample of a pinch on the page. `couldZoomOut` is the page's state when
     /// the pinch began, never re-read while it runs.
     static func decide(couldZoomOut: Bool, scale: CGFloat) -> Decision {
-        // Today's rule (red-first): the page's zoom is not read.
+        if couldZoomOut { return .rejected }
         if scale <= engageIn { return .engaged }
         if scale > rejectOut { return .rejected }
         return .pending
@@ -32,6 +32,6 @@ public enum TabsKitPageZoom {
 
     /// The page can still zoom out: `zoomScale` (a scroll view's) is above `minimumZoomScale`.
     public static func canZoomOut(zoomScale: CGFloat, minimumZoomScale: CGFloat) -> Bool {
-        zoomScale > minimumZoomScale
+        zoomScale > minimumZoomScale * (1 + epsilon)
     }
 }
