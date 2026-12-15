@@ -27,8 +27,8 @@ final class SidebarPriorityPanelView: NSView {
     let clip = ScrollReportingClipView()
     private lazy var fade = ScrollEdgeFadeView(scrollView: scroll)
     let document = FlippedDocument()
-    /// The drawn rows (`drawnIndices`), never one per chat.
-    var rows: [String: SidebarPriorityRowView] = [:]
+    /// The drawn rows (`drawnIndices`), never one per chat; detached reuse pool capped at `rowPoolLimit`.
+    var rows: [String: SidebarPriorityRowView] = [:]; var rowPool: [SidebarPriorityRowView] = []
     /// The Archived fold under the rows (`panel.archived`): its header, the open fold's chat rows and its Show More.
     /// Folded it holds no chat row.
     let archivedHeader = SidebarSectionHeaderView()
@@ -192,8 +192,8 @@ final class SidebarPriorityPanelView: NSView {
             opensUntil[ObjectIdentifier(row)] = nil
             leaving.append((row, NSRect(x: frame.minX, y: top, width: frame.width, height: 0)))
         }
-        let drawn = drawnIndices()
-        var kept = Set<String>()
+        let drawn = drawnIndices(), now = Date()
+        var kept = Set<String>(minimumCapacity: drawn.count)
         var previous: Int?
         runTop = nil
         for index in drawn {
@@ -203,16 +203,16 @@ final class SidebarPriorityPanelView: NSView {
             let frame = slotFrame(index, width: width)
             kept.insert(entry.id)
             if let row = rows[entry.id] {
-                if row.entry != entry { row.configure(entry); listWork.configured() }
+                if row.entry != entry { row.configure(entry, now: now); listWork.configured() }
                 targets.append((row, frame))
                 runTop = nil
             } else if let was = placed.places[entry.id], was + 1 < placed.tops.count {
-                let row = mount(entry)
+                let row = mount(entry, now: now)
                 row.frame = NSRect(x: 0, y: placed.tops[was], width: width, height: placed.tops[was + 1] - placed.tops[was])
                 targets.append((row, frame))
                 runTop = nil
             } else {
-                let row = mount(entry)
+                let row = mount(entry, now: now)
                 let top = runTop ?? frame.minY
                 runTop = top
                 row.frame = NSRect(x: 0, y: top, width: width, height: 0)
@@ -246,7 +246,7 @@ final class SidebarPriorityPanelView: NSView {
             }
             for (row, frame) in landing { row.slot = frame }
             listWork.laidOut(landing.count)
-            for row in closing + leaving.map(\.0) { row.removeFromSuperview() }
+            for row in closing + leaving.map(\.0) { recycle(row) }
             closing = []
             opensUntil = [:]
             return
@@ -281,8 +281,8 @@ final class SidebarPriorityPanelView: NSView {
                 row.animator().alphaValue = 0
             }
         }, settleAtSleep: { [weak self] in self?.placeRows(animated: false) }, completion: { [weak self, opens, gone] in
-            for row in gone { row.removeFromSuperview() }
-            guard let self else { return }
+            guard let self else { for row in gone { row.removeFromSuperview() }; return }
+            for row in gone { self.recycle(row) }
             self.closing.removeAll { row in gone.contains { $0 === row } }
             // A row whose open a later move took over keeps clipping until that move ends.
             for row in opens where self.opensUntil[ObjectIdentifier(row)] == current {
