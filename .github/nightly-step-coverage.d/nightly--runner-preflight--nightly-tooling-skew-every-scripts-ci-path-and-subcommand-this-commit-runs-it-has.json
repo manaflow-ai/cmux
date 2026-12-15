@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "runner-preflight",
+  "step": "Nightly tooling-skew (every scripts/ci path and subcommand this commit runs, it has)",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate macOS jobs select a pinned Xcode",
+  "note": "tests/test_nightly_tooling_skew.py runs .github/scripts/nightly/tooling_skew.py on the pull request's checked-in tree (git HEAD), the same check the preflight runs on the workflow commit"
+}
