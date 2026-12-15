@@ -542,6 +542,12 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a

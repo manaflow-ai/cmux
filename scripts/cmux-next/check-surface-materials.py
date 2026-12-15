@@ -28,6 +28,7 @@ Rules:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -216,6 +217,9 @@ def unmarked_surfaces(text: str) -> list[int]:
     """The 1-based lines of the floating glass elements with no host glass of their own and no allowance. A class
     held in a const of the same file (`const popupClassName = cx("ui-popup ui-glass ...")`) counts as the tag's when
     the tag's className names it."""
+    # Neither a direct className nor a local const can match both POPUP and GLASS unless both tokens appear in text.
+    if "ui-popup" not in text or "ui-glass" not in text:
+        return []
     floating_names = [
         m.group(1)
         for m in CONST.finditer(text)
@@ -236,11 +240,17 @@ def unmarked_surfaces(text: str) -> list[int]:
 
 
 def native_materials(text: str) -> set[str]:
+    # Blanked comment lines can only remove single-line matches, never create one: skip line splitting for files
+    # that do not contain any glass or card-veil constructor token.
+    has_real = REAL_GLASS.search(text) is not None
+    has_veil = "CardSurfaceView(" in text
+    if not has_real and not has_veil:
+        return set()
     body = "\n".join(code_lines(text))
     found = set()
-    if REAL_GLASS.search(body):
+    if has_real and REAL_GLASS.search(body):
         found.add("real-glass")
-    if CARD_VEIL.search(body):
+    if has_veil and CARD_VEIL.search(body):
         found.add("card-veil")
     return found
 
@@ -259,10 +269,26 @@ def check(root: Path) -> list[str]:
     sources = root / NATIVE_ROOT
     seen: dict[str, set[str]] = {}
     if sources.is_dir():
-        for path in sorted(sources.rglob("*.swift")):
-            materials = native_materials(path.read_text(errors="replace"))
+        sources_str = str(sources)
+        swift_paths: list[tuple[str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(sources_str):
+            dirnames.sort()
+            for fname in filenames:
+                if fname.endswith(".swift"):
+                    full = os.path.join(dirpath, fname)
+                    rel = os.path.relpath(full, sources_str).replace(os.sep, "/")
+                    swift_paths.append((rel, full))
+        swift_paths.sort()
+        for rel, full in swift_paths:
+            with open(full, "rb") as fh:
+                raw = fh.read()
+            if (b"Glass" not in raw and b".glassEffect(" not in raw and b"CardSurfaceView(" not in raw
+                    and b"NSVisualEffectView(" not in raw and b"FindPillView(" not in raw
+                    and b"OverlaySurfaceView(" not in raw):
+                continue
+            materials = native_materials(raw.decode("utf-8", errors="replace"))
             if materials:
-                seen[path.relative_to(sources).as_posix()] = materials
+                seen[rel] = materials
 
     for rel, materials in seen.items():
         kind = native.get(rel)
@@ -290,11 +316,30 @@ def check(root: Path) -> list[str]:
     web = root / WEB_ROOT
     unmarked: set[str] = set()
     if web.is_dir():
-        for path in sorted(web.rglob("*.tsx")):
-            rel = path.relative_to(web).as_posix()
-            if not rel.startswith(WEB_SCOPES) or SKIP_WEB.search("/" + rel):
+        web_str = str(web)
+        web_paths: list[tuple[str, str]] = []
+        for scope in WEB_SCOPES:
+            scope_root = os.path.join(web_str, scope.rstrip("/"))
+            if not os.path.isdir(scope_root):
                 continue
-            for line in unmarked_surfaces(path.read_text(errors="replace")):
+            for dirpath, dirnames, filenames in os.walk(scope_root):
+                dirnames[:] = sorted(d for d in dirnames if d not in ("prototypes", "test"))
+                for fname in filenames:
+                    if not fname.endswith(".tsx") or ".gallery." in fname or ".test." in fname:
+                        continue
+                    full = os.path.join(dirpath, fname)
+                    rel = os.path.relpath(full, web_str).replace(os.sep, "/")
+                    if SKIP_WEB.search("/" + rel):
+                        continue
+                    web_paths.append((rel, full))
+        web_paths.sort()
+        for rel, full in web_paths:
+            with open(full, "rb") as fh:
+                raw = fh.read()
+            if b"ui-popup" not in raw or b"ui-glass" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            for line in unmarked_surfaces(text):
                 unmarked.add(rel)
                 if rel not in pending:
                     errors.append(
