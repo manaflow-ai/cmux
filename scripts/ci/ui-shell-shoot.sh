@@ -18,8 +18,10 @@
 #     --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark \
 #     --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar
 #
+# CMUX_UI_SHOOT_BATCH_SIZE opts into grouping adjacent same-host scenes in parallel mode (default 1).
+# Batches never reduce the number of independent work items below the useful worker count.
 # --scene takes a comma list; each scene's host comes from scripts/cmux-next/check-ui-shell-scenes.py
-# --product-for, and only those hosts build. OUT defaults to Prototypes/UiLayerHost/.build/ui-shell-shoot; the tar
+# catalog (legacy --product-for fallback), and only those hosts build. OUT defaults to Prototypes/UiLayerHost/.build/ui-shell-shoot; the tar
 # is OUT's parent's ui-shell-shoot.tar. On a fleet step the Xcode is chosen the way run-swift-testing-suites.sh
 # chooses it. Prints `ui-shell-shoot: {...}` with the timings.
 set -euo pipefail
@@ -103,13 +105,47 @@ products=()
 if [ "$mode" = shoot ] && [ "$gallery" = 1 ]; then
   products=(cmux-ui-gallery)
 elif [ "$mode" = shoot ]; then
-  IFS=',' read -r -a scene_list < <(printf '%s\n' "$scenes")
-  for scene in "${scene_list[@]}"; do
-    scene="$(echo "$scene" | tr -d '[:space:]')"
-    [ -n "$scene" ] || continue
-    product="$(python3 "$scene_check" --product-for "$scene")"
+  scene_plan="$(python3 - "$scene_check" "$scenes" <<'PY'
+import json
+import subprocess
+import sys
+
+checker, scenes_raw = sys.argv[1:]
+scenes = [s.strip() for s in scenes_raw.split(",") if s.strip()]
+if not scenes:
+    sys.exit("ui-shell-shoot: no scenes requested")
+
+# The JSON listing is sorted by product, whereas --product-for uses manifest
+# order. Preserve the latter for ambiguous scenes and older checkers.
+candidates = {}
+try:
+    info = json.loads(subprocess.check_output([sys.executable, checker, "--json"], text=True, timeout=30))
+    for product, meta in info.items():
+        if product != "cmux-ui-gallery":
+            for scene in meta["scenes"]:
+                candidates.setdefault(scene, set()).add(product)
+except (subprocess.SubprocessError, OSError, ValueError, TypeError, AttributeError, KeyError):
+    candidates = {}
+
+resolved = {}
+for scene in scenes:
+    if scene not in resolved:
+        matches = candidates.get(scene, set())
+        if len(matches) == 1:
+            product = next(iter(matches))
+        else:
+            product = subprocess.check_output(
+                [sys.executable, checker, "--product-for", scene], text=True, timeout=30
+            ).strip()
+        if not product or any(c in product + scene for c in "\t\r\n"):
+            sys.exit("ui-shell-shoot: invalid scene plan entry")
+        resolved[scene] = product
+    print(resolved[scene] + "\t" + scene)
+PY
+  )"
+  while IFS=$'\t' read -r product scene; do
     case " ${products[*]-} " in *" $product "*) ;; *) products+=("$product") ;; esac
-  done
+  done < <(printf '%s\n' "$scene_plan")
 else
   product_names="$(list_products)"
   HOST_PRODUCTS=()
@@ -313,7 +349,7 @@ mkdir -p "$out"
 status=0
 t=$(now)
 # Shoot scenes in parallel across isolated ephemeral HOME/TMPDIR worlds (zero WindowServer focus, zero TCC, ~61 MB/proc).
-python3 - "$bin_dir" "$out" "$build_s" "$scenes" "$variant" "$appearance" "$scene_check" "$jobs" "${products[@]}" <<'PY' || status=$?
+python3 - "$bin_dir" "$out" "$build_s" "$scene_plan" "$variant" "$appearance" "$jobs" "${products[@]}" <<'PY' || status=$?
 import concurrent.futures
 import json
 import os
@@ -324,30 +360,12 @@ import sys
 import tempfile
 import time
 
-bin_dir, out, build_s, scenes_raw, variant, appearance, scene_check, jobs_raw, *products = sys.argv[1:]
+bin_dir, out, build_s, scene_plan, variant, appearance, jobs_raw, *products = sys.argv[1:]
 default_jobs = min(os.cpu_count() or 4, 8)
 jobs = max(1, int(jobs_raw)) if jobs_raw.strip() else default_jobs
-scene_list = [s.strip() for s in scenes_raw.split(",") if s.strip()]
-
-# Resolve scene -> product in a single check-ui-shell-scenes.py invocation.
-scene_to_product = {}
-if os.path.isfile(scene_check):
-    try:
-        info = json.loads(subprocess.check_output([sys.executable, scene_check, "--json"], text=True, timeout=30))
-        for prod, meta in info.items():
-            if prod == "cmux-ui-gallery":
-                continue
-            for sc in (meta.get("scenes") or []):
-                scene_to_product[sc] = prod
-    except Exception:
-        pass
-
-tasks = []
-for sc in scene_list:
-    prod = scene_to_product.get(sc)
-    if not prod:
-        prod = subprocess.check_output([sys.executable, scene_check, "--product-for", sc], text=True, timeout=30).strip()
-    tasks.append((prod, sc))
+# Reuse exactly the plan that selected the built products.
+tasks = [tuple(line.split("\t", 1)) for line in scene_plan.splitlines()]
+scene_list = [scene for _, scene in tasks]
 
 host_args = []
 if variant:
@@ -355,7 +373,16 @@ if variant:
 if appearance:
     host_args += ["--appearance", appearance]
 
-# When jobs == 1, group scenes by product (exact legacy invocation); otherwise fan out per-scene in parallel.
+# Opt in to bounded same-product batching to amortize renderer startup.
+# Keep the legacy serial path and the default one-process-per-scene behavior.
+batch_raw = os.environ.get("CMUX_UI_SHOOT_BATCH_SIZE", "").strip() or "1"
+try:
+    batch_size = int(batch_raw)
+    if batch_size < 1:
+        raise ValueError
+except ValueError:
+    sys.exit("ui-shell-shoot: CMUX_UI_SHOOT_BATCH_SIZE must be a positive integer")
+
 work_items = []
 if jobs <= 1 or len(tasks) <= 1:
     for prod in products:
@@ -363,8 +390,22 @@ if jobs <= 1 or len(tasks) <= 1:
         if mine:
             work_items.append((prod, ",".join(mine), os.path.join(out, "." + prod)))
 else:
-    for idx, (prod, sc) in enumerate(tasks):
-        work_items.append((prod, sc, os.path.join(out, f".shot-{idx}-{prod}")))
+    # Preserve the request order and leave enough work for every useful slot.
+    # Do not coalesce repeated scenes into the same invocation.
+    limit = min(batch_size, max(1, len(tasks) // jobs))
+    idx = 0
+    while idx < len(tasks):
+        prod, sc = tasks[idx]
+        group = [sc]
+        end = idx + 1
+        while end < len(tasks) and len(group) < limit:
+            next_prod, next_scene = tasks[end]
+            if next_prod != prod or next_scene in group:
+                break
+            group.append(next_scene)
+            end += 1
+        work_items.append((prod, ",".join(group), os.path.join(out, f".shot-{idx}-{prod}")))
+        idx = end
 
 def run_item(item):
     prod, sc_csv, folder = item
@@ -383,6 +424,19 @@ def run_item(item):
             "XDG_CACHE_HOME": os.path.join(home, ".cache"),
         })
         rc = subprocess.run(cmd, env=env, check=False).returncode
+    # A successful process can still omit part of a multi-scene batch.
+    if rc == 0 and jobs > 1 and "," in sc_csv:
+        try:
+            with open(os.path.join(folder, "receipt.json"), encoding="utf-8") as receipt:
+                data = json.load(receipt)
+            rendered = {shot.get("scene") for shot in data.get("shots", [])
+                        if shot.get("files") and not shot.get("error")}
+            missing = sorted(set(sc_csv.split(",")) - rendered)
+            if missing:
+                raise ValueError("missing scene images: " + ", ".join(missing))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"ui-shell-shoot: {prod}: incomplete batch: {error}", file=sys.stderr)
+            rc = 1
     return prod, folder, rc
 
 t0 = time.monotonic()
@@ -431,7 +485,8 @@ if errors:
 report = {
     "scenes": scene_list, "variant": variant or None, "appearances": [a for a in appearance.split(",") if a],
     "products": products, "build_s": float(build_s), "shoot_s": shoot_s, "host_total_ms": round(total_ms, 1),
-    "jobs": max_workers, "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
+    "jobs": max_workers, "renderer_invocations": len(results),
+    "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
     "files": [f for shot in shots for f in shot.get("files", [])], "shots": shots,
 }
 if errors:

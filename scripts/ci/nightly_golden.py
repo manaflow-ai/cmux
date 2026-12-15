@@ -298,8 +298,31 @@ def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_re
     return alert(repo, sha, err, "golden compile", run_url) if state == "failure" else 0
 
 
+def _ls_remote_golden(repo: str) -> tuple[str, str] | None:
+    """GOLDEN_REF read with `git ls-remote` over HTTPS: no REST core call. None when git could not answer."""
+    out = _git(["ls-remote", _remote_url(repo), GOLDEN_REF], _git_env())
+    if out is None or out.returncode != 0:
+        if out is not None:
+            print(f"nightly_golden: git ls-remote {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
+        return None
+    for line in out.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name.strip() == GOLDEN_REF and re.fullmatch(r"[0-9a-f]{40}", sha.strip()):
+            return "ok", sha.strip()
+    return "missing", ""
+
+
 def read_golden(repo: str) -> tuple[str, str]:
-    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
+    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref).
+
+    `git ls-remote` first, the REST read only when git cannot answer. 12-14 21:44Z (cmux run 49397634875, cf49c547
+    compiled green): every REST read of the ref came back "0 core calls left, held for NIGHTLY attest and publish"
+    (the gh shim's reserve on the job token's hour), so the ref never moved and feat-cmux-next read red with no code
+    cause. A git read spends no REST core call, so the reserve can never hold it.
+    """
+    got = _ls_remote_golden(repo)
+    if got is not None:
+        return got
     out = gh_run([f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"])
     if out.returncode == 0:
         try:
@@ -319,15 +342,74 @@ def _golden_at_or_past(repo: str, sha: str) -> bool:
         return False
     if now == sha:
         return True
+    return compare(repo, sha, now) in ("ahead", "identical")
+
+
+def _local_has(sha: str) -> bool:
+    out = _git(["cat-file", "-e", f"{sha}^{{commit}}"], {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return out is not None and out.returncode == 0
+
+
+def _local_ancestor(old: str, new: str) -> bool:
+    out = _git(["merge-base", "--is-ancestor", old, new], {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return out is not None and out.returncode == 0
+
+
+def compare(repo: str, base: str, head: str) -> str | None:
+    """GitHub's compare status of base...head ("ahead", "behind", "identical", "diverged"; None: unknown).
+
+    From this checkout's own history when it holds both commits (the verdict job's mirror checkout borrows the
+    mirror's full history), so the common case spends no REST core call; the REST compare only when it cannot say.
+    A shallow checkout proves an ancestry but never its absence, so there "diverged" is left to the REST read.
+    """
+    if base == head:
+        return "identical"
+    if _local_has(base) and _local_has(head):
+        if _local_ancestor(base, head):
+            return "ahead"
+        if _local_ancestor(head, base):
+            return "behind"
+        if not _is_shallow():
+            return "diverged"
     try:
-        return (gh_json(f"repos/{repo}/compare/{sha}...{now}") or {}).get("status") in ("ahead", "identical")
-    except Exception:  # noqa: BLE001
-        return False
+        return (gh_json(f"repos/{repo}/compare/{base}...{head}") or {}).get("status")
+    except Exception as exc:  # noqa: BLE001
+        print(f"nightly_golden: compare {base[:12]}...{head[:12]} failed: {exc}", file=sys.stderr)
+        return None
 
 
 # Seconds between the ref writes: five writes over 130 s.
 MOVE_WAITS = (10, 20, 40, 60)
 PUSH_TIMEOUT_S = 90
+
+
+def _remote_url(repo: str) -> str:
+    return f"https://github.com/{repo}.git"
+
+
+def _git_tokens() -> list[str]:
+    """The tokens git may write the ref with, best first: the step's cmux-bot App token (minted with Workflows
+    write, which a ref move across a .github/workflows change needs and github.token never has: run 49390988611's
+    push with github.token was refused and only the PATCH, sent as the App, moved the ref), then the job token."""
+    out: list[str] = []
+    for name in ("GH_APP_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        tok = os.environ.get(name) or ""
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _git_env(token: str | None = None) -> dict[str, str]:
+    """git's environment for github.com: TOKEN (default the job's) in an http.extraheader from the environment, never
+    on the command line or in the log; with no token, git asks anonymously (a public repo's ls-remote answers)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if token is None:
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                    "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"})
+    return env
 
 
 def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | None:
@@ -366,29 +448,31 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
     """
     if not expect:
         return False
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    if not token:
+    tokens = _git_tokens()
+    if not tokens:
         print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
         return False
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
-           "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
-    url = f"https://github.com/{repo}.git"
-    depth = ["--depth=1"] if _is_shallow() else []
-    got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], env)
-    if got is None or got.returncode != 0:
-        if got is not None:
-            print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"], env)
-    if out is None:
-        return False
-    if out.returncode != 0:
-        print(f"nightly_golden: git push {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]}", file=sys.stderr)
-    return True
+    url = _remote_url(repo)
+    if not _local_has(expect):
+        depth = ["--depth=1"] if _is_shallow() else []
+        got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], _git_env(tokens[-1]))
+        if got is None or got.returncode != 0:
+            if got is not None:
+                print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
+            return False
+    for n, token in enumerate(tokens, 1):
+        out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"],
+                   _git_env(token))
+        if out is not None and out.returncode == 0:
+            print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]} (token {n} of {len(tokens)})",
+                  file=sys.stderr)
+            return True
+        if out is not None:
+            # The whole refusal, one line: a tail cut at 300 characters showed only the URL (run 49390988611).
+            why = " | ".join(x.strip() for x in out.stderr.splitlines() if x.strip())[:600]
+            print(f"nightly_golden: git push {GOLDEN_REF} with token {n} of {len(tokens)} failed: {why}",
+                  file=sys.stderr)
+    return False
 
 
 def move_golden(repo: str, sha: str) -> bool:
@@ -414,11 +498,7 @@ def move_golden(repo: str, sha: str) -> bool:
         elif state == "missing":
             wrote = gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
         else:
-            try:
-                status = (gh_json(f"repos/{repo}/compare/{current}...{sha}") or {}).get("status")
-            except Exception as exc:  # noqa: BLE001
-                print(f"nightly_golden: compare {current[:12]}...{sha[:12]} failed: {exc}", file=sys.stderr)
-                status = None
+            status = compare(repo, current, sha)
             if status in ("behind", "diverged", "identical"):
                 return True  # a late compile of an older commit: the ref stays
             # force=true: the compare above already proved sha is ahead of the ref, and the workflow's concurrency

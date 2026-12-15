@@ -55,8 +55,9 @@ def pick(devices: dict[str, list[dict]], runtimes: list[dict] | None = None, pre
     """The UDID of an iPhone in `xcrun simctl list devices available -j`'s devices, or "".
 
     runtimes (`xcrun simctl list runtimes -j`'s list) maps the prefer builds to runtime identifiers. A pinned
-    runtime with an iPhone wins; else the newest iOS runtime with one; within a runtime, the newest-named
-    iPhone (the order sorting gives)."""
+    runtime with an iPhone wins; else the newest iOS runtime with one; within a runtime, an already-booted
+    iPhone wins over a shut-down one (avoiding an extra cold boot and duplicate simulator RAM), then the
+    newest-named iPhone."""
     pinned = {r.get("identifier") for r in runtimes or [] if r.get("buildversion") in prefer}
     found = []
     for runtime, items in devices.items():
@@ -65,8 +66,14 @@ def pick(devices: dict[str, list[dict]], runtimes: list[dict] | None = None, pre
             continue
         for device in items:
             if device.get("name", "").startswith("iPhone") and device.get("isAvailable", True):
-                found.append((runtime in pinned, version, device.get("name", ""), device["udid"]))
-    return max(found)[3] if found else ""
+                found.append((
+                    runtime in pinned,
+                    version,
+                    device.get("state") == "Booted",
+                    device.get("name", ""),
+                    device["udid"],
+                ))
+    return max(found)[4] if found else ""
 
 
 MADE_NAME = "iPhone (cmux-ci)"  # starts with iPhone, so the next pick on this Mac takes it

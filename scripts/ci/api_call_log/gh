@@ -264,7 +264,15 @@ if [ -z "$app_first" ] && [ "${API_CALL_LOG_RESERVE:-}" != on ] && [ -n "${API_C
   [ "${meth:-}" != GRAPHQL ] && [ "${ep:-}" != /rate_limit ] && [ -z "${offline:-}" ]; then
   case ${cmd:-} in
     "" | "?" | auth | config | help | version | alias | completion | extension | browse) ;;
-    *)
+    # gh's issue commands and its pr reads go over GraphQL, its own hour, and spend no core call: holding them
+    # spared NIGHTLY nothing. Until 2026-12-14 the hold killed billing-nightly's alert at its `gh issue list`
+    # (cmux run 49167046864), so a red nightly opened no issue.
+    issue) case ${sub:-} in list | view | create | edit | close | reopen | comment | status) ;; *) held=core ;; esac ;;
+    pr) case ${sub:-} in list | view | status) ;; *) held=core ;; esac ;;
+    *) held=core ;;
+  esac
+  if [ "$held" = core ]; then
+    held=""
       case $fp in
         [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
           _reserve_left() {
@@ -296,8 +304,7 @@ if [ -z "$app_first" ] && [ "${API_CALL_LOG_RESERVE:-}" != on ] && [ -n "${API_C
           unset -f _reserve_left
           ;;
       esac
-      ;;
-  esac
+  fi
 fi
 if [ -n "$held" ]; then
   set -- $held

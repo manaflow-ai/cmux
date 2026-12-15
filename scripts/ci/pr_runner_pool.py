@@ -365,6 +365,8 @@ OWNED_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:root-|side-|gui-|session-|fast-)?
 ROOT_PREFIX = "glaeda-root-"
 SIDE_PREFIX = "glaeda-side-"
 GUI_PREFIX = "glaeda-gui-"
+# Unified office GUI label (RFD 0185, cmux#78845): glaeda-gui-{std,light}-xcode-* and glaeda-session-* fold into it.
+MAC_GUI = "mac-gui"
 SESSION_PREFIX = "glaeda-session-"
 ROLE_NAMES = ("root", "side", "gui", "session")
 # Capability labels glaeda puts on some runners of an owned pool, requested
@@ -734,6 +736,9 @@ def gui_runner(choice: "Choice", owned_slots: Mapping[str, int]) -> str:
     if not choice.root_runner or not persistent(choice.runner):
         return ""
     label = gui_label(choice.runner)
+    if label and not choice.runner.startswith("glaeda-aws-") and owned_slots.get(MAC_GUI, 0) > 0:
+        # RFD 0185: unified office GUI label across all GUI-capable Macs, replacing narrow glaeda-gui-*-xcode-* subsets.
+        return MAC_GUI
     return label if owned_slots.get(label, 0) > 0 else ""
 
 
@@ -1133,7 +1138,7 @@ def routing_slots(raw: str | None, pr_xcode_app: str | None,
         return slots(raw, pr_xcode_app)
     labels = [label for pool_name in owned_pools(pr_xcode_app, order)
               for label in (pool_name, root_label(pool_name), side_label(pool_name), gui_label(pool_name))]
-    online = live_online(runners, labels)
+    online = live_online(runners, [*labels, MAC_GUI])
     # Keep zero-valued side labels so side_runner() can distinguish a live
     # listing with no side capacity from the snapshot fallback.
     return {label: count for label, count in online.items()
@@ -1498,9 +1503,11 @@ def carries_office_pool_label(runner: Mapping[str, Any], label: str) -> bool:
     names = runner_labels(runner)
     if label not in names:
         return False
+    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
+    if label == MAC_GUI:
+        return not aws_runner
     if not persistent(label):
         return True
-    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
     aws_pool = label.startswith("glaeda-aws-")
     return aws_runner == aws_pool
 

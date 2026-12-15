@@ -12,17 +12,15 @@ Leo, 2026-12-13: "continue improving our ci... make it faster and faster!!!!"
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_result_routing", ROOT / "scripts" / "ci" / "build_result.py")
-build_result = importlib.util.module_from_spec(SPEC)
-sys.modules["build_result_routing"] = build_result
-SPEC.loader.exec_module(build_result)
+# One module object for scripts/ci/build_result.py, whichever test imports it first (tests/test_script_module_loads.py).
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import build_result  # noqa: E402
 
 COMMIT = "a" * 40
 

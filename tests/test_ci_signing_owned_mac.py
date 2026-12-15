@@ -2139,6 +2139,82 @@ class TrustAgentRefreshTests(unittest.TestCase):
             self.assertIn("could not restart the trustd agent", done.stderr)
             self.assertIn("Signing keychain build.keychain is ready", done.stdout)
 
+    def test_live_sibling_signing_lease_skips_trustd_restart_while_dead_lease_restarts(self) -> None:
+        uid = os.getuid()
+        service = f"user/{uid}/com.apple.trustd.agent"
+        sibling = "cmux-signing-sibling-49401538246-2.keychain"
+        own_start = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(os.getpid())],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+        def run_with_sibling(lease_body: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+            with tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                bin_dir = tmp / "bin"
+                bin_dir.mkdir(exist_ok=True)
+                keychains = tmp / "keychains"
+                keychains.mkdir(exist_ok=True)
+                sibling_path = keychains / f"{sibling}-db"
+                sibling_path.write_text("")
+                leases = tmp / "leases"
+                leases.mkdir(exist_ok=True)
+                (leases / f"{sibling}.lease").write_text(lease_body)
+                sec_stub = (
+                    '#!/bin/sh\n'
+                    'echo "security $*" >> "$CALLS"\n'
+                    'case "$1" in\n'
+                    '  find-certificate) printf "%s\\n%s\\n" "-----END CERTIFICATE-----" "-----END CERTIFICATE-----";;\n'
+                    '  list-keychains)\n'
+                    '    case " $* " in\n'
+                    '      *" -s "*) ;;\n'
+                    f'      *) printf "    \\"%s\\"\\n" "{sibling_path}" ;;\n'
+                    '    esac\n'
+                    '    ;;\n'
+                    'esac\n'
+                    'exit 0\n'
+                )
+                stubs = {
+                    "security": sec_stub,
+                    "launchctl": '#!/bin/sh\necho "launchctl $*" >> "$CALLS"\nexit 0\n',
+                    "uuidgen": "#!/bin/sh\necho 00000000-0000-0000-0000-000000000000\n",
+                }
+                for name, body in stubs.items():
+                    (bin_dir / name).write_text(body)
+                    (bin_dir / name).chmod(0o755)
+                env = git_fixture_env.fixture_env({
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "HOME": os.fspath(tmp),
+                    "CALLS": os.fspath(tmp / "calls"),
+                    "CMUX_SECURITY_TOOL": os.fspath(bin_dir / "security"),
+                    "CMUX_LAUNCHCTL_TOOL": os.fspath(bin_dir / "launchctl"),
+                    "CMUX_KEYCHAIN_DIR": os.fspath(keychains),
+                    "CMUX_SIGNING_LEASE_DIR": os.fspath(leases),
+                    "CMUX_SIGNING_KEYCHAIN_STATE_DIR": os.fspath(tmp / "state"),
+                    "RUNNER_TEMP": os.fspath(tmp),
+                    "APPLE_CERTIFICATE_BASE64": "cDEy",
+                    "APPLE_CERTIFICATE_PASSWORD": "pw",
+                })
+                done = subprocess.run(
+                    ["bash", os.fspath(ROOT / "scripts/ci/signing-keychain.sh"), "create"],
+                    env=env, capture_output=True, text=True, timeout=30, check=False,
+                )
+                calls = (tmp / "calls").read_text().splitlines() if (tmp / "calls").exists() else []
+                return done, calls
+
+        # Live sibling lease: never kill trustd out from under the sibling's active codesign.
+        done, calls = run_with_sibling(f"{os.getpid()}\n{own_start}\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(any(c.startswith("launchctl ") for c in calls), f"unexpected launchctl call: {calls}")
+        self.assertIn("Keeping the trustd agent running", done.stdout)
+        self.assertIn(sibling, done.stdout)
+
+        # Dead/mismatched sibling lease: still restart trustd so a stale boot-time trustd refreshes.
+        done, calls = run_with_sibling("999999\nThu Jan  1 00:00:00 1970\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"launchctl kickstart -k {service}", calls)
+        self.assertIn("Restarted the trustd agent", done.stdout)
+
 
 class ClaimGateTests(unittest.TestCase):
     def test_gate(self) -> None:

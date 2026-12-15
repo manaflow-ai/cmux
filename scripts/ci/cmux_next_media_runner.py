@@ -119,6 +119,9 @@ def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
     if not pools:
         return "", f"no owned pool for the lane's Xcode pin ({pr_xcode_app or 'unset'})"
     if runners is not None:
+        mac_gui = pr_runner_pool.live_online(runners, [pr_runner_pool.MAC_GUI])[pr_runner_pool.MAC_GUI]
+        if mac_gui > 0:
+            return pr_runner_pool.MAC_GUI, f"{mac_gui} {pr_runner_pool.MAC_GUI} runner(s) online now"
         labels = [label for pool in pools
                   for label in (pr_runner_pool.session_label(pool), pr_runner_pool.gui_label(pool)) if label]
         slots, source = pr_runner_pool.live_online(runners, labels), "online now"
@@ -223,6 +226,9 @@ def pick_idle(*, same_repo: bool, owned: str | None, pr_xcode_app: str | None,
         return "", f"no owned pool for the lane's Xcode pin ({pr_xcode_app or 'unset'})"
     if runners is None:
         return "", "the owned runners could not be read, so no idle session runner is known"
+    mac_gui_free = pr_runner_pool.live_owned_free(runners, [pr_runner_pool.MAC_GUI])[pr_runner_pool.MAC_GUI]
+    if mac_gui_free > 0:
+        return pr_runner_pool.MAC_GUI, f"{mac_gui_free} idle runner(s) carry {pr_runner_pool.MAC_GUI} now"
     roles = (pr_runner_pool.gui_label,) if gui_only else (pr_runner_pool.session_label, pr_runner_pool.gui_label)
     for role in roles:
         for pool in pools:

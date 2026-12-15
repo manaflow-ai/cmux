@@ -44,6 +44,7 @@ ref_sha() {
 }
 attempt=0
 asked_tick=
+tick_tip=
 dead_head=
 while :; do
   if head=$(ref_sha nightly-next) && [ -n "$head" ]; then
@@ -67,6 +68,7 @@ while :; do
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
             gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+          tick_tip=$tip
           echo "feat-cmux-next moved to $tip: asked main's tick to promote the newest buildable commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
         else
           echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
@@ -78,7 +80,7 @@ while :; do
       echo "run ${same##* } (${same% *}) already has this commit: no retry"
       exit 0
     fi
-    if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID"; then
+    if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" ${tick_tip:+--tip "$tick_tip"}; then
       exit 0
     fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"

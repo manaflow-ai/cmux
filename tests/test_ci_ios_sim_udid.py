@@ -58,6 +58,22 @@ class PickTest(unittest.TestCase):
                    "com.apple.CoreSimulator.SimRuntime.iOS-26-9": [phone("iPhone 17", "OLD")]}
         self.assertEqual(ios_sim_udid.pick(devices, [], set()), "NEW")
 
+    def test_prefers_already_booted_iphone_within_runtime(self) -> None:
+        devices = {
+            R27: [
+                {**phone("iPhone 17 Pro", "BOOTED"), "state": "Booted"},
+                {**phone("iPhone 17 Pro Max", "SHUTDOWN"), "state": "Shutdown"},
+            ]
+        }
+        self.assertEqual(ios_sim_udid.pick(devices, RUNTIMES, set()), "BOOTED")
+
+    def test_pinned_runtime_still_beats_booted_on_other_runtime(self) -> None:
+        devices = {
+            R26: [{**phone("iPhone 17", "PINNED_SHUTDOWN"), "state": "Shutdown"}],
+            R27: [{**phone("iPhone 17 Pro", "UNPINNED_BOOTED"), "state": "Booted"}],
+        }
+        self.assertEqual(ios_sim_udid.pick(devices, RUNTIMES, {"23F77"}), "PINNED_SHUTDOWN")
+
 
 class CallersTest(unittest.TestCase):
     def test_no_caller_pins_a_major_ios_version(self) -> None:

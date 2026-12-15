@@ -71,6 +71,7 @@ max_pct = int(sys.argv[3])
 feed_path = pathlib.Path(sys.argv[4]) if sys.argv[4] else None
 limit = (dmg_size * max_pct) // 100
 dropped = []
+oversized_bases = []
 for delta in sorted(out_dir.glob("*.delta")):
     size = delta.stat().st_size
     if size >= limit:
@@ -78,6 +79,17 @@ for delta in sorted(out_dir.glob("*.delta")):
         print(f"discarding oversized delta {delta.name} ({size} bytes = {pct:.1f}% of {dmg_size}-byte DMG >= {max_pct}%)")
         delta.unlink()
         dropped.append(delta.name)
+        m = re.search(r"-(\d+)\.delta$", delta.name)
+        if m:
+            oversized_bases.append(m.group(1))
+if oversized_bases and not feed_path:
+    # Record pruned bases during prebuild so the keyed signing run skips
+    # recomputing already-proven-oversized deltas (e.g. x86_64/universal RCs).
+    record = out_dir / "oversized-bases.txt"
+    existing = set()
+    if record.is_file():
+        existing = {line.strip() for line in record.read_text(encoding="utf-8").splitlines() if line.strip().isdigit()}
+    record.write_text("\n".join(sorted(existing | set(oversized_bases))) + "\n", encoding="utf-8")
 if dropped and feed_path and feed_path.is_file():
     xml = feed_path.read_text(encoding="utf-8")
     for name in dropped:
@@ -109,6 +121,19 @@ python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
   --out "$previous" \
   --dates-out "$previous_dates" \
   ${reuse_args[@]+"${reuse_args[@]}"}
+
+# Drop previous DMGs whose delta was already proven oversized during prebuild so
+# generate_appcast on the signing Mac never recomputes and re-discards them.
+if [[ "${NIGHTLY_DELTAS_PREBUILD_ONLY:-}" != 1 && -n "${SPARKLE_PREBUILT_DELTAS_DIR:-}" && -f "${SPARKLE_PREBUILT_DELTAS_DIR}/oversized-bases.txt" ]]; then
+  while IFS= read -r oversized_base; do
+    [[ "$oversized_base" =~ ^[0-9]+$ ]] || continue
+    for candidate in "$previous"/*-"$oversized_base".dmg; do
+      [[ -f "$candidate" ]] || continue
+      echo "skipping previous base $(basename "$candidate"): prebuild already pruned oversized delta"
+      rm -f "$candidate"
+    done
+  done < "${SPARKLE_PREBUILT_DELTAS_DIR}/oversized-bases.txt"
+fi
 
 if ! compgen -G "$previous/*.dmg" >/dev/null; then
   echo "No previous $NIGHTLY_VARIANT archive; retaining the full-only appcast"

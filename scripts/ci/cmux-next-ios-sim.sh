@@ -17,8 +17,7 @@
 # Any MODE that boots a simulator also takes, as further `--arg`s (see "The simulator's options"
 # below): device=NAME (an iPhone type other than the default, e.g. --arg device=iPhone,16e or
 # --arg device=iPhone,17,Pro,Max; commas stand for spaces; an unknown type exits 3 with the list;
-# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), built
-# iPhone-only as ios-review-gate.yml's iPad leg is)
+# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), both native)
 # and reducemotion=1 (Reduce Motion on, read back in the simulator and in SUMMARY.md).
 # Through the fleet controller (hq build-fleet/cmd/controller/ios_next_sim_step.go), until its
 # change for these lands, they pass only after `shots` with at least one real scene, e.g.
@@ -362,11 +361,10 @@ mode="${1:-build}"
 #                    runtime's iPhone types, before anything is built; never another device.
 #                    device=ipad-13 (or a 13-inch iPad's name) is the 13-inch iPad App Review judges
 #                    the app on, device=ipad-air-11 the iPad Air 11-inch (M3) of the 2026-12-03
-#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). Every
-#                    app the step builds is then TARGETED_DEVICE_FAMILY=1, as that leg's is and as
-#                    every App Store build is (project.yml): on the iPad it runs in compatibility
-#                    mode, the layout a person and App Review get. Debug alone also targets iPad
-#                    (for the iPad mini foldable stand-in), a two-pane layout nobody installs.
+#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). The
+#                    app uses the device family declared by project.yml, so native iPad runs exercise
+#                    the same wide layout the shipping app provides. iPad mini remains the foldable
+#                    stand-in when the Duo leg runs.
 #   reducemotion=1   Reduce Motion on in every simulator of the step, before the app first launches
 #                    (`defaults write com.apple.Accessibility ReduceMotionEnabled` inside the booted
 #                    simulator), read back there and written to SUMMARY.md; the DEBUG app logs
@@ -375,7 +373,6 @@ mode="${1:-build}"
 # reducemotion.
 sim_device=""
 reduce_motion=0
-family_settings=()
 if [[ $# -gt 1 ]]; then
   sim_rest=()
   for arg in "${@:2}"; do
@@ -1225,10 +1222,6 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
   read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
-  # App Review's iPads (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
-  case "$device_name" in
-    "iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
-  esac
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
   sims="$(sim_set_dir "$work" "$(df -P "$work" | awk 'NR==2 {print $6}')")"
@@ -1295,9 +1288,6 @@ if [[ -z "$ui_products_job" ]]; then
 else
   note "- xcodegen: skipped (prebuilt UI products)"
 fi
-[[ ${#family_settings[@]} -eq 0 ]] ||
-  note "- simulator: $device_name, an iPad App Review uses: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
-
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
 # The worker checks the artifact digest. The consumer checks the build identity and exact
 # xctestrun before extracting the products. It still runs the ordinary isolated launch check.
@@ -1305,7 +1295,6 @@ ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
   dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
-  [[ ${#family_settings[@]} -eq 0 ]] || { echo "error: prebuilt UI products do not carry a device-family override" >&2; exit 3; }
   mkdir -p "$work/ui-products"
   unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-build.json -d "$work/ui-products" ||
     { echo "error: the ui-products input has no ui-build.json" >&2; exit 3; }
@@ -1542,7 +1531,6 @@ if [[ "$mode" == release-build ]]; then
   # sign=adhoc: the command's CODE_SIGN_IDENTITY=- signs it, with the simulator entitlements linked in.
   [[ "$release_sign" == adhoc ]] && build_settings=()
 fi
-build_settings+=(${family_settings[@]+"${family_settings[@]}"})
 if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
   # The NIGHTLY attach: the untagged cmux Dev app, no dev tag, so no build space.
   build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
@@ -1657,7 +1645,6 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_prebuild_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
-  ui_prebuild_args+=(${family_settings[@]+"${family_settings[@]}"})
   ios_sim_compilation_cache_settings "$dd_root/dd-ui"
   ui_prebuild_args+=(${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   [[ $run_kit -eq 1 ]] || ui_one_build=1
@@ -2050,7 +2037,9 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   t0=$SECONDS
   # xcodebuild sees only the default device set: the tests get their own new
   # iPhone there, deleted by its UDID afterwards (never another step's device).
-  test_udid="$(sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
+  # CMUX_CI_SIM_WARM_OK=1: xcodebuild test-without-building runs directly on an already-booted
+  # simulator, so leasing a pre-booted warm simulator skips cold creation and boot latency.
+  test_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$test_udid" "kit test"
   # Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
   # deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps
@@ -2483,7 +2472,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
-    ${family_settings[@]+"${family_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
+    ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   if [[ "$ui_config" == Demo ]]; then
     # Demo builds the Swift packages as Release (no DEBUG): the app's DEBUG code would reference package
     # symbols that are not built (LaunchMarksProbe). The same conditions as the Demo app build above.

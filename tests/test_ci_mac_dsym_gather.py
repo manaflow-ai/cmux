@@ -7,7 +7,6 @@ target/<triple>/release/<bin>.dSYM pointed at a deps/ dir that does not hold it.
 """
 from __future__ import annotations
 
-import importlib.util
 import re
 import subprocess
 import sys
@@ -17,10 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux-tui-mac-cargo-builds.sh"
-SPEC = importlib.util.spec_from_file_location("build_result_dsym_gather", ROOT / "scripts/ci/build_result.py")
-build_result = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = build_result
-SPEC.loader.exec_module(build_result)
+# One module object for scripts/ci/build_result.py, whichever test imports it first (tests/test_script_module_loads.py).
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import build_result  # noqa: E402
 
 TRIPLE = "x86_64-apple-darwin"
 

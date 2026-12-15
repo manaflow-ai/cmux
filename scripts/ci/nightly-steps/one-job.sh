@@ -64,20 +64,45 @@ case "${1:-}" in
         bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
     fi
     ;;
-  deltas-start)
+  deltas-start-early)
+    # Fired from notarize-nightly-dmg.sh right after Round 1 staples $APP_PATH and Round 2 deletes its
+    # signing keychain, so BinaryDelta runs during the ~5 min Round 2 Apple notarization wait instead of
+    # stalling deltas-join for 150 s before the Sparkle feed write.
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
-    # prebuild fetches its own).
+    [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}${ASC_API_KEY_P8_BASE64:-}${APPLE_CERTIFICATE_BASE64:-}" ] \
+      || { echo "error: early delta prebuild must run without secrets or tokens" >&2; exit 1; }
+    if [ -f "$state/nearest-deltas.pid" ]; then
+      exit 0
+    fi
     if [ -f "$state/nearest-bases.pid" ]; then
       python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
         || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
     fi
+    if [ "$TRACK" = nightly-next ] && [ -n "${CMUX_STAPLED_APP_PATH:-}" ] && [ -f "$CMUX_STAPLED_APP_PATH/Contents/CodeResources" ] \
+        && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
+        env SPARKLE_NEW_APP_DIR="$CMUX_STAPLED_APP_PATH" \
+        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+    fi
+    ;;
+  deltas-start)
+    state="$RUNNER_TEMP/nightly-helper-builds"
     [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
       || { echo "error: the background work beside the bundle's checks gets no key and no token" >&2; exit 1; }
-    # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
-    if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
-      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
-        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+    if [ -f "$state/nearest-deltas.pid" ]; then
+      echo "nearest-deltas already started during stapled-app notarization"
+    else
+      # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
+      # prebuild fetches its own).
+      if [ -f "$state/nearest-bases.pid" ]; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
+          || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
+      fi
+      # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
+      if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
+          bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+      fi
     fi
     if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ] \
         && [ ! -f "$state/notes-span.pid" ]; then

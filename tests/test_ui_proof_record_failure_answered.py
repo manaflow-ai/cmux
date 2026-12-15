@@ -22,8 +22,8 @@ SHA = "fde3a4199fb3e4f95e4d0f2071bb972c7b3a3dfb"
 FAILED_AT = "2026-12-14T22:45:48Z"
 
 
-def node(n: int, state: str, created: str, desc: str, sha: str = SHA) -> dict:
-    return {"number": n, "headRefOid": sha, "commits": {"nodes": [{"commit": {"status": {"context": (
+def node(n: int, state: str, created: str, desc: str, sha: str = SHA, updated: str = "2026-12-14T23:38:03Z") -> dict:
+    return {"number": n, "headRefOid": sha, "updatedAt": updated, "commits": {"nodes": [{"commit": {"status": {"context": (
         {"state": state, "createdAt": created, "description": desc})}}}]}}
 
 
@@ -64,6 +64,18 @@ class RecordFailureAnsweredTest(unittest.TestCase):
     def test_the_record_the_failure_was_judged_on_reruns_nothing(self) -> None:
         prs = [node(81988, "FAILURE", FAILED_AT, self.failure_desc())]
         self.assertEqual(self.sweep(prs, "2026-12-14T22:22:24Z"), [])
+
+    def test_a_pr_not_updated_since_its_failure_is_not_read(self) -> None:
+        prs = [node(81988, "FAILURE", FAILED_AT, self.failure_desc(), updated=FAILED_AT)]
+        self.assertEqual(v.answered_failures(prs), [])
+
+    def test_a_node_without_updated_at_is_still_read(self) -> None:
+        prs = [node(81988, "FAILURE", FAILED_AT, self.failure_desc())]
+        del prs[0]["updatedAt"]
+        self.assertEqual(len(v.answered_failures(prs)), 1)
+
+    def test_the_sweep_query_reads_updated_at(self) -> None:
+        self.assertIn("updatedAt", v.SWEEP_QUERY)
 
     def test_another_check_failure_is_not_taken(self) -> None:
         prs = [node(2, "FAILURE", FAILED_AT, "Build failed")]

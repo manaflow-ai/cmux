@@ -69,6 +69,61 @@ class OvermacShell(unittest.TestCase):
             self.assertEqual(overmac_shell.main(["step.sh"]), 5)
         hw.assert_called_once_with(os.path.abspath("step.sh"))
 
+    def test_host_world_cancellation_reaps_child_and_removes_world(self):
+        import signal
+        import subprocess
+        import sys
+        import tempfile
+        import time
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=sig.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                receipt = root / "receipt"
+                ready = root / "ready"
+                script = root / "step.sh"
+                script.write_text(
+                    'trap "" TERM INT\n'
+                    'printf "%s\\n%s\\n" "$' '$" "$CMUX_GUI_WORLD_DIR" > "$WORLD_RECEIPT"\n'
+                    ': > "$WORLD_READY"\n'
+                    'exec /bin/sleep 60\n'
+                )
+                proc = subprocess.Popen(
+                    [sys.executable, str(ROOT / "scripts/ci/overmac-shell.py"),
+                     "--backend", "host-world", str(script)],
+                    env={**os.environ, "TMPDIR": str(root),
+                         "WORLD_RECEIPT": str(receipt), "WORLD_READY": str(ready)},
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                child_pid = None
+                world = None
+                try:
+                    deadline = time.monotonic() + 10
+                    while not ready.exists():
+                        self.assertIsNone(proc.poll(), "launcher exited before readiness")
+                        self.assertLess(time.monotonic(), deadline, "child failed to start")
+                        time.sleep(0.01)
+                    child, world = receipt.read_text().splitlines()
+                    child_pid = int(child)
+                    proc.send_signal(sig)
+                    self.assertEqual(proc.wait(timeout=10), 128 + sig)
+                    self.assertFalse(Path(world).exists(), "world survived cancellation")
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child_pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    # A regression must not strand our fixture's own process.
+                    if child_pid is None and ready.exists():
+                        child, world = receipt.read_text().splitlines()
+                        child_pid = int(child)
+                    if child_pid is not None and world is not None and Path(world).exists():
+                        try:
+                            os.killpg(child_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
     def test_explicit_fallback_policy_never_silently_runs_direct(self):
         cases = ((None, 3, 1, 0), ("", 3, 1, 0), ("  ", 3, 1, 0),
                  ("direct", 3, 1, 0), (" HOST-WORLD ", 5, 0, 1),

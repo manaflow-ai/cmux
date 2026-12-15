@@ -124,5 +124,34 @@ class ComposeStableAppcastTest(unittest.TestCase):
             self.assertIn("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", (path / "a.xml").read_text())
 
 
+    def test_split_only_compose_selects_native_arch_without_universal(self):
+        legacy, arm64_feed = compose_module.compose(
+            None, appcast("cmux-macos-arm64.dmg"), appcast("cmux-macos-x86_64.dmg")
+        )
+        items = list(ET.fromstring(legacy).iter("item"))
+        self.assertEqual(
+            [item.find("enclosure").get("url").rsplit("/", 1)[1] for item in items],
+            ["cmux-macos-arm64.dmg", "cmux-macos-x86_64.dmg"],
+        )
+        self.assertEqual(sparkle_pick(legacy, sparkle_29=True, native_intel=False), "cmux-macos-arm64.dmg")
+        self.assertEqual(sparkle_pick(legacy, sparkle_29=True, native_intel=True), "cmux-macos-x86_64.dmg")
+        self.assertEqual(sparkle_pick(arm64_feed, sparkle_29=True, native_intel=True), "")
+        with self.assertRaisesRegex(compose_module.AppcastError, "one sparkle:version"):
+            compose_module.compose(None, appcast("cmux-macos-arm64.dmg", version="110"), appcast("cmux-macos-x86_64.dmg"))
+
+    def test_cli_supports_split_only_without_universal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            for name, dmg in (("a.xml", "cmux-macos-arm64.dmg"), ("x.xml", "cmux-macos-x86_64.dmg")):
+                (path / name).write_text(appcast(dmg), encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(SCRIPT), "--arm64", str(path / "a.xml"),
+                 "--x86_64", str(path / "x.xml"), "--out", str(path / "appcast.xml")],
+                check=True, stdin=subprocess.DEVNULL
+            )
+            self.assertEqual(len(list(ET.fromstring((path / "appcast.xml").read_text()).iter("item"))), 2)
+            self.assertIn("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", (path / "a.xml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

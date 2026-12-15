@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Callable
 from urllib.parse import quote
 
 
@@ -65,6 +66,27 @@ def direct(script: str) -> int:
 
 
 def host_world(script: str) -> int:
+    """Run a disposable world and turn runner cancellation into bounded cleanup."""
+    cancelled = None
+
+    def on_cancel(signum, _frame):
+        # Do not raise here: cancellation can arrive before Popen returns its PID.
+        nonlocal cancelled
+        if cancelled is None:
+            cancelled = signum
+
+    previous_handlers = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.signal(sig, on_cancel)
+        returncode = run_host_world(script, lambda: cancelled is not None)
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
+    return 128 + cancelled if cancelled is not None else returncode
+
+
+def run_host_world(script: str, cancelled: Callable[[], bool]) -> int:
     """Run script in an ephemeral isolated HOME/TMPDIR/XDG world without a VM or overmacd."""
     world = tempfile.mkdtemp(prefix="cmux-host-world-")
     home = os.path.join(world, "home")
@@ -89,18 +111,28 @@ def host_world(script: str) -> int:
     })
     proc = None
     try:
+        if cancelled():
+            return 1
         proc = subprocess.Popen(["/bin/bash", script], env=env, start_new_session=True)
-        return proc.wait()
+        while not cancelled():
+            try:
+                return proc.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+        return 1
     finally:
-        if proc is not None:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(proc.pid, sig)
-                except ProcessLookupError:
-                    break
-                except OSError:
-                    break
-        shutil.rmtree(world, ignore_errors=True)
+        try:
+            if proc is not None:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(proc.pid, sig)
+                    except OSError:
+                        break
+                # Cancellation can leave the direct child unreaped.
+                if proc.returncode is None:
+                    proc.wait(timeout=5)
+        finally:
+            shutil.rmtree(world, ignore_errors=True)
 
 
 def home_quota_gb() -> int:

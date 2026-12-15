@@ -73,10 +73,18 @@ class UIProductsTests(unittest.TestCase):
     def setUp(self):  # the release-build fixture, with the extended doubles
         release_build.ReleaseBuildTests.setUp(self)
         self.tool.write_text(TOOL)
+        # The boot lock calls xcrun from Python, outside the shell functions
+        # in BASH_ENV. Keep that subprocess on the same simulator double.
+        xcrun = self.root / "xcrun"
+        xcrun.write_text('#!/bin/bash\nfixture_tool xcrun "$@"\n')
+        xcrun.chmod(0o755)
+        self.env["PATH"] = f"{self.root}{os.pathsep}{self.env['PATH']}"
+        self.env["COPYFILE_DISABLE"] = "1"  # keep macOS metadata out of the fixture archive
         self.bash_env.write_text(self.bash_env.read_text() + 'stat() { fixture_tool stat "$@"; }\n')
 
     def builds(self):
-        return [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]]
+        return [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]
+                and "-resolvePackageDependencies" not in c]
 
     def test_ui_build_builds_for_testing_once_and_returns_products(self):
         for config, configuration in [("demo", "Demo"), ("debug", "Debug")]:

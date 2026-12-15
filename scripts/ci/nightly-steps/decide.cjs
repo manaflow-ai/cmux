@@ -97,7 +97,7 @@ if (loopRetry && (context.eventName !== 'workflow_dispatch' || context.ref !== '
 // The loop retries its own failed run (retry-nightly-next): an unsigned resume from anywhere else
 // (main's feed watch) would only take the nightly mini beside the loop, so it builds nothing.
 const resumeOutsideLoop = unsignedResume;
-const forceBuild = unsignedResume || republish || process.env.FORCE_BUILD === 'true';
+let forceBuild = unsignedResume || republish || process.env.FORCE_BUILD === 'true';
 const seedOnly = process.env.SEED_ONLY === 'true';
 // A build-only run measures the unsigned universal app build (cold
 // or warm cache) and stops there: no helper, signing, notarization,
@@ -156,22 +156,56 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // nightly-next ships thin arm64 and x86_64 DMGs. Intel is optional there, so a
 // slow or failed Intel leg never holds the arm64 publication. Main NIGHTLY
 // remains arm64-only, while RC keeps its universal and thin architecture set.
-// RC (`rc/*`) builds universal + thin arm64 + thin x86_64 so both Apple silicon and Intel Macs can test RCs
-// before stable release.yml ships universal.
+// RC (`rc/*`) supports triggering split (`arm64` + `x86_64`), all 3 (`arm64`, `x86_64`, `universal`)
+// in parallel, or any single variant individually via workflow_dispatch input `variants` (RC_VARIANTS).
+// Leo, 2026-12-15: "i guess we'll want to be doing all 3 for the upcoming release tho so just make
+// sure it's easy to trigger each!!! either individually or... in parallel...?"
+const rawRcVariants = context.eventName === 'workflow_dispatch'
+  ? (process.env.RC_VARIANTS || '').trim().toLowerCase()
+  : '';
+const VALID_RC_VARIANTS = new Set(['', 'auto', 'all', 'split', 'arm64', 'x86_64', 'universal']);
+if (!VALID_RC_VARIANTS.has(rawRcVariants)) {
+  core.setFailed(`variants must be one of auto, all, split, arm64, x86_64, universal (got '${rawRcVariants}')`);
+  return;
+}
+if (isRcDryRun && rawRcVariants === 'arm64') {
+  core.setFailed('An RC dry run must compile Intel; variants=arm64 skips x86_64.');
+  return;
+}
+const rcMode = rawRcVariants && rawRcVariants !== 'auto'
+  ? rawRcVariants
+  : (process.env.RC_INCLUDE_UNIVERSAL === 'true' ? 'all' : 'split');
+if (track === 'rc' && rawRcVariants && rawRcVariants !== 'auto') {
+  // Explicit single/all variant dispatch on an already-published RC commit builds without needing force=true.
+  forceBuild = true;
+}
+const rcVariantMap = {
+  all: ['arm64', 'x86_64', 'universal'],
+  split: ['arm64', 'x86_64'],
+  arm64: ['arm64'],
+  x86_64: ['x86_64'],
+  universal: ['universal'],
+};
 const variants = fastBuild
   ? ['arm64']
   : track === 'nightly-next'
     ? ['arm64', 'x86_64']
     : track === 'rc'
-      ? ['universal', 'arm64', 'x86_64']
+      ? rcVariantMap[rcMode]
       : ['arm64'];
-const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];
-// Compile only the slices these variants consume.
-const compileArchs = variants.includes('x86_64') || variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
+// On live publishing multi-variant RC runs (not rc-dry and not an explicit single-variant dispatch),
+// non-arm64 legs are optional so an Intel or universal flake never blocks Apple silicon RC testers.
+const optionalVariants = !fastBuild && track === 'nightly-next'
+  ? ['x86_64']
+  : !fastBuild && track === 'rc' && !isRcDryRun && variants.length > 1
+    ? variants.filter((v) => v !== 'arm64')
+    : [];
+// Compile only the slices these variants consume (single-arch arm64 or x86_64 compiles only that arch).
+const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
 const feeds = track === 'nightly-next'
   ? ['appcast-arm64.xml', 'appcast-x86_64.xml']
   : track === 'rc' && !fastBuild
-    ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
+    ? variants.map((v) => (v === 'universal' ? 'appcast.xml' : `appcast-${v}.xml`))
     : ['appcast-arm64.xml'];
 // variants, optional_variants, compile_archs and feeds are set once oneJob is known (below).
 core.setOutput('legacy_variant', 'universal');

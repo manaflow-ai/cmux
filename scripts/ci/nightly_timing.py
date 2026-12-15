@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import re
 import statistics
@@ -52,6 +53,161 @@ TARGETS = ("nightly-next-one", "publish-nightly-next-github")  # the NIGHTLY's p
 BUILD_RUN_MIN_JOBS = 8
 SAMPLE_MAX = 200
 P90_REL, P90_ABS_S, OK_DROP = 0.10, 120.0, 0.03
+# Wald SPRT defaults for sequential early stopping in check/compare (Bonferroni-split across active gates).
+SPRT_ALPHA = 0.01
+SPRT_BETA = 0.01
+SPRT_WALL_DELTA = 0.03
+SPRT_OK_DELTA = 0.020
+SPRT_MIN_TRIALS = 64
+SPRT_MIN_GREEN = 32
+SPRT_CHECK_EVERY = 16
+
+
+def _kl_bernoulli(p: float, q: float) -> float:
+    """Binary KL divergence D_KL(Bernoulli(p) || Bernoulli(q))."""
+    eps = 1e-12
+    p = min(max(p, eps), 1.0 - eps)
+    q = min(max(q, eps), 1.0 - eps)
+    return p * math.log(p / q) + (1.0 - p) * math.log((1.0 - p) / (1.0 - q))
+
+
+def kl_balanced_pair(pc: float, side_p: float) -> tuple[float, float]:
+    """Return (side_p, opp_p) straddling pc with D_KL(pc || opp_p) == D_KL(pc || side_p).
+
+    Balancing the KL divergences places the LLR-neutral proportion p* exactly at pc, so for every
+    sample size n >= 1 crossing the lower boundary B < 0 implies k/n is strictly on the pass side
+    of pc and crossing the upper boundary A > 0 implies k/n is strictly on the fail side of pc.
+    """
+    eps = 1e-6
+    pc = min(max(pc, 2 * eps), 1.0 - 2 * eps)
+    side_p = min(max(side_p, eps), 1.0 - eps)
+    target_kl = _kl_bernoulli(pc, side_p)
+    if side_p < pc:
+        lo, hi = pc, 1.0 - eps
+        for _ in range(48):
+            mid = 0.5 * (lo + hi)
+            if _kl_bernoulli(pc, mid) < target_kl:
+                lo = mid
+            else:
+                hi = mid
+        return side_p, 0.5 * (lo + hi)
+    lo, hi = eps, pc
+    for _ in range(48):
+        mid = 0.5 * (lo + hi)
+        if _kl_bernoulli(pc, mid) < target_kl:
+            hi = mid
+        else:
+            lo = mid
+    return side_p, 0.5 * (lo + hi)
+
+
+class BernoulliSPRT:
+    """Wald Sequential Probability Ratio Test for Bernoulli(p0) (pass) vs Bernoulli(p1) (fail)."""
+
+    def __init__(self, p0: float, p1: float, alpha: float, beta: float, min_samples: int = 1):
+        if not (0.0 < p0 < 1.0 and 0.0 < p1 < 1.0 and p0 != p1):
+            raise ValueError(f"invalid SPRT proportions: p0={p0}, p1={p1}")
+        if not (0.0 < alpha < 0.5 and 0.0 < beta < 0.5):
+            raise ValueError(f"invalid SPRT error bounds: alpha={alpha}, beta={beta}")
+        self.p0 = p0
+        self.p1 = p1
+        self.alpha = alpha
+        self.beta = beta
+        self.min_samples = max(1, int(min_samples))
+        self.upper = math.log((1.0 - beta) / alpha)
+        self.lower = math.log(beta / (1.0 - alpha))
+        self.llr_hit = math.log(p1 / p0)
+        self.llr_miss = math.log((1.0 - p1) / (1.0 - p0))
+        self.n = 0
+        self.k = 0
+        self.decision: str | None = None
+
+    def llr(self) -> float:
+        return self.k * self.llr_hit + (self.n - self.k) * self.llr_miss
+
+    def observe(self, hit: bool) -> None:
+        self.n += 1
+        if hit:
+            self.k += 1
+
+    def check(self) -> str | None:
+        if self.decision is None and self.n >= self.min_samples:
+            val = self.llr()
+            if val >= self.upper:
+                self.decision = "fail"
+            elif val <= self.lower:
+                self.decision = "pass"
+        return self.decision
+
+    def expected_drift(self, p_true: float) -> float:
+        return p_true * self.llr_hit + (1.0 - p_true) * self.llr_miss
+
+
+class RegressionSPRT:
+    """Joint Bonferroni-split Wald SPRT for nightly_timing regressions(b, h)."""
+
+    def __init__(self, baseline: dict, alpha: float = SPRT_ALPHA, beta: float = SPRT_BETA,
+                 wall_delta: float = SPRT_WALL_DELTA, ok_delta: float = SPRT_OK_DELTA):
+        if not (0.0 < alpha < 0.5 and 0.0 < beta < 0.5):
+            raise ValueError(f"invalid SPRT error bounds: alpha={alpha}, beta={beta}")
+        self.alpha = alpha
+        self.beta = beta
+        self.wall_threshold: float | None = None
+        wall_base = baseline.get("wall_p90_s")
+        has_wall = isinstance(wall_base, (int, float)) and wall_base > 0
+        ok_base = baseline.get("reach_ok")
+        ok_bound = (ok_base - OK_DROP) if isinstance(ok_base, (int, float)) else None
+        has_ok = ok_bound is not None and 0.005 < ok_bound < 0.995
+        active = int(has_wall) + int(has_ok)
+        self.wall_test: BernoulliSPRT | None = None
+        self.ok_test: BernoulliSPRT | None = None
+        if active == 0:
+            return
+        a_each = alpha / active
+        b_each = beta / active
+        if has_wall:
+            self.wall_threshold = wall_base + max(P90_REL * wall_base, P90_ABS_S)
+            p0_w, p1_w = kl_balanced_pair(0.10, max(1e-4, 0.10 - wall_delta))
+            self.wall_test = BernoulliSPRT(p0_w, p1_w, a_each, b_each, min_samples=SPRT_MIN_GREEN)
+        if has_ok:
+            delta = min(ok_delta, ok_bound * 0.45, (1.0 - ok_bound) * 0.45)
+            p0_ok, p1_ok = kl_balanced_pair(ok_bound, ok_bound + delta)
+            self.ok_test = BernoulliSPRT(p0_ok, p1_ok, a_each, b_each, min_samples=SPRT_MIN_TRIALS)
+
+    def active(self) -> bool:
+        return self.wall_test is not None or self.ok_test is not None
+
+    def observe(self, reached_ok: bool, wall_s: float | None) -> None:
+        if self.ok_test is not None:
+            self.ok_test.observe(reached_ok)
+        if reached_ok and self.wall_test is not None and wall_s is not None and self.wall_threshold is not None:
+            self.wall_test.observe(wall_s > self.wall_threshold)
+
+    def resolved(self, n_done: int, oks: int) -> bool:
+        if not self.active():
+            return False
+        ok_dec = self.ok_test.check() if self.ok_test is not None else "pass"
+        wall_dec = self.wall_test.check() if self.wall_test is not None else "pass"
+        if ok_dec == "fail" or wall_dec == "fail":
+            return True
+        return ok_dec == "pass" and wall_dec == "pass"
+
+    def summary(self, n_done: int, max_trials: int) -> dict:
+        decisions, llr = {}, {}
+        bounds = None
+        if self.wall_test is not None:
+            self.wall_test.check()
+            decisions["wall_p90"] = self.wall_test.decision or "truncated"
+            llr["wall_p90"] = round(self.wall_test.llr(), 3)
+            bounds = [round(self.wall_test.lower, 3), round(self.wall_test.upper, 3)]
+        if self.ok_test is not None:
+            self.ok_test.check()
+            decisions["reach_ok"] = self.ok_test.decision or "truncated"
+            llr["reach_ok"] = round(self.ok_test.llr(), 3)
+            bounds = bounds or [round(self.ok_test.lower, 3), round(self.ok_test.upper, 3)]
+        return {"stopped_early": n_done < max_trials, "trials": n_done, "max_trials": max_trials,
+                "alpha": self.alpha, "beta": self.beta, "bounds": bounds,
+                "decisions": decisions, "llr": llr}
 RUNS_ON_FAILURE = re.compile(r"\b(always|failure|cancelled)\s*\(\s*\)")
 
 
@@ -242,7 +398,9 @@ def _ts(s: str) -> float:
 
 
 def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: dict | None = None,
-             phase_scale: dict | None = None, lag_scale: dict | None = None) -> dict:
+             phase_scale: dict | None = None, lag_scale: dict | None = None,
+             sprt_baseline: dict | None = None, sprt_alpha: float = SPRT_ALPHA,
+             sprt_beta: float = SPRT_BETA) -> dict:
     """BASE (the base graph, compare): a job history never saw that BASE has too never ran in BASE's runs, so it
     does not run here either; only a job new in this graph takes its runner class's median. A step new to a job
     against BASE adds the median history has for a step of that name."""
@@ -307,8 +465,13 @@ def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: di
     tkeys = [k for k in g if g[k]["name"] in targets or k in targets]
     rng = random.Random(seed)
     scenario_rng = random.Random(seed)
+    sprt = RegressionSPRT(sprt_baseline, alpha=sprt_alpha, beta=sprt_beta) if sprt_baseline is not None else None
+    if sprt is not None and not sprt.active():
+        sprt = None
     walls, oks, crit = [], 0, Counter()
-    for _ in range(trials):
+    n_done = 0
+    for trial_idx in range(1, trials + 1):
+        n_done = trial_idx
         observed = scenario_rng.choice(scenarios)["jobs"] if scenarios else None
         end, state, via = {}, {}, {}
         for k in order:
@@ -347,19 +510,27 @@ def simulate(g: dict, hist: dict, trials: int, targets, seed: int = 11, base: di
             end[k] = start + lag + max(0.0, duration + p["extra"])
             state[k] = "success" if succeeded else "failure"
         got = [k for k in tkeys if state.get(k) == "success"]
+        wall_s = None
         if got:
             oks += 1
             t = max(got, key=lambda k: end[k])
-            walls.append(end[t])
+            wall_s = end[t]
+            walls.append(wall_s)
             k = t
             while k:
                 crit[k] += 1
                 k = via.get(k)
-    return {"trials": trials, "targets": tkeys, "reach_ok": round(oks / trials, 4),
+        if sprt is not None:
+            sprt.observe(bool(got), wall_s)
+            if trial_idx >= SPRT_MIN_TRIALS and trial_idx % SPRT_CHECK_EVERY == 0 and sprt.resolved(trial_idx, oks):
+                break
+    total = max(1, n_done)
+    return {"trials": n_done, "targets": tkeys, "reach_ok": round(oks / total, 4),
             "wall_p50_s": pct(walls, 50), "wall_p90_s": pct(walls, 90),
             "critical_path": [k for k, c in crit.most_common() if c >= 0.5 * max(1, oks)],
             "unmeasured": unmeasured, "step_notes": step_notes,
-            **({"lag_scale": lag_scale} if lag_scale else {})}
+            **({"lag_scale": lag_scale} if lag_scale else {}),
+            **({"sprt": sprt.summary(n_done, trials)} if sprt is not None else {})}
 
 
 def real_numbers(hist: dict, targets) -> dict:
@@ -394,8 +565,10 @@ def cmd_compare(a) -> int:
     hist = json.loads(Path(a.history).read_text())
     gb = graph(Path(a.base))
     b = simulate(gb, hist, a.trials, a.target, base=gb)
+    use_sprt = not getattr(a, "no_sprt", False)
     h = simulate(graph(Path(a.head)), hist, a.trials, a.target, base=gb, phase_scale=dict(a.phase_scale),
-                 lag_scale=dict(a.lag_scale))
+                 lag_scale=dict(a.lag_scale), sprt_baseline=b if use_sprt else None,
+                 sprt_alpha=getattr(a, "sprt_alpha", SPRT_ALPHA), sprt_beta=getattr(a, "sprt_beta", SPRT_BETA))
     fails = regressions(b, h)
     new_unmeasured = sorted(set(h["unmeasured"]) - set(b["unmeasured"]))
     md = ["| nightly timing (recorded durations) | base | head |", "| --- | ---: | ---: |",
@@ -431,14 +604,17 @@ def cmd_check(a) -> int:
     """The checkout's nightly.yml against the accepted numbers. Relative output only (cmux's logs are public)."""
     hist = json.loads(Path(a.history).read_text())
     g = graph(Path(a.workflow))
-    h = simulate(g, hist, a.trials, a.target, base=g)
     if a.write_baseline:
+        h = simulate(g, hist, a.trials, a.target, base=g)
         if h["wall_p90_s"] is None:
             raise SystemExit("nightly timing: no trial reached the target green")
         Path(a.baseline).write_text(json.dumps({k: h[k] for k in ("wall_p50_s", "wall_p90_s", "reach_ok")}, indent=1) + "\n")
         print(f"nightly timing: baseline written to {a.baseline}")
         return 0
     b = json.loads(Path(a.baseline).read_text())
+    use_sprt = not getattr(a, "no_sprt", False)
+    h = simulate(g, hist, a.trials, a.target, base=g, sprt_baseline=b if use_sprt else None,
+                 sprt_alpha=getattr(a, "sprt_alpha", SPRT_ALPHA), sprt_beta=getattr(a, "sprt_beta", SPRT_BETA))
     fails = regressions(b, h)
     if fails:
         print("nightly timing regressed: " + "; ".join(fails) + ". Details: python3 scripts/ci/nightly_timing.py run "
@@ -483,6 +659,9 @@ def main(argv=None) -> int:
             p.add_argument("--base", required=True)
             p.add_argument("--head", default=str(WORKFLOW))
             p.add_argument("--summary")
+            p.add_argument("--no-sprt", action="store_true", help="disable Wald SPRT early stopping")
+            p.add_argument("--sprt-alpha", type=float, default=SPRT_ALPHA)
+            p.add_argument("--sprt-beta", type=float, default=SPRT_BETA)
     c = sub.add_parser("check")
     c.add_argument("--history", default=str(HISTORY))
     c.add_argument("--baseline", default=str(BASELINE))
@@ -490,6 +669,9 @@ def main(argv=None) -> int:
     c.add_argument("--trials", type=int, default=4000)
     c.add_argument("--target", nargs="*", default=list(TARGETS))
     c.add_argument("--write-baseline", action="store_true")
+    c.add_argument("--no-sprt", action="store_true", help="disable Wald SPRT early stopping")
+    c.add_argument("--sprt-alpha", type=float, default=SPRT_ALPHA)
+    c.add_argument("--sprt-beta", type=float, default=SPRT_BETA)
     a = ap.parse_args(argv)
     return {"history": cmd_history, "run": cmd_run, "compare": cmd_compare, "check": cmd_check}[a.cmd](a)
 

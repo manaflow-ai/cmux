@@ -1416,7 +1416,10 @@ def answered_failures(prs: list[dict]) -> list[dict]:
     failure (RECORD_FAILED): a record posted after it answers it, and only a gate rerun reads that record.
     2026-12-14, cmux#81988 (fde3a4199f): the gate posted "UI proof at this head failed: look" at 22:45Z over a failing
     web-flows record, a hot-verify look passed and its trusted record landed at 23:38Z, and nothing reran the gate:
-    the sweep reread only look failures, so the older record's failure stood over the newer pass. 2026-11-28, cmux#63752: the sweep posted
+    the sweep reread only look failures, so the older record's failure stood over the newer pass.
+    Only a PR updated after its failure is read: a record is a comment, and a comment moves the PR's updatedAt. Every
+    open PR's record failure read the comments each pass and ran the sweep past its job's 5 min (2026-12-15).
+    2026-11-28, cmux#63752: the sweep posted
     "no look result within 6 h" at 11:25Z, a fleet look passed and its record landed at 11:37Z, and the gate was
     never rerun (the record was posted by hand after the look's own post queued); the sweep reread only pendings, so
     the failure stood and land-judge refused the merge with every other check green."""
@@ -1425,7 +1428,8 @@ def answered_failures(prs: list[dict]) -> list[dict]:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
         if ctx.get("state") == "FAILURE" and ctx.get("createdAt") and \
-                str(ctx.get("description") or "").startswith(ANSWERABLE_FAILURES):
+                str(ctx.get("description") or "").startswith(ANSWERABLE_FAILURES) and \
+                (pr.get("updatedAt") or "9") > ctx["createdAt"]:
             out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"],
                         "description": ctx.get("description") or ""})
     return out
@@ -1436,7 +1440,7 @@ SWEEP_QUERY = """query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, baseRefName: "feat-cmux-next", first: 100, after: $after,
                  orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number headRefOid
+      nodes { number headRefOid updatedAt
         commits(last: 1) { nodes { commit { status { context(name: "cmux/ui-proof") {
           state description createdAt targetUrl } } } } } }
     }

@@ -45,8 +45,8 @@ other families it takes are the iPad mini: its window (744 x 1133 pt) stands in 
 foldable iPhone's nearly square screen, which the app's Debug build lays out for (cmuxterm-hq
 docs/design/ios-foldable.md); and the iPads App Review judges the app on (IPAD_REVIEW: the iPad Air
 11-inch (M3) of the 2026-12-03 rejection and the 13-inch ones, IPAD_13, the same list as
-ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
-cmux-next-ios-sim.sh builds iPhone-only for, as that leg does. `--device ipad-13` takes the first of
+ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), using the
+same native device families as that leg. `--device ipad-13` takes the first of
 IPAD_13 the runtime has, `--device ipad-air-11` the iPad Air 11-inch (M3) (fleet step arguments hold no
 parentheses). No other iPad. NAME
 is the device type's name ("iPhone 16e"), the same with commas for spaces ("iPhone,16e",

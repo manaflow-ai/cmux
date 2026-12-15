@@ -86,6 +86,9 @@ NO_RETRY_NEEDED = {
     ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):
         "one bounded read inside NEWER_CHECK_SECONDS on purpose (#71443): a failed read answers `down`, which leaves "
         "the slot as before, the same answer main's tick takes from its own single read (request-nightly-next.sh)",
+    ("scripts/ci/nightly-steps/install-create-dmg.sh", 'if ! npm install --global "create-dmg@${CREATE_DMG_VERSION}"; then'):
+        "one try through the loopback proxy on purpose: a dead proxy port fails fast, and the direct-registry "
+        "install right after it retries through net-retry.sh (#8661)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", 'curl -sfL --max-time 100 -o "$prev_dmg"'):
         "the previous DMG for a size comparison: a miss skips the comparison (exit 0)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", "curl -sfIL --max-time 20"):

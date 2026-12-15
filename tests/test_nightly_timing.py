@@ -129,6 +129,139 @@ nightly build phase: xcodebuild (status 0) took 6 s (at 10 s)
         self.assertIsNone(failed["wall_p50_s"])
 
 
+
+
+class NightlyTimingSPRTTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = ROOT / "scripts" / "ci" / "nightly_timing.py"
+        spec = importlib.util.spec_from_file_location("nightly_timing", path)
+        cls.timing = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.timing)
+
+    def test_kl_balanced_pair_aligns_llr_neutral_slope_to_threshold(self):
+        for pc, side in ((0.10, 0.07), (0.1792, 0.1942), (0.50, 0.45), (0.85, 0.88)):
+            p0, p1 = self.timing.kl_balanced_pair(pc, side)
+            kl0 = self.timing._kl_bernoulli(pc, p0)
+            kl1 = self.timing._kl_bernoulli(pc, p1)
+            self.assertAlmostEqual(kl0, kl1, places=6)
+            sprt = self.timing.BernoulliSPRT(p0, p1, alpha=0.005, beta=0.005)
+            self.assertAlmostEqual(sprt.expected_drift(pc), 0.0, places=5)
+
+    def test_bernoulli_sprt_monte_carlo_type_i_and_type_ii_calibration(self):
+        import random
+        import statistics
+
+        rng = random.Random(20261215)
+        alpha, beta = 0.01, 0.01
+        p0, p1 = self.timing.kl_balanced_pair(0.10, 0.07)
+        trials_cap = 4000
+        reps = 1500
+
+        false_alarms, n_h0 = 0, []
+        for _ in range(reps):
+            test = self.timing.BernoulliSPRT(p0, p1, alpha, beta, min_samples=32)
+            for _step in range(trials_cap):
+                test.observe(rng.random() < p0)
+                if test.check() is not None:
+                    break
+            verdict = test.decision or ("fail" if test.k / test.n > 0.10 else "pass")
+            if verdict == "fail":
+                false_alarms += 1
+            n_h0.append(test.n)
+
+        missed, n_h1 = 0, []
+        for _ in range(reps):
+            test = self.timing.BernoulliSPRT(p0, p1, alpha, beta, min_samples=32)
+            for _step in range(trials_cap):
+                test.observe(rng.random() < p1)
+                if test.check() is not None:
+                    break
+            verdict = test.decision or ("fail" if test.k / test.n > 0.10 else "pass")
+            if verdict == "pass":
+                missed += 1
+            n_h1.append(test.n)
+
+        self.assertLessEqual(false_alarms / reps, 0.015, f"empirical Type-I {false_alarms/reps:.4f} exceeded bound")
+        self.assertLessEqual(missed / reps, 0.015, f"empirical Type-II {missed/reps:.4f} exceeded bound")
+        self.assertLess(statistics.mean(n_h0), 350, "SPRT did not achieve expected H0 sample reduction")
+        self.assertLess(statistics.mean(n_h1), 300, "SPRT did not achieve expected H1 sample reduction")
+
+    def test_simulate_sprt_early_stops_on_pass_wall_regression_and_ok_regression(self):
+        g = {"publish": {"name": "publish", "needs": [], "on_failure": False, "class": "linux", "steps": []}}
+        scenarios_ok = ([{"jobs": {"publish": [0, 100, True, [], {}]}} for _ in range(80)]
+                        + [{"jobs": {"publish": [0, 100, False, [], {}]}} for _ in range(20)])
+        hist = {"build_runs": 100, "needs": {"publish": []},
+                "jobs": {"publish": {"ran": 100, "fail": 20, "run": [100], "start_lag": [0], "steps": {}}},
+                "scenarios": scenarios_ok}
+        baseline = {"wall_p50_s": 100.0, "wall_p90_s": 100.0, "reach_ok": 0.80}
+
+        res_pass = self.timing.simulate(g, hist, 4000, ["publish"], seed=11, base=g, sprt_baseline=baseline)
+        self.assertTrue(res_pass["sprt"]["stopped_early"])
+        self.assertLess(res_pass["trials"], 1200)
+        self.assertEqual(res_pass["sprt"]["decisions"], {"wall_p90": "pass", "reach_ok": "pass"})
+        self.assertEqual(self.timing.regressions(baseline, res_pass), [])
+
+        hist_slow = {**hist, "scenarios": ([{"jobs": {"publish": [0, 400, True, [], {}]}} for _ in range(80)]
+                                           + [{"jobs": {"publish": [0, 400, False, [], {}]}} for _ in range(20)])}
+        res_slow = self.timing.simulate(g, hist_slow, 4000, ["publish"], seed=11, base=g, sprt_baseline=baseline)
+        self.assertTrue(res_slow["sprt"]["stopped_early"])
+        self.assertLess(res_slow["trials"], 1200)
+        self.assertEqual(res_slow["sprt"]["decisions"]["wall_p90"], "fail")
+        self.assertTrue(self.timing.regressions(baseline, res_slow))
+
+        hist_fail = {**hist, "scenarios": ([{"jobs": {"publish": [0, 100, True, [], {}]}} for _ in range(50)]
+                                           + [{"jobs": {"publish": [0, 100, False, [], {}]}} for _ in range(50)])}
+        res_fail = self.timing.simulate(g, hist_fail, 4000, ["publish"], seed=11, base=g, sprt_baseline=baseline)
+        self.assertTrue(res_fail["sprt"]["stopped_early"])
+        self.assertLess(res_fail["trials"], 1200)
+        self.assertEqual(res_fail["sprt"]["decisions"]["reach_ok"], "fail")
+        self.assertTrue(self.timing.regressions(baseline, res_fail))
+
+        hist_zero = {**hist, "scenarios": [{"jobs": {"publish": [0, 100, False, [], {}]}} for _ in range(100)]}
+        res_zero = self.timing.simulate(g, hist_zero, 4000, ["publish"], seed=11, base=g, sprt_baseline=baseline)
+        self.assertTrue(res_zero["sprt"]["stopped_early"])
+        self.assertLessEqual(res_zero["trials"], 300)
+        self.assertEqual(res_zero["reach_ok"], 0.0)
+        self.assertTrue(self.timing.regressions(baseline, res_zero))
+
+    def test_cli_check_compare_no_sprt_and_write_baseline(self):
+        with TemporaryDirectory() as folder:
+            work = Path(folder)
+            wf = work / "nightly.yml"
+            wf.write_text("jobs:\n  publish:\n    runs-on: ubuntu-latest\n")
+            hist = work / "history.json"
+            scenarios = ([{"jobs": {"publish": [0, 100, True, [], {}]}} for _ in range(80)]
+                         + [{"jobs": {"publish": [0, 100, False, [], {}]}} for _ in range(20)])
+            hist.write_text(json.dumps({
+                "build_runs": 100, "needs": {"publish": []},
+                "jobs": {"publish": {"ran": 100, "fail": 20, "run": [100], "start_lag": [0], "steps": {}}},
+                "scenarios": scenarios,
+            }))
+            base_path = work / "baseline.json"
+            self.assertEqual(self.timing.main([
+                "check", "--workflow", str(wf), "--history", str(hist), "--baseline", str(base_path),
+                "--target", "publish", "--trials", "500", "--write-baseline",
+            ]), 0)
+            self.assertTrue(base_path.exists())
+            self.assertEqual(self.timing.main([
+                "check", "--workflow", str(wf), "--history", str(hist), "--baseline", str(base_path),
+                "--target", "publish", "--trials", "4000",
+            ]), 0)
+            self.assertEqual(self.timing.main([
+                "check", "--workflow", str(wf), "--history", str(hist), "--baseline", str(base_path),
+                "--target", "publish", "--trials", "4000", "--no-sprt",
+            ]), 0)
+            self.assertEqual(self.timing.main([
+                "compare", "--base", str(wf), "--head", str(wf), "--history", str(hist),
+                "--target", "publish", "--trials", "4000",
+            ]), 0)
+            self.assertEqual(self.timing.main([
+                "compare", "--base", str(wf), "--head", str(wf), "--history", str(hist),
+                "--target", "publish", "--trials", "4000", "--no-sprt",
+            ]), 0)
+
+
 if __name__ == "__main__":
     r = run_guard()
     sys.stdout.write(r.stdout)

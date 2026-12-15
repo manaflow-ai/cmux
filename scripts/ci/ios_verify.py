@@ -1424,11 +1424,24 @@ def no_flows_run(changed: list[str]) -> dict:
     return {"name": NO_FLOWS_RUN, "result": "pass", "mode": "select", "paths": len(changed), "seconds": 0}
 
 
+def public_run_name(run: dict) -> str:
+    """Do not repeat long selectors in the summary, JSON and missing-artifact notices."""
+    name = run["name"]
+    if run.get("mode") == "test" and run.get("args"):
+        label = re.fullmatch(r"(sim \d+/\d+: test) (?:only|ui)=.*", name)
+        if label:
+            return label[1]
+    return name
+
+
 def public_runs(runs: list[dict]) -> list[dict]:
     """RUNS as the posted record holds them: no output tail and no worker. The record is PR text, and a public repo's
     PR text names no fleet host (public-body-guard refused the proof on cmux#61688 for naming two); no gate reads the
     worker, and the step id still leads to it. The worker stays in this run's stderr."""
-    return [{k: v for k, v in r.items() if k not in ("tail", "worker", "refused_workers", "evidence")} for r in runs]
+    posted = [{k: v for k, v in r.items() if k not in ("tail", "worker", "refused_workers", "evidence")} for r in runs]
+    for run in posted:
+        run["name"] = public_run_name(run)
+    return posted
 
 
 def scrub_hosts(body: str, hosts: list[str]) -> str:
@@ -1754,7 +1767,7 @@ def main(argv: list[str] | None = None) -> int:
                 for r, f in reads:
                     got, why = f.result()
                     if why:
-                        unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({r['name']})", "why": why, "rerun": again})
+                        unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({public_run_name(r)})", "why": why, "rerun": again})
                     shots += [p for p in got if p.suffix == ".png"]
                     video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
                 base_meta, base_shots = base_fut.result()

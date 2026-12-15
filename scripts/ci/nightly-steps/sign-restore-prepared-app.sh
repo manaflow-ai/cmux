@@ -5,4 +5,8 @@
 set -euo pipefail
 products="build-universal/Build/Products/Release"
 mkdir -p "$products"
-tar -C "$products" -xzf prepared-app/cmux-prepared-app.tar.gz
+if command -v pigz >/dev/null 2>&1; then
+  pigz -dc prepared-app/cmux-prepared-app.tar.gz | tar -C "$products" -xf -
+else
+  tar -C "$products" -xzf prepared-app/cmux-prepared-app.tar.gz
+fi

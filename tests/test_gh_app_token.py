@@ -124,7 +124,8 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(token.stat().st_mode), 0o600)
         self.assertNotIn(FALLBACK, "".join(p.read_text() for p in (h.runner_temp / "gh-app-token").rglob("*") if p.is_file()))
 
-    def _reserve_run(self, h: "Harness") -> subprocess.CompletedProcess[str]:
+    def _reserve_run(self, h: "Harness",
+                     command: str = "gh api repos/o/r/statuses/abc -f state=success") -> subprocess.CompletedProcess[str]:
         """One bash step as the runner starts it (BASH_ENV loads the api_call_log shim ahead of this wrapper) whose
         real gh reports github.token's hour spent and the App's whole."""
         real = Path(h.env["PATH"].split(":")[0]) / "gh"
@@ -140,7 +141,7 @@ echo "ok $*"
         env = {**h.env, "BASH_ENV": str(SCRIPT.parent / "api_call_log" / "env.sh"),
                "RUNNER_OS": "macOS" if sys.platform == "darwin" else "Linux"}
         env["PATH"] = f"{h.shim.parent}:{env['PATH']}"
-        return subprocess.run(["bash", "-ec", "gh api repos/o/r/statuses/abc -f state=success"], env=env,
+        return subprocess.run(["bash", "-ec", command], env=env,
                               capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
 
     def test_a_spent_job_token_hour_does_not_hold_a_call_the_app_sends(self) -> None:
@@ -160,6 +161,34 @@ echo "ok $*"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("held for NIGHTLY attest", result.stderr)
         self.assertEqual(h.calls(), [])
+
+    def test_billing_nightly_s_alert_issue_calls_are_not_held_on_a_spent_job_token_hour(self) -> None:
+        """cmux run 49167046864 (2026-12-14): billing-nightly's alert, github.token only, died at its `gh issue list`
+        on "held for NIGHTLY attest and publish". gh's issue commands go over GraphQL and spend no core call."""
+        h = self.harness()
+        (h.runner_temp / "gh-app-token" / "token").unlink()
+        calls = [
+            "gh issue list --state open --search '\"Billing nightly (feat-cmux-next) is red\" in:title' --json number --jq '.[0].number'",
+            "gh issue create --title 'Billing nightly (feat-cmux-next) is red' --body red",
+            "gh issue edit 7 --body red",
+            "gh issue close 7 --comment green",
+        ]
+        result = self._reserve_run(h, " && ".join(calls))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c.split(" ", 3)[1:3] for c in h.calls()],
+                         [["issue", "list"], ["issue", "create"], ["issue", "edit"], ["issue", "close"]])
+        pending = h.runner_temp / "api-call-log" / "pending.log"
+        self.assertNotIn("job-token-reserve", result.stderr + (pending.read_text() if pending.exists() else ""))
+
+    def test_the_reserve_still_holds_gh_commands_that_spend_core_calls(self) -> None:
+        for command in ("gh run list", "gh issue develop 7", "gh pr merge 7", "gh release upload nightly a.dmg"):
+            with self.subTest(command=command):
+                h = self.harness()
+                (h.runner_temp / "gh-app-token" / "token").unlink()
+                result = self._reserve_run(h, command)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("held for NIGHTLY attest", result.stderr)
+                self.assertEqual(h.calls(), [])
 
     def test_rate_limit_reads_report_github_token_s_budget(self) -> None:
         h = self.harness()

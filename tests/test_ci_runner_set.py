@@ -106,7 +106,10 @@ class RunnerSetTests(unittest.TestCase):
             ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
             # #70563 moved this Python-only rollup to the owned lane-host pool; cmux#82883 names it by its current
             # label, cmux-agent-host-linux (cmux-lane-host-linux is retired).
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-agent-host-linux' }}",
+            ("ci-guards.yml", "guard-status"): (
+                "|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+                "|| 'cmux-agent-host-linux' }}",
+            ),
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):

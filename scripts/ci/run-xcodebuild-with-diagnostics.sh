@@ -103,11 +103,24 @@ terminate_child() {
 }
 
 # One line per live process in the build's tree: "pid cpu_seconds", sorted by
-# pid. ps prints CPU time as [DD-][HH:]MM:SS[.ss] on both macOS and Linux.
+# pid. ps prints CPU time as [DD-][HH:]MM:SS[.ss] on both macOS and Linux, but
+# Linux ps drops the fraction: a busy process's CPU then reads the same whole
+# second for up to a second, and a loaded runner read that as a stall (status
+# 124, tests/test_ci_xcodebuild_with_diagnostics.sh). Where /proc exists its
+# utime+stime clock ticks give the fraction.
 build_tree_snapshot() {
   local pids
   pids="$(collect_process_tree "$child_pid" | sort -n | paste -sd, -)"
   [[ -n "$pids" ]] || return 0
+  if [[ -r /proc/self/stat ]]; then
+    local tck stats=() pid
+    tck="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+    for pid in ${pids//,/ }; do stats+=("/proc/$pid/stat"); done
+    # Fields after "pid (comm) ": state is $1, so utime (field 14) is $12 and stime (15) is $13.
+    awk -v tck="$tck" '{ f = FILENAME; gsub(/[^0-9]/, "", f); sub(/^.*\) /, "")
+      printf "%d %.2f\n", f, ($12 + $13) / tck }' "${stats[@]}" 2>/dev/null | sort -n
+    return 0
+  fi
   ps -o pid=,time= -p "$pids" 2>/dev/null | awk '
     { t = $2; d = 0
       if (index(t, "-")) { split(t, a, "-"); d = a[1]; t = a[2] }

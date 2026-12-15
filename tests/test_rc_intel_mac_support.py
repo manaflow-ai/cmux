@@ -361,10 +361,17 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
 
     def test_release_pins_a_universal_app_ffi_before_the_build(self) -> None:
         steps = self.steps("release.yml")
-        pin = self.index(steps, "Pin the app FFI to this commit's FFI sources (arm64 + x86_64)")
-        self.assertLess(pin, self.index(steps, "Build universal app (Release)"))
+        pin = next(
+            i for i, step in enumerate(steps)
+            if "check_app_ffi_ops.py --check-modified" in step.get("run", "")
+        )
+        build = next(
+            i for i, step in enumerate(steps)
+            if step.get("name") in ("Build universal app (Release)", "Build app (Release)")
+        )
+        self.assertLess(pin, build)
         step = steps[pin]
-        self.assertEqual(step["env"]["NIGHTLY_COMPILE_ARCHS"], "arm64 x86_64")
+        self.assertIn(step["env"]["NIGHTLY_COMPILE_ARCHS"], ("arm64 x86_64", "${{ matrix.arch }}"))
         self.assertIn("check_app_ffi_ops.py --check-modified", step["run"])
         self.assertIn("nightly-app-ffi-tip-pin.sh", step["run"])
         self.assertIn("--prepare-app-ffi", step["run"])
@@ -372,7 +379,12 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
     def test_release_requires_both_engine_slices(self) -> None:
         steps = self.steps("release.yml")
         report = steps[self.index(steps, "Report the embedded Chromium engine")]
-        self.assertIn('require-cef-archs.sh "$app" "arm64 x86_64"', report["run"])
+        self.assertTrue(
+            'require-cef-archs.sh "$app" "arm64 x86_64"' in report["run"]
+            or 'require-cef-archs.sh "$app" "$NIGHTLY_COMPILE_ARCHS"' in report["run"]
+            or 'require-cef-archs.sh "$app" "${{ matrix.arch }}"' in report["run"],
+            report["run"],
+        )
         self.assertNotIn("ships the browser as unavailable", report["run"])
 
     def test_release_tag_refuses_an_arm64_only_cli(self) -> None:

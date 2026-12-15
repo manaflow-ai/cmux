@@ -7,8 +7,17 @@ mkdir -p "$products"
 # The Mac's tar records extended attributes GNU tar does not restore.
 # On an owned Mac (the outage fallback) the Mac's own tar restores them,
 # as this job did before it moved to Linux (#25885).
+archive="nightly-inputs/app/cmux-nightly-unsigned.tar.gz"
 if [ "$RUNNER_OS" = Linux ]; then
-  tar --warning=no-unknown-keyword -C "$products" -xzf nightly-inputs/app/cmux-nightly-unsigned.tar.gz
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$archive" | tar --warning=no-unknown-keyword -C "$products" -xf -
+  else
+    tar --warning=no-unknown-keyword -C "$products" -xzf "$archive"
+  fi
 else
-  tar -C "$products" -xzf nightly-inputs/app/cmux-nightly-unsigned.tar.gz
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$archive" | tar -C "$products" -xf -
+  else
+    tar -C "$products" -xzf "$archive"
+  fi
 fi

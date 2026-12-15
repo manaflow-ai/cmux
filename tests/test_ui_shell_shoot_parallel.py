@@ -44,10 +44,20 @@ class UiShellShootParallelTest(unittest.TestCase):
         write_exec(
             repo / "scripts" / "cmux-next" / "check-ui-shell-scenes.py",
             f"""#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 MAP = {json.dumps(scene_map)}
+with open("{tmp / 'scene-calls.jsonl'}", "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+mode = os.environ.get("STUB_SCENE_CATALOG_MODE", "")
+if mode == "ambiguous":
+    MAP["cmux-ui-home"]["scenes"].append("tabs")
 if "--json" in sys.argv:
-    print(json.dumps(MAP))
+    if mode == "legacy":
+        sys.exit(2)
+    if mode == "malformed":
+        print("invalid")
+        sys.exit(0)
+    print(json.dumps(MAP, sort_keys=True))
     sys.exit(0)
 if "--product-for" in sys.argv:
     sc = sys.argv[sys.argv.index("--product-for") + 1]
@@ -127,6 +137,28 @@ except FileNotFoundError:
     def test_parses_under_bash(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True, stdin=subprocess.DEVNULL, timeout=300)
 
+    def test_scene_plan_keeps_legacy_and_ambiguous_catalog_lookup(self):
+        for mode, expected in (
+            ("legacy", [["--json"], ["--product-for", "tabs"], ["--product-for", "home-a"]]),
+            ("malformed", [["--json"], ["--product-for", "tabs"], ["--product-for", "home-a"]]),
+            ("ambiguous", [["--json"], ["--product-for", "tabs"]]),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                script, bin_dir, _, _ = self.make_fixture(tmp)
+                out_dir = tmp / "out"
+                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": "",
+                       "STUB_SCENE_CATALOG_MODE": mode}
+                subprocess.run(
+                    ["bash", str(script), "--scene", "tabs,home-a", "--out", str(out_dir), "--jobs", "2"],
+                    env=env, capture_output=True, text=True, check=True, timeout=60,
+                )
+                calls = [json.loads(line) for line in (tmp / "scene-calls.jsonl").read_text().splitlines()]
+                self.assertEqual(calls, expected)
+                receipt = json.loads((out_dir / "receipt.json").read_text())
+                self.assertEqual([shot["product"] for shot in receipt["shots"]], ["cmux-ui-layer", "cmux-ui-home"])
+                self.assertEqual(receipt["files"], ["tabs-dark.png", "home-a-dark.png"])
+
     def test_parallel_multi_scene_shoot_isolates_homes_and_merges_receipt(self):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
@@ -150,6 +182,8 @@ except FileNotFoundError:
             self.assertEqual(len(set(homes)), 4, f"workers shared HOME: {homes}")
             self.assertTrue(all(h != os.environ.get("HOME") for h in homes))
             self.assertIn("ui-shell-shoot:", proc.stdout)
+            calls = [json.loads(line) for line in (tmp / "scene-calls.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [["--json"]])
 
     def test_explicit_scene_requires_receipt_and_declared_files(self):
         with tempfile.TemporaryDirectory() as d:
@@ -193,6 +227,63 @@ if files:
                         self.assertTrue(receipt["errors"])
                     if mode == "partial":
                         self.assertEqual(receipt["shots"][0]["missing_files"], ["missing.png"])
+
+    def test_opt_in_batching_preserves_scene_receipts_and_parallel_slots(self):
+        receipts = []
+        images = []
+        requested = ["tabs", "sidebar", "home-a", "home-b"]
+        for batch_size, expected_invocations in (("1", 4), ("2", 2), ("8", 2)):
+            with self.subTest(batch_size=batch_size), tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                script, bin_dir, homes_log, _ = self.make_fixture(tmp)
+                out_dir = tmp / "out"
+                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                       "CMUX_CI_STEP_KEY": "", "CMUX_UI_SHOOT_BATCH_SIZE": batch_size}
+                subprocess.run(
+                    ["bash", str(script), "--scene", ",".join(requested), "--appearance", "light,dark",
+                     "--out", str(out_dir), "--jobs", "2"],
+                    env=env, capture_output=True, text=True, check=True, timeout=60,
+                )
+                receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt["scenes"], requested)
+                self.assertEqual(receipt["jobs"], 2)
+                self.assertEqual(receipt["renderer_invocations"], expected_invocations)
+                self.assertEqual(len(set(homes_log.read_text().splitlines())), expected_invocations)
+                self.assertEqual([shot["scene"] for shot in receipt["shots"]], requested)
+                receipts.append((receipt["files"], receipt["shots"]))
+                images.append({name: (out_dir / name).read_bytes() for name in receipt["files"]})
+        self.assertEqual(receipts, [receipts[0]] * len(receipts))
+        self.assertEqual(images, [images[0]] * len(images))
+
+    def test_batched_renderer_success_requires_every_requested_scene(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            script, bin_dir, _, _ = self.make_fixture(tmp)
+            write_exec(tmp / "built-bin" / "cmux-ui-layer", """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--shoot") + 1])
+scene = sys.argv[sys.argv.index("--scene") + 1].split(",")[0]
+name = scene + "-dark.png"
+(out / name).write_bytes(b"fixture")
+(out / "receipt.json").write_text(json.dumps({
+    "shots": [{"scene": scene, "files": [name]}], "totalMs": 1
+}))
+""")
+            out_dir = tmp / "out"
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                   "CMUX_CI_STEP_KEY": "", "CMUX_UI_SHOOT_BATCH_SIZE": "2"}
+            proc = subprocess.run(
+                ["bash", str(script), "--scene", "tabs,sidebar,home-a,home-b", "--appearance", "dark",
+                 "--out", str(out_dir), "--jobs", "2"],
+                env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("missing scene images: sidebar", proc.stderr)
+            receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["renderer_invocations"], 2)
+            self.assertEqual(set(receipt["files"]), {"tabs-dark.png", "home-a-dark.png", "home-b-dark.png"})
+            self.assertTrue((out_dir / "tabs-dark.png").is_file())
 
     def test_parallel_gallery_sharding_merges_all_pngs_and_gallery_json(self):
         with tempfile.TemporaryDirectory() as d:

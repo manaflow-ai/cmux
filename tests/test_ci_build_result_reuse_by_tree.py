@@ -4,7 +4,6 @@ leg, or the tree-addressed machine channel); every other leg keeps its own commi
 the build commit and the commit that reused it."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import tempfile
@@ -12,10 +11,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_result_reuse", ROOT / "scripts" / "ci" / "build_result.py")
-build_result = importlib.util.module_from_spec(SPEC)
-sys.modules["build_result_reuse"] = build_result
-SPEC.loader.exec_module(build_result)
+# One module object for scripts/ci/build_result.py, whichever test imports it first (tests/test_script_module_loads.py).
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import build_result  # noqa: E402
 
 COMMIT, OTHER = "a" * 40, "b" * 40
 

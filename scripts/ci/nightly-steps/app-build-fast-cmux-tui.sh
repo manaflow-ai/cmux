@@ -43,6 +43,14 @@ profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARG
 cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
 # The terminal holder, installed beside cmux-tui (its own invocation: std and libc only).
 cargo build -p cmux-holder --bin cmux-holder --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
+# The login-time pre-read reader has its own invocation so its std/libc-only
+# dependency set does not unify with the daemon's. Older trees can predate the
+# optional crate, so leave no stale output and skip it when the source is absent.
+preread="$target_dir/aarch64-apple-darwin/release/cmux-launch-preread"
+rm -f "$preread"
+if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
+  cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
+fi
 cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
   $(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml aarch64-apple-darwin)
 # The agent screen-detection plugin (its own Cargo workspace), which

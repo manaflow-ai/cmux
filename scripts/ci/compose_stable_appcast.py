@@ -69,19 +69,41 @@ def with_element(item: re.Match[str], element: str) -> str:
     return f"{indent}<item>{body}</item>"
 
 
-def compose(universal: str, arm64: str, x86_64: str) -> tuple[str, str]:
-    """Returns (legacy appcast.xml, arm64 appcast with its hardware requirement)."""
-    universal_item = single_item(universal, "cmux-macos.dmg", "universal")
+def compose(universal: str | None, arm64: str, x86_64: str) -> tuple[str, str]:
+    """Returns (legacy appcast.xml, arm64 appcast with its hardware requirement).
+
+    When `universal` is provided, emits all three items (universal gated by
+    `minimumUpdateVersion` for Sparkle 2.8.1, then arm64, then x86_64). When
+    `universal` is None (split arm64 + x86_64 release), emits the two
+    architecture items (arm64 with `hardwareRequirements`, then x86_64) so
+    Sparkle 2.9+ selects the native DMG on every Mac.
+    """
     arm64_item = single_item(arm64, "cmux-macos-arm64.dmg", "arm64")
     x86_64_item = single_item(x86_64, "cmux-macos-x86_64.dmg", "x86_64")
+    requirement = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"
+    arm64_with_requirement = with_element(arm64_item, requirement)
+    arm64_feed = arm64[: arm64_item.start()] + arm64_with_requirement + arm64[arm64_item.end():]
+
+    if universal is None:
+        versions = {VERSION.search(item.group("body")).group(1) for item in (arm64_item, x86_64_item)}
+        if len(versions) != 1:
+            raise AppcastError(f"both items must share one sparkle:version, found {sorted(versions)}")
+        if SPARKLE_NS not in arm64:
+            raise AppcastError("arm64 appcast does not declare the sparkle namespace")
+        items = "\n".join([
+            arm64_with_requirement,
+            f"{x86_64_item.group('indent')}<item>{x86_64_item.group('body')}</item>",
+        ])
+        legacy = arm64[: arm64_item.start()] + items + arm64[arm64_item.end():]
+        return legacy, arm64_feed
+
+    universal_item = single_item(universal, "cmux-macos.dmg", "universal")
     versions = {VERSION.search(item.group("body")).group(1) for item in (universal_item, arm64_item, x86_64_item)}
     if len(versions) != 1:
         raise AppcastError(f"all three items must share one sparkle:version, found {sorted(versions)}")
     if SPARKLE_NS not in universal:
         raise AppcastError("universal appcast does not declare the sparkle namespace")
 
-    requirement = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"
-    arm64_with_requirement = with_element(arm64_item, requirement)
     items = "\n".join([
         with_element(
             universal_item,
@@ -91,20 +113,19 @@ def compose(universal: str, arm64: str, x86_64: str) -> tuple[str, str]:
         f"{x86_64_item.group('indent')}<item>{x86_64_item.group('body')}</item>",
     ])
     legacy = universal[: universal_item.start()] + items + universal[universal_item.end():]
-    arm64_feed = arm64[: arm64_item.start()] + arm64_with_requirement + arm64[arm64_item.end():]
     return legacy, arm64_feed
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--universal", type=Path, required=True)
+    parser.add_argument("--universal", type=Path, required=False, default=None)
     parser.add_argument("--arm64", type=Path, required=True)
     parser.add_argument("--x86_64", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         legacy, arm64_feed = compose(
-            args.universal.read_text(encoding="utf-8"),
+            args.universal.read_text(encoding="utf-8") if args.universal is not None else None,
             args.arm64.read_text(encoding="utf-8"),
             args.x86_64.read_text(encoding="utf-8"),
         )

@@ -62,7 +62,7 @@ class RcDryRunTests(unittest.TestCase):
           for event in ("push", "workflow_dispatch"):
             d = decide(ref, event)
             self.assertEqual(d["track"], "rc")
-            self.assertEqual(json.loads(d["variants"]), ["universal", "arm64", "x86_64"])
+            self.assertEqual(json.loads(d["variants"]), ["arm64", "x86_64"])
             self.assertEqual(d["compile_archs"], "arm64 x86_64")
             self.assertEqual(d["should_build"], "true")
             self.assertEqual(d["should_publish"], "false", event)
@@ -75,7 +75,7 @@ class RcDryRunTests(unittest.TestCase):
         # moving an rc-dry/ ref to the tip needs the workflows scope, which the App token must not get.
         d = decide("refs/heads/feat-cmux-next", "workflow_dispatch", rc_dry="intel")
         self.assertEqual(d["track"], "rc")
-        self.assertEqual(json.loads(d["variants"]), ["universal", "arm64", "x86_64"])
+        self.assertEqual(json.loads(d["variants"]), ["arm64", "x86_64"])
         self.assertEqual(d["compile_archs"], "arm64 x86_64")
         self.assertEqual(d["should_build"], "true")
         self.assertEqual(d["should_publish"], "false")
@@ -112,9 +112,45 @@ class RcDryRunTests(unittest.TestCase):
     def test_a_versioned_rc_still_publishes(self) -> None:
         d = decide("refs/heads/rc/v2.0.0")
         self.assertEqual(d["track"], "rc")
+        self.assertEqual(json.loads(d["variants"]), ["arm64", "x86_64"])
+        self.assertEqual(d["optional_variants"], "x86_64")
+        self.assertEqual(d["compile_archs"], "arm64 x86_64")
+        self.assertEqual(d["feeds"], "appcast-arm64.xml appcast-x86_64.xml")
         self.assertEqual(d["should_publish"], "true")
         self.assertEqual(d["rc_dry_run"], "false")
         self.assertEqual(d["environment"], "release")
+
+    def test_rc_universal_opt_in_restores_universal_variant_and_legacy_feed(self) -> None:
+        with patch.dict(os.environ, {"RC_INCLUDE_UNIVERSAL": "true"}):
+            d = decide("refs/heads/rc/v2.0.0")
+        self.assertEqual(json.loads(d["variants"]), ["arm64", "x86_64", "universal"])
+        self.assertEqual(d["optional_variants"], "x86_64 universal")
+        self.assertEqual(d["feeds"], "appcast-arm64.xml appcast-x86_64.xml appcast.xml")
+
+    def test_rc_variants_dispatch_supports_all_split_and_individual(self) -> None:
+        cases = [
+            ("all", ["arm64", "x86_64", "universal"], "x86_64 universal", "arm64 x86_64", "appcast-arm64.xml appcast-x86_64.xml appcast.xml"),
+            ("split", ["arm64", "x86_64"], "x86_64", "arm64 x86_64", "appcast-arm64.xml appcast-x86_64.xml"),
+            ("arm64", ["arm64"], "", "arm64", "appcast-arm64.xml"),
+            ("x86_64", ["x86_64"], "", "x86_64", "appcast-x86_64.xml"),
+            ("universal", ["universal"], "", "arm64 x86_64", "appcast.xml"),
+        ]
+        for mode, want_variants, want_opt, want_archs, want_feeds in cases:
+            with self.subTest(mode=mode), patch.dict(os.environ, {"RC_VARIANTS": mode}):
+                d = decide("refs/heads/rc/v2.0.0", "workflow_dispatch")
+                self.assertEqual(json.loads(d["variants"]), want_variants)
+                self.assertEqual(d["optional_variants"], want_opt)
+                self.assertEqual(d["compile_archs"], want_archs)
+                self.assertEqual(d["feeds"], want_feeds)
+                self.assertEqual(d["should_build"], "true")
+
+    def test_rc_variants_rejects_unknown_value_and_arm64_on_intel_dry_run(self) -> None:
+        with patch.dict(os.environ, {"RC_VARIANTS": "bogus"}):
+            d = decide("refs/heads/rc/v2.0.0", "workflow_dispatch", ok=False)
+            self.assertIn("variants must be one of", d.get("__failed", ""))
+        with patch.dict(os.environ, {"RC_VARIANTS": "arm64"}):
+            d = decide("refs/heads/feat-cmux-next", "workflow_dispatch", rc_dry="intel", ok=False)
+            self.assertIn("variants=arm64 skips x86_64", d.get("__failed", ""))
 
     def test_other_branches_stay_arm64_and_unpublished(self) -> None:
         d = decide("refs/heads/lane/x")

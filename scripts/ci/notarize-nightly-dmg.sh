@@ -732,6 +732,11 @@ elif [ "$STAPLE_APP_IN_DMG" = true ]; then
   package_signed_dmg "$APP_PATH" "$FINAL_DMG" "$restaple_dir/work" create-keychain
   "$SIGNING_KEYCHAIN_TOOL" delete
   RESTAPLE_KEYCHAIN_OPEN=false
+  # The stapled app is now immutable and the signing keychain is gone. Let callers overlap
+  # keyless work (such as nearest Sparkle delta prebuilds) with the ~5 min Round 2 Apple wait.
+  if [ -n "${CMUX_POST_STAPLE_APP_HOOK:-}" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
+    env -u ASC_API_KEY_ID -u ASC_API_ISSUER_ID -u ASC_API_KEY_P8_BASE64       -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE_BASE64 -u APPLE_CERTIFICATE_PASSWORD       -u SPARKLE_PRIVATE_KEY -u NEXT_SPARKLE_PRIVATE_KEY -u NIGHTLY_SPARKLE_PRIVATE_KEY       -u SHARED_SPARKLE_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN       CMUX_STAPLED_APP_PATH="$APP_PATH"       bash "$CMUX_POST_STAPLE_APP_HOOK" deltas-start-early || true
+  fi
   restaple_output="$NOTARY_DIR/stapled-app-dmg-submit-output"
   restaple_submitted_at="$(date +%s)"
   restaple_wait=(--wait --timeout "$STAPLED_DMG_WAIT_TIMEOUT")

@@ -106,7 +106,7 @@ print(next((r["head_sha"] for r in runs if r["id"] > me and r["status"] in ("pen
   deadline=$((SECONDS + cancel_grace))
   while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do sleep "$poll"; done
   if kill -0 "$pid" 2>/dev/null; then
-    echo "tip test-compile: the client did not return ${cancel_grace}s after cancelling step $step; stopping it"
+    ( trap '' PIPE; echo "tip test-compile: the client did not return ${cancel_grace}s after cancelling step $step; stopping it" ) || true
     kill "$pid" 2>/dev/null || true
   fi
   kill "$cancel_pid" 2>/dev/null || true
