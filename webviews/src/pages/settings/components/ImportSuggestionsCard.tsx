@@ -3,7 +3,7 @@
 // Every button runs the catalog action `import.card {id, action}`.
 import { Button } from "../../../ui/Button";
 import { parseImportCards, type ImportCardButton, type ImportCardData } from "../../../ui/ImportCards";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { EmptyCallout } from "./EmptyCallout";
 
@@ -203,7 +203,7 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
 
 export function ImportSuggestionsCard() {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const list = parseImportCards(host?.import_suggestions);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(list));

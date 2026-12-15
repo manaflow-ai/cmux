@@ -12,7 +12,7 @@ import {
   textSizeChoices,
   type AllPickerDensity,
 } from "../../../ui/textSize";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import {
   CUSTOM_DENSITIES_KEY,
   CUSTOM_DENSITY_KEY,
@@ -61,7 +61,9 @@ function formatPoints(points: number): string {
 
 export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const { rows, connected, readable } = useSettingsState();
+  const rows = useSettingsSelector((s) => s.rows);
+  const connected = useSettingsSelector((s) => s.connected);
+  const readable = useSettingsSelector((s) => s.readable);
   const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
   const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
   const custom = typeof customID === "string" ? customs.find((item) => item.id === customID) : undefined;

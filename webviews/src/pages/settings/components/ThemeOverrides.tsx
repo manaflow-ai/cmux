@@ -5,7 +5,7 @@
 // through cmux.settings.host.changed.
 import { useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ThemeOverride } from "../ops";
 import { userMessage } from "../../shared/userMessage";
@@ -34,7 +34,7 @@ function sources(overrides: ThemeOverride[]): string[] {
 
 export function ThemeOverrides({ disabled }: { disabled: boolean }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const overrides = host?.theme_overrides ?? [];

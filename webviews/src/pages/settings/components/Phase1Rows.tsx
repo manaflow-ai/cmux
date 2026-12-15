@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
-import { useSettingsSelector, useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { settingsFileName } from "../format";
 import type { Phase1CustomRowKey } from "../phase1Overhaul";
 import { rowsByKey } from "../schema";
@@ -76,7 +76,8 @@ function KeyboardShortcutsRow() {
 
 function ResetAllSettingsRow() {
   const store = useStore();
-  const { connected, host } = useSettingsState();
+  const connected = useSettingsSelector((s) => s.connected);
+  const host = useSettingsSelector((s) => s.host);
   const fileName = settingsFileName(host);
   const [confirming, setConfirming] = useState(false);
 

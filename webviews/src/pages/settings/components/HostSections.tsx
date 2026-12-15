@@ -6,7 +6,7 @@ import { Button } from "../../../ui/Button";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useRowState, useSettingsSelector, useStore } from "../context";
 import { LABS_AUTO_CLOUD } from "../labsGates";
 import { Switch } from "../editors/ToggleEditor";
 import type {
@@ -135,7 +135,7 @@ function pickOf(picks: Record<string, string>, key: string): string | undefined 
  * without spaces) no part of cmux names spaces (Hide Spaces, 2026-11-20), so the card is not drawn.
  */
 export function SpacesSection() {
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const rooms = host?.rooms ?? [];
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(rooms.length > 1);
@@ -152,7 +152,7 @@ export function SpacesSection() {
 
 /** Browser profiles (Browser). */
 export function BrowserProfiles() {
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   return host ? <BrowserProfilesSection host={host} /> : null;
 }
 
@@ -160,7 +160,7 @@ export function BrowserProfiles() {
  * in the commit that draws it (or that turns `reveal` on), before the frame paints, so the page
  * never shows the top of Accounts first. */
 export function MachinesSection({ title, reveal = false }: { title: string; reveal?: boolean }) {
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const store = useStore();
   const colors = useRowState(MACHINE_COLORS_KEY);
   const picks = useMemo(() => stringMap(colors.value), [colors.value]);

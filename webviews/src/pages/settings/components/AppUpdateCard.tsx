@@ -6,7 +6,7 @@
 // retry-prompt-ok: the host (UpdaterService) owns these actions; a download's Try Again installs an update.
 import { useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useRowState, useSettingsSelector, useStore } from "../context";
 import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
 import { ChangelogButton } from "./Phase1Rows";
@@ -54,7 +54,7 @@ function parseHeroHeading(
 
 export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const colorScheme = useColorScheme();
   const channelSetting = useRowState("updates.channel").value;
   const [running, setRunning] = useState<AppUpdateAction | null>(null);

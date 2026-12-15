@@ -5,7 +5,7 @@ import { Input } from "../../../ui/Input";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import { Switch } from "../editors/ToggleEditor";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
@@ -120,7 +120,7 @@ export function ModelConnectionRow({
     if (focusRequest) revealRow(row.current);
   }, [focusRequest]);
   const store = useStore();
-  const listed = useSettingsState().accounts?.signInAccounts;
+  const listed = useSettingsSelector((s) => s.accounts)?.signInAccounts;
   const signIn = useSettingsSignIn(() => {
     void store.refreshModels();
     if (!cloud) void store.runHarnesses({ action: "refresh" });

@@ -1,7 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
 import {
@@ -50,7 +50,9 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
-  const { models, modelsSettled, harnesses } = useSettingsState();
+  const models = useSettingsSelector((s) => s.models);
+  const modelsSettled = useSettingsSelector((s) => s.modelsSettled);
+  const harnesses = useSettingsSelector((s) => s.harnesses);
   // Particle is left out while its release flag is off: the Included models section, and every connection
   // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");

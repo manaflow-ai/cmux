@@ -2,7 +2,7 @@
 // cmux does not apply, each with its reason, cmux replacement and file:line, and the lines Ghostty
 // could not read. Data: the host lists' `ghostty_diagnostics`, the same list as the app socket's
 // `ghostty.diagnostics`; live through cmux.settings.host.changed. Read-only.
-import { useSettingsState } from "../context";
+import { useSettingsSelector } from "../context";
 import type { GhosttyDiagnostic } from "../ops";
 import { t } from "../strings";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
@@ -28,7 +28,7 @@ function title(diagnostic: GhosttyDiagnostic): string {
 }
 
 export function GhosttyDiagnostics() {
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const diagnostics = host?.ghostty_diagnostics;
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(diagnostics));

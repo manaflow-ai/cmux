@@ -9,7 +9,7 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useRowState, useSettingsSelector, useStore } from "../context";
 import { Select } from "../editors/Select";
 import { Icon } from "../icons";
 import type { ComputerUseApproval, ComputerUseState, SettingsPageAction } from "../ops";
@@ -378,7 +378,7 @@ function Approvals({ approvals, run, disabled }: { approvals: ComputerUseApprova
 
 export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const state = host?.computer_use ?? null;
   const mode = useRowState(COMPUTER_USE_MODE);
   const run: Run = (action, args = {}) => void store.runAction(action, args);

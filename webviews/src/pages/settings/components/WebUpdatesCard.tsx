@@ -4,7 +4,7 @@
 // updates.web.check and updates.web.rollback. Which updates it takes is the schema row updates.web.
 import { useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import type { WebUpdatesState, WebUpdateVersion } from "../ops";
 import { locale, t } from "../strings";
 import { ActionRow } from "./ActionRow";
@@ -43,7 +43,7 @@ function rollBackText(state: WebUpdatesState): string {
 
 export function WebUpdatesCard() {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const [running, setRunning] = useState<Run | null>(null);
   const [failed, setFailed] = useState<Run | null>(null);
   const state = host?.web_updates;

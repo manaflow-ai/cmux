@@ -8,7 +8,7 @@
 import { useEffect, useId, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { NumberField } from "../editors/NumberField";
@@ -48,7 +48,7 @@ export function ExtensionsCard() {
     };
   }, [store]);
   // A DEV-only setting (`x-cmux-devOnly`, a prototype's switch) shows only in DEV builds.
-  const devBuild = useSettingsState().host?.dev_build === true;
+  const devBuild = useSettingsSelector((s) => s.host)?.dev_build === true;
   const shown = apps?.flatMap((app) => {
     const settings = devBuild ? app.settings : app.settings.filter((setting) => !setting.devOnly);
     return settings.length === 0 ? [] : [{ ...app, settings }];

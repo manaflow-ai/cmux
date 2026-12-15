@@ -4,7 +4,7 @@
 // catalog actions, the palette's paths.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsState, useSettingsSelector, useStore } from "../context";
 import { settingsFileName } from "../format";
 import { rowsByKey } from "../schema";
 import { Icon } from "../icons";
@@ -565,7 +565,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
 }
 
 export function TerminalInfo() {
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   if (!host?.terminal) return null;
   return (
     <section className="group" data-card="terminal">
@@ -585,7 +585,8 @@ export function TerminalInfo() {
 
 export function AdvancedInfo() {
   const store = useStore();
-  const { host, problems } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
+  const problems = useSettingsSelector((s) => s.problems);
   return (
     <>
       {host?.settings_file && (

@@ -1,5 +1,5 @@
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { settingsFileName } from "../format";
 import { t } from "../strings";
 import { ActionRow } from "./ActionRow";
@@ -7,7 +7,7 @@ import { ActionRow } from "./ActionRow";
 /** Developer's file action: open the settings file directly. */
 export function PlaceholderSection({ section }: { section: string }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  const host = useSettingsSelector((s) => s.host);
   const fileName = settingsFileName(host);
   return (
     <section className="group">

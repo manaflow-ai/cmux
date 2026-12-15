@@ -17,7 +17,7 @@ import {
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
 import {
@@ -767,7 +767,7 @@ export function InlineAddAccountDrawer({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the drawer offers the update from that record only, never from a sign-in reply.
-  const harnessRows = useSettingsState().harnesses?.harnesses;
+  const harnessRows = useSettingsSelector((s) => s.harnesses)?.harnesses;
   const claudeUpdateNeeded = harnessRows?.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const labelId = useId();
   const [methodId, setMethodId] = useState<StackLoginMethod["id"]>(

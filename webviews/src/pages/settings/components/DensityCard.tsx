@@ -8,7 +8,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { rowsByKey } from "../schema";
 import {
   CUSTOM_DENSITIES_KEY,
@@ -127,7 +127,8 @@ function Slider({
 
 export function DensityCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const { rows, readable } = useSettingsState();
+  const rows = useSettingsSelector((s) => s.rows);
+  const readable = useSettingsSelector((s) => s.readable);
   const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
   const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
   const builtIn = (rows.get(DENSITY_KEY)?.value ?? DEFAULT_DENSITY) as string;
