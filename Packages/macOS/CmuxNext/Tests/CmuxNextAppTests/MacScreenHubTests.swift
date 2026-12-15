@@ -1609,24 +1609,3 @@ struct MacScreenRdEncodeProfileTests {
         #expect(RemoteSettings().screenSharingProfile == .balanced, "Balanced stays the default")
     }
 }
-
-/// The app pane: `a=cmux-rd-window:<CGWindowID>` in the offer asks the host for one window instead of a display
-/// (cmux-rd-proto rd_doc.rs, the same line); a display offer sends none, so an older host reads it as before.
-struct MacScreenRdWindowPickTests {
-    private let key = String(repeating: "ab", count: 32)
-
-    @Test func aWindowOfferRoundTripsItsWindow() throws {
-        var offer = MacScreenRdDocument(key: key)
-        offer.window = 4242
-        #expect(offer.text.contains("\r\na=cmux-rd-window:4242\r\n"))
-        let parsed = try #require(MacScreenRdDocument(text: offer.text))
-        #expect(parsed == offer)
-        #expect(parsed.window == 4242)
-    }
-
-    @Test func aDisplayOfferNamesNoWindowAndWindowZeroIsNone() throws {
-        let plain = MacScreenRdDocument(key: key).text
-        #expect(!plain.contains("cmux-rd-window"))
-        #expect(try #require(MacScreenRdDocument(text: plain + "a=cmux-rd-window:0\r\n")).window == nil)
-    }
-}

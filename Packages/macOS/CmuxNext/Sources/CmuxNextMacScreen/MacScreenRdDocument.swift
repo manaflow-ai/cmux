@@ -24,7 +24,6 @@ import Foundation
 ///     a=cmux-rd-displays:3342x2160,1920x1080          (answer: the host's displays)
 ///     a=cmux-rd-display-ids:1,69734208                (answer: the displays' CGDirectDisplayIDs, same order)
 ///     a=cmux-rd-current:0                             (answer: the display it streams)
-///     a=cmux-rd-window:4242                           (offer: one window instead of a display, the app pane)
 nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     static let header = "cmux.rd/1"
     static let keyPrefix = "cmux-rd-key "
@@ -45,42 +44,6 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     /// The host's displays' CGDirectDisplayIDs, in `displays` order (empty from an older host).
     var displayIDs: [UInt32] = []
     var currentDisplay: Int?
-    /// The window to show instead of a display (a CGWindowID): the app pane. The host streams it alone and drives its
-    /// app in the background (cmux-rd-host `mac/input.rs`). A host that predates it shows the display.
-    var window: UInt32?
-    /// Answer: the windows the viewer may show one of (`a=cmux-rd-window-offer:ID WxH TITLE`, the title percent-encoded),
-    /// for the app pane. Empty from an older host.
-    var windows: [Window] = []
-
-    /// One window the host offers: its CGWindowID, its size in pixels and its title.
-    struct Window: Equatable, Sendable {
-        var id: UInt32
-        var size: CGSize
-        var title: String
-
-        /// `ID WxH TITLE` (cmux-rd-proto `DocWindow`); nil when malformed.
-        init?(line: String) {
-            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-            guard parts.count >= 2, let id = UInt32(parts[0]) else { return nil }
-            let size = parts[1].split(separator: "x").compactMap { Double($0) }
-            guard size.count == 2 else { return nil }
-            let raw = parts.count == 3 ? String(parts[2]) : ""
-            guard let title = raw.removingPercentEncoding ?? (raw.contains("%") ? nil : raw) else { return nil }
-            self.init(id: id, size: CGSize(width: size[0], height: size[1]), title: title)
-        }
-
-        init(id: UInt32, size: CGSize, title: String) {
-            self.id = id; self.size = size; self.title = title
-        }
-
-        var line: String {
-            var allowed = CharacterSet.urlQueryAllowed
-            allowed.insert(charactersIn: " ")
-            allowed.remove(charactersIn: "%\r\n")
-            let title = title.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-            return "\(id) \(Int(size.width))x\(Int(size.height)) \(title)"
-        }
-    }
 
     /// Whether this answer says `id` is gone: it lists its display ids and `id` is not one. An older host lists
     /// none, so it says nothing either way.
@@ -101,8 +64,6 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
         }
         if !displayIDs.isEmpty { lines.append("a=cmux-rd-display-ids:" + displayIDs.map(String.init).joined(separator: ",")) }
         if let currentDisplay { lines.append("a=cmux-rd-current:\(currentDisplay)") }
-        if let window { lines.append("a=cmux-rd-window:\(window)") }
-        lines += windows.map { "a=cmux-rd-window-offer:\($0.line)" }
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
@@ -128,8 +89,6 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
             case "cmux-rd-cursor": cursor = value == "1" ? true : value == "0" ? false : nil
             case "cmux-rd-encode-profile": encodeProfile = value
             case "cmux-rd-current": currentDisplay = Int(value)
-            case "cmux-rd-window": window = UInt32(value).flatMap { $0 == 0 ? nil : $0 }
-            case "cmux-rd-window-offer": if let offered = Window(line: value) { windows.append(offered) }
             case "cmux-rd-displays":
                 displays = value.split(separator: ",").compactMap { size in
                     let parts = size.split(separator: "x").compactMap { Double($0) }
