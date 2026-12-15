@@ -725,6 +725,7 @@ struct ComposeOptionIcon: View {
     let symbol: String
     let style: ComposeIconStyle
     let column: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         icon.accessibilityHidden(true)
@@ -765,7 +766,8 @@ struct ComposeOptionIcon: View {
                 .font(.callout)
                 .imageScale(.large)
                 .foregroundStyle(theme.colors.label.color)
-                .frame(width: column)
+                // On its own line at Accessibility sizes, it takes the column's height like the others.
+                .frame(width: column, height: typeSize.isAccessibilitySize ? column : nil)
         case .filled:
             Image(systemName: symbol)
                 .symbolVariant(.fill)
