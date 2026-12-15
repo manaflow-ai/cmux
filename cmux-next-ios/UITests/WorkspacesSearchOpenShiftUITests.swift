@@ -11,7 +11,7 @@ import XCTest
 /// frame-by-frame proof.
 final class WorkspacesSearchOpenShiftUITests: XCTestCase {
     override func setUp() {
-        continueAfterFailure = false
+        continueAfterFailure = true
     }
 
     @MainActor func testOpeningAndClosingSearchKeepsRowsUnderTheFieldDark() { check(look: "dark") }
@@ -22,6 +22,9 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        // The app's frame-by-frame readout of the rows and the field (DEBUG): XCUITest's own reads
+        // wait for the app to go idle and never see a jump that comes back within a third of a second.
+        app.launchEnvironment["CMUX_MOBILE_SEARCH_LEDGER"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look]
         app.launch()
@@ -47,6 +50,9 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         attach(app, "search-shift-\(look)-1-before")
 
         // Open: tap the field and read the row as often as the test can while the bar slides away.
+        let rest = ledger(app).last
+        let openMark = rest?.ms ?? -1
+        let restGap = CGFloat(rest.map { $0.rows - $0.field } ?? 0)
         field.tap()
         let opening = samples(row, seconds: 1.4)
         settle(0.6)
@@ -66,9 +72,14 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
             XCTAssertLessThanOrEqual(highest, rowBefore + 1, "\(look): opening search pushed the rows down first: \(note)")
         }
 
+        let openFrames = drawn(app, since: openMark)
+        add(XCTAttachment(string: "open \(look) ledger: \(openFrames.map(\.text).joined(separator: ";"))"))
+        checkFrames(openFrames, restGap: restGap, "\(look): opening search")
+
         // Close: the field's own close button; the rows go back where they were, with no detour.
         let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel' OR label ==[c] 'Close' OR identifier ==[c] 'Cancel'")).firstMatch
         XCTAssertTrue(close.exists, "the search's close button\n\(app.debugDescription)")
+        let closeMark = drawnLast(app)
         close.tap()
         let closing = samples(row, seconds: 1.4)
         settle(0.6)
@@ -82,8 +93,50 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         if let highest = closing.max() {
             XCTAssertLessThanOrEqual(highest, max(rowOpen, rowClosed) + 1, "\(look): closing search ran the rows past where they rest: \(closeNote)")
         }
+        let closeFrames = drawn(app, since: closeMark)
+        add(XCTAttachment(string: "close \(look) ledger: \(closeFrames.map(\.text).joined(separator: ";"))"))
+        checkFrames(closeFrames, restGap: restGap, "\(look): closing search")
         app.terminate()
     }
+
+    /// One drawn frame from the app's readout (`search.ledger`): ms, the rows' top and the field's
+    /// bottom in window points, the list's offset and top inset.
+    struct Frame {
+        var ms: Int, rows: Int, field: Int, offset: Int, top: Int
+        var text: String { "\(ms),\(rows),\(field),\(offset),\(top)" }
+    }
+
+    /// Every drawn frame the field showed in: the rows' top never runs above where it rests under the
+    /// field (the jump: the rows ran up under the bar and the status bar, then snapped back).
+    private func checkFrames(_ frames: [Frame], restGap: CGFloat, _ what: String) {
+        let shown = frames.filter { $0.field >= 0 }
+        XCTAssertGreaterThan(shown.count, 3, "\(what): the readout drew no frames with the field")
+        let worst = shown.min { $0.rows - $0.field < $1.rows - $1.field }
+        if let worst {
+            let gap = CGFloat(worst.rows - worst.field)
+            XCTAssertGreaterThanOrEqual(gap, restGap - 2,
+                                        "\(what): at \(worst.ms) ms the rows were drawn \(Int(restGap - gap)) pt up under the field "
+                                            + "(rows' top \(worst.rows), field's bottom \(worst.field)); frames \(frames.map(\.text))")
+        }
+    }
+
+    @MainActor
+    private func ledger(_ app: XCUIApplication) -> [Frame] {
+        let element = app.descendants(matching: .any)["search.ledger"]
+        guard element.exists, let raw = element.value as? String,
+              let trace = raw.components(separatedBy: "trace=").last else { return [] }
+        return trace.split(separator: ";").compactMap { step in
+            let v = step.split(separator: ",").compactMap { Int($0) }
+            return v.count == 5 ? Frame(ms: v[0], rows: v[1], field: v[2], offset: v[3], top: v[4]) : nil
+        }
+    }
+
+    /// The readout's last frame time (the mark a later read starts after).
+    @MainActor
+    private func drawnLast(_ app: XCUIApplication) -> Int { ledger(app).last?.ms ?? -1 }
+
+    @MainActor
+    private func drawn(_ app: XCUIApplication, since mark: Int) -> [Frame] { ledger(app).filter { $0.ms > mark } }
 
     @MainActor
     private func firstRow(_ app: XCUIApplication) -> XCUIElement {
