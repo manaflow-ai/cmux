@@ -10,8 +10,10 @@ use std::ffi::{CString, c_void};
 
 /// How long `connect` waits for the first surfaces.
 const CONNECT_TIMEOUT_MS: u32 = 5000;
-/// How long `begin_frame` waits for a buffer to come off screen before giving up on the frame.
-const BUFFER_WAIT_MS: u64 = 50;
+/// How long `begin_frame` waits for a buffer to come off screen before giving up on the frame. None: a
+/// frame with no free buffer is skipped at once, so an app drawing faster than the display never stalls
+/// (Doom's -timedemo went from 2,491 frames/s in its own window to 1,055 in the pane with a 50 ms wait).
+const BUFFER_WAIT_MS: u64 = 0;
 
 pub struct Client {
     port: ReceivePort,

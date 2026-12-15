@@ -62,6 +62,11 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
 @property(atomic) uint64_t seenAt;
 @property(nonatomic) dispatch_semaphore_t probe;
 @property(nonatomic, copy) NSString *doomLog;
+@property(atomic) int glassExpect;  // the marker state the display observer waits for, -1 none
+@property(atomic) uint64_t glassSeenAt;
+@property(nonatomic) dispatch_semaphore_t glassProbe;
+@property(atomic) CGPoint markerOnScreen;  // top-left-origin global points, set once laid out
+@property(atomic) CGSize contentSize;      // what the pane layer shows, in its own pixels
 - (BOOL)startDoom:(NSString *)doom args:(NSArray<NSString *> *)args;
 - (void)sendKey:(unsigned)code down:(BOOL)down;
 - (void)show:(IOSurfaceRef)surface marker:(int)marker;
@@ -74,7 +79,10 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
     {
         _expect = -1;
         _marker = -1;
+        _glassExpect = -1;
         _probe = dispatch_semaphore_create(0);
+        _glassProbe = dispatch_semaphore_create(0);
+        _contentSize = CGSizeMake(DOOM_W, DOOM_H);
     }
     return self;
 }
@@ -236,6 +244,7 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
             self.scale = sc;
             cfg.width = (size_t)(found.frame.size.width * sc);
             cfg.height = (size_t)(found.frame.size.height * sc);
+            self.contentSize = found.frame.size;
             cfg.pixelFormat = 'BGRA';
             cfg.minimumFrameInterval = CMTimeMake(1, 120);
             cfg.queueDepth = 5;
@@ -383,6 +392,8 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
 }
 - (void)finish
 {
+    if (!self.stream)
+        return;
     __block BOOL done = NO;
     [self.stream stopCaptureWithCompletionHandler:^(NSError *e) { done = YES; }];
     while (!done)
@@ -394,6 +405,108 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
     [self.writer finishWritingWithCompletionHandler:^{ done = YES; }];
     while (!done)
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+@end
+
+// ---- the glass observer: a display stream over the panes, the same for both paths -------------
+
+@interface Observer : NSObject <SCStreamOutput>
+@property(nonatomic) SCStream *stream;
+@property(nonatomic) NSArray<Pane *> *panes;
+@property(nonatomic) CGRect rect;  // display points, top-left origin
+@property(nonatomic) double scale;
+@property(atomic) uint64_t frames;
+@property(nonatomic, copy) NSString *error;
+@end
+
+@implementation Observer
+- (BOOL)startOver:(CGRect)rect panes:(NSArray<Pane *> *)panes
+{
+    self.panes = panes;
+    self.rect = rect;
+    __block SCDisplay *display = nil;
+    __block BOOL done = NO;
+    CGDirectDisplayID main = CGMainDisplayID();
+    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *err) {
+        for (SCDisplay *d in c.displays)
+            if (d.displayID == main)
+                display = d;
+        if (err)
+            self.error = err.localizedDescription;
+        done = YES;
+    }];
+    while (!done)
+        [NSThread sleepForTimeInterval:0.01];
+    if (!display)
+    {
+        if (!self.error)
+            self.error = @"no main display in SCShareableContent";
+        return NO;
+    }
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    double sc = filter.pointPixelScale > 0 ? filter.pointPixelScale : 1;
+    self.scale = sc;
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    cfg.sourceRect = rect;
+    cfg.width = (size_t)(rect.size.width * sc);
+    cfg.height = (size_t)(rect.size.height * sc);
+    cfg.pixelFormat = 'BGRA';
+    cfg.minimumFrameInterval = CMTimeMake(1, 240);
+    cfg.queueDepth = 5;
+    cfg.showsCursor = NO;
+    self.stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:nil];
+    NSError *err = nil;
+    [self.stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:dispatch_queue_create("observe", DISPATCH_QUEUE_SERIAL) error:&err];
+    __block BOOL ok = NO;
+    done = NO;
+    [self.stream startCaptureWithCompletionHandler:^(NSError *e) {
+        if (e)
+            self.error = e.localizedDescription;
+        ok = e == nil;
+        done = YES;
+    }];
+    while (!done)
+        [NSThread sleepForTimeInterval:0.01];
+    return ok;
+}
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sb ofType:(SCStreamOutputType)type
+{
+    if (type != SCStreamOutputTypeScreen)
+        return;
+    CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
+    IOSurfaceRef s = pb ? CVPixelBufferGetIOSurface(pb) : NULL;
+    if (!s)
+        return;
+    self.frames++;
+    uint64_t now = cmux_app_surface_now_ns();
+    size_t h = IOSurfaceGetHeight(s);
+    for (Pane *p in self.panes)
+    {
+        int want = p.glassExpect;
+        if (want < 0)
+            continue;
+        CGPoint m = p.markerOnScreen;
+        size_t x = (size_t)((m.x - self.rect.origin.x) * self.scale);
+        size_t yTop = (size_t)((m.y - self.rect.origin.y) * self.scale);
+        if (yTop >= h)
+            continue;
+        int on = marker_in(s, x, h - 1 - yTop);
+        if (on == want)
+        {
+            p.glassExpect = -1;
+            p.glassSeenAt = now;
+            dispatch_semaphore_signal(p.glassProbe);
+        }
+    }
+}
+- (void)stop
+{
+    if (!self.stream)
+        return;
+    __block BOOL done = NO;
+    [self.stream stopCaptureWithCompletionHandler:^(NSError *e) { done = YES; }];
+    while (!done)
+        [NSThread sleepForTimeInterval:0.01];
 }
 @end
 
@@ -546,6 +659,35 @@ int main(int argc, const char **argv)
             }
             [NSThread sleepForTimeInterval:2.0];  // Doom loads its WAD and starts drawing
 
+            // Where each pane's marker is on the display (top-left-origin points), for the glass observer.
+            __block CGRect windowRect = CGRectZero;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                CGFloat screenH = NSScreen.screens.firstObject.frame.size.height;
+                NSRect wf = [window convertRectToScreen:window.contentView.frame];
+                windowRect = CGRectMake(wf.origin.x, screenH - NSMaxY(wf), wf.size.width, wf.size.height);
+                for (NSUInteger i = 0; i < panes.count; i++)
+                {
+                    Pane *p = panes[i];
+                    CGSize c = p.contentSize;
+                    double k = MIN(DOOM_W / c.width, DOOM_H / c.height);
+                    double ox = (DOOM_W - c.width * k) / 2, oy = (DOOM_H - c.height * k) / 2;
+                    NSPoint inView = NSMakePoint(ox + MARKER_AT * k, oy + MARKER_AT * k);
+                    NSView *v = window.contentView.subviews[i];
+                    NSPoint onScreen = [window convertPointToScreen:[v convertPoint:inView toView:nil]];
+                    p.markerOnScreen = CGPointMake(onScreen.x, screenH - onScreen.y);
+                }
+            });
+            Observer *observer = nil;
+            if (latencyN > 0 && [args containsObject:@"--glass"])
+            {
+                observer = [Observer new];
+                if (![observer startOver:windowRect panes:panes])
+                {
+                    fprintf(stderr, "app-surface-pane: glass observer: %s\n", observer.error.UTF8String);
+                    observer = nil;
+                }
+            }
+
             Recorder *rec = nil;
             if (record)
             {
@@ -553,7 +695,10 @@ int main(int argc, const char **argv)
                 __block BOOL ok = NO;
                 dispatch_sync(dispatch_get_main_queue(), ^{ ok = [rec startWindow:window path:record]; });
                 if (!ok)
+                {
                     fprintf(stderr, "app-surface-pane: record: %s\n", rec.error.UTF8String);
+                    rec.stream = nil;
+                }
             }
 
             // A live frames/s label per pane, once a second.
@@ -588,12 +733,16 @@ int main(int argc, const char **argv)
             NSMutableArray *latencies = [NSMutableArray array];
             for (Pane *p in panes)
             {
-                NSMutableArray *ms = [NSMutableArray array];
-                int missed = 0;
-                for (int i = 0; i < latencyN; i++)
+                NSMutableArray *ms = [NSMutableArray array], *glass = [NSMutableArray array];
+                int missed = 0, glassMissed = 0;
+                // A capture that never started (no Screen Recording grant) has nothing to time.
+                BOOL dead = [p isKindOfClass:[CapturePane class]] && ((CapturePane *)p).error != nil && p.frames == 0;
+                for (int i = 0; i < latencyN && !dead; i++)
                 {
                     int want = p.marker == 1 ? 0 : 1;
                     p.expect = want;
+                    if (observer)
+                        p.glassExpect = want;
                     uint64_t sent = cmux_app_surface_now_ns();
                     [p sendKey:PROBE_KEYCODE down:YES];
                     [p sendKey:PROBE_KEYCODE down:NO];
@@ -604,10 +753,26 @@ int main(int argc, const char **argv)
                         missed++;
                         p.expect = -1;
                     }
+                    if (observer)
+                    {
+                        if (dispatch_semaphore_wait(p.glassProbe, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0)
+                            [glass addObject:@((p.glassSeenAt - sent) / 1e6)];
+                        else
+                        {
+                            glassMissed++;
+                            p.glassExpect = -1;
+                        }
+                    }
                     [NSThread sleepForTimeInterval:0.04 + arc4random_uniform(80) / 1000.0];
                 }
                 NSMutableDictionary *l = [percentiles(ms) mutableCopy];
                 l[@"missed"] = @(missed);
+                if (observer)
+                {
+                    NSMutableDictionary *g = [percentiles(glass) mutableCopy];
+                    g[@"missed"] = @(glassMissed);
+                    l[@"glass"] = g;
+                }
                 [latencies addObject:l];
             }
 
@@ -627,6 +792,9 @@ int main(int argc, const char **argv)
                     [NSThread sleepForTimeInterval:left];
             }
             stopLabels = YES;
+            [observer stop];
+            if (observer)
+                report[@"observer_frames"] = @(observer.frames);
             double wall = ms_since(t0) / 1000.0;
             [rec finish];
             struct rusage self1;
