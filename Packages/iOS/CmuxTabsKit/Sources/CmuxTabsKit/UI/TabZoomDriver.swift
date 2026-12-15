@@ -46,6 +46,15 @@ final class TabZoomDriver {
     }
     func jump(toOverview: Bool) { mutate { $0.jump(toOverview: toOverview) } }
 
+    /// A card was tapped while the grid was still arriving: the zoom to the grid ends as soon as
+    /// the page is on its card (`TabZoomState.arrivedAtOverview`), now when it already is, so
+    /// `onSettle` opens the card then and not after the curve's settling tail.
+    func endOnArrival() {
+        endsOnArrival = true
+        mutate { _ = $0.settleIfArrivedAtOverview() }
+    }
+    @ObservationIgnored private var endsOnArrival = false
+
     /// The first display frame after a curve starts from rest holds still:
     /// that frame renders the change that started it (the grid, the zoom
     /// rect, a newly selected tab's page), which took 25-60 ms in the
@@ -103,6 +112,7 @@ final class TabZoomDriver {
         } else {
             stopLink()
         }
+        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
         if state.phase != .animating, before != state.phase, state.phase == .page || state.phase == .overview { onSettle?(state.phase) }
     }
 
@@ -149,7 +159,9 @@ final class TabZoomDriver {
         #if DEBUG
         if wasAnimating, frameLog.isRunning { frameLog.moved() }
         #endif
-        let settled = wasAnimating && state.step(dt)
+        var settled = wasAnimating && state.step(dt)
+        if endsOnArrival, wasAnimating, !settled, state.settleIfArrivedAtOverview() { settled = true }
+        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
         stepChrome(dt)
         if wasAnimating, settled || state.phase != .animating {
             #if DEBUG

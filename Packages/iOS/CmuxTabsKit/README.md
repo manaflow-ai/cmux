@@ -52,7 +52,10 @@ transport or models.
   to the grid keeps both as they are. `overviewLeavingChanged(_:)` says when
   a zoom heads from the grid to a page (and when it is turned back): let go
   there of what a page holds still for the grid, as Safari shows the live
-  page again within 100 ms of the zoom's start.
+  page again within 100 ms of the zoom's start. A card tapped while the grid
+  is still arriving opens when the page it leaves is on its card (within 2 pt,
+  about 0.27 s after the zoom out starts moving), not after the curve's
+  settling tail (`TabZoomDriver.endOnArrival`).
   `overviewVisibilityChanged(_:)` and `overviewScrollingChanged(_:)` tell
   you when to stop or hold card updates, and `overviewIdleChanged(_:)` when
   the grid rests (settled, not scrolling): the time to draw a costly card

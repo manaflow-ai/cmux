@@ -713,7 +713,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     onCloseAll: { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) },
                     pending: newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil,
                     onScrolling: { source.overviewScrollingChanged($0) },
-                    onQueueSelect: { queuedOpen = $0 },
+                    onQueueSelect: {
+                        // Opened when the page it leaves is on its card, not after the
+                        // zoom's settling tail (Safari opens a card tapped here at once).
+                        queuedOpen = $0
+                        zoomDriver.endOnArrival()
+                    },
                     onPressChanged: { pressedCard = $0 },
                     isVisible: overviewVisible,
                     isSettled: zoomState.phase == .overview,
