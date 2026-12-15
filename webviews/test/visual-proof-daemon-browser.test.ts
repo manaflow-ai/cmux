@@ -349,11 +349,7 @@ await requireBrowserLane("visual-proof-daemon-browser.test.ts", async () => {
       expect(stopRes.status).toBe(200);
       expect(stopRes.data.stopping).toBe(true);
 
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        if (!fs.existsSync(isolatedSock)) break;
-        await new Promise((resolve) => setTimeout(resolve, 40));
-      }
+      await isolatedDaemon.whenStopped();
       expect(fs.existsSync(isolatedSock)).toBe(false);
       if (browserPid) {
         let alive = true;

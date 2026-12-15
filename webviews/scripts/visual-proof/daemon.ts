@@ -329,10 +329,15 @@ export class VisualProofDaemon {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private stopping = false;
   private stopped = false;
+  private readonly stoppedPromise: Promise<void>;
+  private resolveStopped!: () => void;
   private viteUrl: string | null = null;
   private ownedViteServer: { close(): Promise<void> } | null = null;
 
   constructor(options: VisualProofDaemonOptions = {}) {
+    this.stoppedPromise = new Promise<void>((resolve) => {
+      this.resolveStopped = resolve;
+    });
     const defaultWebviewsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
     this.options = {
       ...options,
@@ -1370,5 +1375,10 @@ export class VisualProofDaemon {
     }
 
     this.stopped = true;
+    this.resolveStopped();
+  }
+
+  whenStopped(): Promise<void> {
+    return this.stoppedPromise;
   }
 }
