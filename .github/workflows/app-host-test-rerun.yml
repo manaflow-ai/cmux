@@ -345,6 +345,9 @@ jobs:
           derived="$RUNNER_TEMP/cmux-derived-data-rerun"
           rm -rf "$derived"
           mkdir -p "$derived/Build"
+          # Physical path, as in ci-macos.yml: the app-host guard rejects a
+          # DerivedData spelled through a link such as a volume-backed _work.
+          derived="$(cd "$derived" && pwd -P)"
           cp -cR "$COMPILE_DERIVED_DATA/Build/Products" "$derived/Build/"
           echo "CMUX_DERIVED_DATA_PATH=$derived" >> "$GITHUB_ENV"
           bundle="Debug/cmux DEV.app/Contents/PlugIns/cmuxTests.xctest/Contents/MacOS/cmuxTests"

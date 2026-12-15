@@ -291,7 +291,8 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly-next-train.yml': {'pick-train-runner'},
     'nightly-tag-permission-probe.yml': {'probe'},
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
-                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
+                    'pick-nightly-app-runner', 'publication-outcome', 'attest-nightly-remote-daemon', 'report-nightly-failure',
+                    'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
     'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
@@ -314,6 +315,12 @@ WRITTEN_OUT: dict[str, set[str]] = {
 }
 for _path, _names in WRITTEN_OUT.items():
     PINNED.setdefault(_path, (WRITTEN_OUT_WHY, set()))[1].update(_names)
+# Hosted light jobs (Leo, 2026-11-01) name their declared hosted Ubuntu label literally: tests/test_ci_self_hosted_guard.sh
+# requires runs-on to be exactly that label, and each declaration in .github/runners.json carries its own why.
+for _key, _entry in json.loads(RUNNERS.read_text(encoding="utf-8")).get("hosted_light_jobs", {}).items():
+    if not _key.startswith("$") and isinstance(_entry, dict):
+        _path, _, _job = _key.partition(":")
+        PINNED.setdefault(_path, (str(_entry.get("why", "")), set()))[1].add(_job)
 
 
 def split_top(expression: str, operator: str) -> list[str]:

@@ -15,7 +15,8 @@ which then found cmux#22988. A receipt, for the exact head, is one of:
   "Review (subagent, correctness first): SHIP at 4b438e85a74f9c2d0e1f3a5b7c9d1e3f5a7b9c1d" (cmux#22762 merged at
   3a97b47e on a receipt naming 0b4c5bf3); a wait verdict by any 7-40 character prefix, since refusing more is safe.
 
-Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association count, and a bot that the
+Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association, or whose permission on the repo
+is write, maintain or admin (WRITERS: the association alone misreads some admins as CONTRIBUTOR), count, and a bot that the
 receipt readers' own trust module (app_writer.py at the pinned TRUST_MODULE, verified by _trust_module) trusts in this
 repo; no module, or one that fails verification, people only. manaflow-ai/cmux is always people only. The
 newest independent
@@ -53,6 +54,15 @@ from pathlib import Path
 from typing import Callable
 
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+# authorAssociation is not who can write: teamleaderleo, an admin of manaflow-ai/cmux-infra, reads CONTRIBUTOR there, so
+# the gate dropped his "Review (subagent, correctness first): SHIP at <head>" on cmux-infra#8716 (2026-12-15) and
+# judged the PR by a trusted FIX on an older head: "no SHIP review receipt ... can merge while the newest review says
+# wait". A User whose association is not TRUSTED counts when the repo's collaborator permission says they can write; an
+# outside contributor reads read or none there and still never counts.
+WRITERS = frozenset({"admin", "maintain", "write"})
+LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+# Permission reads per gate run: one per User outside TRUSTED who posted in the windows.
+WRITER_LOOKUPS = 10
 # "Review (subagent, correctness first): SHIP", "Self-review", ... One stricter than next-autoland: a first line
 # "Verdict: BLOCK" counts too (autoland reads only lines that say "review"; review of cmux#23067).
 REVIEW_LINE = re.compile(r"review|\bverdict\b", re.I)
@@ -298,11 +308,29 @@ def _receipt_bot(author, repo: str | None) -> bool:
         return False
 
 
-def trusted(item: dict, repo: str | None = None) -> bool:
-    """A member's post (a User with OWNER, MEMBER or COLLABORATOR association), or a trusted bot's in REPO
-    (_receipt_bot). Every check after this one is the same for both."""
-    return bool(item) and (((item.get("author") or {}).get("__typename") == "User"
-                            and item.get("authorAssociation") in TRUSTED) or _receipt_bot(item.get("author"), repo))
+def trusted(item: dict, repo: str | None = None, writers=()) -> bool:
+    """A member's post (a User with OWNER, MEMBER or COLLABORATOR association, or one of WRITERS: a User the repo's
+    permission read says can write, see writers()), or a trusted bot's in REPO (_receipt_bot). Every check after this
+    one is the same for both."""
+    author = (item or {}).get("author") or {}
+    return bool(item) and ((author.get("__typename") == "User"
+                            and (item.get("authorAssociation") in TRUSTED or author.get("login") in writers))
+                           or _receipt_bot(item.get("author"), repo))
+
+
+def writers(pr: dict, repo: str, run: Runner) -> list[str]:
+    """The Users outside TRUSTED who posted in the read and whose permission on REPO is in WRITERS (cmux-infra#8716).
+    A read that fails or says read/none leaves them out, as before."""
+    logins = sorted({login for key in ("reviews", "comments") for item in (pr.get(key) or {}).get("nodes") or []
+                     if item and (item.get("author") or {}).get("__typename") == "User"
+                     and item.get("authorAssociation") not in TRUSTED
+                     and LOGIN.fullmatch(login := (item.get("author") or {}).get("login") or "")})
+    found = []
+    for login in logins[:WRITER_LOOKUPS]:
+        status, out, _ = run(["api", f"repos/{repo}/collaborators/{login}/permission", "--jq", ".permission"])
+        if status == 0 and out.strip() in WRITERS:
+            found.append(login)
+    return found
 
 
 def review_verdict(body: str) -> str | None:
@@ -331,7 +359,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # hold is the latest non-automatic decision. The body is not part of the returned detail.
     found = []
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item, pr.get("repo")):
+        if not trusted(item, pr.get("repo"), pr.get("writers") or ()):
             continue
         login = item["author"].get("login")
         body, at = item.get("body") or "", item.get("submittedAt") or ""
@@ -347,7 +375,7 @@ def review_state(pr: dict) -> tuple[str, str]:
         elif REVIEW_LINE.search(first) and review_verdict(body):
             found.append((at, review_verdict(body), first.strip()[:80], body, False))
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if not trusted(item, pr.get("repo")):
+        if not trusted(item, pr.get("repo"), pr.get("writers") or ()):
             continue
         body = (item.get("body") or "").strip()
         first = next((line for line in body.splitlines() if line.strip()), "")
@@ -366,7 +394,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # human hold. A retained automatic marker on a first-line Hold is excluded here and remains an active hold.
     auto_candidates = [
         ((item.get("createdAt") or ""), body) for item in (pr.get("comments") or {}).get("nodes") or []
-        if trusted(item, pr.get("repo"))
+        if trusted(item, pr.get("repo"), pr.get("writers") or ())
         and AUTO_SINCE.search(body := (item.get("body") or "").strip())
         and not HOLD_LINE.search(next((line for line in body.splitlines() if line.strip()), ""))
         and review_verdict(body) == "reviewed"
@@ -381,7 +409,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     if decisions:
         held_at, state, _, _, _ = max(decisions, key=lambda f: f[0])
         lifted = any(
-            trusted(item, pr.get("repo"))
+            trusted(item, pr.get("repo"), pr.get("writers") or ())
             and (item.get("createdAt") or "") > held_at
             and hold_lifted(next((line for line in (item.get("body") or "").splitlines() if line.strip()), ""))
             for item in (pr.get("comments") or {}).get("nodes") or []
@@ -425,7 +453,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, kind, f"{login}: {first.strip()[:60]}"))
 
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item, pr.get("repo")):
+        if not trusted(item, pr.get("repo"), pr.get("writers") or ()):
             continue
         at, login = item.get("submittedAt") or "", item["author"].get("login") or ""
         if (head is None or ((item.get("commit") or {}).get("oid") or "") == head) \
@@ -433,7 +461,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, "ship" if item["state"] == "APPROVED" else "block", f"{item['state'].lower()} by {login}"))
         body_verdict(item, at, login)
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if trusted(item, pr.get("repo")):
+        if trusted(item, pr.get("repo"), pr.get("writers") or ()):
             body_verdict(item, item.get("createdAt") or "", item["author"].get("login") or "")
     return found
 
@@ -555,6 +583,8 @@ def main(argv: list[str] | None = None, run: Runner = _gh) -> int:
             except (Refused, ValueError, OSError) as error:
                 raise NoReceipt(f"{error}; GitHub's branch protection is the gate") from None
         pr = {**pr, "repo": args.repo}  # trusted() reads a bot's verdict by the repo (_receipt_bot)
+        if not args.pr_file:  # a recorded response is judged as recorded: no live permission read
+            pr["writers"] = writers(pr, args.repo, run)
         head = pr.get("headRefOid") or ""
         if head != args.sha:
             raise Refused(f"the head is {head or 'unknown'}, not {args.sha}; review and merge the current head")

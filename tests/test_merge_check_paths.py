@@ -9,6 +9,7 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_check_paths", ROOT / "scripts/ci/merge_check_paths.py")
@@ -550,6 +551,119 @@ class CheckPathGate(unittest.TestCase):
         self.assertIn("not feat-cmux-next", out.getvalue())
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(gate.main(["manaflow-ai/cmux", "42", "abc"]), 1)
+
+
+class LocalCheckPathsReadTests(unittest.TestCase):
+    """The base's check-paths.txt comes from local git, so a spent GitHub API quota is not a red.
+
+    2026-12-13: gh-merge-green refused #82136 with "not green: check-path gate ... gh api .../contents/
+    scripts/ci/check-paths.txt?ref=feat-cmux-next failed: gh-quota ..." twice; gh-quota refuses source reads
+    through the API, and the gate reported a read it could not make as a failed check.
+    """
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.run = lambda *args, cwd: subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                                                    text=True)
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        origin, work, self.clone = root / "origin.git", root / "work", root / "clone"
+        self.run("init", "-q", "--bare", str(origin), cwd=root)
+        self.run("init", "-q", "-b", gate.BRANCH, str(work), cwd=root)
+        (work / "scripts/ci").mkdir(parents=True)
+        (work / gate.CHECK_PATHS).write_text(CHECK_PATHS)
+        self.run("add", "-A", cwd=work)
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base", cwd=work)
+        self.run("push", "-q", str(origin), gate.BRANCH, cwd=work)
+        self.run("clone", "-q", "--no-checkout", str(origin), str(self.clone), cwd=root)
+        self.work = work
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def api(self, gh_error=None):
+        api = gate.Api("manaflow-ai/cmux", repo_dir=str(self.clone))
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            raise gh_error or AssertionError(f"read through the GitHub API: {args}")
+        api.gh = gh
+        return api, calls
+
+    def test_the_list_is_read_from_local_git_with_no_api_call(self):
+        api, calls = self.api()
+        self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        self.assertEqual(calls, [])
+
+    def test_the_read_leaves_no_ref_behind(self):
+        # The merged-head tests (tests/test_gh_merge_green.py) want refs/gh-merge-green empty after a run; the read
+        # fetched into refs/gh-merge-green/check-paths/BRANCH and kept it, so CI fast guards failed on #82293.
+        api, _ = self.api()
+        self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        refs = self.run("for-each-ref", "refs/gh-merge-green", cwd=self.clone).stdout
+        self.assertEqual(refs, "")
+
+    def test_the_read_fetches_the_branch_first(self):
+        (self.work / gate.CHECK_PATHS).write_text(CHECK_PATHS + "scripts/new-check-*\n")
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "newer", cwd=self.work)
+        self.run("push", "-q", str(Path(self.tmp.name) / "origin.git"), gate.BRANCH,
+                 cwd=self.work)
+        api, _ = self.api()
+        self.assertIn("scripts/new-check-*", api.check_paths(gate.BRANCH))
+
+    def test_a_list_not_on_the_base_is_none_as_the_404_was(self):
+        self.run("rm", "-q", gate.CHECK_PATHS, cwd=self.work)
+        self.run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "gone", cwd=self.work)
+        self.run("push", "-q", str(Path(self.tmp.name) / "origin.git"), gate.BRANCH, cwd=self.work)
+        api, _ = self.api()
+        self.assertIsNone(api.check_paths(gate.BRANCH))
+
+    def test_no_local_git_and_a_refused_api_read_is_unreadable_not_red(self):
+        api = gate.Api("manaflow-ai/cmux", repo_dir=str(Path(self.tmp.name) / "missing"))
+        api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: gh-quota ..."))
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("couldn't read", str(caught.exception))
+
+    def test_the_api_fallback_carries_the_wrappers_source_pass(self):
+        """2026-12-14: cmux-gh refuses a contents-API read of source a checkout on the host holds; the list is
+        asked of the API only after local git could not answer, so that read carries GLAEDA_GH_ALLOW_API_SOURCE."""
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+            api.gh("repos/manaflow-ai/cmux/commits/abc/status")
+        self.assertEqual((calls[0][1] or {}).get("GLAEDA_GH_ALLOW_API_SOURCE"), "1", calls[0])
+        self.assertIsNone(calls[1][1], "a non-source read carries no pass")
+
+    def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
+        original = gate.Api
+
+        class Broken(FakeApi):
+            def __init__(self, *args, **kwargs):
+                super().__init__([status(OLD)], check_paths=gate.Unreadable("couldn't read scripts/ci/check-paths.txt"))
+        gate.Api = Broken
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = gate.main(["manaflow-ai/cmux", "5", HEAD])
+        finally:
+            gate.Api = original
+        self.assertEqual(code, 4)
+        self.assertIn("couldn't read", err.getvalue())
+
+    def test_gh_merge_green_reports_exit_4_as_couldnt_read_not_not_green(self):
+        source = (ROOT / "scripts/gh-merge-green").read_text()
+        self.assertIn('[ "$status" -eq 4 ]', source)
+        self.assertIn("couldn't read the check paths", source)
+        self.assertIn('--repo-dir "$check_paths_repo_dir"', source)
 
 
 if __name__ == "__main__":

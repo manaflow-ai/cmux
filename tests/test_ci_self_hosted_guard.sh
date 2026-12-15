@@ -1516,7 +1516,10 @@ for key, entry in declared.items():
                         + [f"{k} {v}" for field in ("with", "env") for k, v in (step.get(field) or {}).items()])
         if WORK.search(text):
             fail(f"{key}: it builds, signs, notarizes, publishes or releases ({WORK.search(text).group(0)})")
-    exact = [line for line in source.splitlines() if line.strip().startswith("runs-on:") and runs_on in line]
+    # Compare each runs-on line's value, not a substring: another job's fork branch ('ubuntu-24.04' in
+    # `${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ... }}`) also contains the label.
+    exact = [line for line in source.splitlines()
+             if line.strip().startswith("runs-on:") and line.strip()[len("runs-on:"):].strip() == runs_on.strip()]
     if len(exact) != 1:
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
