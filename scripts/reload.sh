@@ -2203,6 +2203,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
 fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
+fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi

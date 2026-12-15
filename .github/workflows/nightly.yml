@@ -5889,19 +5889,38 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
+      # Bounded, retried once: on rc/v2.0.0 run 49401538246 this download hung 33 min on the signer
+      # (universal, killed by hand) and the prebuilt deltas one took 29 min (x86_64), holding both signers
+      # the next nightly-next-one waited 12 min for. A healthy one takes 2-3 min.
       - name: Download published variant
+        id: variant-download
+        continue-on-error: true
+        timeout-minutes: 8
         uses: *a-download
-        with:
+        with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
           name: *variant-artifact
           path: nightly-delta/input
+      - name: Empty the variant download directory before the retry
+        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        run: rm -rf nightly-delta/input
+      - name: Download published variant (retry)
+        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        timeout-minutes: 15
+        uses: *a-download
+        with: *generate-deltas-variant-download
       - name: Download the prebuilt deltas
+        id: prebuilt-deltas-download
         continue-on-error: true
+        timeout-minutes: 5
         uses: *a-download
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt
+      - name: Build every delta here when the prebuilt ones did not arrive whole
+        if: "!cancelled() && steps.prebuilt-deltas-download.outcome == 'failure'"
+        run: rm -rf nightly-delta/prebuilt
       - name: Generate deltas and revised appcast
         env:
           SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/prebuilt
@@ -8020,11 +8039,24 @@ jobs:
       - *admit-signer-scripts
       - *ci-infra-scripts
       - *nightly-step-dup-8
+      # Bounded, retried once (as generate-nightly-deltas): run 49504025669 spent 581 s here on a signing Mac
+      # while nightly-next-one runs queued for one.
       - name: Download the grafted variant
+        id: grafted-download
+        continue-on-error: true
+        timeout-minutes: 8
         uses: *a-download
-        with:
+        with: &live-code-grafted-download
           name: live-code-variant-unsigned-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code-variant
+      - name: Empty the grafted variant directory before the retry
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        run: rm -rf "$RUNNER_TEMP/live-code-variant"
+      - name: Download the grafted variant (retry)
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        timeout-minutes: 15
+        uses: *a-download
+        with: *live-code-grafted-download
       - name: Import the Developer ID certificate
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create

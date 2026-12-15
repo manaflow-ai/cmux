@@ -1267,6 +1267,8 @@ export function playTurnEnd(
   const firstFrame = View?.requestAnimationFrame(() => {
     startedAt = now();
     movesAt = startedAt + lead;
+    // Release moves, clips and fades together, from the origin later rows use for clearance.
+    for (const animation of fold.animations) animation.startTime = startedAt;
     // The fold's clock starts here, so its backstop does too: armed only at the swap, a late first frame
     // (busy main thread, 130 ms+: entranceClock.ts) let the timer finish the fold part way in one jump
     // (Leo, 2026-11-21: "sometimes animations sprint for no reason"). A hidden page paints no frame
@@ -1289,17 +1291,19 @@ export function playTurnEnd(
     clearTimeout(fold.timer);
     fold.timer = setTimeout(() => settleTurnEnd(thread, fold), Math.max(0, wait + ms + tail + 50));
   };
+  const track = (animation: Animation) => {
+    // animate() schedules playback. Clear that pending start so WebKit cannot advance one row
+    // before the first frame. Later additions already include elapsed time in their delay.
+    animation.startTime = startedAt === undefined ? null : now();
+    fold.animations.add(animation);
+  };
   const play = (node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions = {}) => {
     // On the fold's clock: a pass after its first frame starts each animation part way, in step.
     const delay = (timing.delay ?? 0) + toMove();
     const fill: FillMode | undefined =
       lead > 0 ? (timing.fill === "forwards" || timing.fill === "both" ? "both" : "backwards") : timing.fill;
     const animation = node.animate(keyframes, { duration: ms, easing, ...timing, delay, ...(fill && { fill }) });
-    // A pass after RAF can create a pending animation whose start resolves next frame. Pin its clock
-    // now so retained moves already running share this clip's time. Before the first painted frame,
-    // leave initial animations pending together.
-    if (startedAt !== undefined) animation.startTime = now();
-    fold.animations.add(animation);
+    track(animation);
     // A row the fold carries up from above everything the swap changed is played, never declared.
     if (risen.has(node)) {
       const at = played.indexOf(node);
@@ -1330,7 +1334,7 @@ export function playTurnEnd(
       easing: EXIT_EASING,
       fill: "both",
     });
-    fold.animations.add(animation);
+    track(animation);
     if (!played.includes(copy)) played.push(copy);
     return animation;
   };
@@ -1438,11 +1442,14 @@ export function playTurnEnd(
     /// it is laid out. Read in the pass's read phase so it costs no layout; `restart` says why.
     const drawnTop = new Map<HTMLElement, number>();
     const preciseHeights = new Map<HTMLElement, number>();
-    for (const node of nodes) {
+    nodes.forEach((node, index) => {
       const box = node.getBoundingClientRect();
       drawnTop.set(node, box.top);
       preciseHeights.set(node, box.height);
-    }
+      // RowFrame places the new live line with translateY and top: 0. It only fades, so its
+      // drawn top is also its landing position. offsetTop would test clearance at the thread's top.
+      if (node.dataset.rowId === LIVE_LINE && !was.has(LIVE_LINE) && node.style.transform) tops[index] = box.top;
+    });
     for (const snapshot of snapshots.values()) drawnTop.set(snapshot, snapshot.getBoundingClientRect().top);
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
@@ -1793,7 +1800,14 @@ export function playTurnEnd(
       }
       if (retainedPath) retainedPaths.set(node, retainedPath);
       restarted.add(node);
-      next.animations = frames.map((sequence) => play(node, sequence, timing));
+      next.animations = frames.map((sequence) => {
+        // WebKit can sample replacement translations at different instants in one frame, even
+        // with identical animation clocks. Add just the slide to the row's layout position.
+        // A pinned line already has an inline offset that the move must replace.
+        const slide =
+          sequence[0]?.translate !== undefined && sequence[0].opacity === undefined && !node.style.translate;
+        return play(node, sequence, slide ? { ...timing, composite: "add" } : timing);
+      });
       store.set(node, next);
     };
     /// Rows that start clipped this pass: start, drawn bottom, bottom at rest.
@@ -2013,6 +2027,10 @@ export function playTurnEnd(
         return;
       }
       const lag = viscousDelay.get(node) ?? 0;
+      // A held reply may still be fading after the slide landed. Replaying the slide with
+      // a negative delay longer than its duration can show an earlier position in WebKit
+      // when it samples just before the assigned start. Leave the row at its layout top.
+      if (elapsed >= lag + ms) return;
       restart(
         node,
         moving,
@@ -2237,7 +2255,7 @@ export function playTurnEnd(
           easing: EXIT_EASING,
           fill: "both",
         });
-        fold.animations.add(comesIn);
+        track(comesIn);
       }
       for (const animation of card.animations) {
         animation.cancel();
