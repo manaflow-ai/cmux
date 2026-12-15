@@ -8,9 +8,9 @@ import Foundation
 /// does on a slow network, from the bytes the link took (no Mac, no timer standing in for one).
 ///
 /// A file whose name contains one of `failing` is refused by the "Mac" after 40% of it arrived,
-/// as a link that drops past the resume's patience is: every try that starts within `failFor` of
-/// its first, so the composer's own retries (inside its 10 s quiet bound) fail too and the chip
-/// shows the failure; a try after that goes.
+/// as a link that drops past the resume's patience is: every try until `failFor` after its first
+/// refusal, longer than the composer's 10 s quiet bound plus its longest backoff, so its own retries
+/// fail too and the chip shows the failure; a try after that goes.
 public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
     public let transport: TransportKind = .webRTC
     public let states: AsyncStream<LinkState>
@@ -18,9 +18,9 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
     private let failing: Set<String>
     private let lock = NSLock()
     private let failFor: Duration
-    private var firstTry: [String: ContinuousClock.Instant] = [:]
+    private var firstRefusal: [String: ContinuousClock.Instant] = [:]
 
-    public init(bytesPerSecond: Int, failing: Set<String> = [], failFor: Duration = .seconds(10)) {
+    public init(bytesPerSecond: Int, failing: Set<String> = [], failFor: Duration = .seconds(25)) {
         self.bytesPerSecond = max(1, bytesPerSecond)
         self.failing = failing
         self.failFor = failFor
@@ -42,14 +42,13 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         let name = args["name"] ?? "file"
         let size = Int(args["size"] ?? "") ?? 0
         let fails = failing.contains { name.contains($0) } && lock.withLock { () -> Bool in
-            let now = ContinuousClock.now
-            guard let first = firstTry[name] else {
-                firstTry[name] = now
-                return true
-            }
-            return first.duration(to: now) < failFor
+            guard let first = firstRefusal[name] else { return true }
+            return first.duration(to: .now) < failFor
         }
-        return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil)
+        return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil) { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { if self.firstRefusal[name] == nil { self.firstRefusal[name] = .now } }
+        }
     }
 
     public func ping() async throws -> UInt32 { 40 }
@@ -61,22 +60,25 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         private let size: Int
         private let bytesPerSecond: Int
         private let failAt: Int?
+        private let refused: @Sendable () -> Void
         private let lock = NSLock()
         private var received = 0
         private var closed = false
         private var answered = false
 
-        init(name: String, size: Int, bytesPerSecond: Int, failAt: Int?) {
+        init(name: String, size: Int, bytesPerSecond: Int, failAt: Int?, refused: @escaping @Sendable () -> Void = {}) {
             self.name = name
             self.size = size
             self.bytesPerSecond = bytesPerSecond
             self.failAt = failAt
+            self.refused = refused
         }
 
         /// Takes the chunk at the link's rate, as a link whose outbox is full makes its sender wait.
         func send(_ data: Data) async throws {
             if lock.withLock({ closed }) { throw LinkError(code: "closed", message: "closed") }
             if let failAt, lock.withLock({ received }) >= failAt {
+                refused()
                 throw LinkError(code: "closed", message: "The connection dropped.")
             }
             try await Task.sleep(for: .seconds(Double(data.count) / Double(bytesPerSecond)))
@@ -90,6 +92,7 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
             }
             if done { return nil }
             if let failAt, got >= failAt {
+                refused()
                 return Data(#"{"error":"offline","message":"The connection to the Mac dropped."}"#.utf8)
             }
             let path = "/Users/demo/project/.cmux/attachments/phone-demo/\(name)"
