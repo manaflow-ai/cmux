@@ -51,7 +51,12 @@ pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -
 /// the picker offers its Sign In (`omp login`). Hermes Agent 1.0.4 with no provider set up answers
 /// the same way (only its edit-approval and reasoning options, scratch HOME 2026-12-14): its
 /// `hermes model` is owed. Only these two: another agent may list its models later or not at all.
+/// GitHub Copilot (OpenCode) and OpenRouter listing none of their own provider's models are refused
+/// the same way (`provider_scope::none_of_its_own`).
 pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+    if let Some(refusal) = super::provider_scope::none_of_its_own(family, session_new) {
+        return Some(refusal);
+    }
     let refusal = match family {
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
