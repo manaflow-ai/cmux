@@ -10,7 +10,7 @@
 // often with that many rooms (a busy app); CPU=N (default 4) slows the page's CPU N times.
 //   bun bench/settings-frame-time.bench.ts
 /// <reference types="bun" />
-import type { Page } from "playwright";
+import type { CDPSession, Page } from "playwright";
 import { chromium } from "./browsers";
 import { gotoBenchPage, requireProductionReact, serveBenchPage } from "./support/benchPage";
 import { installPaintedFrames } from "../test/support/paintedFrames";
@@ -98,7 +98,7 @@ async function settle(page: Page) {
   for (let i = 0; i < 6; i++) await page.evaluate(() => window.cmuxPaintFrame());
 }
 
-type Cdp = Awaited<ReturnType<import("playwright").BrowserContext["newCDPSession"]>>;
+type Cdp = CDPSession;
 const SPLIT = ["ScriptDuration", "RecalcStyleDuration", "LayoutDuration", "TaskDuration"] as const;
 
 /** The page's cumulative main-thread seconds by kind (CDP Performance metrics). */
