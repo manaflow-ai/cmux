@@ -1399,7 +1399,26 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("--step-summary", type=Path, help="Append rendered summary to GITHUB_STEP_SUMMARY")
     chk.add_argument("--json-out", type=Path, help="Write structured result JSON to file")
 
+    pub = sub.add_parser("resolve", help="Resolve PR base/head metadata for workflow_dispatch")
+    pub.add_argument("--repo-slug", required=True)
+    pub.add_argument("--pr", type=int, required=True)
+    pub.add_argument("--github-output", type=Path, required=True)
+
     args = parser.parse_args(argv)
+    if args.command == "resolve":
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        pr_meta = _gh_api("GET", f"{api}/repos/{args.repo_slug}/pulls/{args.pr}", token)
+        base = pr_meta.get("base") or {}
+        head = pr_meta.get("head") or {}
+        with args.github_output.open("a", encoding="utf-8") as fh:
+            fh.write(f"pr={args.pr}\n")
+            fh.write(f"base_ref={base.get('ref', 'feat-cmux-next')}\n")
+            fh.write(f"base_sha={base.get('sha', '')}\n")
+            fh.write(f"head_sha={head.get('sha', '')}\n")
+            fh.write(f"draft={'true' if pr_meta.get('draft') else 'false'}\n")
+        return 0
+
     if args.command == "check":
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         pr_meta: dict[str, Any] | None = None
