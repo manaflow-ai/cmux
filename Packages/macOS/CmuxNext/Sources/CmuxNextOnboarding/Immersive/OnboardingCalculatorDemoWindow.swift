@@ -120,8 +120,7 @@ final class OnboardingCalculatorDemoController {
         overlay.place(at: CGPoint(x: 24, y: Self.padY + 158))
         overlay.setCursorOpacity(1, duration: reduced ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
 
-        // Calm, human-paced 1,283 × 213 = 273,279: smooth glides that land cleanly before each press,
-        // with natural variation between adjacent digits and deliberate beats on operators.
+        // Calm, human-paced 1,283 × 213 = 273,279 with smooth glides and deliberate beats on operators.
         let steps: [(key: String, display: String, expr: String, op: String?, speed: ClosedRange<Double>, press: ClosedRange<Int>, pause: ClosedRange<Int>)] = [
             ("1", "1",         "",          nil, 0.90...1.05, 58...76,   95...140),
             ("2", "12",        "",          nil, 1.25...1.45, 52...68,   80...120),
@@ -140,8 +139,7 @@ final class OnboardingCalculatorDemoController {
             let center = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
             let jitter = animated ? CGPoint(x: .random(in: -4.5...4.5), y: .random(in: -4.5...4.5)) : .zero
             let glideSec = overlay.glide(to: CGPoint(x: center.x + jitter.x, y: center.y + jitter.y), animated: animated, speed: .random(in: step.speed))
-            let landDelayMs = animated ? max(110, Int(round(glideSec * 1000))) + Int.random(in: 24...48) : 70
-            await OnboardingClock.pause(milliseconds: landDelayMs)
+            await OnboardingClock.pause(milliseconds: animated ? max(110, Int(round(glideSec * 1000))) + Int.random(in: 24...48) : 70)
             guard !Task.isCancelled, window === win else { return false }
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
             overlay.pulseClick(animated: animated); onClick()
