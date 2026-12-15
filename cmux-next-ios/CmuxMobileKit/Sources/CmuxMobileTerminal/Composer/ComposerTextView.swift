@@ -24,6 +24,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// Dictation owns the text: the field takes no edits until it settles,
     /// so an edit is never overwritten by the next result (classic).
     var isDisabled = false
+    /// A send is in flight with this text: the field keeps it and takes no edits, but keeps
+    /// focus, so the keyboard and the field's height stay as they are.
+    var isLocked = false
     let onFocusChange: (Bool) -> Void
     let onReturn: () -> Void
     /// Asked before typed text is inserted; false: the key went elsewhere
@@ -129,6 +132,12 @@ struct ComposerTextView: UIViewRepresentable {
         init(parent: ComposerTextView) { self.parent = parent }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            // Sending: the text on its way does not change; a key with ctrl or alt on still goes
+            // to the terminal (`shouldInsert` sends it and returns false).
+            if parent.isLocked {
+                if !text.isEmpty { _ = parent.shouldInsert(text) }
+                return false
+            }
             // Return starts a new line (`ComposerReturnStyle.message`); a pasted
             // multi-line text stays as is.
             if text == "\n", let view = textView as? ComposerReturnTextView {

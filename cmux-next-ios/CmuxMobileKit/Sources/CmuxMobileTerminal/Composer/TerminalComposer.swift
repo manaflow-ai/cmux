@@ -150,6 +150,7 @@ struct TerminalComposer: View {
                 focusRequest: model.composerFocusRequest,
                 focusOnAppear: model.composerFocusOnAppear,
                 isDisabled: false,
+                isLocked: model.composerLocked,
                 onFocusChange: { isFocused in
                     model.composerFocused = isFocused
                     if isFocused { model.composerFocusOnAppear = false }
@@ -158,7 +159,7 @@ struct TerminalComposer: View {
                 },
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
-                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
+                onPasteAttachments: model.attachmentsAvailable && !model.composerLocked ? { pasteFromClipboard() } : nil,
                 onPress: { [fieldPress] point in
                     fieldPress.update(point.map { CGPoint(x: $0.x + Self.fieldLeading, y: $0.y) })
                 }
