@@ -489,5 +489,39 @@ class ClassicFixtureTests(unittest.TestCase):
         self.assertEqual(window["dock"]["panels"][0]["browser"]["urlString"], "https://example.org/")
 
 
+class AdhocSigningTests(unittest.TestCase):
+    def test_nested_code_covers_helpers_deep_misses_inside_out(self):
+        # `codesign --deep` leaves Contents/Resources/bin team signed: a team-signed cmux-tui
+        # then refuses the ad-hoc app as unverified (classic_import.plan origin.forbidden).
+        mod = load_module()
+        macho = b"\xcf\xfa\xed\xfe" + b"\0" * 28
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "cmux.app"
+            files = {
+                "Contents/MacOS/cmux": macho,
+                "Contents/Resources/bin/cmux-tui": macho,
+                "Contents/Resources/libexec/cmux-server-helper": macho,
+                "Contents/Resources/bin/notes.txt": b"plain text",
+                "Contents/Frameworks/X.framework/Versions/A/Libraries/libx.dylib": macho,
+                "Contents/Library/Helper.app/Contents/MacOS/helper": macho,
+            }
+            for rel, data in files.items():
+                path = app / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            found = [str(p.relative_to(app)) for p in mod.nested_code_inside_out(app)]
+            self.assertIn("Contents/Resources/bin/cmux-tui", found)
+            self.assertIn("Contents/Resources/libexec/cmux-server-helper", found)
+            self.assertIn("Contents/Library/Helper.app", found)
+            self.assertIn("Contents/Frameworks/X.framework", found)
+            self.assertNotIn("Contents/MacOS/cmux", found, "the main executable is signed with the app")
+            self.assertNotIn("Contents/Resources/bin/notes.txt", found)
+            # Inner code before the bundle that seals it.
+            self.assertLess(found.index("Contents/Library/Helper.app/Contents/MacOS/helper"),
+                            found.index("Contents/Library/Helper.app"))
+            self.assertLess(found.index("Contents/Frameworks/X.framework/Versions/A/Libraries/libx.dylib"),
+                            found.index("Contents/Frameworks/X.framework"))
+
+
 if __name__ == "__main__":
     unittest.main()

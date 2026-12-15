@@ -1410,6 +1410,7 @@ jobs:
       # restores an already-built product and runs shell regressions.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -1831,6 +1832,7 @@ jobs:
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
           # Depth 2 reaches the parent this commit was built on, which is what
@@ -1846,6 +1848,7 @@ jobs:
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
           fetch-depth: 2
@@ -2286,6 +2289,7 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
 
@@ -2452,7 +2456,7 @@ jobs:
             local fleet_cache_settings=()
             while IFS= read -r setting; do
               fleet_cache_settings+=("$setting")
-            done < <(bash scripts/ci/fleet-compilation-cache.sh)
+            done < <(CMUX_FLEET_CAS_DERIVED_DATA="$PWD/build-universal" bash scripts/ci/fleet-compilation-cache.sh)
             CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Release -derivedDataPath build-universal \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \

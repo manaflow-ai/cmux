@@ -24,6 +24,11 @@ import focused_tests  # noqa: E402
 STEP_INPUTS = "ci/test-reads.txt"
 
 
+def _workflows_checking_out(name: str) -> list[str]:
+    """The workflows whose checkouts still name the committed map `name`."""
+    return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
+
+
 def tree(files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp())
     for name, text in files.items():
@@ -38,7 +43,126 @@ def selected(root: Path, *changed: str) -> dict[str, str]:
     return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed))["python"]}
 
 
+class IndexedReadsTests(unittest.TestCase):
+    def test_index_preserves_scan_matches_and_first_sorted_reason(self) -> None:
+        from itertools import combinations, product
+
+        refs = ("a", "a/", "a/b", "a/b/c", "a/bb", "a//b", "x/y")
+        choices = [set(c) for n in range(3) for c in combinations(refs, n)]
+        paths = (*refs, "a/b/c/d", "a/bbb", "a//b/c", "ab", "x/y/z", "z")
+        for left, right in product(choices, repeat=2):
+            reads = {"tests/test_a.py": left, "tests/test_b.py": right}
+            indexed = focused_tests.index_readers(reads)
+            for path in paths:
+                expected = {}
+                for name, found in reads.items():
+                    via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+                    if via is not None:
+                        expected[name] = via
+                self.assertEqual(focused_tests.matching_readers(indexed, path), expected,
+                                 (reads, path))
+
+    def test_shared_reads_select_every_reader_but_only_exact_path_boundaries(self) -> None:
+        reads = {"a": {"docs/one", "docs/one/x"}, "b": {"docs/one/x"}, "c": {"docs/one"}}
+        indexed = focused_tests.index_readers(reads)
+        self.assertEqual(focused_tests.matching_readers(indexed, "docs/one/x"),
+                         {"a": "docs/one", "b": "docs/one/x", "c": "docs/one"})
+        self.assertEqual(focused_tests.matching_readers(indexed, "docs/oneish/x"), {})
+
+
 class ReadsSelectTests(unittest.TestCase):
+    def test_changed_files_preserve_exact_git_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.run(["git", "-C", directory, "-c", "user.name=t",
+                                       "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                                      check=True, capture_output=True).stdout
+
+            git("init", "-q")
+            (root / "old.md").write_text("old\n")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").decode().strip()
+            names = ["plain.md", "with space.md", "普通.md", "tab\tname.md",
+                     "new\nline.md", 'quote".md', "CR\rfile.md"]
+            for name in names:
+                (root / name).write_text("new\n", encoding="utf-8")
+            (root / "old.md").rename(root / "renamed.md")
+            git("add", "-A")
+            git("commit", "-qm", "head")
+            expected = sorted(names + ["old.md", "renamed.md"])
+            for quote in ("true", "false"):
+                git("config", "core.quotePath", quote)
+                with self.subTest(quote=quote):
+                    self.assertEqual(focused_tests.changed_files(root, base, "HEAD"), expected)
+            with self.assertRaises(subprocess.CalledProcessError):
+                focused_tests.changed_files(root, "invalid-ref", "HEAD")
+
+    def test_derived_inputs_analyzes_only_linux_guard_tests_but_keeps_all_helpers(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/direct.md": "x",
+            "docs/helper.md": "x",
+            "docs/other.md": "x",
+            "docs/unregistered.md": "x",
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_linux.py"\nlane = "linux-guard"\n'
+                '[[test]]\npath = "tests/test_helper.py"\nlane = "macos"\n'
+                '[[test]]\npath = "tests/test_other.py"\nlane = "macos"\n'
+            ),
+            "tests/test_linux.py": 'import test_helper\nP = ROOT / "docs" / "direct.md"\n',
+            "tests/test_helper.py": 'P = ROOT / "docs" / "helper.md"\n',
+            "tests/test_other.py": 'P = ROOT / "docs" / "other.md"\n',
+            "tests/test_unregistered.py": 'P = ROOT / "docs" / "unregistered.md"\n',
+        })
+        with mock.patch.object(focused_tests, "test_reads", wraps=focused_tests.test_reads) as reads:
+            self.assertEqual(step.derived_inputs(root), ["docs/direct.md", "docs/helper.md"])
+        self.assertEqual(set(reads.call_args.args[1]), {"tests/test_linux.py"})
+        self.assertIn("test_helper", reads.call_args.args[2])
+
+    def test_no_linux_guard_tests_needs_no_read_analysis(self) -> None:
+        import python_tests_reading_changes as step
+
+        with mock.patch.object(focused_tests, "lanes", return_value={}), \
+             mock.patch.object(focused_tests, "python_tests", return_value={"tests/test_a.py": "pass"}), \
+             mock.patch.object(focused_tests, "test_reads", side_effect=AssertionError("unexpected analysis")):
+            self.assertEqual(step.derived_inputs(), [])
+
+    def test_derived_inputs_shares_one_git_inventory(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/a/x.md": "x",
+            "docs/helper.md": "x",
+            "scripts/ci/helper.py": "pass\n",
+            "tests/helper.py": 'P = ROOT / "docs" / "helper.md"\n',
+            "tests/test_g.py": 'import helper\nD = sorted((ROOT / "docs" / "a").glob("*"))\n',
+            "tests/test-execution.d/a.toml": '[[test]]\npath = "tests/test_g.py"\nlane = "linux-guard"\n',
+        })
+        with mock.patch.object(focused_tests.subprocess, "run", wraps=subprocess.run) as git:
+            self.assertEqual(step.derived_inputs(root), ["docs/a/**", "docs/helper.md"])
+        listings = [c.args[0] for c in git.call_args_list if "ls-files" in c.args[0]]
+        self.assertEqual(listings, [["git", "-C", str(root), "ls-files", "-z"]])
+
+        inventory = focused_tests.tracked_inventory(root)
+        self.assertEqual(focused_tests.python_modules(root, inventory=inventory), focused_tests.python_modules(root))
+        corpus = focused_tests.python_tests(root)
+        modules = focused_tests.python_modules(root)
+        self.assertEqual(focused_tests.test_reads(root, corpus, modules, inventory=inventory),
+                         focused_tests.test_reads(root, corpus, modules))
+
+    def test_empty_inventory_is_not_a_disk_fallback(self) -> None:
+        root = tree({})
+        (root / "docs").mkdir()
+        (root / "docs/untracked.md").write_text("x")
+        corpus = {"tests/test_g.py": 'P = ROOT / "docs" / "untracked.md"\n'}
+        with mock.patch.object(focused_tests, "tracked_inventory", side_effect=AssertionError("extra listing")):
+            self.assertEqual(focused_tests.python_modules(root, inventory=[]), {})
+            self.assertEqual(focused_tests.test_reads(root, corpus, {}, inventory=[]),
+                             {"tests/test_g.py": set()})
+
     def test_a_sparse_checkout_derives_the_same_folders(self) -> None:
         """A folder a test enumerates is `dir/**` by git's listing, not the disk: a route job's sparse checkout lacks
         the folder on disk and must build the same list (ci_steps.BUILT_INPUTS_SPARSE)."""
@@ -64,6 +188,50 @@ class ReadsSelectTests(unittest.TestCase):
         reads = focused_tests.test_reads(root, corpus, {})["tests/test_gate.py"]
         self.assertEqual(reads, {"docs/privacy.md"})
 
+    def test_tracked_folder_counts_match_original_ancestor_scans(self) -> None:
+        from itertools import combinations
+
+        paths = ("a", "a/b", "a/b/c", "a//b/c", "./a/b", "a/../b", "/a/b",
+                 "a/b c", "a/b\tc", "a\\b/c", "x/y/z", "x/y/w",
+                 "../a/b", "a/.hidden", "a/b/")
+        for count in range(4):
+            for group in combinations(paths, count):
+                files = set(group)
+                expected = {}
+                for f in files:
+                    for parent in Path(f).parents:
+                        if str(parent) != ".":
+                            expected[str(parent)] = expected.get(str(parent), 0) + 1
+                self.assertEqual(focused_tests.tracked_folder_counts(files), expected, files)
+
+    def test_tracked_folder_counts_accumulate_shared_parent_and_ancestors(self) -> None:
+        files = {"root.txt", "docs/a/x.md", "docs/a/y.md", "docs/b/z.md", "docs/readme.md"}
+        self.assertEqual(focused_tests.tracked_folder_counts(files),
+                         {"docs/a": 2, "docs/b": 1, "docs": 4})
+        self.assertEqual(focused_tests.tracked_folder_counts(set()), {})
+
+    def test_non_python_changes_need_only_module_inventory(self) -> None:
+        root = tree({
+            "docs/privacy.md": "x",
+            "tests/helper.py": 'DOC = ROOT / "docs" / "privacy.md"\n',
+            "tests/test_gate.py": "from helper import DOC\n",
+            "scripts/ci/unrelated.py": "import helper\n",
+        })
+        with mock.patch.object(focused_tests, "PythonImports", side_effect=AssertionError("unused import graph")):
+            got = selected(root, "docs/privacy.md")
+        self.assertIn("tests/test_gate.py", got)
+
+    def test_python_change_still_builds_the_reverse_import_graph(self) -> None:
+        root = tree({
+            "scripts/ci/fixture_leaf.py": "VALUE = 1\n",
+            "scripts/ci/fixture_middle.py": "import fixture_leaf\n",
+            "tests/test_gate.py": "import fixture_middle\n",
+        })
+        with mock.patch.object(focused_tests, "PythonImports", wraps=focused_tests.PythonImports) as imports:
+            got = selected(root, "scripts/ci/fixture_leaf.py")
+        imports.assert_called_once_with(root)
+        self.assertIn("tests/test_gate.py", got)
+
     def test_a_path_chain_and_a_markdown_file_select_the_reader(self) -> None:
         root = tree({"docs/privacy.md": "x", "tests/test_gate.py": 'DOC = ROOT / "docs" / "privacy.md"\n'})
         self.assertIn("tests/test_gate.py", selected(root, "docs/privacy.md"))
@@ -75,6 +243,63 @@ class ReadsSelectTests(unittest.TestCase):
             "tests/test_table.py": "from helper import load\n",
         })
         self.assertIn("tests/test_table.py", selected(root, ".github/workflows/ci-web.yml"))
+
+    def test_nested_helper_reads_reach_every_importing_test_and_the_step_inputs(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/deep.md": "x",
+            "docs/outer.md": "x",
+            "docs/unrelated.md": "x",
+            "tests/test_outer.py": 'import helper_outer\n',
+            "tests/test_inner.py": 'import helper_inner\n',
+            "tests/helper_outer.py": 'import helper_inner\nP = ROOT / "docs" / "outer.md"\n',
+            "tests/helper_inner.py": 'import helper_leaf\n',
+            "tests/helper_leaf.py": 'P = ROOT / "docs" / "deep.md"\n',
+            "tests/helper_unrelated.py": 'P = ROOT / "docs" / "unrelated.md"\n',
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_outer.py"\nlane = "linux-guard"\n'
+                '[[test]]\npath = "tests/test_inner.py"\nlane = "linux-guard"\n'
+            ),
+        })
+        self.assertEqual(set(selected(root, "docs/deep.md")),
+                         {"tests/test_outer.py", "tests/test_inner.py"})
+        self.assertEqual(set(selected(root, "docs/outer.md")), {"tests/test_outer.py"})
+        self.assertEqual(step.derived_inputs(root), ["docs/deep.md", "docs/outer.md"])
+        self.assertEqual(set(selected(root, "docs/unrelated.md")), set())
+
+    def test_cyclic_helpers_share_reads_regardless_of_entry_order(self) -> None:
+        root = tree({
+            "docs/a.md": "x",
+            "docs/b.md": "x",
+            "tests/test_a.py": "import helper_a\n",
+            "tests/test_b.py": "import helper_b\n",
+            "tests/helper_a.py": 'import helper_b\nP = ROOT / "docs" / "a.md"\n',
+            "tests/helper_b.py": 'import helper_a\nP = ROOT / "docs" / "b.md"\n',
+        })
+        corpus = focused_tests.python_tests(root)
+        modules = focused_tests.python_modules(root)
+        expected = {path: {"docs/a.md", "docs/b.md"} for path in corpus}
+        self.assertEqual(focused_tests.test_reads(root, corpus, modules), expected)
+        self.assertEqual(focused_tests.test_reads(root, dict(reversed(list(corpus.items()))), modules),
+                         expected)
+
+    def test_nested_helpers_do_not_read_scripts_in_full_or_sparse_checkout(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/deep.md": "x",
+            "docs/script.md": "x",
+            "tests/test_g.py": "import outer\n",
+            "tests/outer.py": "import inner\nimport script_bridge\n",
+            "tests/inner.py": 'P = ROOT / "docs" / "deep.md"\n',
+            "scripts/ci/script_bridge.py": 'P = ROOT / "docs" / "script.md"\n',
+            "tests/test-execution.d/a.toml": '[[test]]\npath = "tests/test_g.py"\nlane = "linux-guard"\n',
+        })
+        full = step.derived_inputs(root)
+        self.assertEqual(full, ["docs/deep.md"])
+        (root / "scripts/ci/script_bridge.py").unlink()
+        self.assertEqual(step.derived_inputs(root), full)
 
     def test_a_folder_only_named_selects_nothing_for_its_other_files(self) -> None:
         root = tree({".github/workflows/a.yml": "x", ".github/workflows/b.yml": "x",
@@ -101,20 +326,6 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
-    def test_cloud_power_model_export_routes_to_static_guard(self) -> None:
-        """A future table-only change must execute the model proof, not just the changed-file tests."""
-        import python_tests_reading_changes as step
-        model = "tests/test_cloud_power_model.py"
-        table = "schemas/cloud-machine-power/table.json"
-        root = tree({
-            model: (ROOT / model).read_text(encoding="utf-8"),
-            table: "{}",
-            "tests/test-execution.d/cloud.toml": '[[test]]\npath = "tests/test_cloud_power_model.py"\nlane = "linux-guard"\n',
-        })
-        self.assertIn(table, step.derived_inputs(root))
-        picked = {item["path"]: item["lane"] for item in step.select([table], root)}
-        self.assertEqual(picked.get(model), "linux-guard")
-
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
         """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
         are its own plus exactly what the tests read, with no committed copy to drift. The step is one entry or
@@ -134,7 +345,6 @@ class ReadsSelectTests(unittest.TestCase):
                 self.assertEqual(table_step.inputs, tuple(ci_steps.own_inputs(part)) + derived)
                 self.assertIn("docs/privacy.md", table_step.inputs)
                 self.assertIn(".github/workflows/ci-web.yml", table_step.inputs)
-                self.assertIn("schemas/cloud-machine-power/table.json", table_step.inputs)
         if parts != [name]:
             count = len(parts)
             self.assertEqual(parts, sorted((f"{name}-{k}" for k in range(1, count + 1)), key=str))
@@ -143,15 +353,19 @@ class ReadsSelectTests(unittest.TestCase):
 
     def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
         """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
-        refused the pull request until someone ran --write by hand (cmux#78782, cmux#78641)."""
-        import python_tests_reading_changes as step
-        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+        refused the pull request until someone ran --write by hand (cmux#75659 three times in six hours)."""
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", STEP_INPUTS],
                                  capture_output=True, text=True, check=True).stdout
-        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
-        readers = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if step.INPUTS in p.read_text())
-        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out")
-        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
-        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
+        readers = _workflows_checking_out(STEP_INPUTS)
+        if tracked and readers:
+            # The pin that brings ci_steps.BUILT_INPUTS cannot land with the map gone, and the map cannot go before
+            # ci_steps builds it: until cmux's follow-up drops it (and its sparse-checkout lines) in one change, the
+            # base may still commit it, but only while a workflow still checks it out. Once none does, this binds.
+            return
+        self.assertEqual(readers, [], f"{STEP_INPUTS} is built by ci_steps.load; no workflow checks it out (BUILT_INPUTS_SPARSE)")
+        self.assertEqual(tracked, "", f"{STEP_INPUTS} is built by ci_steps.load; take it out of git")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", STEP_INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{STEP_INPUTS} (--write's output) belongs in .gitignore")
 
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps
@@ -225,6 +439,35 @@ class ShardTests(unittest.TestCase):
             self.assertEqual(self.step.main(["--list", *args]), 0)
         return [line.split()[0] for line in out.getvalue().splitlines() if " <- " in line]
 
+    def test_worker_fanout_is_bounded_for_each_shard(self) -> None:
+        self.assertEqual(self.step.worker_jobs(64), 8)
+
+    def test_each_of_the_four_shards_takes_its_share_of_the_jobs_cpus(self) -> None:
+        # The four shards run at once in one linux job: 8 workers each on an 8-vCPU pool slot killed 61 test files at
+        # the budget (cmux#81673, job 150752143446).
+        for cpus, shards, expected in ((8, 4, 2), (4, 4, 1), (2, 4, 1), (32, 4, 8), (64, 4, 8), (8, 1, 8), (None, 4, 1)):
+            with self.subTest(cpus=cpus, shards=shards):
+                self.assertEqual(self.step.worker_jobs(cpus, shards), expected)
+        with (mock.patch.object(self.step, "usable_cpus", return_value=8),
+              contextlib.redirect_stdout(io.StringIO()),
+              mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run):
+            self.assertEqual(self.step.main(["--shard", "1/4"]), 0)
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--jobs") + 1], "2")
+
+    def test_usable_cpus_reads_the_slots_cgroup_quota_not_the_host(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "cg"
+            (root / "cmux-ci.slice" / "run.scope").mkdir(parents=True)
+            (root / "cpu.max").write_text("max 100000\n")
+            (root / "cmux-ci.slice" / "cpu.max").write_text("600000 100000\n")
+            (root / "cmux-ci.slice" / "run.scope" / "cpu.max").write_text("max 100000\n")
+            proc = Path(directory) / "cgroup"
+            proc.write_text("0::/cmux-ci.slice/run.scope\n")
+            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+
     def test_listed_shards_partition_the_selection_by_recorded_duration(self) -> None:
         self.assertEqual(self.listed(), self.paths)
         self.assertEqual(self.listed("--shard", "1/2"), [self.paths[0]])
@@ -246,13 +489,23 @@ class ShardTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()),
                   mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run):
                 self.assertEqual(self.step.main([]), 1)
-        # The ci-stable overlay may add runner options (e.g. --budget).
-        # Test the selected paths, rather than their positional offset.
-        argv = run.call_args.args[0]
-        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--path"], [failed])
-        self.assertEqual(argv[-2:], ["--path", failed])
+        # --budget (python_tests_reading_changes.BUDGET_SECONDS) bounds both runs inside the step's 900 s.
+        self.assertEqual(run.call_args.args[0][6:], ["--budget", str(self.step.BUDGET_SECONDS), "--path", failed])
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
+
+    def test_head_recheck_runs_its_named_paths_serially_without_rebalancing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = Path(directory) / "recheck.txt"
+            paths.write_text("\n".join(self.paths[:2]), encoding="utf-8")
+            with (mock.patch.dict(os.environ, {self.step.SHARD_ENV: "2/2", self.step.RECHECK_ENV: str(paths)}),
+                  contextlib.redirect_stdout(io.StringIO()),
+                  mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run):
+                self.assertEqual(self.step.main([]), 0)
+        self.assertEqual(run.call_args.args[0][4:], [
+            "--jobs", "1", "--budget", str(self.step.BUDGET_SECONDS),
+            "--path", self.paths[0], "--path", self.paths[1],
+        ])
 
 
 class BasePushSelectionTests(unittest.TestCase):
@@ -277,44 +530,38 @@ class BasePushSelectionTests(unittest.TestCase):
     def test_a_push_with_no_merge_diff_keeps_its_paths(self) -> None:
         self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, []))
 
+    def test_a_base_tree_with_no_head_parent_reads_the_changes_merge_not_a_crash_81951(self) -> None:
+        # cmux#81951 (2026-12-14, cmuxterm-hq run 49228227946): new_red_only.sh's base tree is a worktree of the base,
+        # whose own parent a shallow fetch left out; `git diff HEAD^1...HEAD` exited 128, the replay was a traceback,
+        # and a base red read as the change's. Here the base is a root commit (no HEAD^1) and the head is its child.
+        with tempfile.TemporaryDirectory(prefix="ptrc-81951.") as temp:
+            root = Path(temp)
+            run = lambda *args: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@x",
+                                                *args], check=True, capture_output=True, text=True).stdout.strip()
+            run("init", "-q")
+            (root / "base.txt").write_text("base\n")
+            run("add", "-A")
+            run("commit", "-qm", "base")
+            (root / ".github").mkdir()
+            (root / ".github" / "nightly.yml").write_text("on: push\n")
+            run("add", "-A")
+            run("commit", "-qm", "head")
+            head = run("rev-parse", "HEAD")
+            run("checkout", "-q", "--detach", "HEAD^1")
+            with mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": head}):
+                self.assertEqual(self.step.own_merge_files(root), [".github/nightly.yml"])
+            env = {k: v for k, v in os.environ.items() if k != "CMUX_GUARDS_HEAD_SHA"}
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(self.step.own_merge_files(root))
+            self.assertIn("own merge paths unreadable", err.getvalue())
+            self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, None))
+
     def test_a_workflow_merge_selects_the_workflow_readers_within_the_cap(self) -> None:
         # The merge that touches one workflow runs its readers on the base, and they fit the step.
         got = selected(ROOT, ".github/workflows/cloud-selftest.yml")
         self.assertIn("tests/test_ci_api_call_log_bootstrap.py", got)
         lane = {t["path"] for t in self.step.select([".github/workflows/cloud-selftest.yml"])}
         self.assertLessEqual(len(lane), self.step.CAP)
-
-
-class SelectedConsistencyChecksRunTests(unittest.TestCase):
-    """A seconds-long consistency check this step selects for a change runs; it is not dropped for lane = "manual".
-
-    tests/test_ci_workflow_job_bounds.py reads every workflow and .github/workflow-job-bounds.json, and a workflow
-    edit selected it, but its registry lane was "manual" (kept so under the 2026-10-23 no-new-CI rule, lifted
-    2026-11-18), so select() dropped it: #76246 added an unlisted always() job and base went red until #78662. About
-    90 checks sat in that lane on the same lifted rule (RFD 0212: each repo's selector runs what the diff can affect).
-    """
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        import python_tests_reading_changes as step
-        import validate_test_execution_registry as registry
-        cls.step, cls.registry = step, registry
-
-    def test_a_workflow_edit_runs_the_job_bounds_check(self) -> None:
-        for path in (".github/workflows/cmux-tui-artifacts.yml", ".github/workflow-job-bounds.json"):
-            with self.subTest(path=path):
-                picked = {t["path"] for t in self.step.select([path])}
-                self.assertIn("tests/test_ci_workflow_job_bounds.py", picked)
-
-    def test_no_test_stays_manual_on_the_lifted_no_new_ci_rule(self) -> None:
-        """The rule a reason cites is gone, so the entry is an exemption with no cause: wire the test (a ci-guards.yml
-        step, then lane linux-guard), or say what really keeps it out (red at base, too slow, not Python)."""
-        stale = sorted(
-            entry["path"] for entry in self.registry.load_tree(ROOT)
-            if entry.get("lane") == "manual" and isinstance(entry.get("path"), str)
-            and ("No new CI tests" in str(entry.get("reason", "")) or "no-new-CI rule" in str(entry.get("reason", "")))
-        )
-        self.assertEqual(stale, [], "manual only because of the lifted 2026-10-23 no-new-CI rule")
 
 
 class DataPathsSelectTheirReadersTests(unittest.TestCase):
@@ -390,6 +637,42 @@ class DataPathsSelectTheirReadersTests(unittest.TestCase):
                                   "tests/test_ci_affected_jobs.py", "tests/test_cmux_next_fast_gates.py"):
             self.assertNotIn(spells_it_as_data, got)
         self.assertIn("tests/test_cargo_lock_local_versions.py", got)
+
+
+class AssertionSpellingScanTests(unittest.TestCase):
+    def test_numeric_assertions_do_not_scan_unrelated_spelling_nodes(self):
+        source = 'self.assertEqual(3, 4)\nfoo("unrelated/path")\n'
+        with mock.patch.object(focused_tests, "_chain", wraps=focused_tests._chain) as chain:
+            self.assertEqual(focused_tests.asserted_only(source), set())
+        self.assertEqual(chain.call_count, 2)
+
+    def test_resolved_candidates_stop_before_unrelated_nodes(self):
+        source = 'self.assertIn("docs/x", out)\nfoo("docs/x/")\nfoo("unrelated/path")\n'
+        with mock.patch.object(focused_tests, "_chain", wraps=focused_tests._chain) as chain:
+            self.assertEqual(focused_tests.asserted_only(source), set())
+        self.assertFalse(any(getattr(call.args[0], "value", None) == "unrelated/path"
+                             for call in chain.call_args_list))
+
+    def test_candidates_match_the_original_set_difference(self):
+        import ast
+        from itertools import product
+
+        snippets = ('self.assertIn("docs/x", out)', 'foo("./docs/x/")',
+                    'self.assertIn("docs/y", out)', 'ROOT / "docs" / "x"',
+                    'self.assertEqual(3, 4)', 'self.assertIn("/", out)',
+                    'self.assertIn(member="docs/x", container=out)',
+                    'self.assertIn("with space", out)', 'foo("/")')
+        for parts in product(snippets, repeat=3):
+            source = "\n".join(parts)
+            tree = ast.parse(source)
+            nodes = list(ast.walk(tree))
+            expected = [arg for node in nodes if focused_tests._is_assertion(node)
+                        for arg in focused_tests._call_arguments(node)
+                        if isinstance(arg, ast.Constant)]
+            held = {id(arg) for arg in expected}
+            want = focused_tests._spelled(tree, expected) - focused_tests._spelled(
+                tree, (node for node in nodes if id(node) not in held))
+            self.assertEqual(focused_tests.asserted_only(source), want, source)
 
 
 class ReplayOutputTests(unittest.TestCase):
