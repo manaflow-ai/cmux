@@ -15,7 +15,7 @@ export async function startDevServer(config) {
   const server = await createServer({
     configFile: path.join(webviews, config),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
-    logLevel: "error",
+    logLevel: process.env.CMUX_JOURNEY_VITE_LOG || "error",
   });
   await server.listen();
   return { url: server.resolvedUrls.local[0], close: () => server.close() };

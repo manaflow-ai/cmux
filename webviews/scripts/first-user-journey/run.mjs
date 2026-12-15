@@ -92,6 +92,9 @@ fs.mkdirSync(outRoot, { recursive: true });
 async function discover() {
   const context = await browser.newContext();
   const page = await context.newPage();
+  const t0 = Date.now();
+  page.on("framenavigated", (f) => f === page.mainFrame() && console.log(`DIAG +${Date.now() - t0}ms NAV ${f.url()}`));
+  page.on("console", (m) => console.log(`DIAG +${Date.now() - t0}ms CONSOLE ${m.type()} ${m.text().slice(0, 300)}`));
   // The first load compiles the pane: give it time once, here, not in every cell.
   await page.goto(`${base}/agent-pane/?mock`, { waitUntil: "load", timeout: 300_000 });
   const harnesses = await page.evaluate(async () => {
