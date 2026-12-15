@@ -147,6 +147,11 @@ impl Incoming {
                 return;
             }
         };
+        if matches!(peer, NetworkPeer::Relay) {
+            // A circuit joined this slot: the refusals counted before it were dialers that left,
+            // not a slot that stopped carrying circuits (hub_carrier_slot_faults.rs).
+            self.carrier.slot_faults.joined(&via);
+        }
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
         let from = proved

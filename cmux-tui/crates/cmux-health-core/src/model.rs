@@ -102,6 +102,11 @@ struct Signals {
     /// so it sends no beats and its silence is not timed. Input sent to it is (`input_since`),
     /// and its next beat, a show or a load ends the rest.
     resting: bool,
+    /// The page's last beat was its rest, and no beat or load came since. A show ends the rest (the
+    /// page beats when its document sees the show), but a page moved out of its tab and back within
+    /// one turn (Settings kept for its next open) never sees one and beats no more: its answer to the
+    /// probe that follows puts it back at rest, so it is not probed every 10 s for as long as it lives.
+    rested: bool,
     sent: u64,
     handled: u64,
     /// Since when input is sent but not handled.
@@ -343,6 +348,7 @@ impl Health {
             let s = &mut part.signals;
             s.last_beat = Some(now);
             s.resting = resting;
+            s.rested = resting;
             s.crashed = false;
             s.disconnected = false;
         });
@@ -402,7 +408,7 @@ impl Health {
                     if part.repair.attempt == 0 {
                         s.last_beat = Some(now);
                     }
-                    s.resting = false;
+                    (s.resting, s.rested) = (false, false);
                     s.handled = s.sent;
                     s.input_since = None;
                 }
@@ -411,7 +417,7 @@ impl Health {
                     s.loading_since = None;
                     s.crashed = false;
                     s.last_beat = Some(now);
-                    s.resting = false;
+                    (s.resting, s.rested) = (false, false);
                     s.handled = s.sent;
                     s.input_since = None;
                     s.listener_missing = false;
@@ -524,6 +530,8 @@ impl Health {
                 (s.crashed, s.disconnected) = (false, false);
                 s.handled = s.handled.max(s.sent);
                 s.input_since = None;
+                // A page shown with no beat since its rest answered: it is at rest again.
+                s.resting |= s.rested;
             } else {
                 r.probe_until = Some(now);
             }

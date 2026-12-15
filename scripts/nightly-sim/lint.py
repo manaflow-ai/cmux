@@ -8,7 +8,7 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
 - output-undefined: `needs.X.outputs.Y` where job X declares no output Y: always null.
 - step-undefined: `steps.S...` where S is no earlier step id of the same job (or, in job outputs, of the job): null.
 - script-missing: a step starts a script (bash X, python3 X, ./X) that is not in the tree, with no `[ -f ]` guard:
-  the runner exits 127 (bash) or 2 (python), as "Claim the whole Mac for signing" did.
+  the runner exits 127 (bash) or 2 (python), as "Claim the signing slot" did.
 - script-before-checkout: in a job whose root checkout is skipped on self-hosted runners
   (`runner.environment != 'self-hosted'`), a step starts a workspace-relative script (scripts/X, ./scripts/X) before
   the self-hosted root checkout puts the tree there. The file is in the tree, but not yet in that runner's workspace:
