@@ -146,6 +146,55 @@ pub(super) async fn walk(
     out
 }
 
+/// Each Cursor model's reasoning levels and Fast switch from `cursor/list_available_models`
+/// (cursor-agent 2026.12.10, signed in, 2026-12-14). One read-only RPC returns every model's
+/// `configOptions` without calling `session/set_config_option` (which would overwrite the
+/// person's saved default in `cli-config.json`).
+pub(super) async fn cursor_catalog(
+    child: &crate::agent::ChildAgent,
+) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    let asked = child.request("cursor/list_available_models", json!({}));
+    let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else {
+        return Default::default();
+    };
+    parse_cursor_catalog(&answer)
+}
+
+fn parse_cursor_catalog(
+    response: &Value,
+) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    let Some(models) = response.get("models").and_then(Value::as_array) else {
+        return Default::default();
+    };
+    let mut efforts = HashMap::new();
+    let mut fast_rows = Vec::with_capacity(models.len());
+    for model in models {
+        let Some(id) = model.get("value").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let opts =
+            model.get("configOptions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+        if let Some(effort_id) = crate::model_catalog::effort_option_id(opts)
+            && let Some(option) = opts
+                .iter()
+                .find(|o| o.get("id").and_then(Value::as_str) == Some(effort_id.as_str()))
+        {
+            let levels: Vec<String> =
+                crate::model_catalog::choices(option).into_iter().map(|(value, _)| value).collect();
+            if !levels.is_empty() {
+                efforts.insert(id.to_owned(), levels);
+            }
+        }
+        fast_rows.push((id.to_owned(), opts.iter().any(super::meta_fast::is_speed)));
+    }
+    let fast = if fast_rows.iter().any(|(_, has)| *has) {
+        fast_rows.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
+    (efforts, fast)
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_efforts_tests.rs"]
 mod tests;

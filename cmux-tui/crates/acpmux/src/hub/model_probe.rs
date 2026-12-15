@@ -118,6 +118,7 @@ impl Hub {
             config_options,
             models,
             Default::default(),
+            Default::default(),
             fingerprint,
             written,
         )
@@ -131,6 +132,7 @@ impl Hub {
         config_options: Option<&Value>,
         models: Option<&Value>,
         walked: std::collections::HashMap<String, Vec<String>>,
+        walked_fast: std::collections::HashMap<String, bool>,
         fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
@@ -173,8 +175,12 @@ impl Hub {
         for (model, levels) in super::meta_effort::catalog_efforts(models) {
             efforts.entry(model).or_insert(levels);
         }
-        // Grok lists each model's Speed switch on the model itself (`meta_fast.rs`).
-        let fast = super::meta_fast::catalog_fast(models);
+        // Grok lists each model's Speed switch on the model itself (`meta_fast.rs`); Cursor lists
+        // it per model in `cursor/list_available_models` (`model_probe_efforts.rs`).
+        let mut fast = super::meta_fast::catalog_fast(models);
+        for (model, has) in walked_fast {
+            fast.entry(model).or_insert(has);
+        }
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -671,7 +677,7 @@ impl Hub {
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
             child
-                .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
+                .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {"_meta": {"parameterizedModelPicker": true}}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let res = child
@@ -691,9 +697,17 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
-            // A harness that names a model's levels only once it is selected (OpenCode): each
+            // A harness that names a model's levels only once it is selected (OpenCode, Pi): each
             // listed model's, asked on this session before it ends (`model_probe_efforts`).
-            let walked = if walks { efforts::walk(&child, &res).await } else { Default::default() };
+            // Cursor answers every model's options in one read-only `cursor/list_available_models`
+            // RPC so probing never calls `set_config_option` (which persists to `cli-config.json`).
+            let (walked, walked_fast) = if probed_family == "cursor" {
+                efforts::cursor_catalog(&child).await
+            } else if walks {
+                (efforts::walk(&child, &res).await, Default::default())
+            } else {
+                Default::default()
+            };
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -711,6 +725,7 @@ impl Hub {
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
                         walked,
+                        walked_fast,
                         Some((binary, auth)),
                         written,
                     )
