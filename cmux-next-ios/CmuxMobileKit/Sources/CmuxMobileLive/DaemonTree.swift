@@ -507,6 +507,10 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
+            // under another surface number is the same tab to the person.
+            let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            terminal.terminalID = resource ?? (tab["terminal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
@@ -703,6 +707,10 @@ public enum DaemonEvent: Equatable, Sendable {
     /// The Mac's host holds this channel while cmux on the Mac starts (`mac-starting`, sent by the host
     /// before the daemon answers anything): the list waits and says so.
     case macStarting(MacStarting)
+    /// The Mac's sidebar document changed (`sidebar-doc-changed`, a daemon that sends the rows:
+    /// `sidebar-doc-deltas-v1`): the event line, merged into the document held in Rust
+    /// (`SidebarDocumentFollower`). It comes before the coarse event of the same change.
+    case sidebarDocument(Data)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -738,6 +746,8 @@ public enum DaemonEvent: Equatable, Sendable {
             return delta.entity != nil || delta.kind.isClose ? .delta(delta) : .treeChanged
         case "tree-changed", "layout-changed", "surface-exited", "personal-changed":
             return .treeChanged
+        case "sidebar-doc-changed":
+            return .sidebarDocument(line)
         default:
             let prefixes = ["workspace-", "screen-", "pane-", "tab-"]
             return prefixes.contains(where: event.hasPrefix) ? .treeChanged : .other

@@ -50,13 +50,28 @@ pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -
 /// yet" with nothing to press, 2026-12-14). Worded as a sign-in refusal (`probe_needs_person`), so
 /// the picker offers its Sign In (`omp login`). Hermes Agent 1.0.4 with no provider set up answers
 /// the same way (only its edit-approval and reasoning options, scratch HOME 2026-12-14): its
-/// `hermes model` is owed. Only these two: another agent may list its models later or not at all.
-pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+/// `hermes model` is owed. Prime Agent (prime-agent 0.4, scratch HOME 2026-12-14) with no provider
+/// lists one model, Prime Inference's default, whose every prompt is refused: with no Prime sign-in
+/// on file (`signed_in_on_file`, its own `prime-agent` only) and nothing but Prime Inference
+/// listed, its `/login` is owed (another provider's key in its environment lists that provider's
+/// models too). Only these and Muse: another agent may list its models later or not at all.
+pub(super) fn no_provider_refusal(
+    family: &str,
+    session_new: &Value,
+    signed_in_on_file: Option<bool>,
+) -> Option<String> {
+    if family == "prime" {
+        let signed_out = signed_in_on_file == Some(false);
+        return (signed_out && lists_only_prime_inference(session_new)).then(|| {
+            "Authentication required: Prime Agent has no model provider signed in. Run \
+             `prime-agent` and sign in with /login."
+                .to_owned()
+        });
+    }
     let refusal = match family {
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
         "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
-        "prime" => "Prime Agent is not signed in. Run `prime-agent`.",
         _ => return None,
     };
     let options = session_new.get("configOptions").and_then(Value::as_array);
@@ -74,8 +89,68 @@ pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<S
     (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
 }
 
+/// The probe's refusal for an agent of `family` whose `session/new` was refused with `message`,
+/// when that refusal is its own sign-in in words the shared reading (`probe_wants_sign_in`) keeps
+/// for a provider's key: Gemini CLI with no login answers "Gemini API key is missing or not
+/// configured." (gemini 0.x, scratch HOME 2026-12-14), which `gemini`'s own Google sign-in clears,
+/// where the same words from another agent's Gemini provider ask for a key in Models. Only with no
+/// Gemini sign-in on file (`signed_in_on_file`: none, or a wrapper's own).
+pub(super) fn signed_out_refusal(
+    family: &str,
+    message: &str,
+    signed_in_on_file: Option<bool>,
+) -> Option<String> {
+    let lower = message.to_ascii_lowercase();
+    (family == "gemini"
+        && signed_in_on_file != Some(true)
+        && lower.contains("gemini api key is missing"))
+    .then(|| {
+        "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
+         Google."
+            .to_owned()
+    })
+}
+
+/// Whether Prime Agent's `session/new` answer lists models of Prime Inference alone (each choice
+/// a `["provider","model"]` pair), or none: what it offers with no provider signed in.
+fn lists_only_prime_inference(session_new: &Value) -> bool {
+    let Some(option) = session_new
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|o| o.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))
+    else {
+        return true;
+    };
+    crate::model_catalog::choices(option).into_iter().all(|(id, _)| {
+        serde_json::from_str::<Vec<String>>(&id)
+            .is_ok_and(|pair| pair.first().map(String::as_str) == Some("prime-inference"))
+    })
+}
+
+/// Whether harness `family` running `program` (its profile's environment `env`) is signed in by
+/// the files and keys acpmux reads (`agent_files::file_auth`). None: `program` is not the agent's
+/// own (a wrapper may sign it in elsewhere), so the files say nothing.
+pub(super) fn signed_in_on_file(
+    family: &str,
+    program: Option<&std::path::Path>,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<bool> {
+    use crate::harness_health::agent_files;
+    let program = program?.file_name()?.to_string_lossy().to_lowercase();
+    if !agent_files::own_program(family, &program) {
+        return None;
+    }
+    let env = crate::login_env::effective_for(Some(family), env);
+    Some(
+        agent_files::file_auth(family, &program, &env)
+            .is_some_and(|(auth, _)| auth == crate::harness_health::Auth::SignedIn),
+    )
+}
+
 /// OpenClaw before `openclaw onboard` (no `openclaw.json`), GitHub Copilot (OpenCode) without a
-/// `github-copilot` sign-in, and native Copilot CLI without a Copilot sign-in: refused before the
+/// `github-copilot` sign-in, native Copilot CLI without a Copilot sign-in, and Muse or DeepSeek with
+/// none of their sign-ins (cmux#84290: Muse read "No models yet", DeepSeek listed a model no
+/// prompt could use): refused before the
 /// probe starts, as the setup/sign-in owed, so the picker offers Log In immediately instead of
 /// retrying as Checking. `program`: the harness's own program; `env`: its profile's environment.
 pub(super) fn setup_owed_refusal(
@@ -93,13 +168,30 @@ pub(super) fn setup_owed_refusal(
         "copilot" | "github-copilot-cli" => {
             "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`."
         }
+        // Muse, DeepSeek and Hermes keep every sign-in where `file_auth` reads it (its module
+        // docs). Prime Agent does not (another provider's key lists its models): its probe answer
+        // decides (`no_provider_refusal`).
         "muse" | "muse-code" => {
             "Authentication required: Muse Code is not signed in. Run `muse login`."
+        }
+        "omp" => {
+            "Authentication required: oh-my-pi has no model provider signed in. Run `omp login`."
+        }
+        "kiro" => "Authentication required: Kiro is not signed in. Run `kiro-cli login`.",
+        "pi" => {
+            "Authentication required: Pi has no model provider signed in. Run `pi-acp --terminal-login`."
+        }
+        "grok" => "Authentication required: Grok is not signed in. Run `grok login --device-auth`.",
+        "deepseek" => {
+            "Authentication required: DeepSeek is not signed in. Run `dsh web` and sign in."
         }
         "hermes" => {
             "Authentication required: Hermes has no model provider set up. Run `hermes model`."
         }
-        "prime" => "Authentication required: Prime Agent is not signed in. Run `prime-agent`.",
+        "gemini" => {
+            "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
+             Google."
+        }
         _ => return None,
     };
     let program = program?.file_name()?.to_string_lossy().to_lowercase();
@@ -229,3 +321,11 @@ fn parse_cursor_catalog(response: &Value) -> (HashMap<String, Vec<String>>, Hash
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_efforts_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_signed_out_tests.rs"]
+mod signed_out_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_picker_contract_tests.rs"]
+mod picker_contract_tests;
