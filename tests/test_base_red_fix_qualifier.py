@@ -322,7 +322,7 @@ class ConditionalReads(unittest.TestCase):
                     os.environ["QUALIFIER_ETAG_DIR"] = old
         self.assertTrue(v.in_scope, v.reasons)
         self.assertFalse(v.qualifies, v.reasons)
-        self.assertEqual(sum("/check-runs" in c for c in calls), 1, calls)
+        self.assertEqual(sum("/check-runs" in c and "filter=latest" in c for c in calls), 1, calls)
 
     def _check_passes(self, counts: list[int]) -> list[list[str]]:
         """One head_check_runs pass per entry of `counts` over a finished green head of 205 latest check runs;
@@ -340,7 +340,7 @@ class ConditionalReads(unittest.TestCase):
             if "filter=all" in path:
                 body = {"total_count": total["all"], "check_runs": [{"name": "job 0", "conclusion": "success"}]}
             else:
-                page = int(path.split("page=")[1].split("&")[0])
+                page = int(path.split("&page=")[1].split("&")[0])
                 body = {"total_count": 205, "check_runs": [{"name": f"job {page}-{i}", "conclusion": "success",
                                                             "check_suite": {"id": page}}
                                                            for i in range(100 if page < 3 else 5)]}
