@@ -12,13 +12,18 @@ import Foundation
 /// - a step runs only when the main run loop is in its default mode, so never while a finger
 ///   tracks a scroll view or one decelerates, and never in a zoom (the pass ends when the grid
 ///   starts to show);
-/// - a chat that keeps changing has its card drawn again at most every `redraw`;
+/// - a chat that keeps changing has its card drawn again at most every `redraw` (the same turns
+///   whose diff or thumbnail landed after the picture are drawn again at the next step);
 /// - not in Low Power Mode, not when the phone is hot, not in the background.
 struct AgentCardsAhead: Equatable, Sendable {
     static let nearest = 6
     static let settle: Duration = .milliseconds(900)
     static let between: Duration = .milliseconds(400)
     static let redraw: Double = 10
+    /// A card whose rows still load (a sent image's thumbnail decoding) is looked at again after
+    /// `retry`, at most `retries` times in one pass.
+    static let retry: Duration = .milliseconds(250)
+    static let retries = 12
 
     /// The screen shows this workspace.
     var onScreen = false
@@ -46,6 +51,8 @@ struct AgentCardsAhead: Equatable, Sendable {
         case drew
         /// Every card left waits for its `redraw` interval: look again after this many seconds.
         case wait(Double)
+        /// A card's rows still load: look again after `retry`.
+        case retry
         /// Every card is ready (or cannot be drawn yet): the pass ends.
         case done
     }

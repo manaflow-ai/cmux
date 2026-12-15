@@ -23,6 +23,7 @@ extension WorkspaceTabsSource {
         guard cardsAheadConditions.mayRun else { return }
         cardsAheadTask = Task { @MainActor [weak self] in
             var delay = AgentCardsAhead.settle
+            var retries = 0
             while !Task.isCancelled {
                 guard let clock = self?.clock else { return }
                 // Cancelled, or a clock that was stopped: nothing is drawn unwaited.
@@ -34,6 +35,14 @@ extension WorkspaceTabsSource {
                 switch self.drawOneCardAhead(now: CACurrentMediaTime()) {
                 case .drew: delay = AgentCardsAhead.between
                 case .wait(let seconds): delay = .milliseconds(Int((seconds * 1000).rounded(.up)))
+                case .retry:
+                    // What a card waits for never came: the grid's own pass draws it when it opens.
+                    retries += 1
+                    guard retries <= AgentCardsAhead.retries else {
+                        self.cardsAheadTask = nil
+                        return
+                    }
+                    delay = AgentCardsAhead.retry
                 case .done:
                     self.cardsAheadTask = nil
                     return
@@ -67,6 +76,7 @@ extension WorkspaceTabsSource {
         let tabs = workspace.tabs
         let active = tabs.firstIndex { $0.id == activeTabID } ?? 0
         var wait: Double?
+        var notReady = false
         for index in AgentCardsAhead.order(agent: tabs.map { $0.kind == .agent }, active: active) {
             let tab = tabs[index]
             let feed = cardFeed(tab, workspace)
@@ -77,20 +87,29 @@ extension WorkspaceTabsSource {
                 visibleHeight: template.visibleHeight, topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
                 scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
+            // What its rows show is still loading (a sent image's thumbnail decodes off the main
+            // thread, asked for by the key above): looked at again shortly.
+            guard key.isDrawable else {
+                notReady = true
+                continue
+            }
             if rasterizer.isDone(feed, key) {
-                // Its picture is the chat as it is: the card shows it. (A key that cannot be drawn
-                // yet, an image still decoding, leaves the card as it is until the grid's own pass.)
+                // Its picture is the chat as it is: the card shows it.
                 if feed.raster?.key == key { feed.catchUp() }
                 continue
             }
-            if let remaining = AgentCardsAhead.redrawWait(age: cardsAheadDrawnAt[tab.id].map { now - $0 }) {
+            // A chat that keeps changing waits for its interval. The same turns drawn again (their
+            // diff landed, a thumbnail came back) do not: that settles by itself.
+            if feed.raster?.key.turns != turns,
+               let remaining = AgentCardsAhead.redrawWait(age: cardsAheadDrawnAt[tab.id].map { now - $0 }) {
                 wait = min(wait ?? remaining, remaining)
                 continue
             }
             let started = CACurrentMediaTime()
             guard rasterizer.drawNow(feed, key) else {
-                // Rows that stay live: the card follows its chat as a live card does.
-                if feed.liveOnly == key { feed.catchUp() }
+                // Rows that stay live: the card follows its chat as a live card does. Otherwise a
+                // thumbnail the cache let go is decoding again.
+                if feed.liveOnly == key { feed.catchUp() } else { notReady = true }
                 continue
             }
             cardsAheadDrawnAt[tab.id] = now
@@ -102,6 +121,7 @@ extension WorkspaceTabsSource {
         }
         let open = Set(tabs.map(\.id))
         cardsAheadDrawnAt = cardsAheadDrawnAt.filter { open.contains($0.key) }
+        if notReady { return .retry }
         return wait.map { .wait($0) } ?? .done
     }
 }
