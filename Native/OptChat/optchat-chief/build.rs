@@ -20,11 +20,13 @@ fn main() {
             .join("index.html");
     let out =
         PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("inspector.html");
-    println!("cargo:rerun-if-changed={}", page.display());
+    // Package-relative paths so warm targets reused across checkouts stay fresh.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=inspector/index.html");
     println!("cargo:rerun-if-env-changed=OPTCHAT_REQUIRE_INSPECTOR_PAGE");
     println!("cargo::rustc-check-cfg=cfg(optchat_inspector_placeholder)");
-    match std::fs::read(&page) {
-        Ok(bytes) => std::fs::write(&out, bytes).expect("write the inspector page into OUT_DIR"),
+    let content = match std::fs::read(&page) {
+        Ok(bytes) => bytes,
         Err(error) => {
             if std::env::var("OPTCHAT_REQUIRE_INSPECTOR_PAGE").as_deref() == Ok("1") {
                 panic!(
@@ -38,7 +40,10 @@ fn main() {
                 page.display()
             );
             println!("cargo:rustc-cfg=optchat_inspector_placeholder");
-            std::fs::write(&out, PLACEHOLDER).expect("write the placeholder page into OUT_DIR");
+            PLACEHOLDER.as_bytes().to_vec()
         }
+    };
+    if std::fs::read(&out).ok().as_deref() != Some(content.as_slice()) {
+        std::fs::write(&out, content).expect("write the inspector page into OUT_DIR");
     }
 }

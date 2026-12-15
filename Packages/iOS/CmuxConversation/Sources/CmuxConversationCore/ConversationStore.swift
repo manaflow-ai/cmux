@@ -255,22 +255,6 @@ public final class ConversationStore {
         }
     }
 
-    /// What the transcript's scroll indicator reads when the conversation opens: how far back
-    /// the phone's history goes, and what an earlier run measured of it. Nil with no history
-    /// kept.
-    public func storedScrollKnob() async -> ConversationStoredScrollKnob? {
-        guard let cache = transcriptCache, let key = transcriptCacheKey else { return nil }
-        let stored = await cache.scrollKnob(key)
-        guard transcriptCache === cache, transcriptCacheKey == key else { return nil }
-        return stored
-    }
-
-    /// Keeps what the transcript measured beside the conversation's history.
-    public func saveScrollKnob(_ knob: ConversationStoredScrollKnob) {
-        guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
-        transcriptCache.saveScrollKnob(transcriptCacheKey, knob)
-    }
-
     /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
     /// message read from the device's history, which stores none. Nil: there are none, and the
     /// attachment shows its placeholder until the server's page brings it. With it, a kept

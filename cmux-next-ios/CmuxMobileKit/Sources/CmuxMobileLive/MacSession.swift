@@ -118,6 +118,8 @@ final class MacSession {
 
     struct WeakTerminal {
         weak var session: DaemonTerminalSession?
+        /// The tab the session was made for (what the list is asked about, `terminalsListed`).
+        var tabID: String?
     }
 
     init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,

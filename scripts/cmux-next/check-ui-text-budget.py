@@ -7,6 +7,12 @@ Every visible string has a word budget by the kind of place it is drawn. The che
 (`schemas/settings/source/*.json`: a row's `summary` is drawn on every row, its `help` only feeds Settings search),
 names each string's kind from its key, and fails a string over its kind's budget.
 
+Legal, privacy and consent copy is its own kind, `legal`, with its own budget: it says what the law or the person's
+consent needs (what is kept, for how long, who sees it), so cutting it to a hint's budget cuts the disclosure (Leo,
+2026-12-15, on a change that shortened the privacy and consent strings: "hold 84106 and maybe 84123? idk what the
+point of them are"). A prose key with a word of LEGAL_WORDS is legal; a key whose name does not say so is a row of
+LEGAL_KEYS with the reason it is legal copy. Labels, statuses and errors keep their own budgets.
+
 Strings over budget when the check landed are rows of `scripts/cmux-next/ui-text-budget-allowlist.tsv`
 (path, key, words, budget). The list only shrinks:
   - a string over budget with no row fails: cut it (delete it, or shorten it); never add a row;
@@ -43,6 +49,7 @@ BUDGETS: dict[str, int] = {
     "hint": 25,  # hint subtitle detail body message description lead intro help tooltip caption footer note
     "dialog": 40,  # a hint-kind string under a dialog, alert, confirm or sheet key
     "search-help": 60,  # a settings row's `help` (Settings search and the schema export only)
+    "legal": 60,  # legal, privacy and consent prose: what is kept, for how long, who sees it (LEGAL_WORDS, LEGAL_KEYS)
     "text": 25,  # a key that names no kind (an English sentence used as its own key)
 }
 
@@ -62,6 +69,15 @@ DIALOG_WORDS = {"dialog", "alert", "confirm", "confirmation", "sheet"}
 # A label word after one of these names a state, not a label ("copyName.noName", "laneNeedsName", "badAction": a refusal).
 NOT_LABEL_WORDS = {"no", "needs", "missing", "removed", "gone", "required", "unknown", "not", "bad"}
 CLI_FIRST_SEGMENTS = {"handlers", "control", "cli"}
+# A prose key (hint, dialog or text) with one of these words anywhere in it is legal copy.
+LEGAL_WORDS = {"consent", "privacy", "legal", "terms", "license", "disclosure"}
+# Legal copy whose key does not say so: key -> why it is legal copy. Add a row only for a disclosure the person
+# must read to consent or that the law requires; anything else is cut to its kind's budget.
+LEGAL_KEYS: dict[str, str] = {
+    "mobile.diagnostics.notice": "the phone's diagnostics privacy notice: what is reported, kept 30 days, the "
+                                 "crash provider's IP retention, and what reports exclude",
+}
+PROSE_KINDS = {"hint", "dialog", "text"}
 
 TABLE_ROOTS = ("webviews/src", "Packages/macOS/CmuxNext", "Packages/iOS", "Packages/Shared", "cmux-next-ios")
 SKIP_DIRS = {"node_modules", ".build", "build", "DerivedData", ".git"}
@@ -104,7 +120,19 @@ def key_tokens(segment: str) -> list[str]:
 
 
 def kind_of(key: str) -> str:
-    """The kind a key names: its last segment's words read from the end, then earlier segments'."""
+    """The kind a key names: its last segment's words read from the end, then earlier segments'. Prose that is
+    legal, privacy or consent copy is `legal`."""
+    if key in LEGAL_KEYS:
+        return "legal"
+    kind = base_kind_of(key)
+    if kind in PROSE_KINDS and re.fullmatch(r"[A-Za-z0-9_.\-]+", key or ""):
+        tokens = {t for s in re.split(r"[._\-]", key) if s for t in key_tokens(s)}
+        if tokens & LEGAL_WORDS:
+            return "legal"
+    return kind
+
+
+def base_kind_of(key: str) -> str:
     if not key or re.search(r"\s", key) or not re.fullmatch(r"[A-Za-z0-9_.\-]+", key):
         return "text"
     segments = [s for s in re.split(r"[._\-]", key) if s]
