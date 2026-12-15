@@ -37,6 +37,8 @@ extension WorkspaceTabsSource {
     static let allActionsItemID = "pageMenu.allActions"
     static let closeTabItemID = "Close Tab"
     static let stopAgentItemID = "Stop Agent"
+    /// A terminal's Turn On / Turn Off Tap Mode (`TerminalModel.tapModeMenuTitle`).
+    public static let tapModeItemID = "terminal.tapMode"
 
     /// The page's own tools, in the page menu's order, by row id: what a person does to the page on
     /// screen rather than to the tab. A web page's Reload is its row's own button beside the ≡;
@@ -47,7 +49,7 @@ extension WorkspaceTabsSource {
         case .browser:
             ["browser.find", "Copy Link", shareItemID, "Open in Safari", "browser.openOnPhone", "browser.mirrorFromMac", "Hard Reload"]
         case .terminal:
-            ["tab.toggleTerminalChat", restartShellTitle, "Paste", "Find…", "Select Text…", "Files and Links", "Copy Directory"]
+            ["tab.toggleTerminalChat", restartShellTitle, "Paste", "Find…", "Select Text…", tapModeItemID, "Files and Links", "Copy Directory"]
         case .agent:
             ["tab.toggleTerminalChat", "Find in Chat…", "Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy"]
         case .simulator:

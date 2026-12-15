@@ -129,6 +129,11 @@ public final class TerminalModel {
     public internal(set) var composerPresented = true
     /// Hide Toolbar took the key row and the composer away until the next terminal tap.
     public internal(set) var chromeHidden = false
+    /// Tap Mode (``setTapMode(_:)``): the keyboard stays down; taps scroll, select, open links and
+    /// click a full-screen app's controls. This tab's own, for the page's life.
+    public internal(set) var tapMode = false
+    /// Counts Tap Mode turning on: the keyboard key spells out "Tap Mode" for a moment each time.
+    var tapModeAnnouncements = 0
     /// Attachments are being sent; the composer waits.
     public internal(set) var isUploading = false
     /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
@@ -460,8 +465,15 @@ public final class TerminalModel {
 
     /// The key row's keyboard key: hide, or show for the last input target.
     public func toggleKeyboard() {
+        // In Tap Mode the key is the way out: the mode ends and the keyboard comes up.
+        if tapMode {
+            setTapMode(false)
+            if isTUI || directTyping { controller?.focusTerminal() } else { focusComposer() }
+            return
+        }
         if keyboardVisible {
-            controller?.hideKeyboard()
+            // Tap Mode Entry `hideKey`: the keyboard put away by its key stays away.
+            if TapModeEntry.current == .hideKey, !findActive { setTapMode(true) } else { controller?.hideKeyboard() }
         } else if findActive {
             // Find is on: the keyboard comes back to its field.
             findFocusRequest += 1
@@ -679,6 +691,9 @@ public final class TerminalModel {
     @ObservationIgnored private var cardRenders = 0
 
     public func focusComposer() {
+        // Tap Mode keeps the keyboard down: only the compose and keyboard keys (which end it
+        // first) and a draft put in the field bring the field's keyboard back.
+        guard !tapMode else { return }
         directTyping = false
         // The field may not exist yet (a new tab whose page just appeared):
         // it then takes focus once it is in a window.
@@ -1030,6 +1045,14 @@ public final class TerminalModel {
     /// The compose key (classic cmux iOS's `ComposerDockState`): open and
     /// focus, reveal and focus, or close only a shown, focused composer.
     func composeKeyTapped() {
+        // The compose key asks for the field and its keyboard: Tap Mode ends first.
+        if tapMode {
+            setTapMode(false)
+            composerPresented = true
+            focusComposer()
+            controller?.dockChanged()
+            return
+        }
         let dock = ComposerDockState(chromeHidden: chromeHidden, composerPresented: composerPresented,
                                      fieldFocused: composerFocused)
         switch dock.intentForComposeKeyTap() {

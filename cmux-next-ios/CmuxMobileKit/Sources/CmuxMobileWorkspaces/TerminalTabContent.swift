@@ -158,14 +158,18 @@ extension TerminalTabContent {
 
 /// A page menu row a terminal tab adds.
 public struct TerminalTabAction {
+    /// The menu row's identifier; the title when nil (a row whose title changes with its state
+    /// keeps one id: the drawer and the page tools find it by id).
+    public var id: String?
     public var title: String
     public var systemImage: String
     public var isEnabled: Bool
     public var isDestructive: Bool
     public var perform: @MainActor () -> Void
 
-    public init(title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
+    public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
                 perform: @escaping @MainActor () -> Void) {
+        self.id = id
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled

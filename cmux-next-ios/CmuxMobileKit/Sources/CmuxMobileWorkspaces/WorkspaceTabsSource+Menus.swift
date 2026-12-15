@@ -307,7 +307,7 @@ extension WorkspaceTabsSource {
             ].filter { !$0.isEmpty }
         case .terminal:
             let own = terminal.actions(for: tab, in: workspace).map { action in
-                TabsKitMenuItem(title: action.title, systemImage: action.systemImage, isEnabled: action.isEnabled,
+                TabsKitMenuItem(id: action.id, title: action.title, systemImage: action.systemImage, isEnabled: action.isEnabled,
                                 isDestructive: action.isDestructive) { action.perform() }
             }
             let copy = TabsKitMenuItem(title: "Copy Directory", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
@@ -424,7 +424,7 @@ extension WorkspaceTabsSource {
             if !chatStore(tab, workspace).subagents.isEmpty { kept.insert(Self.subagentsItemID) }
         case .terminal:
             kept.formUnion([Self.restartShellTitle, "Connected Devices…", "Files and Links", "Paste", "Find…", "Clear", "Select Text…",
-                            "Duplicate Tab"])
+                            Self.tapModeItemID, "Duplicate Tab"])
         case .browser:
             kept.formUnion(["Copy Link", Self.reloadTitle, "Hard Reload", "browser.find", "Open in Safari", "browser.mirrorFromMac",
                             "browser.openOnPhone", "Duplicate Tab"])

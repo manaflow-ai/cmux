@@ -1,0 +1,22 @@
+{
+  "id": "terminal-tap-mode",
+  "title": "Tap Mode keeps a terminal tab's keyboard down: a long press on the keyboard key, the hand key, a two-finger tap or hiding the keyboard (developer switch Tap Mode Entry) turns it on, taps on the rows and drags never raise the keyboard, the key shows the mode and the composer steps aside, and a tap on the key ends the mode and raises the keyboard; portrait and landscape, light and dark",
+  "source": [
+    "aziz:2026-12-15"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalTapModeTests",
+    "CmuxMobileTerminalTests/TerminalTapModePageTests"
+  ],
+  "ui": [
+    "TerminalTapModeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+TapMode.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/TerminalKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/KeyBarClipping.swift",
+    "cmux-next-ios/UITests/TerminalTapModeUITests.swift"
+  ]
+}

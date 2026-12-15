@@ -48,6 +48,9 @@ public enum CmuxMobilePreferences {
         /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back). `bottom`: the dock
         /// at the bottom edge, as before. The grid's bottom bar (+, N Tabs, Done) stays in both.
         public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
+        /// Developer switch `terminal.tapModeEntry`: how a terminal tab enters Tap Mode
+        /// (`TapModeEntry`'s raw values).
+        public static let tapModeEntry = "devswitch.terminal.tapModeEntry"
     }
 
     /// The terminal's font size in points when the person never changed it.
