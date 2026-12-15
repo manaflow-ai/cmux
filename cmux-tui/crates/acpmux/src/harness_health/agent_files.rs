@@ -21,6 +21,7 @@
 //! - OpenCode: `OPENCODE_AUTH_CONTENT`, else
 //!   `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json`, one entry per
 //!   provider (`opencode auth list` reads the same file; `auth/index.ts`).
+//!   GitHub Copilot through OpenCode: that file's `github-copilot` entry.
 //! - Pi: `<PI_CODING_AGENT_DIR or ~/.pi/agent>/auth.json`, one entry per
 //!   provider (`core/auth-storage.ts`).
 //! - Cursor CLI: `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`; else
@@ -103,7 +104,7 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
                 folder.join("google_accounts.json"),
             ]
         }
-        "opencode" => {
+        "opencode" | "github-copilot" => {
             vec![dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json")]
         }
         "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
@@ -303,7 +304,7 @@ pub(super) fn file_auth(
     // name: a wrapper (`my-gemini-wrapper`, `ssh`) may run it elsewhere.
     let names: &[&str] = match family {
         "gemini" => &["gemini"],
-        "opencode" => &["opencode"],
+        "opencode" | "github-copilot" => &["opencode"],
         "pi" => &["pi", "pi-acp"],
         "cursor" => &["cursor-agent", "agent"],
         "copilot" => &["copilot"],
@@ -345,6 +346,11 @@ pub(super) fn file_auth(
             let file = dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json");
             providers(&file)
         }),
+        // GitHub Copilot through OpenCode: OpenCode's `github-copilot` provider entry only.
+        "github-copilot" => providers_where(
+            &dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json"),
+            |id| id == "github-copilot",
+        ),
         "pi" => providers(&dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")),
         "cursor" => set(&["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]).or_else(|| {
             [
