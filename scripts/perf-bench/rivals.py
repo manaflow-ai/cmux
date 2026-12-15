@@ -272,6 +272,8 @@ def label_renderers(sock: str, series: dict, pids: list[int]) -> None:
 # message can contain a tab ID and an extension notice can contain an extension ID.
 CEF_EVENTS = {
     "renderer ended ": "renderer-exit",
+    # CEFRuntime reports abnormal extension exits through the child monitor, without a tab.
+    "helper ended type=extension ": "extension-helper-exit",
     "hidden page unresponsive ": "hidden-page-unresponsive",
     "web spare window and page released": "spare-released",
     "spare page stalled:": "spare-stalled",
@@ -801,10 +803,23 @@ class Run:
         began = time.monotonic()
         last_memory = last_window = detail_memory = None
         series: dict = {}  # pid -> {kind, command, points}: which process grew (growth_by_process)
+
+        def sample_memory() -> dict | None:
+            # Bundle helpers may outlive the app. A partial tree would turn an exit into a memory drop.
+            reading = app.instance.memory(per_pid=True)
+            if any(row["pid"] == app.instance.pid for row in reading["pids"]):
+                return reading
+            self.record(app.name, round_no, f"{prefix}-memory-growth", None,
+                        note=f"incomplete soak: main PID {app.instance.pid} missing from memory sample",
+                        points=[[round(t), round(mb, 1)] for t, mb in points])
+            return None
+
         while time.monotonic() - began < a.soak:
             last_round = time.monotonic() - began + a.sample >= a.soak
             window = app.instance.window(a.sample, per_pid=last_round)
-            memory = app.instance.memory(per_pid=True)
+            memory = sample_memory()
+            if memory is None:
+                return
             now = time.monotonic() - began
             points.append((now, memory["mb"]))
             rows = memory.get("pids", [])
@@ -823,9 +838,14 @@ class Run:
             if pressure and time.monotonic() - began >= next_trough:
                 next_trough += every
                 if memory_pressure("warn"):
-                    app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
-                    after = app.instance.memory()["mb"]
-                    memory_pressure("normal")
+                    try:
+                        app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
+                        response = sample_memory()
+                    finally:
+                        memory_pressure("normal")
+                    if response is None:
+                        return
+                    after = response["mb"]
                     forced.append((time.monotonic() - began, after))
                     drops.append(memory["mb"] - after)
                 else:
@@ -1024,8 +1044,8 @@ class Run:
                 continue
             chosen.append(App(name, bundle, self.helper))
         machine = self.xbench.Run.machine(self)
-        purge = can_purge()
-        self.pressure = trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
+        purge = bool(chosen) and can_purge()
+        self.pressure = bool(chosen) and trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
         meta = {"machine": machine, "cmux_ref": a.cmux_ref, "args": vars(a), "purge": purge,
                 "pressure": self.pressure, "signed_in": sorted(self.signed_in),
                 "apps": {app.name: {"name": LABELS.get(app.name, app.name), "bundle": app.source,
@@ -1034,6 +1054,10 @@ class Run:
                                     "team": self.xbench.team_id(app.source)} for app in chosen}}
         with open(os.path.join(self.out, "meta.json"), "w") as handle:
             json.dump(meta, handle, indent=1)
+        if not chosen:
+            # rivals.sh still runs report with this metadata and the per-app skip reasons.
+            log("No requested app was available to measure.")
+            sys.exit(1)
         log(f"machine {json.dumps(machine)}; purge {'yes' if purge else 'no (restart rows are null)'}")
         if not self.xbench.can_launch_apps():
             print("PERF-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)", flush=True)

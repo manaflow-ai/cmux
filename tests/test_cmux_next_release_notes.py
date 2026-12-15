@@ -589,6 +589,38 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertEqual(calls.call_count, 1)
                 self.assertNotIn("--name-only", calls.call_args.args)
 
+    def test_bounded_span_path_scan_counts_filtered_commits(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_bounded_paths", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for filename, subject in (("old.txt", "fix: old (#403)"),
+                                  ("visible.txt", "fix: visible (#404)"),
+                                  ("filtered.txt", "drop fixture (#405)")):
+            with open(os.path.join(self.repo, filename), "w") as f:
+                f.write(subject)
+            git(self.repo, "add", filename)
+            git(self.repo, "commit", "-q", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "private_text", side_effect=lambda s: None if s.startswith("drop fixture") else s):
+            expected = notes.span_details(since, self.head, limit=None)[:1]
+            self.assertEqual(expected[0][2], ["visible.txt"])
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=1), expected)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=2", path_call)
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=0), [])
+            self.assertEqual(calls.call_count, 1)
+
     def test_appcast_uses_one_path_scan_and_keeps_full_pr_list(self):
         import argparse
         import contextlib
@@ -626,6 +658,8 @@ class ReleaseNotesTests(unittest.TestCase):
             notes.appcast(args)
             self.assertEqual(calls.call_count, 2)
             self.assertEqual(sum("--name-only" in c.args for c in calls.call_args_list), 1)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=1", path_call)
             update.assert_called_once_with(Path(self.repo), "8", expected, ("appcast.xml",),
                                            since=since, pull_requests=[402, 401])
 
