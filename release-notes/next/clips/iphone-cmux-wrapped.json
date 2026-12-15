@@ -4,7 +4,7 @@
   "launch_args": ["-cmux-mobile-tab", "settings", "-cmux-mobile-wrapped", "-cmux-mobile-wrapped-fixture", "full"],
   "steps": [
     {"title": "cmux Wrapped opens and reads the year", "wait": 3},
-    {"title": "The first cards play on their own", "wait": 8, "clip": true}
+    {"title": "The first cards play on their own", "wait": 7, "clip": true}
   ],
-  "crop": [0, 0, 1, 1]
+  "crop": [0, 0.1, 1, 0.7]
 }
