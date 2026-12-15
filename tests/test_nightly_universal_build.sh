@@ -368,6 +368,8 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
   job == "app" && /name: cmux-nightly-unsigned-app/ { saw_app_artifact=1 }
   job == "app" && /tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app/ { saw_app_only_archive=1 }
+  # cmux-infra #8639 packs it with a fast stream compressor (pigz -1, gzip -1 where pigz is missing): still cmux.app only.
+  job == "app" && /tar -C "\$products" -cf - cmux\.app \| (pigz|gzip) -1 > "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz"/ { saw_app_only_archive=1 }
   job == "app" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_app_dsym_upload=1 }
   job == "publish" && /build-nightly-ghostty-cli-helper/ { saw_publish_needs_helper=1 }
   job == "publish" && /build-nightly-app/ { saw_publish_needs_app=1 }
@@ -377,6 +379,9 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "publish" && /name: cmux-nightly-unsigned-app/ { saw_app_download=1 }
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
   job == "publish" && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
+  # cmux-infra #8639 names the archive once and restores it through pigz -dc (tar -xzf where pigz is missing).
+  job == "publish" && /^ *archive="nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz"$/ { saw_archive_name=1 }
+  job == "publish" && saw_archive_name && (/pigz -dc "\$archive" \| tar (--warning=no-unknown-keyword )?-C "\$products" -xf -/ || /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf "\$archive"/) { saw_app_restore=1 }
   job == "publish" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
   END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
@@ -584,7 +589,17 @@ ci_stable = [
     "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
     "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
 ]
-sys.exit(0 if all(b in lines for b in in_tree) or all(b in lines for b in ci_stable) else 1)
+# cmux-infra #8648 and #8653 split an RC into arm64 and x86_64 by default; universal only when the dispatch asks for it.
+ci_stable_rc_split = [
+    "const rcVariantMap = {\nall: ['arm64', 'x86_64', 'universal'],\nsplit: ['arm64', 'x86_64'],",
+    "const variants = fastBuild\n? ['arm64']\n: track === 'nightly-next'\n? ['arm64', 'x86_64']\n: track === 'rc'\n? rcVariantMap[rcMode]\n: ['arm64'];",
+    "const optionalVariants = !fastBuild && track === 'nightly-next'\n? ['x86_64']",
+    "const feeds = track === 'nightly-next'\n? ['appcast-arm64.xml', 'appcast-x86_64.xml']\n: track === 'rc' && !fastBuild\n? variants.map((v) => (v === 'universal' ? 'appcast.xml' : `appcast-${v}.xml`))\n: ['appcast-arm64.xml'];",
+    "const oneJobArm64 = oneJob && variants.includes('x86_64');",
+    "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
+    "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
+]
+sys.exit(0 if any(all(b in lines for b in form) for form in (in_tree, ci_stable, ci_stable_rc_split)) else 1)
 NIGHTLY_VARIANTS
 then
   echo "FAIL: main NIGHTLY builds and publishes arm64 only, nightly-next adds only an optional Intel leg (arm64 on the one-Mac path), and only a full RC builds universal"
