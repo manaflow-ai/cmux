@@ -38,16 +38,18 @@ def git(cwd, *args):
 
 
 class WrapperTest(unittest.TestCase):
-    def run_pair(self, base_out, head_out, env=None, overlay=None):
+    def run_pair(self, base_out, head_out, env=None, overlay=None, where=None):
         """base_out/head_out: the checker's output at each commit ('' is green). overlay: files laid over the head's
         checkout after its commit, as ci.yml lays cmux-infra's; the checker also prints scripts/ci/finding.
-        Returns (rc, output)."""
-        d = Path(tempfile.mkdtemp(prefix="nro-test."))
+        where: the head checkout's directory (default a new temp dir). The checker prints @ROOT@ as its own checkout's
+        path, as a guard that reads the whole tree prints each file it finds. Returns (rc, output)."""
+        d = Path(where) if where else Path(tempfile.mkdtemp(prefix="nro-test."))
+        d.mkdir(parents=True, exist_ok=True)
         self.addCleanup(shutil.rmtree, d, True)
         git(d, "init", "-q")
         (d / "check.sh").write_text(
             '#!/usr/bin/env bash\nf="$(dirname "$0")/out"\ng="$(dirname "$0")/scripts/ci/finding"\n'
-            '[ -s "$f" ] || [ -s "$g" ] || exit 0\ncat "$f"\n[ ! -f "$g" ] || cat "$g"\nexit 1\n')
+            '[ -s "$f" ] || [ -s "$g" ] || exit 0\nsed "s#@ROOT@#$(pwd)#g" "$f"\n[ ! -f "$g" ] || cat "$g"\nexit 1\n')
         for text in (base_out, head_out):
             (d / "out").write_text(text)
             git(d, "add", "-A")
@@ -130,6 +132,36 @@ class WrapperTest(unittest.TestCase):
         self.assertIn("nightly.yml", out.split("adds failures the base lacks", 1)[-1])
         # The same findings with new sizes, timings and temp paths are the base's red.
         self.assertEqual(self.run_pair(base, block.replace("0.040s", "0.029s") % (540, 640, cmux_next.replace("483,086", "483,500")))[0], 0)
+
+    def test_a_finding_under_the_base_trees_own_path_is_the_bases_red_84176(self):
+        """cmux#84176 (2026-12-15, jobs 152638743775 and 152638675371): tests/test_ci_self_hosted_guard.sh printed the
+        same nightly-classic-handoff.yml finding on the head and on the base, each under its own checkout's path. The
+        base replay's tree is mktemp's new-red-only.XXXXXX, here new-red-only.BZ5zie: the finding lines' digits were
+        masked before the checkout path was, so the base's path no longer matched and read <tmp>, the head's read
+        <root>, and the land gate refused a change that touched neither the workflow nor the finding."""
+        letters = "".join(chr(ord("a") + b % 26) for b in os.urandom(10))
+        head = Path("/tmp") / f"nro-root-{letters}"  # no digit in the head's path, as /home/runner/work/cmux/cmux
+        self.addCleanup(shutil.rmtree, head, True)
+        temp = Path(tempfile.mkdtemp(prefix="nro-rt9-"))  # a digit in the base tree's path, as BZ5zie
+        self.addCleanup(shutil.rmtree, temp, True)
+        out = ("FAIL: workflow references a self-hosted runner.\n"
+               "@ROOT@/.github/workflows/nightly-classic-handoff.yml:20:    runs-on: cmux-linux-nightly\n")
+        rc, text = self.run_pair(out, out, env={"RUNNER_TEMP": str(temp)}, where=head)
+        self.assertEqual(rc, 0, text)
+        # A finding the base lacks is still the change's red.
+        added = out + "@ROOT@/.github/workflows/other.yml:7:    runs-on: cmux-linux-nightly\n"
+        rc, text = self.run_pair(out, added, env={"RUNNER_TEMP": str(temp)}, where=head.with_name(head.name + "-b"))
+        self.addCleanup(shutil.rmtree, head.with_name(head.name + "-b"), True)
+        self.assertNotEqual(rc, 0, text)
+        self.assertIn("other.yml", text.split("adds failures the base lacks", 1)[-1])
+
+    def test_a_subtest_count_moved_by_the_change_is_not_new_84421(self):
+        """cmux#84421 (2026-12-15, job 152608869829): the change added a workflow, so a base red's subTest over every
+        workflow printed count=354 where the base printed count=353, read as a new failure. A subTest's numeric value
+        is no identity, as line=N is not (cmux#76955); a second failure of the same test still is."""
+        name = "FAIL: test_x (m.C.test_x) (files=['a.yml', 'b.yml'], count=%d)\n"
+        self.assertEqual(self.run_pair(name % 353, name % 354)[0], 0)
+        self.assertNotEqual(self.run_pair(name % 353, name % 354 + name % 2)[0], 0)
 
     def test_a_python_warning_inside_a_fail_block_is_not_a_finding_81947(self):
         """cmux#81947 (2026-12-13): another test's ResourceWarning, printed alongside, landed inside a FAIL block the

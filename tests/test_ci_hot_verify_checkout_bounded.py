@@ -14,6 +14,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-hot-verify.yml"
+ENGINE = ROOT / "scripts/cmux-next/hot-verify.py"
 
 
 class HotVerifyCheckoutBoundedTest(unittest.TestCase):
@@ -34,6 +35,18 @@ class HotVerifyCheckoutBoundedTest(unittest.TestCase):
                 self.assertGreaterEqual(int(job["timeout-minutes"]), 2 * bound + 2,
                                         f"{job_name}: its timeout-minutes leaves no time for the (again) checkout")
         self.assertGreaterEqual(seen, 4)
+
+    def test_plan_failure_uses_the_actionable_error_summary(self) -> None:
+        # ci-stable can reach feat-cmux-next before the cmux PR that adds the
+        # helper. Keep the staged guard green on that older tree, then enforce
+        # the workflow contract as soon as the helper is present.
+        if "summarize-error" not in ENGINE.read_text():
+            self.skipTest("hot-verify summarize-error is not on this cmux tree yet")
+        doc = yaml.safe_load(WORKFLOW.read_text())
+        plan = doc["jobs"]["plan"]
+        run = next(step["run"] for step in plan["steps"] if step.get("name") == "Plan")
+        self.assertIn('summarize-error "$RUNNER_TEMP/plan.err"', run)
+        self.assertNotIn('tail -c 300 "$RUNNER_TEMP/plan.err"', run)
 
 
 if __name__ == "__main__":
