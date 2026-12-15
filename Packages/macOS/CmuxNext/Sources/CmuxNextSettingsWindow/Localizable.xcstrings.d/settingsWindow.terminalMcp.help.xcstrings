@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the cmux MCP server to the coding agents you run in any terminal. You see every change first."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف خادم cmux MCP إلى وكلاء البرمجة التي تشغّلها في أي طرفية. سترى كل تغيير أولًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodajte cmux MCP server agentima za kodiranje koje pokrećete u bilo kojem terminalu. Svaku promjenu prvo vidite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Føj cmux-MCP-serveren til de kodeagenter, du kører i en hvilken som helst terminal. Du ser hver ændring først."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge den cmux-MCP-Server zu den Coding-Agenten hinzu, die du in einem beliebigen Terminal startest. Jede Änderung siehst du vorher."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade el servidor MCP de cmux a los agentes de programación que ejecutas en cualquier terminal. Verás cada cambio antes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoutez le serveur MCP de cmux aux agents de code que vous lancez dans n’importe quel terminal. Vous voyez chaque modification d’abord."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi il server MCP di cmux agli agenti di programmazione che usi in qualsiasi terminale. Vedi prima ogni modifica."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どのターミナルで動かすコーディングエージェントにも cmux MCP サーバーを追加します。変更内容は事前に確認できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បន្ថែមម៉ាស៊ីនមេ cmux MCP ទៅភ្នាក់ងារសរសេរកូដដែលអ្នកដំណើរការក្នុង terminal ណាមួយ។ អ្នកឃើញការផ្លាស់ប្ដូរនីមួយៗជាមុន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어느 터미널에서 실행하든 코딩 에이전트에 cmux MCP 서버를 추가합니다. 모든 변경 사항을 먼저 확인할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legg til cmux-MCP-serveren i kodeagentene du kjører i en hvilken som helst terminal. Du ser hver endring først."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj serwer MCP cmux do agentów programistycznych uruchamianych w dowolnym terminalu. Każdą zmianę zobaczysz najpierw."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicione o servidor MCP do cmux aos agentes de programação que você executa em qualquer terminal. Você vê cada alteração antes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавьте MCP-сервер cmux в агенты для программирования, которые вы запускаете в любом терминале. Каждое изменение вы увидите заранее."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เพิ่มเซิร์ฟเวอร์ MCP ของ cmux ให้เอเจนต์เขียนโค้ดที่คุณรันในเทอร์มินัลใดก็ได้ คุณจะเห็นทุกการเปลี่ยนแปลงก่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux MCP sunucusunu herhangi bir terminalde çalıştırdığınız kodlama ajanlarına ekleyin. Her değişikliği önce görürsünüz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додайте MCP-сервер cmux до агентів для програмування, які ви запускаєте в будь-якому терміналі. Кожну зміну ви побачите заздалегідь."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thêm máy chủ MCP của cmux vào các tác nhân lập trình bạn chạy trong bất kỳ terminal nào. Bạn xem trước mọi thay đổi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 cmux MCP 服务器添加到你在任意终端中运行的编程智能体。每项更改都会先给你看。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 cmux MCP 伺服器加入你在任何終端機中執行的程式設計代理程式。每項變更都會先讓你檢視。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

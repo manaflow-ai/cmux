@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.foreign.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another server named cmux is already in this file. cmux leaves it alone."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوجد خادم آخر باسم cmux في هذا الملف بالفعل. لن يغيّره cmux."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "U ovoj datoteci već postoji drugi server pod imenom cmux. cmux ga ne dira."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der findes allerede en anden server ved navn cmux i denne fil. cmux lader den være."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In dieser Datei steht schon ein anderer Server namens cmux. cmux lässt ihn unverändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este archivo ya tiene otro servidor llamado cmux. cmux no lo toca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre serveur nommé cmux figure déjà dans ce fichier. cmux n’y touche pas."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In questo file c’è già un altro server chiamato cmux. cmux non lo tocca."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルには cmux という名前の別のサーバーがすでにあります。cmux はそれを変更しません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "មានម៉ាស៊ីនមេផ្សេងឈ្មោះ cmux នៅក្នុងឯកសារនេះរួចហើយ។ cmux មិនប៉ះវាទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일에는 이미 cmux라는 다른 서버가 있습니다. cmux는 이를 건드리지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det finnes allerede en annen server som heter cmux i denne filen. cmux lar den være."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W tym pliku jest już inny serwer o nazwie cmux. cmux go nie zmienia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já existe outro servidor chamado cmux neste arquivo. O cmux não mexe nele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этом файле уже есть другой сервер с именем cmux. cmux его не трогает."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไฟล์นี้มีเซิร์ฟเวอร์อื่นชื่อ cmux อยู่แล้ว cmux จะไม่แตะต้อง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosyada cmux adlı başka bir sunucu zaten var. cmux ona dokunmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цьому файлі вже є інший сервер з назвою cmux. cmux його не чіпає."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tệp này đã có một máy chủ khác tên cmux. cmux sẽ không động vào."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件中已有另一个名为 cmux 的服务器。cmux 不会改动它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此檔案中已有另一個名為 cmux 的伺服器。cmux 不會更動它。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

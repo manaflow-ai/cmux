@@ -6,7 +6,7 @@ cmux mcp serve gives an MCP client the same control of cmux that the CLI has. It
 
 ## Turn it on
 
-Agents you start in cmux get it by default: Claude Code and Codex in cmux's terminals and its agent chats. cmux gives it to them when it starts them and never changes their own settings. To turn it off, set cmux Tools for Agents in cmux to Off in Settings > Agents. To turn it back on, choose On there, or run:
+Agents you start in cmux get it by default: Claude Code and Codex in cmux's terminals and its agent chats. cmux gives it to them when it starts them and never changes their own settings for that. To turn it off, set cmux Tools for Agents in cmux to Off in Settings > Agents. To turn it back on, choose On there, or run:
 
 ```bash
 cmux settings set agents.cmuxMcp on --confirm
@@ -19,18 +19,28 @@ When cmux cannot be sure which cmux server a Codex launch will load, it gives th
 
 This setting chooses what the agents cmux starts get. It is not a security boundary: a program that runs as you can still run the cmux CLI itself.
 
-## Outside cmux (manual)
+## In agents you run in a terminal
 
-To use it in an agent you start somewhere else, add it to that agent's own settings yourself. cmux never does this for you; cmux setup mcp prints these lines with the path of your cmux.
+Claude Code, Codex, OpenCode, Gemini CLI, Cursor and Qwen Code started in another terminal (or the Codex and Cursor apps) get cmux's tools once their own settings name the server. Open Settings > Agents > Use cmux in your terminal agents: it lists the agents it finds on this Mac and whether each has it. Connect shows the exact change to that agent's settings file first and writes it only when you confirm; Test starts the server the way the agent will and checks that it reaches cmux; Disconnect takes the entry out again. Or do the same from a terminal:
+
+```bash
+cmux mcp status
+cmux mcp install            # every agent found; shows each change and asks first
+cmux mcp install codex --dry-run
+cmux mcp verify claude-code
+cmux mcp uninstall gemini
+```
+
+cmux writes nothing until you confirm, and only the entry named cmux in each agent's user settings: Claude Code through its own claude mcp add-json, Codex's ~/.codex/config.toml, OpenCode's ~/.config/opencode/opencode.json, ~/.gemini/settings.json, ~/.cursor/mcp.json and ~/.qwen/settings.json. The file as it was is kept beside it as <file>.cmux-backup. An entry named cmux that cmux did not write, or one with settings cmux could not put back, such as a token, is left alone, and Settings says so. New agent sessions pick the server up; an agent that is already open needs a restart (or /mcp in Claude Code).
+
+Prefer to do it by hand? Each agent's own command works too, with the cmux in the app (/Applications/cmux.app/Contents/Resources/bin/cmux) when cmux is not on that agent's PATH; cmux setup mcp prints these lines with the path of your cmux, and each agent's own mcp remove cmux takes it out again:
 
 ```bash
 claude mcp add --scope user cmux -- cmux mcp serve
 codex mcp add cmux -- cmux mcp serve
 ```
 
-When cmux is not on the client's PATH, use the one in the app: /Applications/cmux.app/Contents/Resources/bin/cmux. Each agent's own mcp remove cmux takes it out again. Settings > Agents lists any other cmux entry in an agent's own settings, with a Remove button that runs that line. An entry with settings cmux could not put back, such as a token, stays, and Settings says why.
-
-Only two cmux commands write an agent's own settings, and only when you run them: cmux acp desktop link (gives Claude desktop, Claude Code and Codex this Mac's sessions) and cmux acp bridge connect (connects Claude desktop and Codex desktop to cmux). Turning cmux Tools on writes nothing.
+Turning cmux Tools on writes nothing; only cmux mcp install (or Connect in Settings), cmux acp desktop link (gives Claude desktop this Mac's sessions) and cmux acp bridge connect write an agent's own settings, and only when you run them.
 
 ## Tools
 

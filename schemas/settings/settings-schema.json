@@ -1769,7 +1769,7 @@
         ],
         "id" : "agents",
         "lead" : [
-
+          "terminalMcp"
         ],
         "symbol" : "sparkles",
         "title" : {

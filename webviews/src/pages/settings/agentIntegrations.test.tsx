@@ -113,6 +113,8 @@ test("the link rows come first, under Your other apps, with Connect, Reconnect a
       link("claude-desktop", "absent", "~/Library/Application Support/Claude/claude_desktop_config.json"),
       link("claude-code", "installed", "~/.claude.json"),
       link("codex", "partial", "~/.codex/config.toml"),
+      link("gemini", "absent", "~/.gemini/settings.json"),
+      link("pi", "partial", "~/.pi/agent/mcp.json"),
     ],
   };
   const element = card(page.container);
@@ -123,15 +125,15 @@ test("the link rows come first, under Your other apps, with Connect, Reconnect a
   await press('[data-integration-action="refresh"]');
   const links = element.querySelector<HTMLElement>("[data-integrations-links]")!;
   expect(links.textContent).toContain("Your other apps");
-  expect(ids(links)).toEqual(["link-claude-desktop", "link-claude-code", "link-codex"]);
+  // Terminal agents' link rows belong to the terminal-agents card (TerminalAgentsMcpCard): not listed here.
+  expect(ids(links)).toEqual(["link-claude-desktop", "link-pi"]);
   // The hooks stay below, in their own list.
-  expect(ids(element)).toEqual(["link-claude-desktop", "link-claude-code", "link-codex", "claude"]);
+  expect(ids(element)).toEqual(["link-claude-desktop", "link-pi", "claude"]);
   const row = (id: string) => element.querySelector<HTMLElement>(`[data-integration="${id}"]`)!;
   expect(row("link-claude-desktop").textContent).toContain("Claude desktop");
   expect(row("link-claude-desktop").textContent).toContain("Connect");
-  expect(row("link-codex").textContent).toContain("Codex desktop and CLI");
-  expect(row("link-codex").textContent).toContain("Reconnect");
-  expect(row("link-claude-code").textContent).toContain("Connected");
+  expect(row("link-pi").textContent).toContain("Pi");
+  expect(row("link-pi").textContent).toContain("Reconnect");
   await press('[data-integration="link-claude-desktop"] [data-integration-action="install"]');
   expect(page.provider.integrationRuns).toEqual([{ action: "install", id: "link-claude-desktop" }]);
   expect(row("link-claude-desktop").dataset.integrationState).toBe("installed");
@@ -144,8 +146,8 @@ test("a cmux server another tool added is named, with no Connect and no command 
     ...page.provider.integrations,
     providers: [
       {
-        id: "link-codex",
-        path: "~/.codex/config.toml",
+        id: "link-claude-desktop",
+        path: "~/Library/Application Support/Claude/claude_desktop_config.json",
         state: "conflict",
         reason: "not_owned",
         detail: null,
@@ -156,10 +158,10 @@ test("a cmux server another tool added is named, with no Connect and no command 
   const element = card(page.container);
   await act(async () => element.querySelector<HTMLButtonElement>('[data-integration-action="refresh"]')!.click());
   await settle();
-  expect(actions(element, "link-codex")).toEqual([]);
-  const codex = element.querySelector<HTMLElement>('[data-integration="link-codex"]')!;
-  expect(codex.querySelector("[data-integration-reason]")!.textContent).toContain("named cmux");
-  expect(codex.querySelector("[data-integration-command]")).toBeNull();
+  expect(actions(element, "link-claude-desktop")).toEqual([]);
+  const desktop = element.querySelector<HTMLElement>('[data-integration="link-claude-desktop"]')!;
+  expect(desktop.querySelector("[data-integration-reason]")!.textContent).toContain("named cmux");
+  expect(desktop.querySelector("[data-integration-command]")).toBeNull();
   page.unmount();
 });
 

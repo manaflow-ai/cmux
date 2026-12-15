@@ -20,6 +20,7 @@ export const CATEGORY_CARDS = [
   "accounts",
   "agentHarnesses",
   "agentIntegrations",
+  "terminalMcp",
   "agentCustomization",
   "agentTools",
   "agentSkills",

@@ -47,6 +47,10 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./AgentHarnesses").then(({ AgentHarnesses }) => (focus) => <AgentHarnesses focus={focus} />),
   agentIntegrations: () =>
     import("./AgentIntegrations").then(({ AgentIntegrations }) => (focus) => <AgentIntegrations focus={focus} />),
+  terminalMcp: () =>
+    import("./TerminalAgentsMcpCard").then(({ TerminalAgentsMcpCard }) => (focus) => (
+      <TerminalAgentsMcpCard focus={focus} />
+    )),
   agentCustomization: () =>
     import("./AgentCustomizationCard").then(({ AgentCustomizationCard }) => () => <AgentCustomizationCard />),
   agentTools: () =>

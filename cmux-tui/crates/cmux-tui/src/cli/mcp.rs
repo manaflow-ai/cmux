@@ -584,8 +584,12 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
     let usage = messages::messages().usage;
     match args {
         [flag] if matches!(flag.as_str(), "-h" | "--help" | "help") => {
-            println!("{usage}");
+            println!("{usage}\n\n{}", super::setup::mcp_install::USAGE);
             0
+        }
+        // Terminal agents' own configs: `setup/mcp_install.rs`.
+        rest if super::setup::mcp_install::owns(rest) => {
+            super::setup::mcp_install::run(&global, rest)
         }
         [command] if command == "serve" => serve(global, true),
         [command, flag] if command == "serve" && flag == "--all-tools" => serve(global, false),

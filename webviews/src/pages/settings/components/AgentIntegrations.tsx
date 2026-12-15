@@ -9,7 +9,9 @@
 // The `link-<app>` rows come first, under "Your other apps": the cmux MCP server in Claude desktop,
 // Claude Code and the Codex desktop app (`acpmux desktop link`), with Connect, Reconnect (an entry
 // another cmux build wrote) and Disconnect. Leo, 2026-11-09: someone who keeps another desktop app
-// should still want cmux running, as "a good transport between everybody".
+// should still want cmux running, as "a good transport between everybody". Terminal agents' link rows
+// (Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code) are left out: the terminal-agents card above
+// (TerminalAgentsMcpCard) connects those with the full cmux server, so only desktop apps stay here.
 //
 // "Ask to turn on resume" (`sessions.askAgentResume`) and each hook row's Ask switch
 // (`sessions.agentResumeNeverAsk`) are the choices of the toast an agent CLI without hooks raises
@@ -35,6 +37,15 @@ function linkApp(id: string): string | null {
   return id.startsWith(LINK) ? id.slice(LINK.length) : null;
 }
 
+/** Link rows of terminal agents: Settings > Agents > Use cmux in your terminal agents
+ * (TerminalAgentsMcpCard, `cmux mcp install`) owns them, so this card does not list them. */
+const TERMINAL_LINKS: ReadonlySet<string> = new Set(["claude-code", "codex", "opencode", "gemini", "qwen"]);
+
+/** A link row's mark: Claude's for both Claude apps, else the app's own. */
+function linkMark(app: string): string {
+  return app.startsWith("claude") ? "claude" : app;
+}
+
 /** A link row's name: the app's own name, untranslated, and Codex's with both of its surfaces. */
 function linkTitle(app: string): string {
   switch (app) {
@@ -44,6 +55,14 @@ function linkTitle(app: string): string {
       return "Claude Code";
     case "codex":
       return t("settingsWindow.agentIntegrations.links.app.codex");
+    case "opencode":
+      return "OpenCode";
+    case "gemini":
+      return "Gemini CLI";
+    case "qwen":
+      return "Qwen Code";
+    case "pi":
+      return "Pi";
     default:
       return app;
   }
@@ -97,7 +116,7 @@ function Row({
     <div className="row accounts-row" data-integration={row.id} data-integration-state={row.state}>
       <div className="row-main">
         <span className="accounts-mark" aria-hidden="true">
-          <AgentMark agent={app ? (app.startsWith("claude") ? "claude" : "codex") : row.id} size={16} />
+          <AgentMark agent={app ? linkMark(app) : row.id} size={16} />
         </span>
         <div className="row-label">
           <div className="row-title" id={titleId}>
@@ -208,7 +227,10 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
   const askAllId = useId();
   const command = state?.command ?? "cmux agent hook install";
   const providers = state?.providers ?? [];
-  const links = providers.filter((entry) => linkApp(entry.id) !== null);
+  const links = providers.filter((entry) => {
+    const app = linkApp(entry.id);
+    return app !== null && !TERMINAL_LINKS.has(app);
+  });
   const hooks = providers.filter((entry) => linkApp(entry.id) === null);
   const row = (entry: IntegrationRow) => (
     <Row

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.check.ok" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · tools: %1$@ · reached cmux in %2$@ ms"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متصل · الأدوات: %1$@ · وصل إلى cmux خلال %2$@ ms"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povezano · alati: %1$@ · cmux dosegnut za %2$@ ms"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbundet · værktøjer: %1$@ · nåede cmux på %2$@ ms"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbunden · Werkzeuge: %1$@ · cmux in %2$@ ms erreicht"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado · herramientas: %1$@ · llegó a cmux en %2$@ ms"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté · outils : %1$@ · cmux atteint en %2$@ ms"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connesso · strumenti: %1$@ · cmux raggiunto in %2$@ ms"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済み · ツール: %1$@ · %2$@ ms で cmux に到達"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានភ្ជាប់ · ឧបករណ៍៖ %1$@ · ទៅដល់ cmux ក្នុង %2$@ ms"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결됨 · 도구: %1$@ · %2$@ms 만에 cmux에 도달"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilkoblet · verktøy: %1$@ · nådde cmux på %2$@ ms"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączono · narzędzia: %1$@ · dotarło do cmux w %2$@ ms"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado · ferramentas: %1$@ · chegou ao cmux em %2$@ ms"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключено · инструменты: %1$@ · cmux ответил за %2$@ мс"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อแล้ว · เครื่องมือ: %1$@ · ถึง cmux ใน %2$@ ms"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlı · araçlar: %1$@ · cmux’a %2$@ ms’de ulaştı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключено · інструменти: %1$@ · cmux відповів за %2$@ мс"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã kết nối · công cụ: %1$@ · tới cmux trong %2$@ ms"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接 · 工具：%1$@ · %2$@ 毫秒内连到 cmux"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連線 · 工具：%1$@ · %2$@ 毫秒內連到 cmux"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.problem.unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build has no cmux command line tool, so terminal agents can’t be set up here."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يحتوي هذا الإصدار على أداة سطر أوامر cmux، لذا لا يمكن إعداد وكلاء الطرفية هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova verzija nema cmux alat naredbenog retka pa se agenti u terminalu ovdje ne mogu postaviti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne build har intet cmux-kommandolinjeværktøj, så terminalagenter kan ikke konfigureres her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Build hat kein cmux-Befehlszeilentool, daher lassen sich Terminal-Agenten hier nicht einrichten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta compilación no tiene la herramienta de línea de comandos de cmux, así que aquí no se pueden configurar agentes de terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version n’a pas l’outil en ligne de commande cmux : impossible de configurer les agents de terminal ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa build non ha lo strumento da riga di comando di cmux, quindi qui non si possono configurare gli agenti da terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このビルドには cmux コマンドラインツールがないため、ここではターミナルのエージェントを設定できません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណែនេះគ្មានឧបករណ៍បន្ទាត់ពាក្យបញ្ជា cmux ទេ ដូច្នេះមិនអាចរៀបចំភ្នាក់ងារ terminal នៅទីនេះបានទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 빌드에는 cmux 명령줄 도구가 없어 여기서 터미널 에이전트를 설정할 수 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne versjonen har ikke cmux-kommandolinjeverktøyet, så terminalagenter kan ikke konfigureres her."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wersja nie ma narzędzia wiersza poleceń cmux, więc nie można tu skonfigurować agentów terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão não tem a ferramenta de linha de comando do cmux, então não é possível configurar agentes de terminal aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой сборке нет инструмента командной строки cmux, поэтому настроить агентов терминала здесь нельзя."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บิลด์นี้ไม่มีเครื่องมือบรรทัดคำสั่งของ cmux จึงตั้งค่าเอเจนต์เทอร์มินัลที่นี่ไม่ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sürümde cmux komut satırı aracı yok, bu yüzden terminal ajanları burada ayarlanamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цій збірці немає інструмента командного рядка cmux, тому налаштувати агентів термінала тут не можна."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản dựng này không có công cụ dòng lệnh cmux nên không thể thiết lập tác nhân terminal ở đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本没有 cmux 命令行工具，因此无法在这里设置终端智能体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本沒有 cmux 命令列工具，因此無法在這裡設定終端機代理程式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

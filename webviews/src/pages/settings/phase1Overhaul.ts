@@ -138,7 +138,7 @@ export const PHASE1_CARDS: Readonly<
   browser: { lead: [], trail: ["browserProfiles"], actions: [] },
   chat: { lead: [], trail: [], actions: [] },
   agents: {
-    lead: [],
+    lead: ["terminalMcp"],
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },

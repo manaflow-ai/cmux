@@ -1022,6 +1022,11 @@ pub fn ensure_inbox_relay_once() {
 mod write;
 use write::edit_file;
 
+// One server entry other than the guest one (`cmux mcp install`), through the same editors.
+#[path = "desktop_link_server.rs"]
+mod server;
+pub use server::{ServerFile, edit_server, is_foreign, read_server, render_server};
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "desktop_link_tests.rs"]
 mod tests;
