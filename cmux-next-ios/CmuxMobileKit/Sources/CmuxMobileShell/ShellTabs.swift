@@ -37,14 +37,24 @@ struct ShellTabs: View {
     @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
     /// `wide` puts the open workspace beside the list (`WorkspacesScreen`), so the bar stays.
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
+    /// The bar's selection while a Search tap is bounced back to Workspaces (`selection` in `body`);
+    /// nil the rest of the time, when the bar shows ``ShellModel/tab``.
+    @State private var barTab: RootTab?
 
     var body: some View {
         @Bindable var shell = shell
-        // Picking Search never selects it: it opens the Workspaces list's search instead.
+        // Picking Search never leaves it selected: it opens the Workspaces list's search instead.
+        // The bar's own selection (`barTab`) takes the tap, then goes back to Workspaces a turn
+        // later. Handing back `shell.tab` alone was not enough when Workspaces was already the tab:
+        // the value SwiftUI read did not change, so the bar stayed on the Search tab's empty page
+        // (seen on an iOS 27.2 simulator, 2026-12-14).
         let selection = Binding<RootTab>(
-            get: { shell.tab },
+            get: { barTab ?? shell.tab },
             set: { tab in
-                if tab == .search { shell.openWorkspacesSearch() } else { shell.tab = tab }
+                guard tab == .search else { barTab = nil; shell.tab = tab; return }
+                barTab = .search
+                shell.openWorkspacesSearch()
+                Task { @MainActor in barTab = nil }
             })
         TabView(selection: selection) {
             // The main Chief's conversation (``ChiefScreen``). Its glyph is the Mac's Chief mark
@@ -79,7 +89,8 @@ struct ShellTabs: View {
             // `tabViewSearchActivation(.searchTabSelection)` below). It has no page of its own: a
             // tap opens the Workspaces list's search (`selection` above), so this never shows.
             Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
-                Color.clear
+                // Up for a turn at most (`barTab`): the page's background, so it does not flash.
+                CmuxMobileTheme.standard.colors.bg.color.ignoresSafeArea()
             }
         }
         .tabBarMinimizeBehavior(.never)
