@@ -20,8 +20,9 @@ final class ChiefPanesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone, tab"].exists, "Chief's browser tab")
         shot(app, "grid-6")
         tab.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        XCTAssertFalse(app.buttons["chief.tabs"].exists, "the tab's page is up over Chief")
+        // The terminal's page is up (its key row and composer), the same page a workspace opens.
+        XCTAssertTrue(app.textViews["terminal.composer.field"].waitForExistence(timeout: 15),
+                      "the tab's terminal page\n\(app.debugDescription)")
         shot(app, "tab-open")
     }
 
