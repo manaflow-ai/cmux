@@ -78,6 +78,16 @@ public final class RemoteLayerHelper {
     private var fenceInbox: RemoteLayerFenceInbox?
     /// The newest geometry not applied yet: a burst of them (a live resize) is applied once, at its newest.
     private var pendingGeometry: RemoteLayerMessage.Geometry?
+    /// The geometries read and not handled yet: one with none read after it is drawn at once.
+    private let arrivals = RemoteLayerGeometryArrivals()
+    /// DEV: each size's timings, when the environment asks (``RemoteLayerResizeTimings``).
+    private let timings = RemoteLayerResizeTimings.fromEnvironment()
+    /// DEV: the earlier resize path, to compare (``RemoteLayerResizeTuning``).
+    private let tuning = RemoteLayerResizeTuning.fromEnvironment()
+    /// DEV: the timings of ``pendingGeometry`` so far.
+    private var pendingTiming: RemoteLayerResizeTimings.Sample?
+    /// DEV: the inbox's fences let go as of the last size measured.
+    private var releasedBefore = 0
     /// Until when the accessibility tree waits: 0.15 seconds after the last resize.
     private var resizeQuiet: DispatchTime?
     /// Pointer motion not replayed yet (``RemoteLayerMotionBurst``).
@@ -176,7 +186,13 @@ public final class RemoteLayerHelper {
     // MARK: Connection
 
     private func connect(fd: Int32, exitWhenClosed: Bool) {
-        let channel = RemoteLayerMainChannel(fd: fd, label: "cmux.remote-layer.helper", onMessage: { [weak self] message in
+        arrivals.reset()
+        // Each geometry is counted as it is read, off the main thread: the main thread draws one at once when no newer
+        // one is on its way.
+        let arrivals = arrivals
+        let channel = RemoteLayerMainChannel(fd: fd, label: "cmux.remote-layer.helper", peek: { message in
+            if case .geometry = message { arrivals.arrived() }
+        }, onMessage: { [weak self] message in
             self?.handle(message)
         }, onClose: { [weak self] _ in
             self?.disconnected()
@@ -210,6 +226,8 @@ public final class RemoteLayerHelper {
         channel = nil
         fenceInbox = nil
         pendingGeometry = nil
+        pendingTiming = nil
+        timings?.flush()
         motion = RemoteLayerMotionBurst()
         window.hostActive = false
         window.hostFocused = false
@@ -269,14 +287,19 @@ public final class RemoteLayerHelper {
 
     private func handle(_ message: RemoteLayerMessage) {
         if case .geometry(var geometry) = message {
-            // Applied after the rest of this read: a live resize sends a geometry per frame, and a helper that falls
-            // behind draws only the newest one. It carries the burst's newest fence, so the one commit that draws it
-            // shows cmux's frames held on every fence of the burst.
+            // A live resize sends a geometry per frame, and a helper that falls behind draws only the newest one. It
+            // carries the burst's newest fence, so the one commit that draws it shows cmux's frames held on every fence
+            // of the burst. The newest one read is drawn now, in the turn that delivered it: a turn later it would wait
+            // behind everything else queued on the main thread (Swift's main-actor jobs too), and a run-loop pass,
+            // with its deadline running. An older one waits for the newer ones behind it, in this read or the next.
+            let (read, newer) = arrivals.handled()
+            if timings != nil { noteArrival(read: read) }
             if pendingGeometry == nil {
-                DispatchQueue.main.async { [weak self] in self?.applyPendingGeometry() }
+                DispatchQueue.main.async { [weak self] in self?.applyPendingGeometry(hops: 1) }
             }
             if geometry.fence == nil { geometry.fence = pendingGeometry?.fence }
             pendingGeometry = geometry
+            if !newer, !tuning.twoHops { applyPendingGeometry(hops: 0) }
             return
         }
         // Anything else sees the pane's newest size first (input coordinates are relative to it).
@@ -416,10 +439,24 @@ public final class RemoteLayerHelper {
         return nil
     }
 
-    private func applyPendingGeometry() {
+    private func applyPendingGeometry(hops: Int = 0) {
         guard let geometry = pendingGeometry else { return }
         pendingGeometry = nil
+        pendingTiming?.hops = hops
         apply(geometry)
+    }
+
+    /// DEV: a geometry read at `read` was handled now (``RemoteLayerResizeTimings``).
+    private func noteArrival(read: UInt64?) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        var sample = RemoteLayerResizeTimings.Sample()
+        sample.merged = pendingTiming.map { $0.merged + 1 } ?? 0
+        sample.read = read ?? now
+        sample.handled = now
+        let screen = window.screen ?? NSScreen.main
+        sample.vsyncDeadline = RemoteLayerResizeTimings.vsyncDeadline(now: sample.read, last: screen?.lastDisplayUpdateTimestamp ?? 0,
+                                                                      period: screen?.displayUpdateGranularity ?? 0)
+        pendingTiming = sample
     }
 
     /// Sizes the view for `geometry` and draws it in one commit, sent at once. With a fence still in time, that commit
@@ -440,6 +477,12 @@ public final class RemoteLayerHelper {
         let redraw = resized || stage.frame != place || window.frame.size != frame.size
         // Only a resize's draws tell the inbox how long a draw takes; the first layout is no measure of them.
         let timed = resized && live
+        var sample = timings == nil || !live ? nil : pendingTiming
+        pendingTiming = nil
+        func stamp(_ field: WritableKeyPath<RemoteLayerResizeTimings.Sample, UInt64>) {
+            sample?[keyPath: field] = DispatchTime.now().uptimeNanoseconds
+        }
+        stamp(\.start)
         if timed {
             liveResizeStep()
             fenceInbox?.drawStarted()
@@ -452,10 +495,13 @@ public final class RemoteLayerHelper {
             if resized { onResize?(size) }
             // Laid out and drawn now, inside this commit: a view drawn on a later turn would show blank or stale in it.
             canvas.layoutSubtreeIfNeeded()
+            stamp(\.laidOut)
             window.displayIfNeeded()
+            stamp(\.displayed)
             // Layer-backed views draw when the commit asks them (Core Animation's display pass), which would be after the
             // fence is in the commit, holding cmux's frame through the drawing: they draw here, before it is taken.
             canvas.layer.map(Self.display)
+            stamp(\.walked)
         } else if window.frame != frame {
             // The pane moved, the canvas did not change: nothing to draw.
             window.setFrameOrigin(frame.origin)
@@ -465,6 +511,7 @@ public final class RemoteLayerHelper {
         // shows cmux's frames held on them with the picture already there, of that size.
         var fences = geometry.fence.map { fenceInbox?.take(through: $0) ?? [] } ?? []
         let carried = fences.first?.number
+        stamp(\.taken)
         if redraw {
             if let fence = fences.first, let layer = canvas.layer, let context = RemoteLayerCoreAnimationContext(layer: layer) {
                 context.setFencePort(fence.port)
@@ -478,6 +525,19 @@ public final class RemoteLayerHelper {
         }
         let committed = DispatchTime.now().uptimeNanoseconds
         if timed { fenceInbox?.drawEnded() }
+        if var measured = sample, resized, let timings {
+            measured.width = size.width
+            measured.height = size.height
+            measured.committed = committed
+            measured.fence = geometry.fence
+            measured.carried = carried
+            measured.fenceDeadline = (carried ?? geometry.fence).flatMap { fenceInbox?.deadline(of: $0) } ?? 0
+            let released = fenceInbox?.released ?? 0
+            measured.released = released - min(releasedBefore, released)
+            releasedBefore = released
+            measured.live = window.liveResizing
+            timings.record(measured)
+        }
         // After the commit: cmux's frames held on these (older sizes, drawn over by this one) show together with it.
         fences.forEach { RemoteLayerFenceInbox.release($0.port) }
         // The fence this commit carried, not the one asked for: one let go is answered by the inbox (`fenceReleased`).
@@ -539,6 +599,7 @@ public final class RemoteLayerHelper {
 
     private func endLiveResize() {
         guard window.liveResizing else { return }
+        timings?.flush()
         window.setLiveResize(false)
         // Hover areas follow the views' final frames (not each frame of the resize: the pointer is on cmux's edge).
         input.hover.refreshTrackingAreas(all: true)

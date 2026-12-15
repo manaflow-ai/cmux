@@ -47,6 +47,25 @@ struct RemoteLayerFenceTests {
         for port in ports { #expect(Self.sendRights(port) == 0) }
     }
 
+    @Test("the deadline each fence came with is kept for measuring, after it is taken or let go")
+    func deadlines() throws {
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
+        let far = DispatchTime.now().uptimeNanoseconds + 10_000_000_000
+        #expect(outbox.send(Self.fencePort(), number: 1, deadline: far))
+        #expect(outbox.send(Self.fencePort(), number: 2, deadline: far + 1))
+        let taken = inbox.take(through: 2)
+        taken.forEach { RemoteLayerFenceInbox.release($0.port) }
+        #expect(inbox.deadline(of: 1) == far)
+        #expect(inbox.deadline(of: 2) == far + 1)
+        #expect(inbox.deadline(of: 3) == nil)
+        // Only the newest are kept.
+        for number in UInt64(3)...200 { #expect(outbox.send(Self.fencePort(), number: number, deadline: far)) }
+        inbox.take(through: 200).forEach { RemoteLayerFenceInbox.release($0.port) }
+        #expect(inbox.deadline(of: 1) == nil)
+        #expect(inbox.deadline(of: 200) == far)
+    }
+
     @Test("fences from another process are dropped")
     func otherSender() throws {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getppid()))

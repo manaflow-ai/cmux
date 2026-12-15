@@ -128,6 +128,12 @@ public final class RemoteLayerFenceInbox: Sendable {
     /// Fences let go without a commit (late, or out of reach).
     public var released: Int { core.state.withLock { $0.released } }
 
+    /// The deadline fence `number` came with, for one of the newest fences received (taken, held or let go); nil for
+    /// an older one, or one that never came. For measuring how close the helper's commits come to their deadlines.
+    public func deadline(of number: UInt64) -> UInt64? {
+        core.state.withLock { $0.deadlines[number] }
+    }
+
     /// Releases a fence port taken with ``take(through:)``.
     public static func release(_ fence: mach_port_t) {
         mach_port_deallocate(mach_task_self_, fence)
@@ -149,7 +155,12 @@ public final class RemoteLayerFenceInbox: Sendable {
             var behind = false
             var released = 0
             var closed = false
+            /// The newest fences' deadlines, by number (``RemoteLayerFenceInbox/deadline(of:)``).
+            var deadlines: [UInt64: UInt64] = [:]
         }
+
+        /// How many fences' deadlines ``State/deadlines`` keeps.
+        static let keptDeadlines: UInt64 = 64
 
         let port: mach_port_t
         let sender: pid_t
@@ -175,6 +186,7 @@ public final class RemoteLayerFenceInbox: Sendable {
                 let now = Self.now
                 var released: [UInt64] = []
                 for fence in drain(&state) {
+                    Self.keep(fence.deadline, of: fence.number, in: &state)
                     // The size this fence names is drawn after the draw under way, if any, ends.
                     let start = state.drawingSince.map { max(now, $0 + state.drawTime) } ?? now
                     if state.behind || (fence.deadline != 0 && start + state.drawTime > fence.deadline) {
@@ -203,6 +215,7 @@ public final class RemoteLayerFenceInbox: Sendable {
         func take(through number: UInt64) -> [(number: UInt64, port: mach_port_t)] {
             let (taken, lapsed): ([(number: UInt64, port: mach_port_t)], [UInt64]) = state.withLock { state in
                 for fence in drain(&state) {
+                    Self.keep(fence.deadline, of: fence.number, in: &state)
                     if let old = state.held.updateValue(Held(port: fence.port, deadline: fence.deadline), forKey: fence.number) {
                         mach_port_deallocate(mach_task_self_, old.port)
                     }
@@ -256,6 +269,14 @@ public final class RemoteLayerFenceInbox: Sendable {
                 Self.release(fence.port, as: number, in: &state, into: &released)
             }
             return released
+        }
+
+        /// Keeps fence `number`'s deadline, and drops those of fences ``keptDeadlines`` or more older.
+        private static func keep(_ deadline: UInt64, of number: UInt64, in state: inout State) {
+            state.deadlines[number] = deadline
+            if state.deadlines.count > Int(keptDeadlines) * 2 {
+                state.deadlines = state.deadlines.filter { $0.key + keptDeadlines > number }
+            }
         }
 
         private static func release(_ port: mach_port_t, as number: UInt64, in state: inout State, into released: inout [UInt64]) {
