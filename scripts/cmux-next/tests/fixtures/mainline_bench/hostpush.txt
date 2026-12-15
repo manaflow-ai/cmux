@@ -1,0 +1,16 @@
+bun test v1.4.4 (38afee6c8)
+HOSTPUSH /settings/appearance elements=613 p50=10.94ms p90=15.98ms mean=11.44ms rerendered/push=132
+HOSTPUSH /settings/general elements=504 p50=3.62ms p90=3.72ms mean=3.64ms rerendered/push=7
+HOSTPUSH /settings/models elements=304 p50=7.45ms p90=8.87ms mean=7.88ms rerendered/push=107
+HOSTPUSH /settings/updates elements=235 p50=3.39ms p90=3.53ms mean=3.45ms rerendered/push=0
+HOSTPUSH /settings/devices elements=398 p50=6.62ms p90=7.18ms mean=6.54ms rerendered/push=151
+HOSTPUSH /settings/accounts elements=254 p50=3.41ms p90=3.54ms mean=3.51ms rerendered/push=0
+
+
+src/pages/settings/hostPushBench.test.tsx:
+(pass) host push wall time and re-renders per section [1808.55ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [4.28s]
