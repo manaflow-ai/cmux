@@ -5,7 +5,8 @@ import UIKit
 /// The host bar's alpha as the page holds it, and how many of UIKit's writes were put back: UI tests
 /// read it from the workspace's pass-through marker (`workspace.navPassThrough`).
 @MainActor
-public enum HostBarAlphaReading {
+public struct HostBarAlphaReading {
+    public init() {}
     static var putBack = 0
     static weak var probe: HostNavigationBarAlpha.Probe?
     public static var line: String {
