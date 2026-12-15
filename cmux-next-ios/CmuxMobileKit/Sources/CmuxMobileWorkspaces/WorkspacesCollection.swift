@@ -64,9 +64,7 @@ struct WorkspaceFoldLineModel: Equatable {
 /// that holds it (a Mac line's "Last seen 4m ago").
 struct OnMinute<Content: View>: View {
     let content: (Date) -> Content
-    /// The list's minute clock (`WorkspacesList.minuteClock`); nil: the app's.
-    var clock: SurfaceMinuteClock?
-    var body: some View { content((clock ?? .workspaces).now) }
+    var body: some View { content(SurfaceMinuteClock.workspaces.now) }
 }
 
 /// The Workspaces list's sections and items, as the collection shows them.
