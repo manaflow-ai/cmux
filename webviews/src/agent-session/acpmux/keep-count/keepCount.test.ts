@@ -50,7 +50,7 @@ test("the taste counts its hours over the week and spent hours clamp the share",
 });
 
 test("parses every native next action and rejects malformed replies", () => {
-  const valid = {
+  const valid: KeepCount = {
     plan: "plus",
     kept: 2,
     slots: 3,
