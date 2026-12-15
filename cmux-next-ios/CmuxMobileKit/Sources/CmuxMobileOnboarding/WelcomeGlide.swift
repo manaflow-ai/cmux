@@ -44,7 +44,7 @@ enum Geist: String, Sendable {
 
 /// The welcome's top section ("Glide"): the cmux wordmark.
 ///
-/// A block cursor in the chevron's gradient blinks in the middle of the
+/// A block cursor in the chevron's ramp blinks in the middle of the
 /// screen, types "cmux" in Geist SemiBold with the typed line kept centered,
 /// blinks once more, then bends into the chevron and flies to the left of the
 /// word while the word slides right on the same curve, so the lockup lands
@@ -58,6 +58,8 @@ struct WelcomeGlide: View {
     /// The cursor's flight home.
     private static var flight: Double { 0.5 }
     private static let word = GlyphOutline.make("cmux", font: Geist.semibold.ctFont(size: 100), tracking: -2.5)
+    /// Picks the chevron's ramp: the icon's chevron is ink on light, white on dark.
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let word = Self.word
@@ -131,7 +133,7 @@ struct WelcomeGlide: View {
                 })
                 shape.closeSubpath()
                 let box = shape.boundingRect
-                context.fill(shape, with: Chevron.shading(from: box.minX, to: box.maxX))
+                context.fill(shape, with: Chevron.shading(from: box.minX, to: box.maxX, dark: colorScheme == .dark))
             }
 
             for (glyph, at) in zip(word.glyphs, typedAt) {
@@ -199,7 +201,7 @@ private struct CursorRhythm: Sendable {
 }
 
 /// The cmux chevron, measured from the app icon's only layer (`AppIcon.icon`,
-/// `cmux-icon-chevron 2.png`, 639 x 818 px, its solid chevron 457 x 636 px):
+/// `cmux-chevron.png`, 639 x 818 px, its solid chevron 457 x 636 px):
 /// geometry in units of the chevron's height, sharp corners, and a colour
 /// ramp that runs strictly left to right. The launch screen's `LaunchMark` is
 /// that layer's pixels (`scripts/generate-launch-mark.swift`); the welcome
@@ -224,26 +226,26 @@ private enum Chevron {
         return units.map { CGPoint(x: origin.x + $0.x * h, y: origin.y + $0.y * h) }
     }
 
-    /// The colour ramp, sampled at 17 even steps across the solid chevron
-    /// (each the mean of its column's opaque pixels): 0xRRGGBB, evenly spaced
-    /// from the left edge (0) to the tip (1).
-    private static let rampColors: [UInt32] = [
-        0x07CCFE, 0x05CEFF, 0x0AC8FE, 0x10C1FD, 0x16B9FC, 0x1CB2FB, 0x22AAFA, 0x28A2F9,
-        0x2E9BF8, 0x3494F7, 0x3A8CF6, 0x4184F5, 0x467DF5, 0x4C77F4, 0x5071F4, 0x536EF3,
-        0x536DF3,
-    ]
+    /// The colour ramp, left edge (0) to tip (1): the app icon's chevron layer
+    /// images (`AppIcon.icon/Assets`, ink #3A3A3C to #000000 in light, #FFFFFF
+    /// to #CFCFD1 in dark), the same as the `LaunchMark` this lands on.
+    private static let lightRamp: [UInt32] = [0x3A3A3C, 0x000000]
+    private static let darkRamp: [UInt32] = [0xFFFFFF, 0xCFCFD1]
 
-    static let ramp: [Gradient.Stop] = rampColors.enumerated().map { index, hex in
-        let red = Double((hex >> 16) & 0xFF) / 255
-        let green = Double((hex >> 8) & 0xFF) / 255
-        let blue = Double(hex & 0xFF) / 255
-        let location = CGFloat(index) / CGFloat(rampColors.count - 1)
-        return Gradient.Stop(color: Color(red: red, green: green, blue: blue), location: location)
+    static func ramp(dark: Bool) -> [Gradient.Stop] {
+        let colors = dark ? darkRamp : lightRamp
+        return colors.enumerated().map { index, hex in
+            let red = Double((hex >> 16) & 0xFF) / 255
+            let green = Double((hex >> 8) & 0xFF) / 255
+            let blue = Double(hex & 0xFF) / 255
+            let location = CGFloat(index) / CGFloat(colors.count - 1)
+            return Gradient.Stop(color: Color(red: red, green: green, blue: blue), location: location)
+        }
     }
 
-    /// The ramp from `minX` (cyan) to `maxX` (indigo), for a Canvas.
-    static func shading(from minX: CGFloat, to maxX: CGFloat) -> GraphicsContext.Shading {
-        .linearGradient(Gradient(stops: ramp), startPoint: CGPoint(x: minX, y: 0), endPoint: CGPoint(x: maxX, y: 0))
+    /// The ramp from `minX` (the left edge) to `maxX` (the tip), for a Canvas.
+    static func shading(from minX: CGFloat, to maxX: CGFloat, dark: Bool) -> GraphicsContext.Shading {
+        .linearGradient(Gradient(stops: ramp(dark: dark)), startPoint: CGPoint(x: minX, y: 0), endPoint: CGPoint(x: maxX, y: 0))
     }
 }
 
