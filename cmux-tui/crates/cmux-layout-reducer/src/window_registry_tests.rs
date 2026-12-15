@@ -60,7 +60,11 @@ fn expect_answers(registry: &Registry, step: &str) {
             "after {step}: the owner of {id}"
         );
     }
-    assert!(registry.violations().is_empty(), "after {step}: {:?}", registry.violations());
+    assert!(
+        registry.violations().is_empty(),
+        "after {step}: {:?}",
+        registry.violations()
+    );
 }
 
 #[test]
@@ -118,19 +122,28 @@ fn a_discarded_workspace_with_no_window_is_given_to_none_until_it_is_gone() {
     open(&mut registry, "w1", &["a"]);
     registry.mark_discarding(&ids(&["z"]));
     reconcile(&mut registry, &["a", "z"], &[], "w1");
-    assert_eq!(registry.owner("z"), None, "reconcile gave a discarded workspace to a window");
+    assert_eq!(
+        registry.owner("z"),
+        None,
+        "reconcile gave a discarded workspace to a window"
+    );
     reconcile(&mut registry, &["a"], &[], "w1");
     assert!(!registry.discarding.contains("z"));
 }
 
 #[test]
 fn the_first_window_that_lists_a_workspace_answers_for_it() {
-    let mut registry =
-        Registry::new(vec![Window::new("w1", ids(&["d"])), Window::new("w2", ids(&["d", "a"]))]);
+    let mut registry = Registry::new(vec![
+        Window::new("w1", ids(&["d"])),
+        Window::new("w2", ids(&["d", "a"])),
+    ]);
     registry.mark_incognito("w2");
     assert_eq!(registry.owner("d"), Some("w1"));
     assert_eq!(answers(&registry).0.get("a"), Some(&true));
-    assert_eq!(registry.violations(), vec!["d owned by w1 and w2".to_string()]);
+    assert_eq!(
+        registry.violations(),
+        vec!["d owned by w1 and w2".to_string()]
+    );
 }
 
 #[test]
@@ -159,9 +172,16 @@ fn reconcile_places_orders_holds_and_closes_the_emptied() {
         "fallback",
     );
     assert_eq!(changes.emptied, ids(&["w2"]));
-    assert_eq!(registry.window("w1").unwrap().workspace_ids, ids(&["a", "b", "d"]));
+    assert_eq!(
+        registry.window("w1").unwrap().workspace_ids,
+        ids(&["a", "b", "d"])
+    );
     assert_eq!(registry.owner("e"), Some("w3"));
-    assert_eq!(registry.owner("f"), None, "a held orphan was given a window");
+    assert_eq!(
+        registry.owner("f"),
+        None,
+        "a held orphan was given a window"
+    );
     assert_eq!(
         registry.recency.last().map(String::as_str),
         Some("w3"),
@@ -203,7 +223,10 @@ fn a_shared_space_hands_its_workspace_over_on_close() {
     let changes = registry.close("there", true);
     assert_eq!(changes.moved.get("here"), Some(&ids(&["k1"])));
     assert_eq!(registry.owner("k1"), Some("here"));
-    assert!(registry.window("there").is_none(), "a window left with nothing stayed");
+    assert!(
+        registry.window("there").is_none(),
+        "a window left with nothing stayed"
+    );
     assert_eq!(changes.emptied, ids(&["there"]));
     assert!(registry.violations().is_empty());
 }
@@ -220,13 +243,42 @@ fn a_gather_closes_a_giver_left_with_guests_only_and_keeps_a_view() {
 
     // The view never owned k2 or k3, so it is no giver (passed as one, it would close too).
     let changes = registry.gather(&ids(&["k2", "k3"]), "here", &ids(&["there"]));
-    assert!(registry.window("there").is_none(), "the emptied window stayed");
+    assert!(
+        registry.window("there").is_none(),
+        "the emptied window stayed"
+    );
     assert_eq!(changes.emptied, ids(&["there"]));
     assert_eq!(registry.owner("k2"), Some("here"));
     assert_eq!(registry.owner("k3"), Some("here"));
     assert!(registry.window("view").unwrap().is_open, "the view closed");
-    assert_eq!(registry.window("view").unwrap().workspace_ids, ids(&["k2", "k3"]));
-    assert!(registry.is_guest("k0", "third"), "a moved workspace's view lost it");
+    assert_eq!(
+        registry.window("view").unwrap().workspace_ids,
+        ids(&["k2", "k3"])
+    );
+    assert!(
+        registry.is_guest("k0", "third"),
+        "a moved workspace's view lost it"
+    );
+}
+
+#[test]
+fn a_move_closes_a_window_left_with_guests_only_and_keeps_a_view() {
+    let mut registry = Registry::default();
+    open(&mut registry, "here", &["k2"]);
+    open(&mut registry, "there", &["k0", "k1"]);
+    registry.set_guests(&ids(&["k2"]), "there");
+    registry.open_view("view", &ids(&["k0", "k1"]));
+
+    let changes = registry.move_into(&ids(&["k0", "k1"]), "here", None);
+    assert!(
+        registry.window("there").is_none(),
+        "the window left with guests only stayed"
+    );
+    assert_eq!(changes.emptied, ids(&["there"]));
+    assert_eq!(registry.owner("k0"), Some("here"));
+    assert_eq!(registry.owner("k1"), Some("here"));
+    assert!(registry.window("view").unwrap().is_open, "the view closed");
+    assert!(registry.violations().is_empty());
 }
 
 #[test]
@@ -238,7 +290,10 @@ fn a_window_without_records_merges_into_the_most_recent_other() {
     let changes = registry.close("w2", false);
     assert_eq!(changes.moved.get("w1"), Some(&ids(&["b", "c"])));
     assert!(registry.window("w2").is_none());
-    assert_eq!(registry.window("w1").unwrap().workspace_ids, ids(&["a", "b", "c"]));
+    assert_eq!(
+        registry.window("w1").unwrap().workspace_ids,
+        ids(&["a", "b", "c"])
+    );
     // The last window stays, closed, with its list.
     registry.close("w1", false);
     assert!(!registry.window("w1").unwrap().is_open);
@@ -270,12 +325,18 @@ fn open_window_refuses_a_mix_of_kinds_and_inherits_incognito() {
     open(&mut registry, "n", &["a"]);
     registry.mark_incognito("i");
     open(&mut registry, "i", &["b"]);
-    assert!(open(&mut registry, "x", &["a", "b"]).is_empty(), "a mix of kinds opened");
+    assert!(
+        open(&mut registry, "x", &["a", "b"]).is_empty(),
+        "a mix of kinds opened"
+    );
     assert!(registry.window("x").is_none());
     // A tear-off from an incognito window is incognito; a window marked incognito takes no normal one.
     open(&mut registry, "j", &["b"]);
     assert!(registry.is_incognito("j"));
-    assert!(registry.window("i").is_none(), "the emptied incognito window stayed");
+    assert!(
+        registry.window("i").is_none(),
+        "the emptied incognito window stayed"
+    );
     registry.mark_incognito("k");
     assert!(open(&mut registry, "k", &["a"]).is_empty());
     // A window opened behind is the least recent.
@@ -289,11 +350,17 @@ fn move_inserts_before_the_anchor_and_closes_the_emptied() {
     open(&mut registry, "w1", &["a", "b"]);
     open(&mut registry, "w2", &["c"]);
     let changes = registry.move_into(&ids(&["c", "c"]), "w1", Some("b"));
-    assert_eq!(registry.window("w1").unwrap().workspace_ids, ids(&["a", "c", "b"]));
+    assert_eq!(
+        registry.window("w1").unwrap().workspace_ids,
+        ids(&["a", "c", "b"])
+    );
     assert_eq!(changes.emptied, ids(&["w2"]));
     assert_eq!(changes.moved.get("w1"), Some(&ids(&["c"])));
     registry.order(&ids(&["b", "a"]));
-    assert_eq!(registry.window("w1").unwrap().workspace_ids, ids(&["b", "a", "c"]));
+    assert_eq!(
+        registry.window("w1").unwrap().workspace_ids,
+        ids(&["b", "a", "c"])
+    );
 }
 
 #[test]
@@ -302,7 +369,10 @@ fn set_guests_skips_own_and_unowned_and_keeps_a_lone_views_list() {
     open(&mut registry, "w1", &["a"]);
     open(&mut registry, "w2", &["b"]);
     registry.set_guests(&ids(&["a", "b", "zz"]), "w2");
-    assert_eq!(registry.window("w2").unwrap().workspace_ids, ids(&["b", "a"]));
+    assert_eq!(
+        registry.window("w2").unwrap().workspace_ids,
+        ids(&["b", "a"])
+    );
     assert_eq!(registry.window("w2").unwrap().guests, set(&["a"]));
     registry.open_view("v", &ids(&["a"]));
     registry.set_guests(&[], "v");
@@ -318,10 +388,19 @@ fn queries() {
     let mut registry = Registry::default();
     open(&mut registry, "w1", &["a"]);
     open(&mut registry, "w2", &["b"]);
-    assert_eq!(registry.most_recent(&ids(&["w1", "w2"])), Some("w2".to_string()));
-    assert_eq!(registry.most_recent(&ids(&["nope", "w1"])), Some("w1".to_string()));
+    assert_eq!(
+        registry.most_recent(&ids(&["w1", "w2"])),
+        Some("w2".to_string())
+    );
+    assert_eq!(
+        registry.most_recent(&ids(&["nope", "w1"])),
+        Some("w1".to_string())
+    );
     assert_eq!(registry.most_recent(&[]), None);
-    assert_eq!(registry.most_recent_open(&ids(&["w2"]), false), Some("w1".to_string()));
+    assert_eq!(
+        registry.most_recent_open(&ids(&["w2"]), false),
+        Some("w1".to_string())
+    );
     assert_eq!(registry.most_recent_open(&[], true), None);
     registry.mark_incognito("w2");
     assert!(registry.crosses_incognito(&ids(&["b"]), "w1"));
@@ -343,6 +422,10 @@ fn every_vector_answers_as_the_swift_registry_did() {
             "changes": changes,
             "value": value,
         });
-        assert_eq!(response, case["response"], "case {index}: {}", case["request"]);
+        assert_eq!(
+            response, case["response"],
+            "case {index}: {}",
+            case["request"]
+        );
     }
 }
