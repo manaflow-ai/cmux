@@ -27,12 +27,16 @@ import Testing
         let (chrome, window) = chrome(url: "http://localhost:3000/")
         defer { window.close() }
         let bar = chrome.addressBar
+        bar.setZoom(1.4)
         bar.setAnnotatePage(available: true, on: false)
         bar.setEgressSwitch(BrowserEgressSwitch(choice: .automatic, leavesFromCloud: true, machineName: "Cloud"))
         #expect(!bar.egressButton.isHidden)
+        #expect(!bar.zoomButton.isHidden)
         let order = bar.badges.arrangedSubviews
+        let zoom = try #require(order.firstIndex { $0 === bar.zoomButton })
         let egress = try #require(order.firstIndex { $0 === bar.egressButton })
         let annotate = try #require(order.firstIndex { $0 === bar.annotateButton })
+        #expect(zoom + 1 == egress)
         #expect(egress + 1 == annotate)
         #expect(AnnotatePageButton.spacing(after: bar.egressButton, in: bar.badges) == AnnotatePageButton.starSpacing)
         #expect(bar.egressButton.shownIcon == .cloud)
