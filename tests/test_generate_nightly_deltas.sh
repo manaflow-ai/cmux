@@ -213,10 +213,32 @@ for version, date in earlier.items():
 assert len(set(dates.values())) == len(dates), f"items share a pubDate: {dates}"
 PY
 
+# RFD 0217, the signer only signs: the keyless prebuild (build-nightly-deltas, on a pool Mac) fetches the
+# bases and hands them over in <out-dir>/bases with their upload dates; the keyed run on the signer
+# (generate-nightly-deltas, SPARKLE_PREBUILT_BASES_DIR) builds the same feed from them with no GitHub call.
+NIGHTLY_DELTAS_PREBUILD_ONLY=1 run_script "$TMP_DIR/prebuilt"
+handed="$(cd "$TMP_DIR/prebuilt/bases" && ls ./*.dmg | sed -E 's/.*-([0-9]+)\.dmg$/\1/' | sort -rn | tr '\n' ' ' | sed 's/ $//')"
+[ "$handed" = "$expected_bases" ] || fail "the prebuild handed bases '$handed', expected '$expected_bases'"
+[ -s "$TMP_DIR/prebuilt/bases/dates.json" ] || fail "the prebuild handed no upload dates"
+SPARKLE_PREBUILT_BASES_DIR="$TMP_DIR/prebuilt/bases" run_script "$TMP_DIR/handed"
+[ ! -s "$CMUX_TEST_CALL_LOG" ] || fail "the signer's run called GitHub: $(cat "$CMUX_TEST_CALL_LOG")"
+cmp -s "$TMP_DIR/out/appcast-arm64.xml" "$TMP_DIR/handed/appcast-arm64.xml" || fail "handed bases gave another feed"
+actual="$(cd "$TMP_DIR/handed" && ls ./*.delta | sed -E 's/.*-([0-9]+)\.delta$/\1/' | sort -rn | tr '\n' ' ' | sed 's/ $//')"
+[ "$actual" = "$expected_bases" ] || fail "handed delta bases are '$actual', expected '$expected_bases'"
+# A symlink among the handed bases, or none handed at all: the full-only feed, still no GitHub call.
+ln -s /etc/hosts "$TMP_DIR/prebuilt/bases/$PREFIX-arm64-99.dmg"
+for handed_dir in "$TMP_DIR/prebuilt/bases" "$TMP_DIR/missing"; do
+  SPARKLE_PREBUILT_BASES_DIR="$handed_dir" run_script "$TMP_DIR/refused"
+  [ ! -s "$CMUX_TEST_CALL_LOG" ] || fail "the signer's run called GitHub with $handed_dir"
+  cmp -s "$TMP_DIR/input/appcast-arm64.xml" "$TMP_DIR/refused/appcast-arm64.xml" || fail "$handed_dir changed the full feed"
+  [ -z "$(cd "$TMP_DIR/refused" && ls ./*.delta 2>/dev/null)" ] || fail "$handed_dir produced deltas"
+  rm -rf "$TMP_DIR/refused"
+done
+
 # A track's first build has nothing to diff from: the full feed stays as is.
 printf '{"assets":[%s]}\n' "$(asset 1 "$PREFIX-arm64-$NEW.dmg" 0)" > "$TMP_DIR/release.json"
 run_script "$TMP_DIR/first"
 cmp -s "$TMP_DIR/input/appcast-arm64.xml" "$TMP_DIR/first/appcast-arm64.xml" || fail "a first build changed the full feed"
 [ -z "$(cd "$TMP_DIR/first" && ls ./*.delta 2>/dev/null)" ] || fail "a first build produced deltas"
 
-echo "PASS: nightly deltas come from the three newest earlier builds and a 24 h and a 72 h old one, signed, named per track, in the feed, each item keeping its first-publish date"
+echo "PASS: nightly deltas come from the three newest earlier builds and a 24 h and a 72 h old one, signed, named per track, in the feed, each item keeping its first-publish date; the signer builds them from handed bases with no GitHub call"
