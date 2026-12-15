@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49423479498",
+  "recorded_at": "2026-12-15T00:07:22Z",
+  "reason": "cmux-tui a044ce706435 changes the image's cmux-tui (pinned f1c0c77a0cbd)",
+  "dry_run": false,
+  "cmux_tui": "a044ce70643542c9d500f3af2bd0df46b9b2fc18",
+  "fixes": [
+    {
+      "sha": "5f5ec1b73986a82e10dea1d7c61a6a00c550aeb6",
+      "mergedAt": "2026-12-14T22:45:48Z",
+      "subject": "perf(notices): avoid redundant Ghostty dependency manifest traversal (#83773)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T00:07:22Z",
+    "snapshot_id": "sh-e5d0ac569d414b9aade037b724572dca",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49423479498): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "28ee18662a309c58ec1d9f75505bfdf956983ac3",
+    "image": "cloud-native-auto-a044ce70-49423479498-1",
+    "revision": "ci-49423479498-1",
+    "at": "2026-12-15T00:07:22Z"
+  },
+  "rolled_back": false
+}
