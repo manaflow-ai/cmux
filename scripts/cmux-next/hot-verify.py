@@ -168,8 +168,8 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
 RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
-# hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
+# A head's webviews checkout for a dev server: everything but the large folders no bundle imports,
+# then the inputs web-bundle-key.py names outside them.
 # cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
 # cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
 # crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
@@ -1609,8 +1609,10 @@ class Video:
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
-            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
-                          str(mp4)])
+            # record-window's frames come on a 120 Hz clock (its --fps default): a 1/120 s track timescale keeps
+            # each one and makes the file read 120 fps (r_frame_rate 120/1) instead of the movie's 1/19200 ticks.
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-video_track_timescale",
+                          "120", "-movflags", "+faststart", str(mp4)])
         if shutil.which("avconvert"):
             tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
                           "PresetPassthrough", "--replace"])
@@ -3451,7 +3453,7 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
     why = "no GIF made"
-    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in look_flow.GIF_STEPS:
         try:
             tool = swift_tool(HERE / "media/make-gif.swift")
             done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
