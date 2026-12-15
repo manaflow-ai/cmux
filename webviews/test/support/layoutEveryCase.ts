@@ -74,7 +74,11 @@ async function openCasePage(origin: string, label: string): Promise<Frames120> {
     viewport: { width: 1400, height: 1000 },
   });
   frames.page.on("pageerror", (error) => console.error(`${label} page: ${error.message}`));
-  await frames.page.waitForFunction(() => "__chatSim" in window && "__frameIdle" in window);
+  // A fresh browser fetches every module of the page again from the dev server: on a loaded runner that
+  // took past Playwright's 30 s default once in nine loads.
+  await frames.page.waitForFunction(() => "__chatSim" in window && "__frameIdle" in window, undefined, {
+    timeout: 120_000,
+  });
   return frames;
 }
 
