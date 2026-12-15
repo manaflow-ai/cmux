@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49498428091",
+  "recorded_at": "2026-12-15T08:48:51Z",
+  "reason": "cmux-tui 8bb0f79d968a changes the image's cmux-tui (pinned 7d7938a75456)",
+  "dry_run": false,
+  "cmux_tui": "8bb0f79d968a0be683aca577c97ccc9e66d7e7d0",
+  "fixes": [
+    {
+      "sha": "16a209652e38b8d6aeacf9924ebc2b521b7f85a2",
+      "mergedAt": "2026-12-14T23:53:29-08:00",
+      "subject": "acpmux: built-in codex-sr2 profile (sr2 codex app-server) when sr2 is on PATH (#83935)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T08:48:51Z",
+    "snapshot_id": "sh-c96ef211a8e44c0c852b1d5304c62724",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49498428091): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f60b71a91def5bd948a8140fdf1150c709bb7798",
+    "image": "cloud-native-auto-8bb0f79d-49498428091-1",
+    "revision": "ci-49498428091-1",
+    "at": "2026-12-15T08:48:51Z"
+  },
+  "rolled_back": false
+}
