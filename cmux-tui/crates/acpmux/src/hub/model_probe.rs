@@ -431,6 +431,8 @@ impl Hub {
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
+                        let family = profile.family.as_deref().unwrap_or(&name);
+                        hub.record_probe_sign_in(&name, family, reported_models);
                         hub.clear_probe_error_for_run(
                             &name,
                             super::probe_retry::ProbeKind::Acp,
