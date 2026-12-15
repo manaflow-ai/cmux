@@ -38,6 +38,12 @@ if [[ "$source_arg" == here ]]; then
   ditto "$built" "$app" || exit 3
 else
   ci="$(command -v cmux-ci || true)"; ci="${ci:-$HOME/.local/bin/cmux-ci}"
+  # The build worker's HOME contains the step id, which can make lane-gh's
+  # broker socket exceed macOS's AF_UNIX path limit. Keep this helper's cache
+  # under the already-short per-step temp directory while retaining the
+  # worker's controller environment.
+  export XDG_CACHE_HOME="$work/ci-cache"
+  mkdir -p "$XDG_CACHE_HOME"
   "$ci" artifact "$source_arg" "$work/app.zip" || exit 3
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
