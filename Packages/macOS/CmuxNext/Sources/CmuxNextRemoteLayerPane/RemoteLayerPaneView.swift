@@ -265,16 +265,15 @@ public final class RemoteLayerPaneView: NSView {
         var again = false
         if predicting, live, sizePredictor.predicts {
             let nanos = UInt64((period > 0.002 ? period : 1.0 / 60) * 1e9)
-            guard let plan = sizePredictor.plan(actual, sent: lastGeometry, now: now, deadline: deadline, period: nanos) else {
-                return logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
-            }
+            let plan = sizePredictor.plan(actual, sent: lastGeometry, now: now, deadline: deadline, period: nanos)
+            schedulePauseCheck()
+            guard let plan else { return logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0) }
             geometry = plan.geometry
             ahead = plan.ahead
             if plan.correction, sizePredictor.fencesCorrections { fenced = true }
             // A hit sent again: only to carry a fence for this commit, which the helper answers once its picture of this
             // size (drawn since the step before) is committed.
             if plan.hit, sizePredictor.fencesHits { fenced = true; again = true }
-            schedulePauseCheck()
         }
         guard again || geometry != lastGeometry else {
             return logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
