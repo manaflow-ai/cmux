@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49662480689",
+  "recorded_at": "2026-12-15T22:39:28Z",
+  "reason": "cmux-tui 2618b021f425 changes the image's cmux-tui (pinned 26cec0a76978)",
+  "dry_run": false,
+  "cmux_tui": "2618b021f42594af69321057470c8b5770644163",
+  "fixes": [
+    {
+      "sha": "2618b021f42594af69321057470c8b5770644163",
+      "mergedAt": "2026-12-15T22:02:06Z",
+      "subject": "acpmux bg: warn when a command backgrounds a job with & and ends on a foreground command (#84974)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T22:39:28Z",
+    "snapshot_id": "sh-643a83521e724983a27087920190a330",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49662480689): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "490f25ab7ec9843ee3a36c8f76df877c56828306",
+    "image": "cloud-native-auto-2618b021-49662480689-1",
+    "revision": "ci-49662480689-1",
+    "at": "2026-12-15T22:39:28Z"
+  },
+  "rolled_back": false
+}
