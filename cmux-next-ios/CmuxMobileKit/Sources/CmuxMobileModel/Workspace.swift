@@ -375,7 +375,7 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
 
     public var systemImage: String {
         if let mark = Self.agentMark(harness), kind == .agent || kind == .terminal { return mark }
-        switch kind {
+        return switch kind {
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
