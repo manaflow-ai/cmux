@@ -1628,6 +1628,9 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-shard-${CMUX_APP_HOST_SHARD}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Its real path: a runner whose work folder is a link spells RUNNER_TEMP through it, and the app-host
+          # checks refuse a DerivedData path that is not its own (tests/test_ci_derived_data_real_path.py).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Restore compiled app-host test product
@@ -2161,6 +2164,9 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-shard-${{ matrix.shard }}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Its real path: a runner whose work folder is a link spells RUNNER_TEMP through it, and the app-host
+          # checks refuse a DerivedData path that is not its own (tests/test_ci_derived_data_real_path.py).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Try node-local compiled product cache
@@ -3012,6 +3018,9 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-cli-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Its real path: a runner whose work folder is a link spells RUNNER_TEMP through it, and the app-host
+          # checks refuse a DerivedData path that is not its own (tests/test_ci_derived_data_real_path.py).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Try node-local compiled product cache
@@ -3414,6 +3423,9 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-cli-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Its real path: a runner whose work folder is a link spells RUNNER_TEMP through it, and the app-host
+          # checks refuse a DerivedData path that is not its own (tests/test_ci_derived_data_real_path.py).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Try node-local compiled product cache
@@ -4164,6 +4176,9 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-deriveddata-tests-build-and-lag"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Its real path: a runner whose work folder is a link spells RUNNER_TEMP through it, and the app-host
+          # checks refuse a DerivedData path that is not its own (tests/test_ci_derived_data_real_path.py).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Try node-local compiled product cache
