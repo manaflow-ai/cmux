@@ -123,7 +123,7 @@ import Testing
             let texts = mac.prompts.map(\.text)
             let inOrder = texts == (0..<50).map { "send \($0)" }
             let duplicates = texts.count - Set(mac.prompts.map(\.promptID)).count
-            var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: dir))
+            var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: dir))
             Self.report("offline-6-windows-50-sends", on,
                         "on_mac=\(texts.count) back_in_composer=\(back) in_order=\(inOrder) duplicates=\(duplicates) "
                             + "drain_ms=\(on ? String(format: "%.1f", drained) : "-") left_on_disk=\(kept.load().count)")
@@ -201,7 +201,7 @@ import Testing
                 if index % 50 == 0 { for _ in 0..<50 { await Task.yield() } }
             }
             await settle { chat.source.heldPrompts.count == 500 }
-            let file = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: dir)).url
+            let file = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: dir)).url
             let bytes = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
             Self.report("main-thread-per-send-500-held", on,
                         String(format: "p50_ms=%.3f p95_ms=%.3f p50_ms_at_400_500_held=%.3f p95_ms_at_400_500_held=%.3f file_bytes=%d",

@@ -1,4 +1,5 @@
 import CmuxMobileAgentChat
+import CryptoKit
 import Foundation
 
 /// Keep sends while offline (always on, no setting): a chat's sends that have not ended yet (held
@@ -21,11 +22,12 @@ struct HeldSendStore {
     private(set) var entries: [Entry] = []
 
     /// The chat's file beside the app's other kept data; nil without an account.
-    init?(accountID: String, macID: String, tabID: String, directory: URL? = nil) {
-        guard let key = AgentTranscriptCache.key(accountID: accountID, macID: macID, tabID: tabID),
+    init?(accountID: String, macID: String, sessionID: String, directory: URL? = nil) {
+        guard !accountID.isEmpty, !macID.isEmpty, !sessionID.isEmpty,
+              let key = try? JSONEncoder().encode([accountID, macID, sessionID]),
               let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return nil }
-        let name = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
+        let name = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
         url = base.appendingPathComponent("HeldSends", isDirectory: true).appendingPathComponent(name + ".json")
     }
 
