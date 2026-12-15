@@ -99,6 +99,7 @@ for t in \
   tests/test_ci_no_provider_named_runs_on.py \
   tests/test_ci_no_run_scoped_cache_keys.py \
   tests/test_ci_overflow_holds_no_secret.py \
+  tests/test_ci_overflow_jobs_bring_their_tools.py \
   tests/test_ci_overflow_mac_xcode_pin.py \
   tests/test_ci_overflow_pick_reads_pool.py \
   tests/test_ci_overmac_shell.py \
