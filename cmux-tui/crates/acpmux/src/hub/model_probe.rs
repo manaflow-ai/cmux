@@ -617,11 +617,15 @@ impl Hub {
         // Notified on each report of full access: a probe ends on one under MDM's off (review 71).
         let reported = Arc::new(tokio::sync::Notify::new());
         let (seen, notify) = (reports.clone(), reported.clone());
+        // Options an agent names only in an update before its answer (Kiro's models).
+        let early = early_options::EarlyOptions::default();
+        let early_seen = early.clone();
         let tap: crate::agent::Tap = Arc::new(move |dir, msg, _| {
             if let (Direction::In, Message::Notification { method: m, params: Some(params) }) =
                 (dir, msg)
                 && m == method::SESSION_UPDATE
             {
+                early_seen.note(params);
                 seen.lock().unwrap_or_else(|e| e.into_inner()).note(params);
                 if super::full_access_bound::StartReports::reports_full_access(params) {
                     notify.notify_one();
@@ -680,6 +684,7 @@ impl Hub {
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let res = early.into_answer(res);
             // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
             if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
                 anyhow::bail!(refusal);
@@ -926,32 +931,8 @@ impl Hub {
     }
 }
 
-/// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
-/// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
-
-#[cfg(unix)]
-impl EndGroupOnDrop {
-    /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
-
-#[cfg(unix)]
-impl Drop for EndGroupOnDrop {
-    fn drop(&mut self) {
-        // Never group 0 or 1: those name this daemon's own group and every process.
-        if let Some(group) = self.0.filter(|g| *g > 1) {
-            // SAFETY: killpg takes a process group id and a signal; the group is the probe's
-            // agent's, which the probe has not ended (or this was disarmed).
-            unsafe {
-                libc::killpg(group, libc::SIGKILL);
-            }
-        }
-    }
-}
+pub(super) use early_options::EndGroupOnDrop;
 
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
 pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
@@ -988,6 +969,8 @@ pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duratio
 
 #[path = "model_probe_efforts.rs"]
 mod efforts;
+#[path = "probe_early_options.rs"]
+mod early_options;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
