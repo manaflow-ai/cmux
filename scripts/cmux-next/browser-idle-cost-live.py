@@ -33,6 +33,7 @@ sys.path.insert(0, HERE)
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+from bench_launch import account_home  # noqa: E402  (match FileManager.homeDirectoryForCurrentUser)
 from windowserver_metrics import parse_process_time
 from windowserver_gpu import GPUSampler  # noqa: E402
 
@@ -71,7 +72,9 @@ BINARY = os.path.join(APP, "Contents/MacOS", INFO["CFBundleExecutable"])
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
 TAG = INFO["CFBundleIdentifier"].rsplit(".", 1)[-1]
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
-CEF_LOG = os.path.expanduser(f"~/Library/Application Support/{INFO['CFBundleIdentifier']}/Chromium/cef.log")
+# Chromium's profile follows the account home resolved by the app, which can differ from the shell's HOME in a
+# fleet launch. Reading from expanduser("~") silently reports a different user's (or stale) cef.log in that case.
+CEF_LOG = os.path.join(account_home(), "Library/Application Support", INFO["CFBundleIdentifier"], "Chromium", "cef.log")
 SCRATCH = tempfile.mkdtemp(prefix="browser-idle-cost-")
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 EMPTY_GHOSTTY = os.path.join(SCRATCH, "ghostty-config")
