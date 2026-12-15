@@ -489,10 +489,9 @@ ISOLATED_PRIORITY_SUITES = frozenset((
     "CmuxNextControlTests", "BranchStateResourcesTests", "CLISurfaceParityTests",
 ))
 
-# The priority shard only reorders: the broad pass skips its suites and would run them anyway. Past
-# this many suites its regex stalls swift-testing's filter (cmux#27236's 378 suites, a 9.7 KB
-# `.*(A|B|...)\.`, sat 1500 s in Configuration.TestFilter.apply before any test ran, and the broad
-# pass's matching `--skip` stalled the same way), so a diff that wide gets no priority shard.
+# The priority shard (all a PR into feat-cmux-next runs) holds at most this many suites; past it the regex stalls
+# swift-testing's filter (cmux#27236: 378 suites, a 9.7 KB `.*(A|B|...)\.`, sat 1500 s in TestFilter.apply), and
+# swift_dependent_suites.shard keeps the first this many, the changed suites first, naming the rest.
 MAX_PRIORITY_SUITES = 40
 
 
@@ -1459,10 +1458,6 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     graph = load_graph(root)
     tests = {name for name, target in graph["targets"].items() if target["kind"] == "test"}
     result.priority_suites = priority_suites(root, graph, changed)
-    if len(result.priority_suites) > MAX_PRIORITY_SUITES:
-        result.reasons.append(f"{len(result.priority_suites)} changed Swift suites: no priority shard"
-                              f" (over {MAX_PRIORITY_SUITES}, its filter stalls swift-testing)")
-        result.priority_suites = set()
     read = lambda path: any(matches(path, r) for name in tests for r in graph["targets"][name].get("reads", []))  # noqa: E731
     # The fast tiers: a web nit or a CI change lands in minutes. ci-web's bundle --check stands in for
     # the app compile; actionlint, the CI tests and the routing replay check CI changes. A file a Mac
@@ -1608,6 +1603,11 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     for name in tests:
         if name in changed_targets or closure(graph, {name}) & changed_targets:
             result.tests.add(name)
+    try:  # then the suites that use what changed, capped (its own module: R6; a sparse checkout lacking it: none)
+        shard = importlib.import_module("swift_dependent_suites").shard
+        result.priority_suites = shard(root, graph, changed, result, MAX_PRIORITY_SUITES, ISOLATED_PRIORITY_SUITES)
+    except ImportError:
+        pass
     if changed_targets & daemon_closure or changed_targets & set(DAEMON_DIRECT_TARGETS):
         result.daemon = True
         result.reasons.append(

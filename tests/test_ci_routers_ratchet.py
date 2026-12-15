@@ -24,7 +24,8 @@ ROUTERS = {  # name: (max lines, workflows that may name it)
 # Modules split out of a router to bring it under its number (cmux-infra lane/router-ratchet-split, 2026-12-13): each
 # has a number of its own, so the router's logic cannot grow back through them.
 PARTS = {  # router: {module: max lines}
-    "cmux_next_route": {"cmux_next_rust_inputs": 72},
+    # swift_dependent_suites: the PR Swift shard's dependent suites (2026-12-14), called lazily, importing no router.
+    "cmux_next_route": {"cmux_next_rust_inputs": 72, "swift_dependent_suites": 188},
     "detect_ci_change_areas": {"ci_source_refs": 415, "ci_package_closure": 282},
 }
 # The scripts that import a router, counted 2026-12-13 (tests excluded). A workflow that lists a router's file only in

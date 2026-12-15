@@ -12,6 +12,8 @@ import base64
 import datetime as dt
 import gzip
 import importlib.util
+import io
+import contextlib
 import json
 import os
 import re
@@ -496,6 +498,26 @@ class EvaluateTests(unittest.TestCase):
         (host, _, why), _ = pick_mod.evaluate_all(env(runners), Api([loop_run(1), main_run], building_b), now=NOW)
         self.assertEqual(host, SIGNER_A, why)
         self.assertIn("an idle signer with no nightly-next-one", why)
+
+    def test_an_rc_delta_job_on_the_pinned_runner_holds_it(self):
+        """SIGNER_CONTENTION: run 49472809056 (2026-12-15 05:54Z) pinned nightly-next-one to one signer runner as "an
+        idle signer with no nightly-next-one for it" while rc/v2.0.0 run 49401538246's generate-nightly-deltas
+        (universal) had held that runner since 05:45Z, and the Mac's second signer runner sat idle. Any live job
+        of an open nightly.yml run holds its runner, and the pick says so in one loud line."""
+        held = f"{SIGNER_A}-{POOL}"
+        rc_run = {"id": 88, "status": "in_progress", "event": "workflow_dispatch", "display_title": "Nightly",
+                  "head_branch": "rc/v2.0.0"}
+        delta = {"name": "generate-nightly-deltas (universal)", "status": "in_progress", "runner_name": held,
+                 "run_id": 88, "started_at": "2026-11-20T23:51:00Z"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            (host, pin, why), _ = pick_mod.evaluate_all(env(), Api([rc_run], {88: [delta]}), now=NOW)
+        self.assertNotEqual(pin, pick_mod.pin_for(held), why)
+        self.assertIn(f"nightly signer-contention: {SIGNER_A} held by run 88/generate-nightly-deltas (universal)",
+                      out.getvalue())
+        # the census alone (the read lists no such job): the runner is free again
+        (host, pin, why), _ = pick_mod.evaluate_all(env(), Api([rc_run], {88: []}), now=NOW)
+        self.assertEqual(pin, pick_mod.pin_for(held), why)
 
     def test_a_failed_main_build_read_keeps_the_pick(self):
         def get(path):

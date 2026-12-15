@@ -197,7 +197,7 @@ BUSY_PIN_MAX_S = 30 * 60
 # nightly.yml off nightly-next only when some signer Mac must drain, so the usual pick makes no extra call.
 # build-nightly-app runs in nightly-build-app.yml, so the jobs API names it "build-nightly-app / build-nightly-app".
 LONG_DRAIN_JOBS = ("build-nightly-app", "build-nightly-app / build-nightly-app", "build-sign-notarize-nightly")
-MAX_DRAIN_RUNS = 4
+MAX_DRAIN_RUNS = 6
 # TRUSTED_MAIN_DRAIN (nightly-next runs 49082448293 and 49108732801, 2026-12-13): a signer Mac's trusted-main runner
 # runs main's seed and build-nightly-app back to back (signer B, 12-12..13: seed p50 1279 s, max 3097 s;
 # build-nightly-app p50 2867 s; only the Ghostty helper, p50 83 s, is short). A seed is in no nightly.yml run, so
@@ -785,9 +785,15 @@ def earlier_verdict(text: str) -> str | None:
 # nightly-next-one jobs after its 600 s drain bound, and the build ran 40 min. The pick now always reads the open
 # nightly.yml runs off nightly-next for their running LONG_DRAIN_JOBS and counts each one's runner busy (as
 # LIVE_JOBS_ARE_BUSY does for loop jobs), so that Mac ranks with the hosts drained behind a build.
+# SIGNER_CONTENTION (nightly-next runs 49472809056 and 49474947506, 2026-12-15): the pick pinned nightly-next-one to a
+# signer runner as "an idle signer with no nightly-next-one for it" while rc/v2.0.0 run 49401538246's
+# generate-nightly-deltas held that very runner (since 05:45Z; the census predated it), and that Mac's second signer
+# runner sat idle. LIVE_MAIN_BUILDS kept only LONG_DRAIN_JOBS, so an rc delta or tail job held nothing. Every live
+# job (with a runner) of those runs now counts its runner busy; long_drain_runners still keeps the long builds alone.
+# A job on a signer runner the census showed idle prints one loud line (contention_lines).
 def main_long_builds(own: str, get: Callable[[str], Any]) -> list[Mapping[str, Any]]:
-    """LIVE_MAIN_BUILDS: the in_progress LONG_DRAIN_JOBS jobs (with a runner) of the open nightly.yml runs off
-    nightly-next, other than own. Advisory: a failed read is [] and keeps the pick without them."""
+    """LIVE_MAIN_BUILDS: the in_progress jobs (with a runner) of the open nightly.yml runs off nightly-next, other
+    than own (SIGNER_CONTENTION). Advisory: a failed read is [] and keeps the pick without them."""
     out: list[Mapping[str, Any]] = []
     try:
         others = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
@@ -795,8 +801,8 @@ def main_long_builds(own: str, get: Callable[[str], Any]) -> list[Mapping[str, A
         runs = [run for run in others if run.get("head_branch") != "nightly-next" and str(run.get("id")) != own]
         for run in runs[:MAX_DRAIN_RUNS]:
             for job in get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]:
-                if job.get("status") == "in_progress" and job.get("name") in LONG_DRAIN_JOBS and job.get("runner_name"):
-                    out.append(job)
+                if job.get("status") == "in_progress" and job.get("runner_name"):
+                    out.append(job)  # SIGNER_CONTENTION: every live job holds its runner, not only a long build
     except Exception as error:  # noqa: BLE001
         print(f"::warning title=nightly-next signer pick::long drain read failed ({type(error).__name__})")
         return []
@@ -810,7 +816,15 @@ def long_drain_runners(runners: Sequence[Mapping[str, Any]], holders: Sequence[M
     drains = {name for names in drain_holders(busy_runner_names(runners, [*holders, *builds]), by_host).values()
               for name in names}
     return {str(job.get("runner_name")): f"{job.get('name')} since {job.get('started_at') or '?'}"
-            for job in builds if str(job.get("runner_name") or "") in drains}
+            for job in builds if str(job.get("runner_name") or "") in drains and job.get("name") in LONG_DRAIN_JOBS}
+
+
+def contention_lines(runners: Sequence[Mapping[str, Any]], builds: Sequence[Mapping[str, Any]]) -> list[str]:
+    """SIGNER_CONTENTION: one line per live job of another run on a signer runner the census showed idle."""
+    idle = {str(r.get("name")) for found in signers(runners).values() for r in found if not r.get("busy")}
+    return [f"nightly signer-contention: {member(str(job.get('runner_name')))} held by run {job.get('run_id') or '?'}/"
+            f"{job.get('name')} on {job.get('runner_name')} since {job.get('started_at') or '?'} (the census showed it idle)"
+            for job in builds if str(job.get("runner_name") or "") in idle]
 
 
 def take_verdicts(holders: list, jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]],
@@ -944,6 +958,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             else:
                 print("nightly-next signer pick: every signer has a corrupt-workspace failure; keeping them all")
         builds = main_long_builds(own, get)  # LIVE_MAIN_BUILDS
+        for line in contention_lines(runners, builds):
+            print(f"::warning title=nightly signer-contention::{line}")
         long_drains = long_drain_runners(runners, holders, builds)
         live = [*holders, *builds]
         chosen = pick(runners, live, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm,
