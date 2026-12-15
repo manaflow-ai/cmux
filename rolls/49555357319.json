@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49555357319",
+  "recorded_at": "2026-12-15T14:01:25Z",
+  "reason": "cmux-tui edabdefbd9c0 changes the image's cmux-tui (pinned d25a261df232)",
+  "dry_run": false,
+  "cmux_tui": "edabdefbd9c0b9572d8fb2dbe64a383a4cfb3ec3",
+  "fixes": [
+    {
+      "sha": "8be824c1e427adf2fb772d4bdafc5dace849f7e7",
+      "mergedAt": "2026-12-15T13:12:14Z",
+      "subject": "acpmux: a restore of one chat's history never holds a prompt to another chat (#84567)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T14:01:25Z",
+    "snapshot_id": "sh-c07d7517aa5142d0880d4505580fe3f7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49555357319): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "170cdad49ea9aec7d0e4da79a3a4776eeae47792",
+    "image": "cloud-native-auto-edabdefb-49555357319-1",
+    "revision": "ci-49555357319-1",
+    "at": "2026-12-15T14:01:25Z"
+  },
+  "rolled_back": false
+}
