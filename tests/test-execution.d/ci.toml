@@ -1674,6 +1674,11 @@ path = "tests/test_ci_steps_own_copy_loads.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_swift_isolation_typecheck.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swift_isolation_typecheck.py"
+
+[[test]]
 path = "tests/test_ci_swift_packages_linux_cache.py"
 lane = "linux-guard"
 
