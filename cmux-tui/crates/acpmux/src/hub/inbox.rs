@@ -320,6 +320,17 @@ pub(super) struct Item {
     pub(super) reader: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
+/// A condition acknowledged by this session. The journal keeps this state across restarts.
+#[derive(Debug, Clone)]
+pub(super) struct InboxAck {
+    pub(super) condition: String,
+    pub(super) actor: String,
+    pub(super) why: Option<String>,
+    pub(super) at: u64,
+    pub(super) severity: u8,
+    pub(super) causes: Vec<String>,
+}
+
 /// The waiting `session/prompt` of an inbox message.
 type Waiter = tokio::sync::watch::Sender<Option<super::queue::Answer>>;
 
@@ -335,6 +346,8 @@ impl Inbox {
 pub struct Inbox {
     /// The page rule's fold table (`inbox_page_rule.rs`): a program's repeated alarm text.
     pub(super) folds: page_rule::Folds,
+    /// Conditions this session has acknowledged, keyed by sender-scoped condition.
+    pub(super) acks: std::collections::HashMap<String, InboxAck>,
     surge_rate: surge::SurgeRate,
     surge_counts: Arc<StdMutex<surge::Counts>>,
     pub(super) items: Vec<Item>,
@@ -586,10 +599,15 @@ fn notice_of(provenance: Option<&Value>, text: &str) -> Option<Value> {
     tool_notice_of(provenance).or_else(|| crate::notice_read::read(text))
 }
 
-/// A notice's condition (`notice_read::condition_key`): its sender and its title past its counts.
+/// A notice's condition (`notice_read::condition_key`), honoring an explicit sender key.
 fn notice_key(notice: &Value) -> Option<String> {
     let field = |k: &str| notice.get(k).and_then(Value::as_str);
-    Some(crate::notice_read::condition_key(field("sender").unwrap_or_default(), field("title")?))
+    Some(page_rule::key_for(field("sender").unwrap_or_default(), field("title"), field("condition")))
+}
+
+pub(super) fn item_condition(item: &Item) -> Option<String> {
+    let notice = item.tool_notice.as_ref().or_else(|| crate::notice_read::read(&item.text))?;
+    notice_key(notice)
 }
 
 /// Whether a prompt's provenance is a notice's.
@@ -1806,6 +1824,57 @@ impl Hub {
         Ok(
             json!({"sessionId": target.id, "promptId": prompt_id, "threadId": key, "accepted": accepted}),
         )
+    }
+
+    /// Acknowledge the condition represented by a thread or prompt id for this session.
+    pub fn inbox_ack(
+        &self,
+        session: &Session,
+        target: &str,
+        why: Option<&str>,
+    ) -> Result<Value, RpcError> {
+        let (ack, thread) = {
+            let mut inbox = session.inbox();
+            let item = inbox
+                .items
+                .iter()
+                .rev()
+                .find(|i| i.prompt_id == target || i.thread == target)
+                .ok_or_else(|| RpcError::invalid_params("inbox.ack_target: no matching prompt or thread"))?;
+            let notice = item.tool_notice.as_ref().or_else(|| crate::notice_read::read(&item.text));
+            let Some(notice) = notice else {
+                return Err(RpcError::invalid_params("inbox.ack_notice: target has no condition notice"));
+            };
+            let sender = notice.get("sender").and_then(Value::as_str).unwrap_or(&item.from);
+            let title = notice.get("title").and_then(Value::as_str);
+            let condition = notice.get("condition").and_then(Value::as_str);
+            let key = page_rule::key_for(sender, title, condition);
+            let severity = match notice.get("severity").and_then(Value::as_str) {
+                Some("fire") => 2,
+                Some("warn") => 1,
+                _ => 0,
+            };
+            let ack = InboxAck {
+                condition: key.clone(),
+                actor: session.read_meta(|m| m.name.clone()),
+                why: why.map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned),
+                at: now_ms(),
+                severity,
+                causes: page_rule::causes_for(condition, title),
+            };
+            inbox.acks.insert(key, ack.clone());
+            (ack, item.thread.clone())
+        };
+        self.append(
+            session,
+            "mux",
+            "inbox_acked",
+            json!({"condition": ack.condition, "actor": ack.actor, "why": ack.why,
+                   "at": ack.at, "severity": ack.severity, "causes": ack.causes}),
+        );
+        self.inbox_review(session);
+        Ok(json!({"sessionId": session.id, "threadId": thread, "condition": ack.condition,
+                  "ackedBy": ack.actor, "ackedAt": ack.at, "why": ack.why}))
     }
 }
 

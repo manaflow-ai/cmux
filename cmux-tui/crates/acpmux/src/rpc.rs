@@ -764,6 +764,8 @@ pub mod method {
     pub const MUX_INBOX_THREAD: &str = "_acpmux/inbox_thread";
     /// An answer in an inbox thread, to its sender's inbox: `{sessionId, threadId, text}`.
     pub const MUX_INBOX_REPLY: &str = "_acpmux/inbox_reply";
+    /// Acknowledge a condition in an inbox thread: `{sessionId, threadId, why?}`.
+    pub const MUX_INBOX_ACK: &str = "_acpmux/inbox_ack";
     /// Bind a surge thread to its resolved recipient session: `{sessionId, threadId}`.
     pub const MUX_INBOX_SUBSCRIPTION_SET: &str = "_acpmux/inbox_subscription_set";
     /// Remove a surge thread binding: `{sessionId, threadId}`.

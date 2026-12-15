@@ -61,6 +61,10 @@ pub(super) struct Message<'a> {
     pub(super) fire: bool,
     /// A tool's notice's title.
     pub(super) title: Option<&'a str>,
+    /// An explicit stable cause key supplied by the notice sender.
+    pub(super) condition: Option<&'a str>,
+    /// Notice severity, when the message carries a structured notice.
+    pub(super) severity: Option<&'a str>,
     pub(super) text: &'a str,
 }
 
@@ -221,10 +225,51 @@ fn foldable(m: &Message<'_>) -> bool {
 fn fold_key(m: &Message<'_>) -> String {
     match m.title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(title) => {
-            format!("{}\n{}", m.from.trim(), crate::notice_read::condition_key("", title))
+            let condition = m.condition.filter(|c| !c.trim().is_empty()).unwrap_or(title);
+            format!("{}\n{}", m.from.trim(), normalize_condition(condition))
         }
         None => format!("{}\n\n{}", m.from.trim(), m.text.trim()),
     }
+}
+
+/// The sender-scoped condition used by ack state and folding.
+pub(super) fn condition_key(m: &Message<'_>) -> String {
+    key_for(m.from, m.title, m.condition)
+}
+
+pub(super) fn key_for(from: &str, title: Option<&str>, condition: Option<&str>) -> String {
+    let value = condition.filter(|c| !c.trim().is_empty()).or(title).unwrap_or_default();
+    format!("{}\n{}", from.trim(), normalize_condition(value))
+}
+
+pub(super) fn causes_for(condition: Option<&str>, title: Option<&str>) -> Vec<String> {
+    condition
+        .filter(|c| !c.trim().is_empty())
+        .or(title)
+        .unwrap_or_default()
+        .split([',', '|', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_condition)
+        .collect()
+}
+
+fn normalize_condition(condition: &str) -> String {
+    condition.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+pub(super) fn severity_rank(m: &Message<'_>) -> u8 {
+    match m.severity.unwrap_or_default() {
+        "fire" => 2,
+        "warn" => 1,
+        _ if m.fire => 2,
+        _ => 0,
+    }
+}
+
+/// Cause tokens let a sender grow an affected set and force a fresh page.
+pub(super) fn causes(m: &Message<'_>) -> Vec<String> {
+    causes_for(m.condition, m.title)
 }
 
 /// The verdict on `m` at `now` (Unix ms); `None` when it cannot be read: it wakes as before.

@@ -400,6 +400,9 @@ pub struct SendNotice {
     /// The notice's one-line title (at most 200 characters).
     #[arg(long, value_name = "TITLE", requires = "notice")]
     pub title: Option<String>,
+    /// Stable cause key shared by repeats of this notice.
+    #[arg(long, value_name = "CONDITION", requires = "notice")]
+    pub condition: Option<String>,
     /// Who sends the notice, a tool or role (default: --from, ACPMUX_FROM, else this session's
     /// name).
     #[arg(long, value_name = "NAME", requires = "notice")]
@@ -501,6 +504,12 @@ pub struct SessionInboxTarget {
     pub thread: Option<String>,
     #[arg(long)]
     pub unread: bool,
+    /// Acknowledge a thread or prompt id and quiet its condition until it changes.
+    #[arg(long, value_name = "THREAD_OR_PROMPT_ID", conflicts_with_all = ["search", "subscribe", "unsubscribe", "subscriptions", "thread"])]
+    pub ack: Option<String>,
+    /// Why the condition was acknowledged.
+    #[arg(long, requires = "ack")]
+    pub why: Option<String>,
 }
 
 #[derive(Args)]

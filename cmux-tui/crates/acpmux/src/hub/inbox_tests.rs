@@ -1791,6 +1791,8 @@ fn page_msg<'a>(
         human: false,
         fire: false,
         title: None,
+        condition: None,
+        severity: None,
         text,
     }
 }

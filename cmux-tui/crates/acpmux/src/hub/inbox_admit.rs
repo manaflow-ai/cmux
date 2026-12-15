@@ -173,6 +173,16 @@ impl Hub {
             .and_then(|n| n.get("title"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let notice_condition = tool_notice
+            .as_ref()
+            .and_then(|n| n.get("condition"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let notice_severity = tool_notice
+            .as_ref()
+            .and_then(|n| n.get("severity"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let page_message = page_rule_on.then(|| page_rule::Message {
             class,
             from: sender,
@@ -182,6 +192,8 @@ impl Hub {
                     == Some("authenticated_human"),
             fire: fire_notice(tool_notice.as_ref()) || page_rule::fire_text(&text),
             title: notice_title.as_deref(),
+            condition: notice_condition.as_deref(),
+            severity: notice_severity.as_deref(),
             text: &text,
         });
         let thread = match &tool_notice {
@@ -212,8 +224,19 @@ impl Hub {
                 return Err(super::super::queue::moving_error(session));
             }
             let now = now_ms();
-            let verdict =
+            let mut verdict =
                 page_message.as_ref().and_then(|m| page_rule::judge(&inbox.folds, m, now));
+            if let Some(message) = page_message.as_ref()
+                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message))
+            {
+                let same_causes = ack.causes == page_rule::causes(message);
+                let same_or_lower_severity = page_rule::severity_rank(message) <= ack.severity;
+                if same_causes && same_or_lower_severity && !message.fire {
+                    inbox.acks.remove(&ack.condition);
+                } else if same_causes && same_or_lower_severity {
+                    verdict = Some(page_rule::Verdict::Fold);
+                }
+            }
             let wakes_now = verdict.map_or(wakes_before_rule, |v| v == page_rule::Verdict::Page);
             // A continuation that may still fire brings a turn, but no sooner notice for FYIs
             // alone (router review of #38603 at 8991049, F1).

@@ -3275,7 +3275,7 @@ async fn dispatch_method(
                 _ => hub.inbox_subscriptions(&s),
             }
         }
-        method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY => {
+        method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY | method::MUX_INBOX_ACK => {
             let s = hub.resolve(session_key(&params)?)?;
             // The person's, or the chat's own agent's: no other session reads or answers for it.
             // An old acpmux CLI or an agent's shell that declared no terminal is an agent's too
@@ -3338,6 +3338,10 @@ async fn dispatch_method(
                         }
                     }
                     Ok(reply)
+                }
+                method::MUX_INBOX_ACK => {
+                    let why = text_of("why");
+                    Ok(hub.inbox_ack(&s, thread()?, why)?)
                 }
                 _ => {
                     let text = text_of("text")

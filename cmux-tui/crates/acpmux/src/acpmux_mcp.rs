@@ -218,9 +218,11 @@ fn base_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "thread": {"type": "string", "description": "The threadId."},
-                    "text": {"type": "string", "description": "The answer, self-contained."}
+                    "text": {"type": "string", "description": "The answer, self-contained."},
+                    "action": {"type": "string", "enum": ["reply", "ack"], "description": "Acknowledge the condition instead of replying."},
+                    "why": {"type": "string", "description": "Why the condition was acknowledged."}
                 },
-                "required": ["thread", "text"]
+                "required": ["thread"]
             }
         },
         {
@@ -738,6 +740,21 @@ async fn inbox_tool(daemon: &Arc<Client>, session: &str, name: &str, args: &Valu
         return error_result("this server runs in no acpmux chat".to_owned());
     }
     let thread = arg(args, "thread");
+    if name == "inbox_reply" && args.get("action").and_then(Value::as_str) == Some("ack") {
+        let Some(thread) = thread else {
+            return error_result("thread is required".to_owned());
+        };
+        let reply = daemon
+            .request(
+                method::MUX_INBOX_ACK,
+                json!({"sessionId": session, "threadId": thread, "why": args.get("why").and_then(Value::as_str)}),
+            )
+            .await;
+        return match reply {
+            Ok(v) => ok(format!("Acknowledged {}.", v.get("condition").and_then(Value::as_str).unwrap_or(thread)), v),
+            Err(e) => refusal(e),
+        };
+    }
     let reply = match (name, thread) {
         ("inbox_reply", Some(thread)) => {
             let Some(text) =
