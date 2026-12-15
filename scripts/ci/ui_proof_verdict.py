@@ -144,6 +144,10 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
 LOOK_WAIT = "Visual change, "
+# The failures a newer trusted record can answer: a look that could not run, and a record's own failure (verdict()).
+# The stale sweep reruns the gate over a record posted after any of them, so the newest record at the head decides.
+RECORD_FAILED = ("UI proof at this head failed", "UI proof failed: ")
+ANSWERABLE_FAILURES = (LOOK_FAILED, *RECORD_FAILED)
 # A look that could not run for the fleet's own reasons, not the change's: the display Mac's Screen Recording refused
 # (screencapture: "could not create image from window"), or the controller down (503, timeout, restarting). Its
 # record says the look did not run (run result "error") and the gate stays a LOOK_WAIT pending, never failure: the
@@ -1408,8 +1412,11 @@ def rerun_run(repo: str, run: str, tokens: list[str]) -> str:
 
 
 def answered_failures(prs: list[dict]) -> list[dict]:
-    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED): a record
-    posted after it answers it, and only a gate rerun reads that record. 2026-11-28, cmux#63752: the sweep posted
+    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED) or a record's
+    failure (RECORD_FAILED): a record posted after it answers it, and only a gate rerun reads that record.
+    2026-12-14, cmux#81988 (fde3a4199f): the gate posted "UI proof at this head failed: look" at 22:45Z over a failing
+    web-flows record, a hot-verify look passed and its trusted record landed at 23:38Z, and nothing reran the gate:
+    the sweep reread only look failures, so the older record's failure stood over the newer pass. 2026-11-28, cmux#63752: the sweep posted
     "no look result within 6 h" at 11:25Z, a fleet look passed and its record landed at 11:37Z, and the gate was
     never rerun (the record was posted by hand after the look's own post queued); the sweep reread only pendings, so
     the failure stood and land-judge refused the merge with every other check green."""
@@ -1418,7 +1425,7 @@ def answered_failures(prs: list[dict]) -> list[dict]:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
         if ctx.get("state") == "FAILURE" and ctx.get("createdAt") and \
-                str(ctx.get("description") or "").startswith(LOOK_FAILED):
+                str(ctx.get("description") or "").startswith(ANSWERABLE_FAILURES):
             out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"],
                         "description": ctx.get("description") or ""})
     return out

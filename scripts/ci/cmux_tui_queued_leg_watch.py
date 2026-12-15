@@ -45,7 +45,11 @@ def never_started(job: dict) -> bool:
 def verdict(jobs: list[dict], now: float, stall_seconds: float = STALL_SECONDS) -> tuple[str, list[dict]]:
     """("started" | "stalled" | "wait", the legs it names). started: every leg has a runner, the watch ends.
     stalled: a leg waited stall_seconds with no runner and no leg is running. wait: anything else."""
-    legs = [j for j in jobs if str(j.get("name") or "").startswith(LEG_PREFIXES)]
+    # A skipped leg never builds and never takes a runner: it is no evidence the real legs started. cmux run
+    # 49409946718 (2026-12-14 22:34:36Z) listed only its two skipped Windows legs when the watch first read it, so
+    # the watch ended "every build leg has a runner" a minute before the three real legs were created; they then sat
+    # queued on Blacksmith's 16 vCPU size 45+ min and the feat-cmux-next channel fell 66 min behind main.
+    legs = [j for j in jobs if str(j.get("name") or "").startswith(LEG_PREFIXES) and j.get("conclusion") != "skipped"]
     if not legs:
         return "wait", []
     queued = [j for j in legs if never_started(j)]

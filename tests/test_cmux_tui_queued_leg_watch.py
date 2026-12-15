@@ -47,6 +47,20 @@ class VerdictTests(unittest.TestCase):
     def test_no_legs_yet_waits(self):
         self.assertEqual(watch.verdict([{"name": "cmux-tui tree preflight", "status": "completed"}], NOW)[0], "wait")
 
+    def test_skipped_legs_alone_do_not_end_the_watch(self):
+        # cmux run 49409946718 (2026-12-14 22:34:36Z): the skipped Windows legs (`build / build acpmux
+        # x86_64-pc-windows-gnu (Linux)`) were the only legs listed, so the watch read "every build leg has a runner"
+        # and ended; the three real legs were created a minute later and sat queued on Blacksmith for over 45 min.
+        skipped = {"name": "build / build acpmux x86_64-pc-windows-gnu (Linux)", "status": "completed",
+                   "conclusion": "skipped", "runner_name": None, "runner_id": None, "created_at": "2026-12-10T09:59:00Z"}
+        linux = {**skipped, "name": "build-linux / build acpmux x86_64-pc-windows-gnu (Linux)"}
+        self.assertEqual(watch.verdict([skipped, linux], NOW)[0], "wait")
+
+    def test_a_skipped_leg_beside_a_stalled_one_still_stalls(self):
+        skipped = {"name": "build / build acpmux x86_64-pc-windows-gnu (Linux)", "status": "completed",
+                   "conclusion": "skipped", "runner_name": None, "created_at": "2026-12-10T09:30:00Z"}
+        self.assertEqual(watch.verdict([skipped, leg("aarch64-apple-darwin", minutes=16)], NOW)[0], "stalled")
+
     def test_a_queued_job_that_had_a_runner_is_not_stalled(self):
         self.assertEqual(watch.verdict([leg("aarch64-apple-darwin", "queued", 30, "r3")], NOW)[0], "started")
 
