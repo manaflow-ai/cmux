@@ -37,7 +37,8 @@ import Testing
         #expect(shown(at: room(3)).ids == ["inspector", "changes", "chat-menu"])
         #expect(shown(at: room(2)).ids == ["inspector", "chat-menu"])
         #expect(shown(at: room(1)).ids == ["chat-menu"])
-        #expect(shown(at: 1).ids == ["chat-menu"], "More stays even with no room")
+        // With no room at all (a 1 pt bar) More hides rather than draw over the tabs (`PaneToolbarView.layout()`).
+        #expect(shown(at: 1).ids == [], "More draws outside a bar with no room")
     }
 
     /// The folded tools are the ones the chat's "..." lists, in the row's order.
