@@ -10769,7 +10769,8 @@
         "before": true,
         "limit": true,
         "runId": true,
-        "sessionId": true
+        "sessionId": true,
+        "toolUseId": true
       },
       "type": "object"
     },

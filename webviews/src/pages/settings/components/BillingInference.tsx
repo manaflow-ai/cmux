@@ -121,22 +121,23 @@ function MemberRows({
 }) {
   const keys = useMemo(() => members.map((member) => member.id), [members]);
   // The first row has no space above it: a kind of its own, so its height stands for no other row.
-  const rowWindow = useCardWindow(keys, MEMBER_ROW_ESTIMATE, (index) => (index === 0 ? "first" : ""));
-  const { items: windowRows } = rowWindow;
+  const {
+    items: windowRows,
+    list: listRef,
+    padBottom,
+    onFocus,
+    onBlur,
+    measure: measureRow,
+  } = useCardWindow(keys, MEMBER_ROW_ESTIMATE, (index) => (index === 0 ? "first" : ""));
   return (
-    <div
-      ref={rowWindow.list}
-      style={{ paddingBottom: rowWindow.padBottom }}
-      onFocus={rowWindow.onFocus}
-      onBlur={rowWindow.onBlur}
-    >
+    <div ref={listRef} style={{ paddingBottom: padBottom }} onFocus={onFocus} onBlur={onBlur}>
       {windowRows.map(({ index, key, gap }) => {
         const member = members[index]!;
         return (
           <Fragment key={key}>
             {windowGap(gap)}
             <div
-              ref={rowWindow.measure}
+              ref={measureRow}
               data-index={index}
               className={`flex items-baseline justify-between gap-4${index > 0 ? " pt-1" : ""}`}
               data-billing-member={member.id}
