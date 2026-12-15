@@ -23,8 +23,8 @@ struct WebDevOverrideEngineRepickTests {
         try Data(page.utf8).write(to: root.appendingPathComponent("index.html"))
     }
 
-    /// A page shown in Chromium, in a window, at `hash` and scrolled to `scrollY` (what its state
-    /// capture answers).
+    /// A page shown in Chromium, in a window, loaded, at `hash` and scrolled to `scrollY` (what its
+    /// state capture answers).
     private func shownInChromium(_ hosting: FakeChromiumHosting, scrollY: Int, hash: String = "#/start") async throws -> (PageWebView, FakeChromiumPage, NSWindow) {
         hosting.onMade = { page in
             page.answer = { method, params in
@@ -42,6 +42,10 @@ struct WebDevOverrideEngineRepickTests {
         await view.chromiumStart?.value
         let page = try #require(hosting.made.first)
         try #require(view.chromiumPage != nil)
+        // The host reports the document's load event, as Chromium does for a shown page; a page
+        // still loading waits out its safe point (PageGracefulReload's "page.loading", 10 s).
+        page.onEvent?(.finished)
+        try #require(view.loaded)
         return (view, page, window)
     }
 
