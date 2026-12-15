@@ -43,11 +43,16 @@ dead_tokens=" "
 dispatch() {
   local wf="$1" err tok n=0
   shift
-  local -a toks=("${GH_TOKEN:-}")
+  local -a toks=()
+  [[ -n "${CMUX_TUI_TREE_DISPATCH_TOKEN:-}" ]] && toks+=("$CMUX_TUI_TREE_DISPATCH_TOKEN")
+  [[ -n "${GH_TOKEN:-}" ]] && toks+=("$GH_TOKEN")
   read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
   # ${a[@]+...}: bash 3.2 (a Mac) reads an empty array under set -u as unbound.
-  toks+=(${spares[@]+"${spares[@]}"})
-  for tok in "${toks[@]}"; do
+  local spare
+  for spare in ${spares[@]+"${spares[@]}"}; do
+    [[ -n "$spare" && "$spare" != "${CMUX_TUI_TREE_DISPATCH_TOKEN:-}" ]] && toks+=("$spare")
+  done
+  for tok in ${toks[@]+"${toks[@]}"}; do
     n=$((n + 1))
     [[ -n "$tok" ]] || continue
     [[ "$dead_tokens" == *" $n "* ]] && continue
@@ -58,6 +63,11 @@ dispatch() {
     if [[ "$err" == *"HTTP 401"* || "$err" == *"Bad credentials"* ]]; then
       dead_tokens+="$n "
       echo "::warning title=CI token expired (HTTP 401)::request-tree: token $n of ${#toks[@]} answered HTTP 401 Bad credentials (an expired or revoked App token; a CI_POOL_TOKEN_* secret read at job start expires after 1 h); skipped for the rest of this step"
+      continue
+    fi
+    if [[ "$err" == *"HTTP 403"* && "$err" == *"Resource not accessible by integration"* ]]; then
+      dead_tokens+="$n "
+      echo "request-tree: token $n of ${#toks[@]} lacks actions:write (HTTP 403 Resource not accessible by integration); skipped for the rest of this step" >&2
       continue
     fi
     echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
@@ -78,14 +88,56 @@ if published; then echo "request-tree: tree $key is published; nothing to reques
 # arm64 artifacts run, and "Bundle the cmux-tui client" failed after 1500 s. Only an rc_dry=intel dispatch builds
 # x86_64 on this branch, so an RC build asks for that one, once: a queued or running RC Intel artifacts run
 # (its run-name) is taken as the publisher.
+run_making_progress() {
+  local p
+  p="$(bash "$pin" run-progress "$1" 2>/dev/null || true)"
+  [[ "$p" == building || "$p" == rebuilding || "$p" == compiling ]]
+}
+
 if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+  # On a real rc/* branch (e.g. refs/heads/rc/v2.0.0), feat-cmux-next may have already moved to a newer tree key.
+  # Dispatch cmux-tui-artifacts.yml on the RC branch itself (which natively sets CMUX_TUI_DARWIN_X86_64=1 and publishes
+  # this exact commit's universal tree) whenever no active run for this commit is making progress.
+  if [[ "${GITHUB_REF:-}" == refs/heads/rc/* ]]; then
+    branch="${GITHUB_REF#refs/heads/}"
+    if run_making_progress "$commit"; then
+      echo "request-tree: cmux-tui artifacts run on $branch for ${commit:0:12} is already making progress; not dispatching another"
+      exit 0
+    fi
+    echo "request-tree: tree $key has no published universal client and no progressing publisher on $branch; dispatching cmux-tui-artifacts.yml on $branch" >&2
+    if dispatch cmux-tui-artifacts.yml; then
+      echo "request-tree: dispatched cmux-tui-artifacts.yml on $branch for tree $key of ${commit:0:12}"
+      # Wait briefly for GitHub to register the new run so the caller's await-tree-client.sh does not immediately
+      # check before it is visible and abort on an older stalled run for the same commit.
+      deadline=$(( $(date +%s) + grace ))
+      while (( $(date +%s) < deadline )); do
+        if published || run_making_progress "$commit"; then
+          echo "request-tree: dispatched publisher for ${commit:0:12} on $branch is now active"
+          exit 0
+        fi
+        sleep "$poll"
+      done
+      exit 0
+    fi
+    echo "request-tree: no token could dispatch cmux-tui-artifacts.yml on $branch (errors above)" >&2
+    exit 1
+  fi
   rc_title="cmux-tui artifacts (RC Intel dry run)"
   if live="$(gh run list --repo "$repo" --workflow cmux-tui-artifacts.yml --branch "$branch" --event workflow_dispatch \
-      --limit 20 --json status,displayTitle,databaseId \
-      --jq "[.[] | select(.displayTitle == \"$rc_title\" and .status != \"completed\") | .databaseId] | first // empty" 2>/dev/null)" \
+      --limit 20 --json status,displayTitle,databaseId,headSha \
+      --jq "[.[] | select(.displayTitle == \"$rc_title\" and .status != \"completed\") | \"\(.databaseId) \(.headSha // \"\")\"] | first // empty" 2>/dev/null)" \
       && [[ -n "$live" ]]; then
-    echo "request-tree: RC Intel artifacts run $live is building a universal tree; not dispatching another"
-    exit 0
+    read -r live_id live_sha _ < <(printf '%s\n' "$live")
+    live_stalled=0
+    if [[ "$live_sha" =~ ^[0-9a-f]{40}$ ]]; then
+      prog="$(bash "$pin" run-progress "$live_sha" 2>/dev/null || true)"
+      [[ "$prog" == stalled\ * || "$prog" == failed\ * ]] && live_stalled=1
+    fi
+    if (( live_stalled == 0 )); then
+      echo "request-tree: RC Intel artifacts run $live_id is building a universal tree; not dispatching another"
+      exit 0
+    fi
+    echo "request-tree: existing RC Intel artifacts run $live_id is $prog; dispatching a fresh one" >&2
   fi
   echo "request-tree: tree $key has no published universal client; dispatching cmux-tui-artifacts.yml rc_dry=intel on $branch" >&2
   if dispatch cmux-tui-artifacts.yml -f rc_dry=intel; then
