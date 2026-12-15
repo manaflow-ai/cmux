@@ -1,4 +1,5 @@
 name: Seed SwiftPM manifests
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 
 # Seeds SwiftPM's evaluated-manifest cache (scripts/ci/swiftpm-manifest-cache.sh)
 # for the macOS 15 pool. Compile admission restores it read-only;

@@ -1,4 +1,5 @@
 name: Customize copy-paste prompts (cold model, nightly)
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 
 # Every copy-paste prompt in skills/cmux-extension-author/prompts/ handed, as a person would paste it, to a fresh
 # Claude Code in an empty folder (scripts/cmux-next/ext-recipe-cold-model.py --prompts). A prompt passes only when
