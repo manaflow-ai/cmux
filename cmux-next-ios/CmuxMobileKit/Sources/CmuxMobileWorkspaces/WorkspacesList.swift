@@ -2495,6 +2495,7 @@ struct ConnectMacEmptyState: View {
     let switchTeam: ((String) -> Void)?
     let noMacsForAccount: Bool
     let openAccount: (() -> Void)?
+    @AppStorage(DevSwitch.ondeviceLinux.key) private var ondeviceLinuxSwitch = DevSwitch.ondeviceLinux.defaultValue
 
     var body: some View {
         ScrollView {
@@ -2529,6 +2530,11 @@ struct ConnectMacEmptyState: View {
                     .padding(.bottom, 28)
                 }
                 ConnectMacSteps(email: email, onlineMac: nil, noMacsForAccount: noMacsForAccount, openAccount: openAccount)
+                // Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): a workspace on the phone itself.
+                if OnDeviceLinuxLauncher.offers(ondeviceLinuxSwitch) {
+                    OnDeviceLinuxOfferButton { OnDeviceLinuxLauncher.shared.open() }
+                        .padding(.top, 28)
+                }
             }
             .padding(.horizontal, theme.metrics.sideMargin)
             .frame(maxWidth: .infinity)

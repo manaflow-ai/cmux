@@ -51,6 +51,7 @@ public struct RootView: View {
     /// The review demo account's Cloud Chief is running (started here, since that
     /// account has no live coordinator to start it).
     @State private var reviewDemoChief = false
+    @State private var ondeviceLinux = OnDeviceLinuxLauncher.shared
     /// The launch handed off straight to Welcome: Welcome is cut in (it
     /// redraws the launch mark and plays its intro) instead of crossfading.
     /// Fixed for the session, so a Welcome rebuilt mid-intro keeps playing;
@@ -221,6 +222,15 @@ public struct RootView: View {
         .onChange(of: billingOn) { _, _ in
             syncBilling(signedIn: auth.isResolved ? auth.isSignedIn : nil)
         }
+        // Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`), from Connect your Mac or the empty
+        // Workspaces list: over every screen, so setup is where it was when it closes.
+        .fullScreenCover(isPresented: $ondeviceLinux.isPresented) {
+            OnDeviceLinuxScreen(auth: auth, accountStore: store)
+        }
+        #if DEBUG
+        // `-cmux-mobile-ondevice-linux-open`: opens it at launch (captures, UI tests).
+        .task { if CommandLine.arguments.contains("-cmux-mobile-ondevice-linux-open") { ondeviceLinux.open() } }
+        #endif
         // Settings → Require Face ID (audit B11).
         .cmuxMobileAppLock(enabled: settings.requireFaceID)
         .task {

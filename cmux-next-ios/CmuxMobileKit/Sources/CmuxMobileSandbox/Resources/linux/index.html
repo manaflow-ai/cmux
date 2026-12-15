@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- On-device Linux (CmuxMobileSandbox): the page the app's hidden WKWebView loads from cmux-linux://guest/.
+     linux-host.js boots the v86 guest; this page only passes its events to the app and the app's calls to it.
+     Bytes cross the bridge as base64 of a binary string (one char per byte). -->
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
+<body>
+<script src="libv86.js"></script>
+<script src="linux-host.js"></script>
+<script>
+(function () {
+  "use strict";
+  const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.linux;
+  function post(event) {
+    if (event.type === "tty") event = { type: "tty", data: btoa(event.data) };
+    else if (event.type === "exec") event = Object.assign({}, event, { output: event.output });
+    if (bridge) bridge.postMessage(event);
+  }
+  window.addEventListener("error", (e) => post({ type: "phase", phase: "error", detail: { code: "script_error", message: String(e.message || e) } }));
+  let host = null;
+  window.cmuxLinux = {
+    start(options) {
+      if (host) return;
+      if (typeof V86 !== "function") {
+        post({ type: "phase", phase: "error", detail: { code: "asset_missing", message: "The emulator did not load." } });
+        return;
+      }
+      host = createLinuxHost(V86, Object.assign({ base: "" }, options || {}), post);
+    },
+    tty(b64) { if (host) host.sendTTY(atob(b64)); },
+    exec(id, command, timeoutMs) { if (host) host.exec(id, command, timeoutMs); },
+    resize(columns, rows) { if (host) host.resize(columns, rows); },
+    interrupt() { if (host) host.interruptAgent(); },
+  };
+  post({ type: "page", ready: true });
+})();
+</script>
+</body>
+</html>

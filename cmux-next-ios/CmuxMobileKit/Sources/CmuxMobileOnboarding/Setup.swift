@@ -693,6 +693,7 @@ private struct PairMacStep: View {
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(DevSwitch.ondeviceLinux.key) private var ondeviceLinuxSwitch = DevSwitch.ondeviceLinux.defaultValue
 
     var body: some View {
         // Read here, so the page follows each Mac's answer (live state is observable).
@@ -709,6 +710,10 @@ private struct PairMacStep: View {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,
             // so a press in flight when a Mac allows the phone still fires.
+            // Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): try cmux before a Mac answers.
+            if !ready, OnDeviceLinuxLauncher.offers(ondeviceLinuxSwitch) {
+                OnDeviceLinuxOfferButton { OnDeviceLinuxLauncher.shared.open() }
+            }
             let cta = PairMacCallToAction(macReady: ready)
             Button { perform(cta.action) } label: {
                 Text(LocalizedStringKey(cta.title))

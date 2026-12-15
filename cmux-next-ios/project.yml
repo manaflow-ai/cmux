@@ -74,6 +74,9 @@ settings:
     # (Debug and Demo, which define DEBUG) compile voice in; every other configuration compiles it
     # out (CmuxMobileVoice VoiceBuild) and carries none of the three keys (I56).
     CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "NO"
+    # The on-device Linux experiment's guest (CmuxMobileSandbox Resources/linux, about 12.5 MB with a GPL
+    # kernel): DEV builds only. Every other configuration drops it from the app before signing.
+    CMUX_MOBILE_ONDEVICE_LINUX: "NO"
     CMUX_MOBILE_DISPLAY_NAME: cmux
     # How this build names the phone to the account's Macs (Info.plist CmuxMobileInstanceLabel,
     # CmuxMobileLive DeviceInstanceName): the phone's name plus this label in parentheses. Each build
@@ -154,6 +157,7 @@ settings:
     Debug:
       CMUX_MOBILE_DEV_TAG: $(CMUX_MOBILE_TAG)
       CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "YES"
+      CMUX_MOBILE_ONDEVICE_LINUX: "YES"
     Release:
       CMUX_MOBILE_INSTANCE_LABEL: RELEASE
       # Release (the `xcodebuild archive` default) is a production build too.
@@ -163,6 +167,7 @@ settings:
       CMUX_MOBILE_INSTANCE_LABEL: DEMO
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG CMUX_MOBILE_DEMO
       CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "YES"
+      CMUX_MOBILE_ONDEVICE_LINUX: "YES"
       SWIFT_OPTIMIZATION_LEVEL: -O
     Production:
       CMUX_MOBILE_INSTANCE_LABEL: PROD
@@ -398,6 +403,14 @@ targets:
           plutil -replace NSSpeechRecognitionUsageDescription -string "Turn your voice notes for Chief into text on this device. Audio is not sent for recognition." "$plist"
           # The Action Button Chief call keeps recording while the phone is locked.
           plutil -replace UIBackgroundModes -json '["audio"]' "$plist"
+      # The on-device Linux experiment (DevSwitch onboarding.ondeviceLinux) exists only in DEV builds
+      # (Debug, Demo): every other build leaves its guest out (about 12.5 MB: the emulator, BIOS and a
+      # GPL Linux kernel), so nothing ships it. The app says "This build doesn't include Linux" then.
+      - name: On-device Linux guest
+        basedOnDependencyAnalysis: false
+        script: |
+          [ "${CMUX_MOBILE_ONDEVICE_LINUX}" = YES ] && exit 0
+          rm -rf "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CmuxMobileKit_CmuxMobileSandbox.bundle/linux"
     info:
       path: App/Info.plist
       properties:

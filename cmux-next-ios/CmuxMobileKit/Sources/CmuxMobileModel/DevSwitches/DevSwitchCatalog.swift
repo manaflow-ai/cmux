@@ -68,5 +68,6 @@ extension DevSwitches {
         .chatPagesAhead,
         .terminalDeflateStream,
         .chatStackStill,
+        .ondeviceLinux,
     ]
 }
