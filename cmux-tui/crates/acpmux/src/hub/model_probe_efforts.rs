@@ -17,10 +17,11 @@ use std::time::{Duration, Instant};
 
 /// The agent programs whose effort option follows the selected model and whose model switch is
 /// only that session's: OpenCode (and every provider harness it runs: GitHub Copilot, OpenRouter,
-/// whatever family their profile declares) and Pi through pi-acp, whose RPC `set_model` saves no
-/// default (pi-coding-agent's `setModel` writes settings only with `persist`). Another agent's switch
-/// may be the person's saved default, so an agent is added here only once that is checked.
-const PER_MODEL_FAMILIES: [&str; 2] = ["opencode", "pi"];
+/// whatever family their profile declares), Pi through pi-acp (whose RPC `set_model` saves no
+/// default), and DeepSeek (`dsh acp`, whose `session/set_config_option` is per-session and writes
+/// no saved default). Another agent's switch may be the person's saved default, so an agent is
+/// added here only once that is checked.
+const PER_MODEL_FAMILIES: [&str; 3] = ["opencode", "pi", "deepseek"];
 
 /// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
 /// were measured, so a few hundred models fit with room for a slow machine.
