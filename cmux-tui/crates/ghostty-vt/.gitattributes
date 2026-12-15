@@ -1,0 +1,3 @@
+# Fuzz inputs are raw bytes: diff them as binary.
+fuzz/corpus/** binary
+tests/fuzz_regressions/** binary
