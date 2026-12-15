@@ -344,6 +344,16 @@ public final class SidebarModel {
     /// The widths the sidebar may take: from ``minimumWidth`` to the `sidebarMaxWidth` tunable.
     public var widthRange: ClosedRange<CGFloat> { minimumWidth...max(minimumWidth, Metrics.sidebarMaxWidth) }
 
+    /// Moves the sidebar to a new default width (the `sidebarWidth` setting or the density's token
+    /// changed from `old` to `new`) only while it still sits at the old default. A width the person
+    /// dragged to stays, so a density round trip (Default > Comfy > Default) keeps it (#83982).
+    public func followDefaultWidth(from old: CGFloat, to new: CGFloat) {
+        guard old != new else { return }
+        let oldShown = min(max(old, widthRange.lowerBound), widthRange.upperBound)
+        guard abs(width - oldShown) < 0.5 else { return }
+        width = new
+    }
+
     /// Receives every intent. When nil, `send` applies intents locally.
     @ObservationIgnored public var onIntent: ((SidebarIntent) -> Void)?
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),

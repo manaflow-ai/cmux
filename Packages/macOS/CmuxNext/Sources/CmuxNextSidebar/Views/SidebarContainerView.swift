@@ -371,11 +371,12 @@ public final class SidebarContainerView: NSView {
     /// The default width the container last saw (internal for tests).
     private(set) var lastDefaultWidth: CGFloat?
 
-    /// When the user changes the sidebar width setting, adopt it.
+    /// When the default width changes (the setting or the density), an unresized sidebar adopts it;
+    /// a width the person chose stays (``SidebarModel/followDefaultWidth(from:to:)``).
     private func followDefaultWidth(_ value: CGFloat) {
         defer { lastDefaultWidth = value }
-        guard let last = lastDefaultWidth, last != value else { return }
-        model.width = value
+        guard let last = lastDefaultWidth else { return }
+        model.followDefaultWidth(from: last, to: value)
     }
 
     /// The width animation lays the sidebar out each frame and a hide ends

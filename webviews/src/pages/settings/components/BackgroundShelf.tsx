@@ -617,8 +617,8 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
         lastWallpaperOpacityRef.current = op;
         writeLastWallpaperOpacity(op);
       }
+      // Background visibility is the person's setting: None keeps it (#83982).
       if (bg !== "none") await store.set(BACKGROUND_KEY, "none");
-      if (op < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
       return;
     }
     const target = op >= 0.999 ? wallpaperOpacityToRestore() : null;
