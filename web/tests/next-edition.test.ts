@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 import middleware from "../proxy";
+import { siteHrefs } from "../app/[locale]/components/site-hrefs";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,15 @@ const locales = ["en", "ja", "pt-BR"];
 function request(path: string) {
   return middleware(new NextRequest(`https://cmux.com${path}`, { headers: { host: "cmux.com" } }));
 }
+
+test("the iOS header and footer use NEXT navigation without moving the iOS page", () => {
+  const next = siteHrefs("next", "/", true);
+  for (const path of ["/ios", "/ios/"]) {
+    expect(siteHrefs(undefined, path, true)).toEqual(next);
+  }
+  expect(siteHrefs(undefined, "/docs/ios", true).edition).toBe("classic");
+  expect(nextEditionRoute("/ja/ios", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+});
 
 describe("cmux NEXT copy of the site, before launch", () => {
   test("cmux NEXT's own pages serve under /next, kept out of search", () => {
