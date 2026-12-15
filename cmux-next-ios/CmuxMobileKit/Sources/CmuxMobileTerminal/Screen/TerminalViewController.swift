@@ -499,6 +499,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        #if DEBUG
+        TerminalDirtyProbe.install()
+        #endif
         view.backgroundColor = terminalBackground
         // Chrome, glass and the keyboard follow the terminal theme (its Mac's look).
         overrideUserInterfaceStyle = terminalInterfaceStyle
@@ -1023,7 +1026,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // wt-fling-b: the page waited at the reader's rows, black).
             if let document, let y = TerminalScrollGate.interimOffset(
                 frame: surface.frame.minY..<surface.frame.maxY, document: 0..<document.contentHeight(cellHeight: cell.height),
-                current: scrollView.contentOffset.y, target: target, viewport: view.bounds.height),
+                current: scrollView.contentOffset.y, target: target, viewport: legibleHeight),
                abs(y - scrollView.contentOffset.y) > 0.5 {
                 settingOffset = true
                 scrollView.contentOffset.y = y
@@ -1335,7 +1338,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         JumpPillRise.set(pill, shown: shown)
         #if DEBUG
         // Probe (scratch): which views wait for a layout when the pill shows, and what each costs.
-        if CommandLine.arguments.contains("-CmuxMobileJumpPillProbe"), let window = view.window {
+        if TerminalDirtyProbe.on, let window = view.window {
+            TerminalDirtyProbe.dump("dirty probe shown=\(shown)", page: view) { line in
+                sizingLog.notice("\(line, privacy: .public)")
+            }
             var dirty: [UIView] = []
             func walk(_ v: UIView) {
                 if v.layer.needsLayout() { dirty.append(v) }
@@ -1351,7 +1357,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 var depth = 0
                 var up = v.superview
                 while let u = up { depth += 1; up = u.superview }
-                lines.append(String(format: "%.1f ms d%d ", ms, depth) + String(String(describing: type(of: v)).prefix(150)))
+                let above = view.isDescendant(of: v) ? "above " : "aside "
+                let owner = (v.next as? UIViewController).map { " of " + String(String(describing: type(of: $0)).prefix(70)) } ?? ""
+                let parent = v.superview.map { " in " + String(String(describing: type(of: $0)).prefix(40)) } ?? ""
+                lines.append(String(format: "%.1f ms d%d ", ms, depth) + above + String(String(describing: type(of: v)).prefix(60)) + owner + parent)
             }
             let start = CACurrentMediaTime()
             view.layoutIfNeeded()
@@ -1387,7 +1396,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard jumpRowSpace.constant != space else { return }
         jumpRowSpace.constant = space
         #if DEBUG
-        if CommandLine.arguments.contains("-CmuxMobileJumpPillProbe") {
+        if TerminalDirtyProbe.on {
             // Probe (scratch): the stack's own pass, then each host's, then the commit.
             let t0 = CACurrentMediaTime()
             bottomStack.superview?.layoutSubviews()
@@ -3125,7 +3134,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // viewport and a frame, and check next frame.
                 if waited >= TerminalScrollGate.maxWait, let document = self.document {
                     let y = TerminalScrollGate.fallbackOffset(frame: self.surface.frame.minY..<self.surface.frame.maxY,
-                                                              target: target, viewport: self.view.bounds.height)
+                                                              target: target, viewport: self.legibleHeight)
                     if abs(y - self.scrollView.contentOffset.y) > 0.5, y >= -self.scrollView.contentInset.top,
                        y <= document.contentHeight(cellHeight: self.cell.height) {
                         self.settingOffset = true
@@ -3584,7 +3593,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// While output streams, rows are parsed a display frame or more before the frame that draws
     /// them is presented, so the document's end is below it (`BottomGlide`).
     private var frameReach: CGFloat {
-        surface.frame.maxY - (scrollView.bounds.height - scrollView.contentInset.bottom)
+        surface.frame.maxY - legibleHeight
+    }
+
+    /// The page's height down to the key row and composer (or the keyboard): the rows a reader
+    /// sees. The rest of the page is under the stack's solid backing. The interim and fallback
+    /// offsets of a waiting move (`TerminalScrollGate`) are measured by it: by the page's full
+    /// height, rows parsed since the frame on screen (they are under the stack until their frame
+    /// comes) counted as rows that frame does not show, and a following page went back up by the
+    /// stack's height for a frame (102 pt once in about 6 runs of a finger scroll under a busy agent).
+    private var legibleHeight: CGFloat {
+        scrollView.bounds.height - scrollView.contentInset.bottom
     }
 
     /// Stops Jump to bottom's glide where it is. The caller sets the state;
