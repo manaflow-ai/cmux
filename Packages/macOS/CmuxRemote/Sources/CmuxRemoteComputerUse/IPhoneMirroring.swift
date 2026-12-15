@@ -60,7 +60,7 @@ struct IPhoneMirroring: Sendable {
             case .noWindow: "iPhone Mirroring has no window"
             case .inUse: "iPhone Mirroring paused because the iPhone is unlocked and in use; lock it to mirror it"
             case .notConnected: "iPhone Mirroring shows no phone (it is connecting or waiting for the person)"
-            case .permission(let what): "\(what) permission is not granted to cmux Remote"
+            case .permission(let what): "\(what) permission is not granted to the cmux Helper"
             case .badRequest(let why): why
             case .failed(let why): why
             }

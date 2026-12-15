@@ -7493,127 +7493,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "اسمح لـcmux Remote بتسجيل الشاشة وتسهيلات الاستخدام في إعدادات النظام > الخصوصية والأمن."
+            "value": "اسمح لـcmux Helper بتسجيل الشاشة وتسهيلات الاستخدام في إعدادات النظام > الخصوصية والأمن."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dozvolite cmux Remote snimanje ekrana i pristupačnost u System Settings > Privacy & Security."
+            "value": "Dozvolite cmux Helper snimanje ekrana i pristupačnost u System Settings > Privacy & Security."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Giv cmux Remote adgang til skærmoptagelse og tilgængelighed i Systemindstillinger > Anonymitet og sikkerhed."
+            "value": "Giv cmux Helper adgang til skærmoptagelse og tilgængelighed i Systemindstillinger > Anonymitet og sikkerhed."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Erlaube cmux Remote Bildschirmaufnahme und Bedienungshilfen in Systemeinstellungen > Datenschutz & Sicherheit."
+            "value": "Erlaube cmux Helper Bildschirmaufnahme und Bedienungshilfen in Systemeinstellungen > Datenschutz & Sicherheit."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow cmux Remote Screen Recording and Accessibility in System Settings > Privacy & Security."
+            "value": "Allow cmux Helper Screen Recording and Accessibility in System Settings > Privacy & Security."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Permite a cmux Remote la grabación de pantalla y la accesibilidad en Ajustes del Sistema > Privacidad y seguridad."
+            "value": "Permite a cmux Helper la grabación de pantalla y la accesibilidad en Ajustes del Sistema > Privacidad y seguridad."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Autorisez l’enregistrement de l’écran et l’accessibilité pour cmux Remote dans Réglages Système > Confidentialité et sécurité."
+            "value": "Autorisez l’enregistrement de l’écran et l’accessibilité pour cmux Helper dans Réglages Système > Confidentialité et sécurité."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Consenti a cmux Remote registrazione schermo e accessibilità in Impostazioni di Sistema > Privacy e sicurezza."
+            "value": "Consenti a cmux Helper registrazione schermo e accessibilità in Impostazioni di Sistema > Privacy e sicurezza."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "システム設定 >「プライバシーとセキュリティ」で、cmux Remoteに画面収録とアクセシビリティを許可してください。"
+            "value": "システム設定 >「プライバシーとセキュリティ」で、cmux Helperに画面収録とアクセシビリティを許可してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "អនុញ្ញាតឱ្យ cmux Remote ថតអេក្រង់ និង Accessibility នៅក្នុង System Settings > Privacy & Security។"
+            "value": "អនុញ្ញាតឱ្យ cmux Helper ថតអេក្រង់ និង Accessibility នៅក្នុង System Settings > Privacy & Security។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux Remote에 화면 기록과 손쉬운 사용을 허용하세요."
+            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux Helper에 화면 기록과 손쉬운 사용을 허용하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Gi cmux Remote skjermopptak og tilgjengelighet i Systeminnstillinger > Personvern og sikkerhet."
+            "value": "Gi cmux Helper skjermopptak og tilgjengelighet i Systeminnstillinger > Personvern og sikkerhet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zezwól cmux Remote na nagrywanie ekranu i dostępność w Ustawieniach systemowych > Prywatność i ochrona."
+            "value": "Zezwól cmux Helper na nagrywanie ekranu i dostępność w Ustawieniach systemowych > Prywatność i ochrona."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Permita a gravação de tela e a acessibilidade ao cmux Remote em Ajustes do Sistema > Privacidade e Segurança."
+            "value": "Permita a gravação de tela e a acessibilidade ao cmux Helper em Ajustes do Sistema > Privacidade e Segurança."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Разрешите cmux Remote запись экрана и универсальный доступ в Системных настройках > Конфиденциальность и безопасность."
+            "value": "Разрешите cmux Helper запись экрана и универсальный доступ в Системных настройках > Конфиденциальность и безопасность."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "อนุญาตการบันทึกหน้าจอและการช่วยการเข้าถึงให้ cmux Remote ในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
+            "value": "อนุญาตการบันทึกหน้าจอและการช่วยการเข้าถึงให้ cmux Helper ในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux Remote’a Ekran Kaydı ve Erişilebilirlik izni verin."
+            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux Helper’a Ekran Kaydı ve Erişilebilirlik izni verin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Дозвольте cmux Remote запис екрана й Доступність у Системних параметрах > Приватність і безпека."
+            "value": "Дозвольте cmux Helper запис екрана й Доступність у Системних параметрах > Приватність і безпека."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cho phép cmux Remote ghi màn hình và trợ năng trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
+            "value": "Cho phép cmux Helper ghi màn hình và trợ năng trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux Remote 录屏和辅助功能。"
+            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux Helper 录屏和辅助功能。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux Remote 螢幕錄製和輔助使用。"
+            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux Helper 螢幕錄製和輔助使用。"
           }
         }
       }
@@ -8017,127 +8017,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update cmux to use iPhone Use: its Computer Use helper is too old."
+            "value": "Update cmux to use iPhone Use: the cmux Helper is too old."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "حدّث cmux لاستخدام iPhone Use: مساعد Computer Use فيه قديم جدًا."
+            "value": "حدّث cmux لاستخدام iPhone Use: إصدار cmux Helper قديم جدًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ažurirajte cmux da biste koristili iPhone Use: njegov Computer Use pomoćnik je prestar."
+            "value": "Ažurirajte cmux da biste koristili iPhone Use: cmux Helper je prestar."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opdater cmux for at bruge iPhone Use: dens Computer Use-hjælper er for gammel."
+            "value": "Opdater cmux for at bruge iPhone Use: cmux Helper er for gammel."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aktualisiere cmux, um iPhone Use zu nutzen: Sein Computer Use-Helfer ist zu alt."
+            "value": "Aktualisiere cmux, um iPhone Use zu nutzen: cmux Helper ist zu alt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actualiza cmux para usar iPhone Use: su asistente de Computer Use es demasiado antiguo."
+            "value": "Actualiza cmux para usar iPhone Use: cmux Helper es demasiado antiguo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mettez à jour cmux pour utiliser iPhone Use : son assistant Computer Use est trop ancien."
+            "value": "Mettez à jour cmux pour utiliser iPhone Use : cmux Helper est trop ancien."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aggiorna cmux per usare iPhone Use: il suo helper di Computer Use è troppo vecchio."
+            "value": "Aggiorna cmux per usare iPhone Use: cmux Helper è troppo vecchio."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use を使うには cmux をアップデートしてください。Computer Use ヘルパーが古すぎます。"
+            "value": "iPhone Use を使うには cmux をアップデートしてください。cmux Helper が古すぎます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីប្រើ iPhone Use៖ កម្មវិធីជំនួយ Computer Use របស់វាចាស់ពេក។"
+            "value": "ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីប្រើ iPhone Use៖ cmux Helper ចាស់ពេក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use를 사용하려면 cmux를 업데이트하세요. Computer Use 도우미가 너무 오래되었습니다."
+            "value": "iPhone Use를 사용하려면 cmux를 업데이트하세요. cmux Helper가 너무 오래되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oppdater cmux for å bruke iPhone Use: Computer Use-hjelperen er for gammel."
+            "value": "Oppdater cmux for å bruke iPhone Use: cmux Helper er for gammel."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zaktualizuj cmux, aby używać iPhone Use: jego pomocnik Computer Use jest zbyt stary."
+            "value": "Zaktualizuj cmux, aby używać iPhone Use: cmux Helper jest zbyt stary."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Atualize o cmux para usar o iPhone Use: o assistente do Computer Use é antigo demais."
+            "value": "Atualize o cmux para usar o iPhone Use: o cmux Helper é antigo demais."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Обновите cmux, чтобы использовать iPhone Use: его помощник Computer Use слишком старый."
+            "value": "Обновите cmux, чтобы использовать iPhone Use: cmux Helper слишком старый."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อัปเดต cmux เพื่อใช้ iPhone Use: ตัวช่วย Computer Use ของมันเก่าเกินไป"
+            "value": "อัปเดต cmux เพื่อใช้ iPhone Use: cmux Helper เก่าเกินไป"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use'u kullanmak için cmux'u güncelleyin: Computer Use yardımcısı çok eski."
+            "value": "iPhone Use'u kullanmak için cmux'u güncelleyin: cmux Helper çok eski."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Оновіть cmux, щоб користуватися iPhone Use: його помічник Computer Use застарий."
+            "value": "Оновіть cmux, щоб користуватися iPhone Use: cmux Helper застарий."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hãy cập nhật cmux để dùng iPhone Use: trình trợ giúp Computer Use của nó quá cũ."
+            "value": "Hãy cập nhật cmux để dùng iPhone Use: cmux Helper quá cũ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请更新 cmux 以使用 iPhone Use：它的 Computer Use 助手版本过旧。"
+            "value": "请更新 cmux 以使用 iPhone Use：cmux Helper 版本过旧。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請更新 cmux 以使用 iPhone Use：它的 Computer Use 輔助程式版本過舊。"
+            "value": "請更新 cmux 以使用 iPhone Use：cmux Helper 版本過舊。"
           }
         }
       }

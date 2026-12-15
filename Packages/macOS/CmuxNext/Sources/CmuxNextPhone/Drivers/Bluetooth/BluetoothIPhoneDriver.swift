@@ -232,7 +232,7 @@ enum BluetoothStrings {
         t("phone.bluetooth.helperOff", "Allow cmux to use Bluetooth (Settings > iPhone Use).")
     }
     static var helperOutdated: String {
-        t("phone.bluetooth.helperOutdated", "Update cmux to use iPhone Use: its Computer Use helper is too old.")
+        t("phone.bluetooth.helperOutdated", "Update cmux to use iPhone Use: the cmux Helper is too old.")
     }
     static var pair: String {
         t("phone.bluetooth.pair", "On your iPhone, open Settings > Bluetooth and tap this Mac, then Pair.")

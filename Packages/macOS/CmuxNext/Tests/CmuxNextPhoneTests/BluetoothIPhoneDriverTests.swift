@@ -37,7 +37,7 @@ import Testing
     @Test func eachMissingStepIsOneSentence() async {
         #expect(await Self.driver(FakeBluetoothHost(connected: false)).readiness("UDID") == .needsSetup(BluetoothStrings.pair))
         #expect(await Self.driver(FakeBluetoothHost(connected: true), wired: nil).readiness("UDID") == .needsSetup(BluetoothStrings.connectCable))
-        let permission = BluetoothHostError(code: "permission", message: "Bluetooth permission is not granted to cmux Remote")
+        let permission = BluetoothHostError(code: "permission", message: "Bluetooth permission is not granted to the cmux Helper")
         #expect(await Self.driver(FakeBluetoothHost(refusal: permission)).readiness("UDID") == .needsSetup(BluetoothStrings.permission))
         let off = BluetoothHostError.parse("this cmux has no cmux Remote (the daemon does not run it)")
         #expect(off.code == BluetoothHostError.unavailable)

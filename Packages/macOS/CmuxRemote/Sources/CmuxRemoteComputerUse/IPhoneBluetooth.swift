@@ -42,7 +42,7 @@ final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `c
         var description: String {
             switch self {
             case .unavailable: "this Mac's Bluetooth cannot act as a keyboard and pointer"
-            case .permission(let what): "\(what) permission is not granted to cmux Remote"
+            case .permission(let what): "\(what) permission is not granted to the cmux Helper"
             case .notConnected: "no Bluetooth HID channel to the iPhone is open"
             case .noFrame: "the iPhone's capture device gave no frame"
             case .badRequest(let why): why

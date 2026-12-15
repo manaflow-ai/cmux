@@ -39,7 +39,7 @@ import Testing
 
     @Test func aBluetoothProblemMarksNoStepCurrent() {
         // The helper refused (outdated, unavailable): Trust and Bluetooth are done, the line says what's wrong.
-        let states = Self.states(.unavailable("Update cmux to use iPhone Use: its Computer Use helper is too old."))
+        let states = Self.states(.unavailable("Update cmux to use iPhone Use: the cmux Helper is too old."))
         #expect(states[.trust] == .done && states[.macBluetooth] == .done)
         #expect(!states.values.contains(.current))
     }

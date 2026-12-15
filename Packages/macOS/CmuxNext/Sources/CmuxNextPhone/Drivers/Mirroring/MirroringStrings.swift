@@ -16,7 +16,7 @@ struct MirroringStrings {
         t("phone.mirroring.otherPhone", "iPhone Mirroring is set up with another iPhone. Choose this one in System Settings > Desktop & Dock.")
     }
     static var permission: String {
-        t("phone.mirroring.permission", "Allow cmux Remote Screen Recording and Accessibility in System Settings > Privacy & Security.")
+        t("phone.mirroring.permission", "Allow cmux Helper Screen Recording and Accessibility in System Settings > Privacy & Security.")
     }
     static var helperOff: String {
         t("phone.mirroring.helperOff", "Turn on Computer Use in cmux to drive iPhone Mirroring.")
