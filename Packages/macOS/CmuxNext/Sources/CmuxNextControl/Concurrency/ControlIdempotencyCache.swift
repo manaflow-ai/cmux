@@ -79,17 +79,7 @@ public final class ControlIdempotencyCache: Sendable {
             if items.count == 1 { return items.removeLast() }
             let minimum = items[0]
             items[0] = items.removeLast()
-            var parent = 0
-            let total = items.count
-            while true {
-                let left = (parent << 1) + 1
-                if left >= total { break }
-                let right = left + 1
-                let smallest = (right < total && items[right].sequence < items[left].sequence) ? right : left
-                if items[parent].sequence <= items[smallest].sequence { break }
-                items.swapAt(parent, smallest)
-                parent = smallest
-            }
+            siftDown(from: 0)
             return minimum
         }
 
@@ -97,17 +87,20 @@ public final class ControlIdempotencyCache: Sendable {
             items.removeAll { !isLive($0) }
             guard items.count > 1 else { return }
             for start in stride(from: (items.count >> 1) - 1, through: 0, by: -1) {
-                var parent = start
-                let total = items.count
-                while true {
-                    let left = (parent << 1) + 1
-                    if left >= total { break }
-                    let right = left + 1
-                    let smallest = (right < total && items[right].sequence < items[left].sequence) ? right : left
-                    if items[parent].sequence <= items[smallest].sequence { break }
-                    items.swapAt(parent, smallest)
-                    parent = smallest
-                }
+                siftDown(from: start)
+            }
+        }
+
+        private mutating func siftDown(from start: Int) {
+            var parent = start
+            let total = items.count
+            while (parent << 1) + 1 < total {
+                let left = (parent << 1) + 1
+                let right = left + 1
+                let smallest = (right < total && items[right].sequence < items[left].sequence) ? right : left
+                if items[parent].sequence <= items[smallest].sequence { break }
+                items.swapAt(parent, smallest)
+                parent = smallest
             }
         }
     }
