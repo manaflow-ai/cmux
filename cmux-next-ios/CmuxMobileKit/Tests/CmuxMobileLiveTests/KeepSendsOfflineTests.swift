@@ -59,6 +59,39 @@ import Testing
         }
     }
 
+    @Test func chatMailboxRequiresACapableMacAndAnEligibleSend() {
+        #expect(HeldSend.supported(by: ["mailbox-chat-send-v1"]))
+        #expect(HeldSend.supported(by: ["mailbox-send-v1"]))
+        #expect(!HeldSend.supported(by: ["mailbox-withdraw-v1"]))
+        let now = Date()
+        var send = HeldSend(macID: "mac-1", sessionID: "s1", promptID: UUID().uuidString.lowercased(),
+                            text: String(repeating: "é", count: 2048), steer: true, tappedAt: now)
+        #expect(send.canPost(at: now))
+        #expect(!send.canPost(at: now.addingTimeInterval(86_400)))
+        send.promptID = "legacy-id"
+        #expect(!send.canPost(at: now))
+    }
+
+    @Test func stopReturnsTextThatCannotFitInTheMailbox() async throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (hub, _, source, store) = try await openChat(Mac(), directory: folder)
+        let mailbox = Mailbox()
+        defer { mailbox.finish(applied: false) }
+        hub.heldSendMailbox = mailbox
+        await hub.bind(nil)
+        let text = String(repeating: "é", count: 2049)
+        _ = try #require(store.send(prompt: text))
+        await settle { source.heldPrompts.count == 1 && store.isRunning }
+        store.cancel()
+        await settle { store.returnedDraft != nil }
+        #expect(mailbox.posts.isEmpty)
+        #expect(store.returnedDraft?.text == text)
+        #expect(source.heldPrompts.isEmpty)
+        var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        #expect(disk.load().isEmpty)
+    }
+
     @Test func onlyAMacAcknowledgementAdvancesTheMailboxInTapOrder() async throws {
         let mac = Mac()
         let folder = directory()
@@ -116,7 +149,7 @@ import Testing
         defer { mailbox.finish(applied: false) }
         hub.heldSendMailbox = mailbox
         let first = UUID().uuidString.lowercased()
-        let tapped = Date(timeIntervalSince1970: 1_800_000_000)
+        let tapped = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
         disk.put(.init(promptID: first, text: "one", steer: true, tappedMs: tapped.timeIntervalSince1970 * 1000,
                        blocks: [.object(["type": .string("text"), "text": .string("one")])]))

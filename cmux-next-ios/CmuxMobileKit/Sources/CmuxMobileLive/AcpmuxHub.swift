@@ -1692,6 +1692,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
               mailbox.holdsSends(accountID: summary.accountID, macID: summary.macID) else { return }
         let send = HeldSend(macID: summary.macID, sessionID: sessionID, promptID: prompt.promptID,
                             text: prompt.text, steer: prompt.steer, tappedAt: Date(timeIntervalSince1970: entry.tappedMs / 1000))
+        guard send.canPost(at: Date()) else { return }
         heldPrompts[0].resend = true
         mailboxSubmissions.insert(send.promptID)
         mailboxTask = Task { [weak self] in

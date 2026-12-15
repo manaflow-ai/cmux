@@ -259,7 +259,7 @@ pub const CAPABILITIES: [&str; 9] = [
     "cloud-acpmux-v1",
     "needs-you-v1",
     "appearance-v1",
-    "mailbox-send-v1",
+    "mailbox-chat-send-v1",
     DAEMON_DEFLATE_STREAM,
 ];
 /// In [`CAPABILITIES`]: the host frames a `daemon` channel that asks as one deflate stream.
@@ -2562,6 +2562,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                "mailbox-chat-send-v1",
                 DAEMON_DEFLATE_STREAM
             ]
         );
@@ -2579,6 +2580,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                "mailbox-chat-send-v1",
                 DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
