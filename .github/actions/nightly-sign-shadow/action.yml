@@ -33,7 +33,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: ${{ inputs.mode != 'join' }}
+    # Submission exports the selected client and route to later steps of this job.
+    # Comparison reuses them so controller discovery cannot consume its wait budget.
+    - if: ${{ inputs.mode == 'sync' || inputs.mode == 'submit' || inputs.mode == 'start' }}
       uses: ./.github/actions/fleet-client
       with:
         controller: ${{ inputs.controller }}
@@ -92,7 +94,7 @@ runs:
         if [[ -z "$id" ]]; then say "### Signer shadow parity: not run (no submitted step in $receipt)"; exit 0; fi
         [[ -d "$LIVE_APP" ]] || { say "### Signer shadow parity: not run (no live signed app at $LIVE_APP)"; exit 0; }
         log="$RUNNER_TEMP/signer-shadow.log"
-        client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+        client="${CMUX_CI_CLIENT:-}"
         if ! [[ -x "$client" ]]; then
           say "### Signer shadow parity: not run (no build-fleet client on $RUNNER_NAME)"
           exit 0
