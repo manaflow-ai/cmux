@@ -27,8 +27,8 @@ fn wheel_buttons_scroll_and_others_click() {
     assert_eq!(
         out,
         [
-            InputEvent::Scroll { dx: 0, dy: -100, precise: false },
-            InputEvent::Scroll { dx: 100, dy: 0, precise: false },
+            InputEvent::Scroll { dx: 0, dy: 100, precise: false },
+            InputEvent::Scroll { dx: -100, dy: 0, precise: false },
             InputEvent::Button { button: 3, down: true },
             InputEvent::Button { button: 3, down: false },
         ]

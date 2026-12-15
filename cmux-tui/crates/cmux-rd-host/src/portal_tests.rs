@@ -110,32 +110,39 @@ fn viewer_input_maps_to_evdev_notify_calls() {
     let key = |usage, down| InputEvent::Key { usage, down };
     // HID 0x04 is A, evdev KEY_A is 30.
     assert_eq!(
-        input_calls(&key(0x0007_0004, true), (1.0, 1.0)),
+        input_calls(&key(0x0007_0004, true), (1.0, 1.0), &mut Default::default()),
         [InputCall::Key { code: 30, down: true }]
     );
-    assert!(input_calls(&key(0x000c_00e9, true), (1.0, 1.0)).is_empty());
+    assert!(input_calls(&key(0x000c_00e9, true), (1.0, 1.0), &mut Default::default()).is_empty());
     assert_eq!(
-        input_calls(&InputEvent::Pointer { x: 200, y: 100 }, (0.5, 0.5)),
+        input_calls(&InputEvent::Pointer { x: 200, y: 100 }, (0.5, 0.5), &mut Default::default()),
         [InputCall::Motion { x: 100.0, y: 50.0 }]
     );
     let button = |button| InputEvent::Button { button, down: true };
     assert_eq!(
-        input_calls(&button(1), (1.0, 1.0)),
+        input_calls(&button(1), (1.0, 1.0), &mut Default::default()),
         [InputCall::Button { code: BTN_LEFT, down: true }]
     );
     assert_eq!(
-        input_calls(&button(3), (1.0, 1.0)),
+        input_calls(&button(3), (1.0, 1.0), &mut Default::default()),
         [InputCall::Button { code: BTN_RIGHT, down: true }]
     );
-    assert!(input_calls(&button(4), (1.0, 1.0)).is_empty());
+    assert!(input_calls(&button(4), (1.0, 1.0), &mut Default::default()).is_empty());
     assert_eq!(
-        input_calls(&InputEvent::Scroll { dx: 250, dy: -300, precise: false }, (1.0, 1.0)),
+        input_calls(
+            &InputEvent::Scroll { dx: 250, dy: -300, precise: false },
+            (1.0, 1.0),
+            &mut Default::default()
+        ),
         [
-            InputCall::Axis { axis: AXIS_VERTICAL, steps: -3 },
-            InputCall::Axis { axis: AXIS_HORIZONTAL, steps: 2 }
+            // AppKit sign: dy -300 moves the content up (scrolls down), dx 250 moves it right (scrolls left).
+            InputCall::Axis { axis: AXIS_VERTICAL, steps: 3 },
+            InputCall::Axis { axis: AXIS_HORIZONTAL, steps: -2 }
         ]
     );
-    assert!(input_calls(&InputEvent::Text("hi".into()), (1.0, 1.0)).is_empty());
+    assert!(
+        input_calls(&InputEvent::Text("hi".into()), (1.0, 1.0), &mut Default::default()).is_empty()
+    );
 }
 
 #[test]

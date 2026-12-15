@@ -105,6 +105,12 @@ struct Setup {
     #[serde(default)]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     raise_refresh: bool,
+    /// The viewer's pane (`2880x1800@2`, `a=cmux-rd-view-size`): on Linux, this host's own
+    /// virtual display is sized to it for the session (`x11_fit`). A macOS host shares a real
+    /// display and fits its picture into `max_width` as before.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    view_size: Option<String>,
 }
 
 /// The session's profile: the viewer's choice, else `--encode-profile`, else standard. A
@@ -402,6 +408,10 @@ pub fn run(opts: &Opts) -> Res<()> {
     let capture = CaptureBackend::from_env(setup.capture.as_deref().or(opts.get("capture")))?;
     let view_only = view_only_for(&setup.scope, capture.applies_input())?;
     let display = session_display(opts, &setup);
+    // This host's own virtual display takes the viewer's pane size before anything reads its
+    // size (the display list, the capture opened during the handshake); put back at the end.
+    #[cfg(target_os = "linux")]
+    let fitted = crate::x11_fit::fit_for_session(&display, setup.view_size.as_deref());
     // The displays first, so the viewer can offer a display picker; then the session key.
     #[cfg(target_os = "linux")]
     say(linux_displays(capture, &display, setup.display.as_deref()));
@@ -456,6 +466,10 @@ pub fn run(opts: &Opts) -> Res<()> {
         Ok(reason) => reason,
         Err(e) => format!("failed: {e}"),
     };
+    #[cfg(target_os = "linux")]
+    if let Some(size) = fitted {
+        crate::x11_fit::restore(&display, size);
+    }
     if let Some(fallback) = carrier.link.take_fallback() {
         say(AppLine { fallback: Some(fallback), ..AppLine::default() });
     } else {
@@ -726,6 +740,10 @@ fn serve_session(
     // A viewer whose person turned on sharper Linux text gets OpenH264's screen usage.
     if crate::stream::offers_sharp_text(&opts.str_or("codec", crate::host::DEFAULT_CODEC)) {
         host_caps.push(cmux_rd_core::service::caps::SHARP_TEXT);
+    }
+    // A Mac viewer's Command as Control on a PC host (`mac_keys`); a Mac host takes it as is.
+    if !cfg!(target_os = "macos") {
+        host_caps.push(cmux_rd_core::service::caps::KEYS_MAC);
     }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);

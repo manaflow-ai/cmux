@@ -453,7 +453,7 @@ fn control_input_reaches_mutter_in_stream_pixels() {
     ];
     // mutter maps stream pixels to the monitor itself: no logical scale.
     for event in &events {
-        for call in crate::portal::input_calls(event, (1.0, 1.0)) {
+        for call in crate::portal::input_calls(event, (1.0, 1.0), &mut Default::default()) {
             session.notify(&call).unwrap();
         }
     }
@@ -466,7 +466,7 @@ fn control_input_reaches_mutter_in_stream_pixels() {
     got.sort();
     assert_eq!(
         got,
-        ["axis 0 -3", "button 272 true", "key 30 true", &format!("motion {STREAM} 200 100")]
+        ["axis 0 3", "button 272 true", "key 30 true", &format!("motion {STREAM} 200 100")]
     );
 }
 
