@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49509091910",
+  "recorded_at": "2026-12-15T09:52:01Z",
+  "reason": "cmux-tui 6e76bb910bb0 changes the image's cmux-tui (pinned 10b54be14657)",
+  "dry_run": false,
+  "cmux_tui": "6e76bb910bb04ca33f9b41bb96626200e5d3e09c",
+  "fixes": [
+    {
+      "sha": "6e76bb910bb04ca33f9b41bb96626200e5d3e09c",
+      "mergedAt": "2026-12-15T09:07:19+00:00",
+      "subject": "agent pane: remove the accepted account route from the refusal list (#84370)"
+    },
+    {
+      "sha": "e8fe6ea399d3f6b49843949d922bda6b8cf03872",
+      "mergedAt": "2026-12-15T08:59:40+00:00",
+      "subject": "perf(chat-markdown): eliminate O(N^2) emphasis/backtick scans, HashMap flatten, and Vec<char> clones (#84256)"
+    },
+    {
+      "sha": "56978707d156dbbd663a4df8ab77a9597c0df4b7",
+      "mergedAt": "2026-12-15T00:59:29-08:00",
+      "subject": "fix(cmux-tui): keep inbox notices pending across auto-resume (#84150)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T09:52:01Z",
+    "snapshot_id": "sh-e3f6123039464a66947ffd6d453372a1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49509091910): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c31cdc6e26066dfb5300ae1e5663686a8195a4b3",
+    "image": "cloud-native-auto-6e76bb91-49509091910-1",
+    "revision": "ci-49509091910-1",
+    "at": "2026-12-15T09:52:01Z"
+  },
+  "rolled_back": false
+}
