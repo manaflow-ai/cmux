@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "build": "4965956002001",
+  "notes": "notes/4965956002001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 84909,
+      "title": "iOS conversation: a photo or video returns to its bubble alone on iOS 27",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84909/opaque-after-video-close-dark.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84970,
+      "title": "Pack agent pane root assets",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84954,
+      "title": "fix(cmux-next): remove stale concentric container baseline entry",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84958,
+      "title": "Remove stale concentric container baseline entry",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81227,
+      "title": "ci: port nightly matrix-gate, helper-reuse, and R2 temp speedups",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84945,
+      "title": "CMUX-887 Retry interrupted Ghostty downloads before measuring WindowServer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84863,
+      "title": "refactor(acpmux): sink hub, server and peer pieces base calls into hub_parts (RFD 0280, base->hub -12)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84881,
+      "title": "ci(release): start the upload args with the delta flag so it is never empty",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84937,
+      "title": "ci(nightly): restore pinned Node before setup-node and check it after, in every nightly job",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84657,
+      "title": "acpmux: distinguish reused daemon lock PIDs by process identity",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84947,
+      "title": "Optimize automation summary clipping allocations",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84857,
+      "title": "ghostty-vt: Kitty upload bodies skip the per-byte tracker pass (Kitty frames 12 to 480+ MB/s through vt_write)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84802,
+      "title": "test(next layout): the divider hit test checks the part of a band inside the window",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83914,
+      "title": "iPhone sign-in: paste a code written in groups or in non-ASCII digits",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81162,
+      "title": "iPhone onboarding: a greeting, setup's progress, staged entrances, arriving notifications and a finale",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84661,
+      "title": "nightly: compare the signer shadow in its own job, off the signer",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84775,
+      "title": "test(next tabs): the closing-mode watch test closes a tab before the last, which holds the widths",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
