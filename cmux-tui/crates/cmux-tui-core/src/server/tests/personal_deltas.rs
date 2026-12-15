@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::server::cmd_subscribe::PERSONAL_DELTAS_CAPABILITY;
-use cmux_layout_reducer::personal_rows;
+use cmux_layout_reducer::{personal_pins, personal_rows};
 
 /// A phone that follows the personal rows by their change sets.
 struct PersonalPhone {
@@ -73,10 +73,24 @@ impl PersonalPhone {
                 .flatten()
                 .and_then(|changes| {
                     personal_rows::apply(self.held["workspaces"].as_array()?, changes)
+                })
+                // The pins' change set, when the event has one, goes in with the rows' or the
+                // reply is read.
+                .and_then(|rows| {
+                    let pins = match event.get("pins") {
+                        None => None,
+                        Some(changes) => {
+                            Some(personal_pins::apply(self.held["pins"].as_array()?, changes)?)
+                        }
+                    };
+                    Some((rows, pins))
                 });
             match next {
-                Some(rows) => {
+                Some((rows, pins)) => {
                     self.held["workspaces"] = Value::Array(rows);
+                    if let Some(pins) = pins {
+                        self.held["pins"] = Value::Array(pins);
+                    }
                     self.held["personal_revision"] = json!(revision);
                     self.applied += 1;
                 }
@@ -412,6 +426,90 @@ fn a_burst_of_adds_costs_a_following_phone_the_added_rows_not_the_whole_replies(
     // Last, so the read it takes is not counted above.
     let (held, fresh) = phone.held_and_fresh(&mux);
     assert_eq!(held, fresh, "the rows held are not the Mac's after the burst");
+    mux.shutdown();
+}
+
+/// The Mac app's add: it pins the new workspace to its window's room (`pin-workspace` on the
+/// daemon's own session, `WorkspaceSpawn`), creates it and places it at the bottom, so the `pins`
+/// of the reply change with every workspace it adds, not its rows alone. On a pair that was a
+/// whole `list-personal` read for most adds (31 and 30 of them for two bursts of 50, 1.74 and
+/// 1.89 MB, 2026-12-14): a pin's change carried no change set. Two bursts here: no whole read,
+/// and the reply held is the Mac's, pins and rows.
+#[test]
+fn adds_the_mac_app_pins_to_its_room_cost_a_following_phone_no_whole_read() {
+    let base = sized("CMUX_PERSONAL_BURST_BASE", 60);
+    let creates = sized("CMUX_PERSONAL_PINNED_CREATES", 50);
+    let mux = test_mux();
+    let app = app(&mux);
+    for index in 0..base {
+        create(&mux, &app, &format!("base-{index}"), false);
+    }
+    let mut actor = Line::subscribed(&mux, &[], false);
+    let made = actor
+        .command(&mux, json!({"cmd": "create-profile", "profile": "prof_work", "name": "Work"}));
+    assert_eq!(made["ok"], true, "{made}");
+    let registry = mux.registry_identity().0;
+    let mut phone = PersonalPhone::start(&mux, true);
+    let pins_before = phone.held["pins"].as_array().map_or(0, Vec::len);
+
+    let mut with_pins = 0;
+    for burst in 0..2 {
+        for index in 0..creates {
+            let name = format!("pinned-{burst}-{index}");
+            let workspace = create(&mux, &app, &name, false);
+            let pinned = actor.command(
+                &mux,
+                json!({"cmd": "pin-workspace", "session_id": registry,
+                       "workspace_key": workspace, "profile": "prof_work"}),
+            );
+            assert_eq!(pinned["ok"], true, "{pinned}");
+            let moved = v2(
+                &mux,
+                &app,
+                "sidebar.move",
+                json!({"items": [format!("itm_w_{registry}_{workspace}")],
+                       "to": {"section": format!("sec_m_{registry}")}}),
+                &format!("place-{name}"),
+            );
+            assert_eq!(moved["ok"], true, "{moved}");
+            let marker = format!("personal-pinned-{burst}-{index}-end");
+            settle(&mux, &marker);
+            let events = phone.line.events_until(&marker);
+            for event in personal_events(&events) {
+                assert!(
+                    event.get("workspaces").is_some(),
+                    "an add with its pin carried no change set: {event}"
+                );
+                with_pins += usize::from(event.get("pins").is_some());
+            }
+            phone.take(&mux, &events);
+        }
+    }
+
+    let now = &phone.line.traffic;
+    println!(
+        "PERSONAL-PINNED base {base} workspaces, 2 bursts of {creates} adds each pinned to a room: \
+         {} whole reads, {} list-personal replies, {} personal-changed events ({} with pins), \
+         {} bytes wire, {} applied in place",
+        phone.whole_reads,
+        now.replies("list-personal"),
+        now.replies("event:personal-changed"),
+        with_pins,
+        now.wire("event:personal-changed"),
+        phone.applied
+    );
+    assert_eq!(phone.whole_reads, 0, "list-personal was read whole for a pinned add");
+    assert_eq!(now.replies("list-personal"), 0);
+    assert!(with_pins >= 1, "no event carried the pins' change set");
+    assert_eq!(
+        phone.held["pins"].as_array().map_or(0, Vec::len),
+        pins_before + 2 * creates,
+        "the pins held: {}",
+        phone.held["pins"]
+    );
+    // Last, so the read it takes is not counted above.
+    let (held, fresh) = phone.held_and_fresh(&mux);
+    assert_eq!(held, fresh, "the reply held is not the Mac's after the pinned adds");
     mux.shutdown();
 }
 
