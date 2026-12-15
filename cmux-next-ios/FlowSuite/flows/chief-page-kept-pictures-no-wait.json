@@ -1,0 +1,26 @@
+{
+  "id": "chief-page-kept-pictures-no-wait",
+  "title": "Going up a Chief conversation for the first time, a page of older messages reads the pictures this phone holds without waiting for a picture just read from the Mac to be written and for every kept file to be counted; the Mac's copy of a page read from the phone's history changes no message it has unchanged, and brings the posters of its videos",
+  "source": ["aziz:imessage-ux"],
+  "kit": [
+    "CmuxMobileAgentChatTests/KeptCopiesReadWaitTests",
+    "CmuxMobileAgentChatTests/PreviewCopyCacheTests",
+    "CmuxMobileChiefTests/ChiefDevicePageRefreshTests",
+    "CmuxMobileChiefTests/ChiefAttachmentDiskTests",
+    "CmuxMobileChiefTests/ChiefKeptPictureOfflineTests"
+  ],
+  "ui": ["ChiefBenchLongHistoryUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationOlderFromDeviceTests"}
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/PreviewCopyCache.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefAttachmentBytes.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefDaemonBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHistorySync.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/KeptCopiesReadWaitTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefDevicePageRefreshTests.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationOlderFromDeviceTests.swift"
+  ]
+}

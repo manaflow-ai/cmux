@@ -114,19 +114,20 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
             ))),
         }
     };
+    let harness = text("harness")?;
     let model = text("model")?;
     // A model is a spawn parameter (`--model`, `${model}` in a launch command): one model id, never
     // a flag or anything else, as a start's (`cmux-agent-pane-policy` `is_model_id`).
     if let Some(m) = &model
-        && !cmux_agent_pane_policy::params::is_model_id(&Value::String(m.clone()))
+        && !cmux_agent_pane_policy::params::is_model_id(m, harness.as_deref())
     {
         return Err(RpcError::invalid_params(
-            "_meta.acpmux.model must be one model id: ASCII letters, digits and ._-/:@[]+, not starting with -",
+            "_meta.acpmux.model must be one model id (ASCII letters, digits and ._-/:@[]+, not starting with -, or a DeepSeek model pair)",
         ));
     }
     // A model with no harness starts the fork on that model of the chat's own harness
     // (`fork_subagent::ForkStart`), not a switch.
-    Ok(text("harness")?.map(|harness| crate::hub::Retarget {
+    Ok(harness.map(|harness| crate::hub::Retarget {
         harness,
         model,
         remote: false,
