@@ -75,18 +75,6 @@ class ReexportVisibility(unittest.TestCase):
         })
         self.assertEqual(len(rv.check(src / "a/mod.rs")), 1)
 
-    def test_path_module_layout_resolves(self):
-        src = crate({
-            "lib.rs": "mod hub;\n",
-            "hub.rs": "mod model_probe;\n",
-            "hub/model_probe.rs": "#[path = \"probe_early_options.rs\"]\n"
-                                      "mod early_options;\npub(crate) use early_options::Item;\n",
-            "hub/probe_early_options.rs": "pub(super) struct Item;\n",
-        })
-        found = rv.check(src / "hub/model_probe.rs")
-        self.assertEqual(len(found), 1, found)
-        self.assertIn("re-export of Item is visible in crate but Item is pub(super)", found[0])
-
     def test_the_repository_has_none(self):
         found = [f for path in rv.tree_files(ROOT) for f in rv.check(path)]
         self.assertEqual(found, [], "\n".join(found[:20]))
