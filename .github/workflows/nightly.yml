@@ -1230,8 +1230,20 @@ jobs:
       rc_xl_builder: ${{ steps.rc-xl.outputs.xl_builder }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - &pub-tooling-from-mirror
+        name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - name: Checkout the runner picker at the workflow commit
-        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
+        if: (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         timeout-minutes: 20
         with:
@@ -1561,17 +1573,7 @@ jobs:
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-      - &pub-tooling-from-mirror
-        name: Checkout publication tooling at the workflow commit (host git mirror)
-        id: mirror-1
-        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse: scripts
+      - *pub-tooling-from-mirror
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -6041,7 +6043,10 @@ jobs:
       attempt: ${{ github.run_attempt }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - *pub-tooling-from-mirror
       - name: Checkout pick tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -6715,6 +6720,7 @@ jobs:
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
+          CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
