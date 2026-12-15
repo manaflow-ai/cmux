@@ -53,6 +53,7 @@
 		C7A51E000000000000000002 /* AgentChatSessionRegistryLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A51E000000000000000001 /* AgentChatSessionRegistryLifecycleTests.swift */; };
 		C7A51D100000000000000002 /* AgentChatSessionRegistryObservationReviewRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A51D100000000000000001 /* AgentChatSessionRegistryObservationReviewRegressionTests.swift */; };
 		C7A51D000000000000000002 /* AgentChatSessionRegistryObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A51D000000000000000001 /* AgentChatSessionRegistryObservationTests.swift */; };
+		9A987CB2219BFEBE7F1D0E73 /* AgentChatSessionRegistrySessionsOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85E246A1293FD7682D857BB8 /* AgentChatSessionRegistrySessionsOrderTests.swift */; };
 		C0DE71A00000000000000001 /* AgentChatThemeSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE71A00000000000000002 /* AgentChatThemeSync.swift */; };
 		7509A70792997377B402DF6A /* AgentChatTranscriptNotificationRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3846FF03B825DB80EF76C8 /* AgentChatTranscriptNotificationRecorder.swift */; };
 		ACA7C4A70000000000000005 /* AgentChatTranscriptResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA7C4A70000000000000006 /* AgentChatTranscriptResolver.swift */; };
@@ -4951,6 +4952,7 @@
 		C7A51E000000000000000001 /* AgentChatSessionRegistryLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatSessionRegistryLifecycleTests.swift; sourceTree = "<group>"; };
 		C7A51D100000000000000001 /* AgentChatSessionRegistryObservationReviewRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatSessionRegistryObservationReviewRegressionTests.swift; sourceTree = "<group>"; };
 		C7A51D000000000000000001 /* AgentChatSessionRegistryObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatSessionRegistryObservationTests.swift; sourceTree = "<group>"; };
+		85E246A1293FD7682D857BB8 /* AgentChatSessionRegistrySessionsOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentChatSessionRegistrySessionsOrderTests.swift"; sourceTree = "<group>"; };
 		C0DE71A00000000000000002 /* AgentChatThemeSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatThemeSync.swift; sourceTree = "<group>"; };
 		7D3846FF03B825DB80EF76C8 /* AgentChatTranscriptNotificationRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentChatTranscriptNotificationRecorder.swift"; sourceTree = "<group>"; };
 		ACA7C4A70000000000000006 /* AgentChatTranscriptResolver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AgentChatTranscriptResolver.swift"; sourceTree = "<group>"; };
@@ -14371,6 +14373,7 @@
 				DD478E70D2FE6862FA56B57E /* CanvasSettingsFileTests.swift */,
 				B24DB4915A72D8503BCCF30E /* SettingsFileIntegerRangeTests.swift */,
 				60CF2B9F0E4EBF8D5A35817D /* RemoteTmuxMirrorFilePreviewTests.swift */,
+				85E246A1293FD7682D857BB8 /* AgentChatSessionRegistrySessionsOrderTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -18415,6 +18418,7 @@
 				C7A51E000000000000000002 /* AgentChatSessionRegistryLifecycleTests.swift in Sources */,
 				C7A51D100000000000000002 /* AgentChatSessionRegistryObservationReviewRegressionTests.swift in Sources */,
 				C7A51D000000000000000002 /* AgentChatSessionRegistryObservationTests.swift in Sources */,
+				9A987CB2219BFEBE7F1D0E73 /* AgentChatSessionRegistrySessionsOrderTests.swift in Sources */,
 				7509A70792997377B402DF6A /* AgentChatTranscriptNotificationRecorder.swift in Sources */,
 				88A8F9C77DFA3ECF80805D22 /* AgentChatTranscriptServiceLifetimeTests.swift in Sources */,
 				93800001AA11BB22CC33EE01 /* AgentDeliveryTTYBindingTests.swift in Sources */,

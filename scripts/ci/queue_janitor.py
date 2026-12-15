@@ -268,7 +268,7 @@ from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
 from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
-from pr_runner_pool import OWNED_POOL_LEAD_LINUX  # noqa: E402
+from pr_runner_pool import OWNED_POOL_LEAD_LINUX, OWNED_SIZED_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
 from pr_runner_pool import ARTIFACT_NAME as SNAPSHOT_ARTIFACT  # noqa: E402
@@ -817,6 +817,14 @@ def owned_linux_idle(runners: Iterable[Mapping[str, Any]]) -> dict[str, dict[str
     (janitor_watchdog_roster.roster()). A roster cut short at its page cap undercounts idle runners, which errs
     toward today's queue-only rule, never toward keeping a pool on a label with no room."""
     out = {label: {"online": 0, "busy": 0, "idle": 0} for label in OWNED_POOL_LEAD_LINUX}
+    runners = list(runners)
+    for runner in runners:
+        # A sized owned label (OWNED_SIZED_LINUX) is counted once any runner carries it; a label no runner carries
+        # has no entry, which runner_pools.py reads as zero online.
+        for label in runner.get("labels") or ():
+            name = str(label.get("name") if isinstance(label, Mapping) else label)
+            if OWNED_SIZED_LINUX.fullmatch(name):
+                out.setdefault(name, {"online": 0, "busy": 0, "idle": 0})
     for runner in runners:
         if str(runner.get("status") or "").lower() != "online":
             continue
@@ -1410,6 +1418,7 @@ def pool_load_snapshot(
         "pools": dict(sorted(pools.items())),
         "running": dict(sorted(running.items())),
         LABEL_STARTED_KEY: label_started(runs, jobs_by_run),
+        NEED_KEY: need_queues(runs, jobs_by_run, now=now),
         "settings": dict(settings or {}),
     }
 
@@ -1417,6 +1426,35 @@ def pool_load_snapshot(
 # The snapshot's map of each owned, lane or paid runner label to when a runner
 # last took a job that asked for exactly that label, among the in-flight runs listed (label_started()).
 LABEL_STARTED_KEY = "label_started"
+# A controller need-class label (cmux-need-<words>, runner_pools.NEED_LABEL) and the snapshot key its queue goes under:
+# runner_pools.py marks one dead that started nothing for 15 min while a job waited (its controller's host down).
+# Kept apart from `pools`, whose readers each assume a macOS, lane or paid label.
+NEED_LABEL = re.compile(r"^cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NEED_KEY = "need"
+
+
+def need_queues(runs: Sequence[Mapping[str, Any]], jobs_by_run: Mapping[int, Sequence[Mapping[str, Any]]], *,
+                now: dt.datetime) -> dict[str, dict[str, int]]:
+    """Each need label's queued and running jobs and its oldest wait in whole minutes, from the jobs listed."""
+    out: dict[str, dict[str, int]] = {}
+    oldest: dict[str, dt.datetime] = {}
+    for run in runs:
+        for job in jobs_by_run.get(run.get("id"), ()):
+            status = job.get("status")
+            if status not in POOL_QUEUED_JOB_STATUSES and status not in RUNNING_JOB_STATUSES:
+                continue
+            for label in sorted({str(item) for item in job.get("labels") or () if NEED_LABEL.fullmatch(str(item))}):
+                entry = out.setdefault(label, {"queued": 0, "running": 0, "oldest_queued_minutes": 0})
+                if status in RUNNING_JOB_STATUSES:
+                    entry["running"] += 1
+                    continue
+                entry["queued"] += 1
+                created = parse_time(job.get("created_at"))
+                if created and (label not in oldest or created < oldest[label]):
+                    oldest[label] = created
+    for label, created in oldest.items():
+        out[label]["oldest_queued_minutes"] = max(0, int((now - created).total_seconds() // 60))
+    return dict(sorted(out.items()))
 
 
 def label_started(runs: Sequence[Mapping[str, Any]],
@@ -1443,7 +1481,8 @@ def label_started(runs: Sequence[Mapping[str, Any]],
             for label in {str(item) for item in job.get("labels") or ()}:
                 if not (owned_pool(label) or LANE_LABEL.fullmatch(label) or version_free(label)
                         or "macos" in label.lower()
-                        or rescue.BLACKSMITH_PORTABLE_LABEL.fullmatch(label) or label in OWNED_POOL_LEAD_LINUX):
+                        or rescue.BLACKSMITH_PORTABLE_LABEL.fullmatch(label) or label in OWNED_POOL_LEAD_LINUX
+                        or NEED_LABEL.fullmatch(label)):
                     continue
                 if label not in newest or started > newest[label]:
                     newest[label] = started
@@ -2402,7 +2441,7 @@ def classify_unclaimed(
         return LostVerdict("skip", f"{evidence}; {why}", f"attempt {attempt} is a bot's re-run, left to the "
                                                          "owned-pool rescue and the orphan pass", pr=pr)
     elif not rescue.bot_rerun_leaves_owned(str(run.get("path") or ""), attempt,
-                                           side_label=rescue.rerun_side_label(os.environ)):
+                                           side_label=rescue.rerun_side_label(os.environ), sources=(leg.pool,)):
         return LostVerdict("skip", f"{evidence}; {why}", f"a re-run of attempt {attempt} would stay on the owned "
                                                          "label; left to the owned-pool rescue", pr=pr)
     if any(job.get("status") == "completed" and job.get("conclusion") == "failure" for job in run_jobs):
