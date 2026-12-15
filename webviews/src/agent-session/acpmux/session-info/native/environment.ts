@@ -15,7 +15,7 @@ import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
-import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
+import { sessionInfoCloudMoves, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
@@ -57,7 +57,7 @@ export type EnvironmentInput = {
   screenShareKind?: ScreenSharingKind;
   screenShareNote?: string;
   /// Whether the machine row offers moving the chat (its menu and the place choices); off by default
-  /// (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+  /// (environmentSectionModel.ts `sessionInfoCloudMoves`).
   machineMoves?: boolean;
   /// The machine row's menu: the composer machine chip's menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
   machineMenu?: readonly MachineMenuEntry[];
@@ -212,7 +212,7 @@ export function environmentSection(
   const rows: NativeInfoRow[] = [];
   // With AutoCloud's choices (`cloud.modes`) the machine row picks the chat's place, as the web row's
   // MachinePlace menu: its name stays, its end is the choice, and its menu offers Local, AutoCloud and Cloud.
-  const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
+  const moves = input.machineMoves ?? sessionInfoCloudMoves();
   const placeModes = moves && cloud?.modes?.length ? machinePlaceModes(cloud.modes) : [];
   const machinePlace =
     cloud && placeModes.length
@@ -227,17 +227,18 @@ export function environmentSection(
         }
       : undefined;
   // The composer chip's menu on the row, when the page built it; else the place choices alone.
-  const machineMenu =
-    moves && input.machineMenu?.length
-      ? {
-          menu: input.machineMenu.map((entry) => ({
-            label: entry.label,
-            action: actions.add(`environment.machine:${entry.id}`, entry.run),
-            ...(entry.disabled ? { disabled: true } : {}),
-          })),
-          menuLabel: t("place.label"),
-        }
-      : undefined;
+  // The page built it by sessionInfoMachineMenu's rules; none means the row stays a plain label.
+  const machineMenu = input.machineMenu?.length
+    ? {
+        menu: input.machineMenu.map((entry) => ({
+          label: entry.label,
+          action: actions.add(`environment.machine:${entry.id}`, entry.run),
+          ...(entry.disabled ? { disabled: true } : {}),
+          ...(entry.checked ? { symbol: "checkmark" } : {}),
+        })),
+        menuLabel: t("place.label"),
+      }
+    : undefined;
   const title = input.machineTitle ?? machine.name;
   rows.push({
     id: "machine",

@@ -290,7 +290,9 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
                 .strip_prefix(home)
                 .ok()
                 .filter(|rel| !rel.as_os_str().is_empty())
-                .ok_or_else(|| anyhow!("{top} is not a folder under this machine's home: pass --cwd"))?;
+                .ok_or_else(|| {
+                    anyhow!("{top} is not a folder under this machine's home: pass --cwd")
+                })?;
             json!({"home": rel.to_string_lossy(), "bundle": true, "branch": branch, "subdir": subdir})
         }
     })
@@ -415,7 +417,9 @@ async fn steps(
     let mut to_meta = json!({"host": host, "via": "hub", "daemonId": daemon,
                              "sessionId": moved.get("sessionId").cloned().unwrap_or(json!(id)),
                              "cwd": moved["cwd"]});
-    for key in ["branch", "commit", "uncommittedLeftOn", "uncommittedCarried", "filesCopied", "bundled"] {
+    for key in
+        ["branch", "commit", "uncommittedLeftOn", "uncommittedCarried", "filesCopied", "bundled"]
+    {
         if let Some(v) = sent.get(key) {
             to_meta.set(key, v.clone());
         }
@@ -701,9 +705,16 @@ impl Moving<'_> {
                 dirty: checkout.as_ref().is_some_and(|c| c.dirty),
             };
             let commit = pushed.as_deref();
-            let read =
-                folder_payload::read(&folder, cwd, home, source, args.cwd.is_some(), carries, commit)
-                    .await?;
+            let read = folder_payload::read(
+                &folder,
+                cwd,
+                home,
+                source,
+                args.cwd.is_some(),
+                carries,
+                commit,
+            )
+            .await?;
             if let Folder::Bundle { branch, .. } = &folder {
                 sent.set("branch", json!(branch));
             }

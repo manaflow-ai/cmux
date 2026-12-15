@@ -63,9 +63,18 @@ fn a_checkout_with_no_origin_goes_over_the_hub_with_its_uncommitted_work() {
         dirty: true,
     };
     let source = (Some(top), true);
-    let read = read_here(&folder, top, Path::new("/nonexistent-home"), source.0, source.1, false, true, None)
-        .unwrap()
-        .expect("the bundle goes");
+    let read = read_here(
+        &folder,
+        top,
+        Path::new("/nonexistent-home"),
+        source.0,
+        source.1,
+        false,
+        true,
+        None,
+    )
+    .unwrap()
+    .expect("the bundle goes");
     assert_eq!(read.meta["bundle"]["commit"], json!(head));
     assert_eq!(read.meta["carry"]["base"], json!(head));
     let payload = landed(&read);
@@ -79,7 +88,8 @@ fn a_checkout_with_no_origin_goes_over_the_hub_with_its_uncommitted_work() {
         &bundle,
     )
     .unwrap();
-    crate::cli::run::session_move::apply_carry_here(&there, payload.carry.as_ref().unwrap()).unwrap();
+    crate::cli::run::session_move::apply_carry_here(&there, payload.carry.as_ref().unwrap())
+        .unwrap();
     let text = std::fs::read_to_string(Path::new(&there).join("a.txt")).unwrap();
     assert_eq!(text, "one\ntwo, not committed\n");
     assert_eq!(git(Path::new(&there), &["rev-parse", "HEAD"]), head);
@@ -114,9 +124,11 @@ fn a_move_that_leaves_changes_carries_none() {
 fn nothing_goes_for_a_clean_worktree_or_the_home_folder() {
     let home = tempfile::tempdir().unwrap();
     let plain = Folder::Plain { cwd: home.path().to_string_lossy().into_owned() };
-    assert!(read_here(&plain, home.path(), home.path(), None, false, false, true, None)
-        .unwrap()
-        .is_none());
+    assert!(
+        read_here(&plain, home.path(), home.path(), None, false, false, true, None)
+            .unwrap()
+            .is_none()
+    );
     let clean = Folder::Worktree {
         repo: "o/n".into(),
         url: "https://github.com/o/n.git".into(),
@@ -125,7 +137,18 @@ fn nothing_goes_for_a_clean_worktree_or_the_home_folder() {
         dirty: false,
         snapshot: false,
     };
-    assert!(read_here(&clean, home.path(), Path::new("/x"), Some(home.path()), false, false, true, None)
+    assert!(
+        read_here(
+            &clean,
+            home.path(),
+            Path::new("/x"),
+            Some(home.path()),
+            false,
+            false,
+            true,
+            None
+        )
         .unwrap()
-        .is_none());
+        .is_none()
+    );
 }

@@ -2,12 +2,15 @@
 // composer chip's own state, and a Cloud chat's machine card. Leo, 2026-12-01: "i feel like the session info could
 // still use something like that"; "cuz this area could also have the move to cloud/local we just have to make sure
 // we have the state".
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { setExperimentSwitches } from "../../../../experiments/switches";
 import { translate } from "../../i18n";
 import { MOVES } from "../../place/fixtures";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { environmentSection, type EnvironmentInput } from "./environment";
 import { NativeInfoActions } from "./model";
+
+afterEach(() => setExperimentSwitches({}));
 const cloud = (extra: Partial<SessionInfoCloudControl> = {}): SessionInfoCloudControl => ({
   view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
   setPin: () => undefined,
@@ -82,17 +85,24 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
-test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
+// With cmux Cloud off by release flag, no Cloud move and no place choices on the row. Moves between the person's own
+// Macs are its menu (Leo, 2026-12-13: "toss the thing in session info"), as the page builds them.
+test("Cloud off: the machine row offers only the page's Mac moves: no place choices, no Runs On, no gate line", () => {
+  setExperimentSwitches({ cloudRelease: false });
   const all = rows({
     cloud: cloud({ blocked: { why: "no-plan" } }),
-    machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+    machineMenu: [
+      { id: "device:here", label: "Studio Mac", checked: true, disabled: true, run: () => undefined },
+      { id: "device:studio-mac", label: "studio-mac · Connected", run: () => undefined },
+    ],
   });
   const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu).toBeUndefined();
-  expect(machine?.menuLabel).toBeUndefined();
+  expect(machine?.menu?.map((item) => item.label)).toEqual(["Studio Mac", "studio-mac · Connected"]);
+  expect(machine?.menu?.[0]).toMatchObject({ disabled: true, symbol: "checkmark" });
   expect(all.some((row) => row.id === "runsOn")).toBe(false);
   expect(all.some((row) => row.id === "place-gate")).toBe(false);
+  const plain = rows({ cloud: cloud({ blocked: { why: "no-plan" } }) }).find((row) => row.id === "machine");
+  expect(plain?.menu ?? []).toEqual([]);
 });
 
 test("the machine row names the machine and says This Mac or Cloud at its end", () => {

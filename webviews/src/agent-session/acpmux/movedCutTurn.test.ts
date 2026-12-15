@@ -53,7 +53,14 @@ async function rowsAfter(history: Step[]) {
     () => socket as unknown as WebSocket,
   );
   const last = history.at(-1) as { mux: string };
-  for (let tries = 0; tries < 200 && !snapshot?.rows.some((row) => row.kind === "moved" && (last.mux !== "transferred_in" || row.moved?.landedMs !== undefined)); tries += 1)
+  for (
+    let tries = 0;
+    tries < 200 &&
+    !snapshot?.rows.some(
+      (row) => row.kind === "moved" && (last.mux !== "transferred_in" || row.moved?.landedMs !== undefined),
+    );
+    tries += 1
+  )
     await new Promise<void>((resolve) => {
       wakes.push(resolve);
     });
@@ -62,7 +69,10 @@ async function rowsAfter(history: Step[]) {
   return snapshot!.rows;
 }
 
-const moving = { mux: "moved", msg: { to: "mac-b", from: "mac-a", moveId: "m-1", undo: { machine: "mac-a", mode: "auto" } } };
+const moving = {
+  mux: "moved",
+  msg: { to: "mac-b", from: "mac-a", moveId: "m-1", undo: { machine: "mac-a", mode: "auto" } },
+};
 
 test("a turn a move cut goes on on the target: handed off, never stopped", async () => {
   const rows = await rowsAfter([

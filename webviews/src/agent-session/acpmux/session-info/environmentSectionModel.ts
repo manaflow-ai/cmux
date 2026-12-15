@@ -1,4 +1,5 @@
 import { type StringKey } from "../i18n";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 import type { SavedEnvironmentDraft } from "../environments";
 import type { AcpmuxSnapshot } from "../model";
 import { chatMachine, type ChatPlace } from "../chatMachine";
@@ -30,10 +31,14 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
   cloud: "composer.cloud",
 };
 
-/// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
-/// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
-/// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
-export const SESSION_INFO_MACHINE_MOVES: boolean = false;
+/// Whether Session Info's machine row offers the Cloud and AutoCloud moves (Move to Cloud, the Local / AutoCloud /
+/// Cloud choices): exactly when cmux Cloud is shown, `cloudRelease`, the flag every other Cloud surface reads. The
+/// person's Macs are offered either way (sessionMachineMoves.ts `sessionInfoMachineMenu`). Leo, 2026-12-15: "the
+/// machine menu since cloud is feature flagged for now it should be like... it'd act like a fork button, right? so it
+/// entails more correctness".
+export function sessionInfoCloudMoves(): boolean {
+  return releaseFlagOn("cloudRelease");
+}
 
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only

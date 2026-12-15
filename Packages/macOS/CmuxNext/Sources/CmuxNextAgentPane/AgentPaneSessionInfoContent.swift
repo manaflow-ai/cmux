@@ -1270,7 +1270,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     }
 
     @discardableResult func press() -> Bool {
-        guard let action = line.action else { return false }
+        guard let action = line.action else { if !line.menu.isEmpty { showMenu() }; return !line.menu.isEmpty } // a menu-only row (the machine row) opens its menu on click
         ink.act(action, ink.rect(self))
         return true
     }

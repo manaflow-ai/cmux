@@ -660,6 +660,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           summary={summary}
           usage={usage}
           machineName={machineName}
+          turnWorking={snapshot.isWorking}
           peerKinds={snapshot.peerKinds}
           place={place}
           repository={repository}

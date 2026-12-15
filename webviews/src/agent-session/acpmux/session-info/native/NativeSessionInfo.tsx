@@ -71,12 +71,10 @@ import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
-import { SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
 import { useHeaderState } from "../../header/headerState";
-import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
 import { machineWhere } from "../../machine/machineChipModel";
-import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
+import { sessionInfoMachineMenu, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
@@ -114,6 +112,8 @@ export type NativeSessionInfoProps = {
   /// The same compacted context usage shown by the web panel.
   usage?: { used: number; size: number };
   machineName?: string;
+  /// A turn is running: the machine row's moves wait for its end (sessionInfoMachineMenu).
+  turnWorking?: boolean;
   peerKinds?: Readonly<Record<string, "ssh" | "cloud">>;
   /// The page's route to the chat (chatMachine.ts `chatPlace`).
   place?: ChatPlace;
@@ -392,23 +392,27 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
-    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
-    if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
+    if (!sessionForMenu) return undefined;
     const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
-    const offloads = offloadsOf(header.moves);
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
     const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
     const moves = sessionMachineMoves(sessionForMenu, say);
     const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
-    return machineMenuEntries(
+    const shownName = machineTitle || (where.kind === "local" ? props.machineName : where.name) || t("place.thisMac");
+    // The rules (Cloud behind `cloudRelease`, Move to a Mac, refused mid-turn, plain with nothing to pick) are
+    // sessionInfoMachineMenu's.
+    return sessionInfoMachineMenu(
       {
-        onCloud: where.kind === "cloud",
         place,
-        offloads,
-        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        where,
+        name: shownName,
+        localName: props.machineName,
+        targets: header.moveTargets,
+        moves: header.moves,
+        moveReasons: header.moveReasons,
+        working: props.turnWorking === true,
         actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
-        ...(props.machineName ? { localName: props.machineName } : {}),
         ...(cloud?.modes?.length
           ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
           : {}),
@@ -420,7 +424,10 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     v2Place,
     header.moves,
     header.moveReasons,
+    header.moveTargets,
+    machineTitle,
     props.cloud,
+    props.turnWorking,
     machineNow.kind,
     machineNow.name,
     props.machineName,
