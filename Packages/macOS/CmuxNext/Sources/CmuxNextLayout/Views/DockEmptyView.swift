@@ -153,8 +153,7 @@ final class DockEmptyButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Its own area only, kept: an .inVisibleRect area follows the view, and removing every area
-        // of the view also dropped AppKit's tool-tip areas.
+        // Its own area only: removing every area of the view also dropped AppKit's tool-tip areas.
         keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
