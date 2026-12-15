@@ -87,6 +87,9 @@ use serde_json::Value;
 
 use super::Auth;
 
+#[path = "agent_stores.rs"]
+mod agent_stores;
+
 /// Fingerprint for a harness's known sign-in files on disk: each candidate path paired with
 /// `Some((len, modified_ns))` (or `Some((0, identity_hash))` for refreshing Google/Antigravity
 /// JSON OAuth token files) when present, or `None` when absent. Never hashes secret tokens or
@@ -117,13 +120,20 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
                 folder.join("google_accounts.json"),
             ]
         }
-        "opencode" | "github-copilot" | "openrouter" => {
+        "opencode" | "opencode-v2" | "github-copilot" | "openrouter" => {
             vec![opencode_auth_file(env, &home)]
         }
-        "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
+        "pi" => {
+            let folder = dir("PI_CODING_AGENT_DIR", home.join(".pi/agent"));
+            vec![folder.join("auth.json"), folder.join("models.json")]
+        }
         // oh-my-pi keeps its provider logins in `agent.db` (table `auth_credentials`), which `omp
         // login` writes and checkpoints as it exits (omp 19.6.0).
-        "omp" => vec![dir("PI_CODING_AGENT_DIR", home.join(".omp/agent")).join("agent.db")],
+        "omp" => {
+            let folder = dir("PI_CODING_AGENT_DIR", home.join(".omp/agent"));
+            vec![folder.join("agent.db"), folder.join("agent.db-wal"), folder.join("models.json")]
+        }
+        "kiro" => agent_stores::kiro_watch_paths(env, &home),
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
@@ -349,6 +359,29 @@ pub(crate) fn auth_fingerprint(
         "muse" | "muse-code" => {
             push_env(&mut stamps, "META_API_KEY", var("META_API_KEY"));
         }
+        "omp" => {
+            push_env(&mut stamps, "OMP_AUTH_BROKER", var("OMP_AUTH_BROKER"));
+            push_env(
+                &mut stamps,
+                "MULTI_PROVIDER_ENV",
+                agent_stores::any_env_set(env, agent_stores::MULTI_PROVIDER_ENV_KEYS).is_some(),
+            );
+        }
+        "kiro" => {
+            push_env(&mut stamps, "KIRO_API_KEY", var("KIRO_API_KEY"));
+        }
+        "pi" => {
+            push_env(
+                &mut stamps,
+                "MULTI_PROVIDER_ENV",
+                agent_stores::any_env_set(env, agent_stores::MULTI_PROVIDER_ENV_KEYS).is_some(),
+            );
+        }
+        "grok" => {
+            for key in ["GROK_API_KEY", "XAI_API_KEY", "GROK_BUILD_API_KEY"] {
+                push_env(&mut stamps, key, var(key));
+            }
+        }
         "prime" => {
             push_env(&mut stamps, "PRIME_API_KEY", var("PRIME_API_KEY"));
         }
@@ -376,8 +409,10 @@ pub(crate) fn own_program(family: &str, program: &str) -> bool {
     // name: a wrapper (`my-gemini-wrapper`, `ssh`) may run it elsewhere.
     let names: &[&str] = match family {
         "gemini" => &["gemini"],
-        "opencode" | "github-copilot" | "openrouter" => &["opencode"],
+        "opencode" | "opencode-v2" | "github-copilot" | "openrouter" => &["opencode", "opencode2"],
         "pi" => &["pi", "pi-acp"],
+        "omp" => &["omp"],
+        "kiro" => &["kiro-cli"],
         "cursor" => &["cursor-agent", "agent"],
         "copilot" | "github-copilot-cli" => &["copilot"],
         "grok" => &["grok"],
@@ -416,15 +451,30 @@ pub(crate) fn file_auth(
         env.get(key).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(fallback)
     };
     match family {
-        "gemini" => set(&["GEMINI_API_KEY", "GOOGLE_API_KEY"]).or_else(|| {
-            let folder = dir("GEMINI_CLI_HOME", home.clone()).join(".gemini");
-            ["oauth_creds.json", "gemini-credentials.json"]
-                .iter()
-                .map(|name| folder.join(name))
-                .find(|file| non_empty(file))
-                .map(holds)
-        }),
-        "opencode" => set(&["OPENCODE_AUTH_CONTENT"]).or_else(|| {
+        "gemini" => set(&["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"])
+            .or_else(|| {
+                let folder = dir("GEMINI_CLI_HOME", home.clone()).join(".gemini");
+                ["oauth_creds.json", "gemini-credentials.json"]
+                    .iter()
+                    .map(|name| folder.join(name))
+                    .find(|file| non_empty(file))
+                    .map(holds)
+                    .or_else(|| {
+                        let accounts = folder.join("google_accounts.json");
+                        let json = read_json(&accounts)?;
+                        match json.get("active").and_then(Value::as_str).map(str::trim) {
+                            Some(active) if !active.is_empty() => Some(signed_in(format!(
+                                "{} names an active Google account",
+                                accounts.display()
+                            ))),
+                            _ => Some((
+                                Auth::SignedOut,
+                                Some(format!("no active Google account in {}", accounts.display())),
+                            )),
+                        }
+                    })
+            }),
+        "opencode" | "opencode-v2" => set(&["OPENCODE_AUTH_CONTENT"]).or_else(|| {
             let file = opencode_auth_file(env, &home);
             providers(&file)
         }),
@@ -466,7 +516,27 @@ pub(crate) fn file_auth(
                     ))
                 }
             }),
-        "pi" => providers(&dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")),
+        "omp" => agent_stores::omp_auth(env, &home, read_json),
+        "kiro" => agent_stores::kiro_auth(env, &home),
+        "pi" => agent_stores::any_env_set(env, agent_stores::MULTI_PROVIDER_ENV_KEYS)
+            .map(|key| signed_in(format!("{key} is set")))
+            .or_else(|| {
+                let folder = dir("PI_CODING_AGENT_DIR", home.join(".pi/agent"));
+                let auth = folder.join("auth.json");
+                let models = folder.join("models.json");
+                providers(&auth)
+                    .or_else(|| {
+                        agent_stores::has_custom_models(&models, read_json).then(|| {
+                            signed_in(format!("{} configures a model provider", models.display()))
+                        })
+                    })
+                    .or_else(|| {
+                        Some((
+                            Auth::SignedOut,
+                            Some(format!("no Pi sign-in in {}", auth.display())),
+                        ))
+                    })
+            }),
         "cursor" => set(&["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]).or_else(|| {
             [
                 dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
@@ -502,18 +572,29 @@ pub(crate) fn file_auth(
                     ))
                 })
         }
-        "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
-            let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
-            if non_empty(&session) {
-                return Some(holds(session));
-            }
-            let file = home.join(".grok/user-settings.json");
-            let key = read_json(&file)?
-                .get("apiKey")
-                .and_then(Value::as_str)
-                .is_some_and(|k| !k.trim().is_empty());
-            key.then(|| signed_in(format!("{} holds an API key", file.display())))
-        }),
+        "grok" => set(&["GROK_API_KEY", "XAI_API_KEY", "GROK_BUILD_API_KEY"])
+            .or_else(|| {
+                let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
+                if non_empty(&session) {
+                    return Some(holds(session));
+                }
+                let file = home.join(".grok/user-settings.json");
+                let key = read_json(&file)?
+                    .get("apiKey")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| !k.trim().is_empty());
+                key.then(|| signed_in(format!("{} holds an API key", file.display())))
+            })
+            .or_else(|| {
+                let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
+                Some((
+                    Auth::SignedOut,
+                    Some(format!(
+                        "no Grok sign-in in {} and no API key env var is set",
+                        session.display()
+                    )),
+                ))
+            }),
         "antigravity" => set(&["GEMINI_API_KEY"]).or_else(|| {
             [
                 dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
