@@ -239,3 +239,50 @@ fn a_wrapper_or_another_family_gets_no_answer() {
     assert_eq!(auth("aider", "aider", &gemini), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Cursor signed out on the person's Mac (2026-12-14): `cursor-agent status` said "Not logged in"
+// while health read `auth: unknown`, and after `cursor-agent login` nothing re-probed its models,
+// since the login itself goes to the macOS keychain. The login also writes `authInfo` (the
+// account's email and user id, no token) to `<config dir>/cli-config.json`, and logout clears it
+// (cursor-agent 2026.12.10 `auth.logout`: `authInfo: void 0`).
+#[test]
+fn a_cursor_account_in_its_cli_config_is_a_sign_in() {
+    let dir = home("cursor-cli-config");
+    let env = env(&dir, &[]);
+    let config = dir.join(".cursor/cli-config.json");
+    write(&config, r#"{"version":1,"permissions":{"allow":[]}}"#);
+    assert_eq!(auth("cursor", "cursor-agent", &env), None, "no account is no sign-in proven");
+    write(&config, r#"{"version":1,"authInfo":{"email":"a@example.com","userId":7}}"#);
+    assert_eq!(auth("cursor", "cursor-agent", &env), Some(Auth::SignedIn));
+    // Cursor's own folder rule: CURSOR_CONFIG_DIR, else XDG_CONFIG_HOME/cursor, else ~/.cursor.
+    let moved = dir.join("elsewhere");
+    let moved_name = moved.display().to_string();
+    let env = self::env(&dir, &[("CURSOR_CONFIG_DIR", moved_name.as_str())]);
+    assert_eq!(auth("cursor", "cursor-agent", &env), None);
+    write(&moved.join("cli-config.json"), r#"{"authInfo":{"email":"a@example.com"}}"#);
+    assert_eq!(auth("cursor", "cursor-agent", &env), Some(Auth::SignedIn));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cursor_login_or_logout_changes_its_fingerprint_and_a_settings_edit_does_not() {
+    let dir = home("cursor-fingerprint");
+    let env = env(&dir, &[]);
+    let config = dir.join(".cursor/cli-config.json");
+    write(&config, r#"{"version":1,"hints":true}"#);
+    let signed_out = auth_fingerprint("cursor", &env).unwrap();
+    assert!(signed_out.iter().any(|(path, _)| path == &config), "cli-config.json is watched");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write(&config, r#"{"version":1,"hints":false,"permissions":{"allow":["Shell(ls)"]}}"#);
+    assert_eq!(auth_fingerprint("cursor", &env).unwrap(), signed_out, "a settings edit");
+    write(&config, r#"{"version":1,"hints":false,"authInfo":{"email":"a@example.com"}}"#);
+    let signed_in = auth_fingerprint("cursor", &env).unwrap();
+    assert_ne!(signed_in, signed_out, "a login re-probes");
+    write(&config, r#"{"version":1,"hints":true,"authInfo":{"email":"a@example.com"}}"#);
+    assert_eq!(auth_fingerprint("cursor", &env).unwrap(), signed_in, "same account");
+    write(&config, r#"{"version":1,"hints":true,"authInfo":{"email":"b@example.com"}}"#);
+    assert_ne!(auth_fingerprint("cursor", &env).unwrap(), signed_in, "another account");
+    write(&config, r#"{"version":1,"hints":true}"#);
+    assert_eq!(auth_fingerprint("cursor", &env).unwrap(), signed_out, "a logout");
+    let _ = std::fs::remove_dir_all(&dir);
+}
