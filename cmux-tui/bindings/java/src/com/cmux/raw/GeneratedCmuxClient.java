@@ -737,8 +737,8 @@ public abstract class GeneratedCmuxClient {
         return Wire.immutableJson(result);
     }
 
-    public final Object listPersonal() throws CmuxException {
-        Object result = execute(Commands.LIST_PERSONAL, Map.of());
+    public final Object listPersonal(ListPersonalRequest request) throws CmuxException {
+        Object result = execute(Commands.LIST_PERSONAL, request.toWire());
         return Wire.immutableJson(result);
     }
 

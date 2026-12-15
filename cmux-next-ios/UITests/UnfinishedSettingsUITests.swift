@@ -4,8 +4,8 @@ import XCTest
 /// ignores (UnfinishedFeature): Chief calls, WebRTC in the transport picker, Match Mac theme,
 /// Settings' Long-Press Menus, and Screen Sharing in Settings. Mock data, light and dark.
 ///
-/// - Hidden (every switch off, as Release always is): Settings lists no Chief Calls, Match Mac
-///   theme, Long-Press Menus or Screen Sharing row; their launch routes land on Settings; the
+/// - Hidden (every switch off, as Release always is): Settings lists no Chief Calls or Screen Sharing
+///   row, Appearance no Match Mac theme and General no Long-Press Menus; their launch routes land on Settings; the
 ///   Transport page offers WireGuard and Tailscale only, and a saved WebRTC choice reads as
 ///   WireGuard; a Chief's info page has no Call.
 /// - Switches on: every row, the WebRTC choice and the Call action are back.
@@ -22,9 +22,10 @@ final class UnfinishedSettingsUITests: XCTestCase {
             let app = launch(look, on: false, tab: "settings")
             XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): shell\n\(app.debugDescription)")
             pause(1.5)
-            let seen = walkSettings(app, "hidden-\(look)")
-            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists none of the hidden rows (saw \(seen))")
+            var seen = walkSettings(app, "hidden-\(look)")
             app.terminate()
+            seen.formUnion(pageRows(look, on: false))
+            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists none of the hidden rows (saw \(seen))")
 
             for page in ["chiefCalls", "longPressMenus", "screenSharing"] {
                 let deep = launch(look, on: false, tab: "settings", extra: ["-cmux-mobile-settings-page", page])
@@ -65,12 +66,13 @@ final class UnfinishedSettingsUITests: XCTestCase {
             let app = launch(look, on: true, tab: "settings")
             XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): shell")
             pause(1.5)
-            let seen = walkSettings(app, "on-\(look)")
+            var seen = walkSettings(app, "on-\(look)")
+            app.terminate()
+            seen.formUnion(pageRows(look, on: true))
             // Screen Sharing's row needs a signed-in account's service; mock data has none.
             for row in Self.rows where row != "settings.screenSharing" {
                 XCTAssertTrue(seen.contains(row), "\(look): with its switch on, Settings lists \(row) (saw \(seen))")
             }
-            app.terminate()
 
             let transport = launch(look, on: true, tab: "settings", extra: ["-cmux-mobile-settings-page", "transport"])
             XCTAssertTrue(transport.buttons["settings.transport.webrtc"].waitForExistence(timeout: 30), "\(look): WebRTC listed")
@@ -88,7 +90,7 @@ final class UnfinishedSettingsUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Scrolls the Settings root top to bottom with a shot per screen; answers the hidden rows seen.
+    /// Scrolls the Settings root top to bottom with a shot per screen; answers the hidden rows seen there.
     @MainActor private func walkSettings(_ app: XCUIApplication, _ name: String) -> Set<String> {
         var seen = Set<String>()
         for step in 0..<7 {
@@ -96,6 +98,20 @@ final class UnfinishedSettingsUITests: XCTestCase {
             attach(app, "\(name)-settings-\(step)")
             app.swipeUp()
             pause(0.5)
+        }
+        return seen
+    }
+
+    /// The hidden rows on the pages the root's rows push: Match Mac theme on Appearance, Long-Press Menus on General.
+    @MainActor private func pageRows(_ look: String, on: Bool) -> Set<String> {
+        var seen = Set<String>()
+        for (page, title) in [("appearance", "Appearance"), ("general", "General")] {
+            let app = launch(look, on: on, tab: "settings", extra: ["-cmux-mobile-settings-page", page])
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 30), "\(look): \(title) page\n\(app.debugDescription)")
+            pause(1.5)
+            for row in Self.rows where app.descendants(matching: .any)[row].firstMatch.exists { seen.insert(row) }
+            attach(app, "\(on ? "on" : "hidden")-\(look)-\(page)")
+            app.terminate()
         }
         return seen
     }

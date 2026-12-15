@@ -21,7 +21,7 @@ struct FolderAccessPage: View {
         List {
             Section {
                 Toggle(isOn: Binding(get: { access.allowsAllMacs }, set: { access.setAllowsAllMacs($0) })) {
-                    SettingsLabel("Allow All Macs", symbol: "folder.circle")
+                    SettingsLabel("Allow All Macs")
                 }
                 .accessibilityIdentifier("settings.folders.allMacs")
             } footer: {
@@ -37,7 +37,7 @@ struct FolderAccessPage: View {
                 }
                 ForEach(macs) { mac in
                     NavigationLink(value: SettingsRoute.folderAccessMac(mac.id)) {
-                        SettingsLabel(verbatim: mac.name, symbol: "laptopcomputer", value: access.choice(for: mac.id).title)
+                        SettingsLabel(verbatim: mac.name, value: access.choice(for: mac.id).title)
                     }
                     .accessibilityIdentifier("settings.folders.mac.\(mac.id)")
                 }

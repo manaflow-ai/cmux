@@ -386,12 +386,26 @@ public final class BrowserTabModel: BrowserTabState {
         load(target)
     }
 
+    /// Schemes an address bar takes as typed with no `//` (`BrowserTabState.macSchemes`, the mirror's).
+    nonisolated static let typedSchemes: Set<String> = ["file", "data", "blob", "view-source", "about", "chrome", "chrome-extension", "devtools", "mailto", "tel"]
+
     nonisolated static func url(for text: String) -> URL? {
         if text.isEmpty { return nil }
+        // A Mac path (`/Users/…/index.html`), as the mirror's bar takes it: that Mac file.
+        if text.hasPrefix("/"), !text.hasPrefix("//") { return URL(filePath: text, directoryHint: .inferFromPath) }
         if let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()) { return url }
         // `localhost:3000`, `mac.local:8080/x`: a host and port (URL(string:) reads the host as a scheme).
         if !text.contains(" "), text.wholeMatch(of: /[A-Za-z0-9.-]+:[0-9]{1,5}(\/.*)?/) != nil {
             return URL(string: "http://\(text)")
+        }
+        // An address with its own scheme stays as typed, never made a host: a Mac page's
+        // (`file:///…/index.html`, `view-source:…`, as the bar shows it: `load` reads a Mac HTML
+        // file over the link or says only the Mac shows it), `about:`, `data:`, `mailto:`, an app's
+        // `scheme://`. As `https://file:///…` it reached the Mac as an address that does not exist.
+        // A typed `javascript:` runs nothing here.
+        if !text.contains(" "), let url = URL(string: text), let scheme = url.scheme?.lowercased() {
+            if scheme == "javascript" { return nil }
+            if Self.typedSchemes.contains(scheme) || text.dropFirst(scheme.count).hasPrefix("://") { return url }
         }
         if !text.contains(" "), text.contains("."), let url = URL(string: "https://\(text)") { return url }
         var components = URLComponents(string: "https://duckduckgo.com/")
@@ -471,9 +485,9 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             return
         }
         // A link to another HTML file on the Mac: read over the link like the first one.
+        // (The person's tap was noted above; a page sending itself on is not the person browsing.)
         if reach == .macOnly, BrowserPagePlacement.isMacHTMLFile(target), let model, model.readMacHTML != nil {
             decisionHandler(.cancel)
-            model.personNavigated?()
             model.load(target)
             return
         }
