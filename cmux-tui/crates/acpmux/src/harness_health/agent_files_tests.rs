@@ -323,6 +323,39 @@ fn openclaws_setup_file_is_watched_for_the_next_probe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `dsh web` (DeepSeek Harness 0.3.0-rc.2) writes its browser account sign-in to
+/// `<DSH_HOME or ~/.dsh>/.credentials.yaml` under `deepseek-account-platform/default` with a
+/// `token:`. A device-only file written before sign-in is not signed in; once the account token is
+/// written, health reads signed in and the watched path changes so acpmux re-probes `dsh acp` for
+/// the account models (`DeepSeek-V4.1-Flash`, `DeepSeek-V4-Pro`).
+#[test]
+fn a_deepseek_web_credentials_file_is_a_sign_in_and_watched_for_the_next_probe() {
+    let dir = home("deepseek-web-login");
+    let plain = env(&dir, &[]);
+    let creds = dir.join(".dsh/.credentials.yaml");
+    let watched = auth_file_paths("deepseek", &plain);
+    assert!(watched.contains(&creds), "{watched:?}");
+    write(
+        &creds,
+        "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n",
+    );
+    assert_eq!(auth("deepseek", "dsh", &plain), None, "device id alone is no sign-in");
+    write(
+        &creds,
+        "version: 1\nrecords:\n  deepseek-account-platform/device:\n    kind: json\n    payload:\n      id: dev-1\n  deepseek-account-platform/default:\n    kind: json\n    payload:\n      version: 1\n      token: \"ds-secret-token\"\n      issuer: https://platform.deepseek.com\n",
+    );
+    let (auth_found, detail) = file_auth("deepseek", "dsh", &plain).unwrap();
+    assert_eq!(auth_found, Auth::SignedIn);
+    let detail = detail.unwrap();
+    assert!(detail.contains(".credentials.yaml"), "{detail}");
+    assert!(!detail.contains("ds-secret-token"), "never log the token: {detail}");
+    let moved_dir = dir.join("custom-dsh");
+    let moved_creds = moved_dir.join(".credentials.yaml");
+    let moved = env(&dir, &[("DSH_HOME", moved_dir.to_str().unwrap())]);
+    assert!(auth_file_paths("deepseek", &moved).contains(&moved_creds));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn github_copilot_opencode_sign_in_and_fingerprint_watch_auth_json_and_tokens() {
     let dir = home("github-copilot-opencode");
