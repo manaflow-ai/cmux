@@ -520,8 +520,13 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     }
 
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
-    /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
+    /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`). A live
+    /// resize step leaves the workspace's layout to the display cycle that shows it (`WindowStepLayout`).
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        ResizeStepTimes.windowStep(self) {
+            WindowStepLayout.step(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) }
+        }
+    }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).

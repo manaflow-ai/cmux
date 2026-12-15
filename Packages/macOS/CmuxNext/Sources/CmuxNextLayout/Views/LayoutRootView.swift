@@ -697,6 +697,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         // A window edge drag runs in AppKit's tracking loop, which the app's event monitor does not see:
         // each live-resize pass notes the drag, so low background work waits until it ends.
         if window?.inLiveResize == true { Interactivity.note(.drag) }
+        // A live resize step (one per mouse event) lays the workspace out in the display cycle that shows it, once at
+        // the newest size: a step the next event cut before it committed laid out for nothing (``WindowStepLayout``).
+        if WindowStepLayout.defers(self) { return }
         ResizeStepTimes.live("root_fit_screens", in: window) { fitScreensToBounds() }
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
