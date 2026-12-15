@@ -43,6 +43,17 @@
 //! (lane VMs 2026-11-29 02:08Z: four lanes stranded on two 401s while 25 kept working).
 //! A route there that does not answer at all (no status, a timeout, a 5xx) still gets the
 //! route-unanswered end: its retries carry no fresh credential that could make it answer.
+//!
+//! A Claude request the model refuses as busy (429 rate limit, 529 overloaded) gets an early end
+//! too. Claude Code retries it up to 14 times, each wait about a minute when the route names a
+//! long `retry-after` (the SR2 gateway's "no non-exhausted claude accounts available; next account
+//! frees up in 24m"), so the chat read "Waiting for capacity" for about 15 minutes and only then
+//! showed why; auto-resume then started the same 15 minutes again, and a chief looked hung
+//! forever (2026-12-01: every Claude account of the pool spent, chats silent for hours). At the
+//! [`MODEL_BUSY_END_ATTEMPT`]th retry acpmux ends the turn failed with what refused it
+//! (`model_busy_error`), so the chat says the model is rate limited or overloaded, and the
+//! turn's continuation waits for the reset (`rate_hold.rs`) or for capacity (`auto_resume.rs`)
+//! with its own notice and countdown, instead of Claude's silent backoff.
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -195,6 +206,18 @@ fn route_unanswered(retry: &Value) -> bool {
         }
 }
 
+/// The retry at which a Claude request the model refuses as busy ends the turn (module docs):
+/// two of Claude Code's waits ride out a moment's rate limit; the third retry is a limit that
+/// lasts, and the person hears it then instead of after all 14.
+const MODEL_BUSY_END_ATTEMPT: u64 = 3;
+
+/// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request the model API
+/// answered as busy: a rate limit or a full model ([`retry_line`]'s `busy`), never a connection
+/// that failed or a refused sign-in.
+fn model_busy(retry: &Value) -> bool {
+    retry["source"] == "claude" && !sign_in_refused(retry) && retry_line(retry) == "busy"
+}
+
 /// The route `session`'s agent sends its model requests to, by host only (never a key or a path):
 /// the host Claude's error named, else the `ANTHROPIC_BASE_URL` it was launched with (its env, or
 /// the team plane's `--settings`, `claude_cloud_auth::apply_team`), else the team plane or the
@@ -288,6 +311,19 @@ impl Hub {
             "errorStatus": retry.get("errorStatus"), "error": retry.get("error"),
             "cause": retry.get("cause"), "route": route}}}});
         self.force_retry_end(session, answer, "the agent's model route isn't answering");
+    }
+
+    /// Claude Code retries a model request the model API refused as busy (module docs): at the
+    /// [`MODEL_BUSY_END_ATTEMPT`]th retry, `session`'s turn ends failed with that refusal.
+    pub(super) fn end_model_busy(&self, session: &Arc<Session>, retry: &Value) {
+        let attempt = retry["attempt"].as_u64().unwrap_or(0);
+        if !model_busy(retry) || attempt < MODEL_BUSY_END_ATTEMPT {
+            return;
+        }
+        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"modelBusy": {
+            "attempt": attempt, "maxRetries": retry.get("maxRetries"),
+            "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
+        self.force_retry_end(session, answer, "the model API keeps refusing the request as busy");
     }
 
     /// Ends `session`'s running turn with `answer` as the stalled end does (module docs), once
@@ -387,6 +423,41 @@ impl Hub {
         let mut data = json!({"detail": "route_unanswered", "attempt": attempt, "route": route});
         for key in ["errorStatus", "error", "cause"] {
             if let Some(v) = ended.get(key).filter(|v| !v.is_null()) {
+                data.set(key, v.clone());
+            }
+        }
+        Some(RpcError::new(-32000, text).with_data(data))
+    }
+
+    /// The error a turn ended for a busy model fails with (`finish_turn`), from its forced answer.
+    /// A 429 says "rate limit" and its status, so the continuation holds until the reset
+    /// (`turn_errors::is_usage_limit_error`, `rate_hold.rs`); a 529 says "overloaded", a capacity
+    /// wait (`turn_errors::is_capacity_error`). Either way the chat goes on by itself.
+    pub(super) fn model_busy_error(answer: &Value) -> Option<RpcError> {
+        let busy = answer.pointer("/_meta/acpmux/modelBusy")?;
+        let attempt = busy["attempt"].as_u64().unwrap_or(0);
+        let status = busy["errorStatus"].as_u64();
+        let overloaded = status == Some(529)
+            || busy["error"].as_str().is_some_and(|e| e.to_lowercase().contains("overload"));
+        let text = if overloaded {
+            format!(
+                "API Error: {} overloaded: the model is overloaded and refused the request {attempt} \
+                 times, so acpmux ended the turn instead of waiting out Claude Code's retries. The \
+                 chat continues by itself when the model has capacity again.",
+                status.unwrap_or(529)
+            )
+        } else {
+            format!(
+                "API Error: {} rate limit: the model's route refused the request {attempt} times \
+                 (its usage limit is used up, or every account behind it is), so acpmux ended the \
+                 turn instead of waiting out Claude Code's retries. The chat continues by itself \
+                 when the limit resets.",
+                status.unwrap_or(429)
+            )
+        };
+        let mut data = json!({"detail": "model_busy", "attempt": attempt});
+        for key in ["errorStatus", "error", "maxRetries"] {
+            if let Some(v) = busy.get(key).filter(|v| !v.is_null()) {
                 data.set(key, v.clone());
             }
         }
