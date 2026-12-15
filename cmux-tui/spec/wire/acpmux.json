@@ -1097,6 +1097,9 @@
     "feature:subagentTranscript": [
       "method:_acpmux/subagent_transcript"
     ],
+    "feature:subagentTranscriptToolUse": [
+      "param:_acpmux/subagent_transcript#toolUseId"
+    ],
     "feature:trustGate": [
       "method:acp.trust.get",
       "method:acp.trust.set"

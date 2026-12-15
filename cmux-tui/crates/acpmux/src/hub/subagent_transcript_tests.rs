@@ -612,7 +612,7 @@ fn write_meta(dir: &Path, agent: &str, tool_use: &str) {
     std::fs::write(dir.join(format!("agent-{agent}.meta.json")), meta.to_string()).unwrap();
 }
 
-/// Claude Code 2.1.337: the parent's tool result says `agentId: a0a9c2a310e4ed870`, every line
+/// Claude Code 2.1.337: the parent's tool result says `agentId: 0a46a8d46023ede10`, every line
 /// of the transcript says it too, yet the file is `agent-a0a9c2a310e4ed870.jsonl`; only its
 /// meta's `toolUseId` links the Agent call to it.
 #[test]
@@ -620,17 +620,18 @@ fn a_background_agent_is_found_by_its_agent_call() {
     let home = store("tool-use");
     let dir = home.join("projects/-work/s1/subagents");
     let call = "toolu_01GXyXTD0E7QaeamXQDVNzOw";
+    // The file Claude Code wrote: named by another id than the one its tool result reports.
     write(&dir, "a0a9c2a310e4ed870", 3);
     write_meta(&dir, "a0a9c2a310e4ed870", call);
     write(&dir, "b30", 2);
     write_meta(&dir, "b30", "toolu_other");
     let sessions = [(home.clone(), "s1".to_string())];
     // The reported agentId names no file.
-    assert!(read(&sessions, None, "a0a9c2a310e4ed870").is_err());
+    assert!(read(&sessions, None, "0a46a8d46023ede10").is_err());
     // The call alone, and the reported id with the call as the fallback.
     assert_eq!(find(&sessions, None, None, Some(call)).unwrap().0.lines.len(), 4);
     assert_eq!(
-        find(&sessions, None, Some("a0a9c2a310e4ed870"), Some(call)).unwrap().0.lines.len(),
+        find(&sessions, None, Some("0a46a8d46023ede10"), Some(call)).unwrap().0.lines.len(),
         4
     );
     // An agentId that names a file wins over the call.
@@ -681,7 +682,7 @@ async fn handle_takes_a_tool_use_id_and_refuses_a_path() {
     let hub = transcript_hub(&home);
     let page = handle(
         &hub,
-        &json!({"sessionId": "chat", "agentId": "a0a9c2a310e4ed870",
+        &json!({"sessionId": "chat", "agentId": "0a46a8d46023ede10",
             "toolUseId": "toolu_01GXyXTD0E7QaeamXQDVNzOw"}),
     )
     .await
