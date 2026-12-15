@@ -336,6 +336,14 @@ def main(out_dir: str | None = None) -> int:
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
+    # Multi-agent tier: two fake servers share one desktop; each scenario fails
+    # when both agents share a session (no leases) and passes with leases.
+    from . import multi_agent
+    proven, rows = multi_agent.run("fake", os.path.join(out, "multi-agent"), fake=True, settle=0.05)
+    expect(proven, "multi-agent: " + "; ".join(
+        f"{r['scenario']}/{r['leases']} ok={r['ok']} interference={r.get('interference')} {r.get('detail', '')[:80]}"
+        for r in rows))
+
     # Tool tier: each fault is caught by the case that must catch it.
     faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
               "leak_scroll": "person_undisturbed", "corrupt_notes": "person_undisturbed",
