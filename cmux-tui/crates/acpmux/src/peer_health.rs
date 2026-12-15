@@ -108,6 +108,10 @@ pub(crate) fn trim(v: Value) -> Value {
     if let Some(problems) = v.get("problems").filter(|x| !x.is_null()) {
         out.insert("problems".to_owned(), crate::server::machine_health::sanitize(problems));
     }
+    // Its ready warm lane slots by repo, bounded (`placement/lane_slots.rs`): the pick's locality.
+    if let Some(slots) = v.get("laneSlots").and_then(crate::placement::lane_slots::sanitize) {
+        out.insert("laneSlots".to_owned(), slots);
+    }
     Value::Object(out)
 }
 
