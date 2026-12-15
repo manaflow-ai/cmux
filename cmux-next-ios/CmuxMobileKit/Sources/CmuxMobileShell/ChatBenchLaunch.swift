@@ -35,8 +35,9 @@ enum ChatBenchLaunch {
             }
         }
         Task { @MainActor in
-            // The seeded chats open on the stress Mac once its hub is bound (`StressCodexLink`).
-            for _ in 0..<200 {
+            // The seeded chats open on the stress Mac once its hub is bound (`StressCodexLink`), after it wrote
+            // every seeded history (a fixed-seed run of thousands of turns takes seconds): up to five minutes.
+            for _ in 0..<6_000 {
                 if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) }),
                    let tab = workspace.tabs.first(where: \.isAgent) {
                     shell.store.requestOpen(tabID: tab.id, in: workspace.id)
