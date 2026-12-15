@@ -24,8 +24,11 @@ fn filled_terminal() -> Terminal {
     term
 }
 
-fn measure(name: &str, mut step: impl FnMut(usize, &mut Terminal)) {
-    let mut term = filled_terminal();
+fn measure(name: &str, step: impl FnMut(usize, &mut Terminal)) {
+    measure_on(name, filled_terminal(), step);
+}
+
+fn measure_on(name: &str, mut term: Terminal, mut step: impl FnMut(usize, &mut Terminal)) {
     let mut state = RenderState::new().unwrap();
     state.update(&mut term).unwrap();
     let _ = state.build_frame().unwrap();
@@ -69,4 +72,53 @@ fn frame_build_cost() {
         let text = format!("\x1b[50;1H\r\n\x1b[32mline {index} of a log that scrolls\x1b[0m");
         term.vt_write(text.as_bytes());
     });
+
+    // Worst cases (scripts/measure/worst-case-inputs.md, "ghostty-vt frame
+    // build"); the same inputs run through the differential property in
+    // ghostty_vt::render_differential::worst_case_programs.
+    // Every row rewritten every frame: no clean row to reuse.
+    measure("worst-full-screen-dirty", |index, term| {
+        term.vt_write(full_screen(index, false).as_bytes());
+    });
+    // Every cell its own style: more styles per row than the 32-slot
+    // style-id cache, so every lookup collides and fetches over FFI.
+    measure("worst-every-cell-distinct-style", |index, term| {
+        term.vt_write(full_screen(index, true).as_bytes());
+    });
+    // A huge scrollback, the viewport moving through it each frame: every
+    // frame is a full rebuild of history rows.
+    let mut deep = Terminal::new(COLS, ROWS, 256 << 20, Callbacks::default()).unwrap();
+    let mut history = String::new();
+    for i in 0..200_000u32 {
+        history.push_str(&format!(
+            "\x1b[3{}mline {i} \x1b[48;5;{}m bg \x1b[0m\r\n",
+            i % 8,
+            i % 256
+        ));
+    }
+    deep.vt_write(history.as_bytes());
+    measure_on("worst-huge-scrollback-viewport", deep, |index, term| {
+        term.scroll_delta(if index % 2 == 0 { -4_000 } else { 3_997 });
+    });
+}
+
+/// A full screen in which every cell changes; `distinct` gives every cell
+/// its own 24-bit fg and bg.
+fn full_screen(index: usize, distinct: bool) -> String {
+    let mut text = String::with_capacity(usize::from(COLS) * usize::from(ROWS) * 40);
+    for row in 0..ROWS {
+        text.push_str(&format!("\x1b[{};1H", row + 1));
+        for col in 0..COLS {
+            let v = (u32::from(row) * u32::from(COLS) + u32::from(col)) ^ ((index as u32) << 16);
+            let [a, b, c, _] = v.wrapping_mul(2_654_435_761).to_le_bytes();
+            if distinct {
+                text.push_str(&format!("\x1b[38;2;{a};{b};{c};48;2;{c};{a};{b}m"));
+            } else if col % 10 == 0 {
+                text.push_str(&format!("\x1b[3{}m", (usize::from(col) / 10 + index) % 8));
+            }
+            text.push(char::from(b'!' + ((usize::from(col) + index) % 90) as u8));
+        }
+    }
+    text.push_str("\x1b[0m");
+    text
 }

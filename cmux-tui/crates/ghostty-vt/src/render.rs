@@ -10,6 +10,12 @@ use crate::render_cells;
 use crate::terminal::{Rgb, Terminal};
 use crate::{Result, check};
 
+/// The pre-#84069 per-cell frame path, the oracle for
+/// [`crate::render_differential`].
+#[cfg(any(test, feature = "reference"))]
+#[path = "render_cells_reference.rs"]
+mod reference;
+
 /// Global dirty state after a [`RenderState::update`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dirty {

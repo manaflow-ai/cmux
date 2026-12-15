@@ -16,3 +16,12 @@ ghostty-vt-sys.workspace = true
 memchr.workspace = true
 simdutf8.workspace = true
 png.workspace = true
+
+[features]
+# The pre-#84069 per-cell render path and the differential harness
+# (`render_differential`), for the cargo-fuzz crate in fuzz/. Tests always
+# have them.
+reference = []
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

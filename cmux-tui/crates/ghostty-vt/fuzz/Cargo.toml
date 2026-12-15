@@ -1,0 +1,24 @@
+[package]
+name = "ghostty-vt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ghostty-vt = { path = "..", features = ["reference"] }
+
+# Its own workspace: cargo-fuzz builds it with nightly and sanitizer flags,
+# apart from the cmux-tui workspace.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "render_frame_diff"
+path = "fuzz_targets/render_frame_diff.rs"
+test = false
+doc = false
+bench = false
