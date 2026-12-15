@@ -61,7 +61,8 @@ function FoldedThought({
   const head = useMemo(() => thoughtHead(text), [text]);
   const bodyId = useId();
   const line = useRef<HTMLSpanElement>(null);
-  const { open } = fold;
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { open, headerRef } = fold;
   // Whether the closed line holds more words than it shows; kept while open (an open line is whole).
   const [cut, setCut] = useState(false);
   // A row that opens is a button and one that does not is not: the line is a new node when that
@@ -153,7 +154,7 @@ function FoldedThought({
         aria-expanded={open}
         aria-label={thoughtName(words)}
         aria-controls={open && head.rest ? bodyId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={(event) => {
           fold.toggle(event);
         }}

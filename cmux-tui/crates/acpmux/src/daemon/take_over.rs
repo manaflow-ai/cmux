@@ -289,8 +289,10 @@ async fn take_over_holder(
     // (`daemon/listener_handover.rs`). A daemon from before this ignores the key and stops.
     #[cfg(unix)]
     let side = listener_handover::Side::open(&home());
-    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut params = serde_json::json!({"reason": "handover: another daemon of this home starts"});
+    if let (Some(pid), Some(map)) = (pid, params.as_object_mut()) {
+        map.insert("expectedPid".to_owned(), serde_json::json!(pid));
+    }
     #[cfg(unix)]
     if let (Some(side), Some(map)) = (&side, params.as_object_mut()) {
         map.insert(listener_handover::PARAM.to_owned(), serde_json::json!(side.path()));
