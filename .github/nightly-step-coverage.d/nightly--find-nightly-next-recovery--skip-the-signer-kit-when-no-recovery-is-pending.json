@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Skip the signer kit when no recovery is pending",
+  "plumbing": true
+}
