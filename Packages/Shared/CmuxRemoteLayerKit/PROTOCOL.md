@@ -40,7 +40,11 @@ should exit (the SDK does, with status 0).
 
 - removes any file at the path, binds, sets the socket file to mode `0600`, and listens with a backlog of 1;
 - accepts only a peer whose user id (`getpeereid`) is its own, and closes any other connection;
-- serves one pane at a time; when that pane closes, it waits for the next connection.
+- given an admission (`start(listen:admitting:)`), also asks it about each such peer, off the main thread, with the
+  peer's audit token (`LOCAL_PEERTOKEN`, taken by the kernel at the peer's `connect`), and closes a connection it
+  refuses; it takes no other connection while it asks. Without one, any process of the user is taken;
+- serves one pane at a time; when that pane closes, it waits for the next connection. It does not watch the socket
+  meanwhile: a second connection waits in the backlog.
 
 cmux checks the same thing from its side: after connecting, it refuses a helper that runs as another user.
 
@@ -403,6 +407,10 @@ any of them add itself.
   PNG past a limit, is never decoded: the pointer shows the arrow, and the screenshot shows the pane as not captured.
 - Attach works only between processes of the same user, checked on both ends. The helper sees everything typed into
   its pane, so the socket is its whole surface: keep it `0600`.
+- An embedded cmux (`--remote-layer-listen`) is a whole cmux: whoever connects sees all of it and drives it as the
+  person would. Its socket takes only a process whose running code is that cmux's own app, by the process's audit
+  token and checked by its code signature as cmux checks a helper's (whole on disk when it runs with the hardened
+  runtime), and closes any other. Any other process of the person's is refused, as is another build or channel of cmux.
 
 ## Using the Swift SDK
 
@@ -451,7 +459,7 @@ Hooks and calls:
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
-| `start(listen:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. |
+| `start(listen:admitting:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. `admitting` (optional): who may connect when it listens, asked off the main thread with the peer's audit token; a connection it refuses is closed (see [Connecting](#connecting)). |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
 application. The helper runs as an accessory app and is never really active, so `RemoteLayerApplication` reports
@@ -460,14 +468,14 @@ click without `acceptsFirstMouse`, as in one of cmux's own windows. Don't create
 
 An app that already has its own `NSApplication` keeps it (its views then draw as in an inactive app) and calls
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
-main window's content into a helper listening at `PATH` and leaves the screen, and another cmux shows it with
-`cmux helper open --socket PATH`. Its code signature is cmux's own, so it needs no adding; give it its own state,
-settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`), and, when it is the
-same app as the cmux that shows it, `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a
-second copy without it hands off to the first and exits. A copy of the same build also shares the first one's terminal
-daemon (its session is named by the build, not by the state root), so its workspaces and terminals are the first
-one's: to show a cmux with terminals of its own, start another build (another tag or channel). cmux never launches
-itself as a helper: launched, it would start as a whole second cmux.
+main window's content into a helper listening at `PATH` and leaves the screen, and another cmux of the same app shows
+it with `cmux helper open --socket PATH`. Its code signature is cmux's own, so it needs no adding; and its socket takes
+only that app's code (see [Isolation and safety](#isolation-and-safety)): another build or channel cannot show it. Give
+it its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`) and
+`CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a second copy without it hands off to the
+first and exits. A copy of the same build also shares the first one's terminal daemon (its session is named by the
+build, not by the state root), so its workspaces and terminals are the first one's. cmux never launches itself as a
+helper: launched, it would start as a whole second cmux.
 
 ## Writing a helper in another language
 

@@ -11,7 +11,7 @@ import Testing
 ///
 /// The app here is that shape, made for the test: an executable that loads a library from its Frameworks folder,
 /// signed ad hoc with the hardened runtime and that entitlement, listening on a socket and writing the library's
-/// answer to whoever connects.
+/// answer to whoever connects (or connecting to one and writing it there, as a cmux showing an embedded one).
 @Suite(.serialized)
 nonisolated struct RemoteLayerOwnCodeFilesTests {
     @Test func aCopyOfOwnCodeWithASwappedFrameworkIsNotOwnCode() async throws {
@@ -53,6 +53,33 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         withKnownIssue("a framework put back after the copy started is not seen; only library validation closes it") {
             #expect(!own.owns(restored))
         }
+    }
+
+    /// The socket of a cmux embedded as another's helper takes the app's own code connecting, never a copy of it with a
+    /// framework swapped (``RemoteLayerEmbeddedApp/admits(_:ownCode:)``): that copy would see and drive all of it.
+    @Test func anEmbeddedCmuxTakesTheAppButNotACopyWithASwappedFramework() throws {
+        let app = try ReproApp.make()
+        let own = RemoteLayerOwnCode(app: [try RemoteLayerCode.file(app.original).get().signer])
+        let path = "/tmp/rlp-repro-host-\(getpid()).sock"
+        let listener = try RemoteLayerEmbeddedAppTests.listen(at: path)
+        defer {
+            Darwin.close(listener)
+            unlink(path)
+        }
+
+        let genuine = try app.connect(app.original, to: path)
+        defer { genuine.stop() }
+        let fromGenuine = try RemoteLayerEmbeddedAppTests.accept(listener)
+        defer { Darwin.close(fromGenuine) }
+        #expect(Self.answer(fromGenuine) == "value=1")
+        #expect(RemoteLayerEmbeddedApp.admits(try #require(RemoteLayerHelperLauncher.peerToken(fromGenuine)), ownCode: own))
+
+        let swapped = try app.connect(try app.swappedCopy(), to: path)
+        defer { swapped.stop() }
+        let fromSwapped = try RemoteLayerEmbeddedAppTests.accept(listener)
+        defer { Darwin.close(fromSwapped) }
+        #expect(Self.answer(fromSwapped) == "value=666")
+        #expect(!RemoteLayerEmbeddedApp.admits(try #require(RemoteLayerHelperLauncher.peerToken(fromSwapped)), ownCode: own))
     }
 
     /// Without the hardened runtime (a DEV build, this test process), dyld takes `DYLD_INSERT_LIBRARIES` with every
@@ -124,12 +151,20 @@ nonisolated struct ReproApp {
           struct sockaddr_un a = {0};
           a.sun_family = AF_UNIX;
           strncpy(a.sun_path, argv[1], sizeof(a.sun_path) - 1);
+          char line[32];
+          if (argc > 2) {
+            if (connect(s, (struct sockaddr *)&a, sizeof a) != 0) return 71;
+            int n = snprintf(line, sizeof line, "value=%d\\n", lib_value());
+            write(s, line, n);
+            char b[64];
+            while (read(s, b, sizeof b) > 0) {}
+            return 0;
+          }
           unlink(argv[1]);
           if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 4) != 0) return 71;
           for (;;) {
             int c = accept(s, 0, 0);
             if (c < 0) continue;
-            char line[32];
             int n = snprintf(line, sizeof line, "value=%d\\n", lib_value());
             write(c, line, n);
             char b[64];
@@ -204,6 +239,15 @@ nonisolated struct ReproApp {
         process.arguments = [socket]
         try process.run()
         try await RemoteLayerPaneSessionTests.until { access(socket, F_OK) == 0 }
+        return Running(socket: socket, process: process)
+    }
+
+    /// The app at `bundle` started, connecting to `socket` (which listens).
+    func connect(_ bundle: String, to socket: String) throws -> Running {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: bundle).appending(path: "Contents/MacOS/host")
+        process.arguments = [socket, "connect"]
+        try process.run()
         return Running(socket: socket, process: process)
     }
 

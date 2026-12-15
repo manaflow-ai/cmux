@@ -19,6 +19,11 @@ import Darwin
 ///   cmux connects to it (`remoteLayer.open {socket}`). One pane at a time; when the pane closes it waits for the next.
 @MainActor
 public final class RemoteLayerHelper {
+    /// Whether the process that connected to a listening helper, by the kernel's audit token for it (`LOCAL_PEERTOKEN`,
+    /// taken at its `connect`), may reach the helper (``start(listen:admitting:)``). Asked off the main thread, once the
+    /// process is known to run as this user.
+    public typealias Admission = @Sendable (audit_token_t) -> Bool
+
     /// cmux's look, as the pane around the view has it.
     public struct Theme: Equatable, Sendable {
         public var isDark: Bool
@@ -65,8 +70,7 @@ public final class RemoteLayerHelper {
     private let accessibility: RemoteLayerAccessibility
     private var channel: RemoteLayerMainChannel?
     private var drag: RemoteLayerDragSession?
-    private var listener: Int32 = -1
-    private var listenSource: RemoteLayerMainReadSource?
+    private var listening: RemoteLayerListener?
     private var sentContext: UInt32 = 0
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
@@ -123,8 +127,12 @@ public final class RemoteLayerHelper {
     /// cmux): ``run()`` without the loop. It listens at `listen` when given, else connects as ``run()`` does: to cmux
     /// by `CMUX_REMOTE_LAYER_FD`, or it listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. False, and nothing
     /// started, when there is neither. Call once, on the main thread.
+    ///
+    /// Listening, it takes any process of this user by default (the socket is the user's alone). With `admits`, only
+    /// one `admits` takes, such as a process running the code of the one app that may show this one; it closes any
+    /// other connection, and takes none other while it asks.
     @discardableResult
-    public func start(listen listenPath: String? = nil) -> Bool {
+    public func start(listen listenPath: String? = nil, admitting admits: Admission? = nil) -> Bool {
         let environment = ProcessInfo.processInfo.environment
         let arguments = CommandLine.arguments
         let fd = listenPath == nil ? environment["CMUX_REMOTE_LAYER_FD"].flatMap { Int32($0) } : nil
@@ -151,7 +159,7 @@ public final class RemoteLayerHelper {
         if let fd {
             connect(fd: fd, exitWhenClosed: true)
         } else if let path {
-            listen(at: path)
+            listen(at: path, admits: admits)
         }
         return true
     }
@@ -216,10 +224,10 @@ public final class RemoteLayerHelper {
         endLiveResize()
         window.orderOut(nil)
         onConnection?(false)
-        acceptNext()
+        listening?.acceptNext()
     }
 
-    private func listen(at path: String) {
+    private func listen(at path: String, admits: Admission?) {
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
@@ -243,22 +251,14 @@ public final class RemoteLayerHelper {
             exit(71)
         }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-        listener = fd
-        listenSource = RemoteLayerMainReadSource(fd: fd) { [weak self] in self?.acceptNext() }
-    }
-
-    private func acceptNext() {
-        guard listener >= 0, channel == nil else { return }
-        let client = accept(listener, nil, nil)
-        guard client >= 0 else { return }
-        // Only a peer of this user: cmux runs as the person, as the helper does.
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else {
-            Darwin.close(client)
-            return
+        let idle: @MainActor () -> Bool = { [weak self] in self.map { $0.channel == nil } ?? false }
+        listening = RemoteLayerListener(fd: fd, admits: admits, idle: idle) { [weak self] client in
+            guard let self else {
+                Darwin.close(client)
+                return
+            }
+            connect(fd: client, exitWhenClosed: false)
         }
-        connect(fd: client, exitWhenClosed: false)
     }
 
     private func send(_ message: RemoteLayerMessage) {

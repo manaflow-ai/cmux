@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import os
 import Testing
 @testable import CmuxRemoteLayerKit
 
@@ -24,5 +25,29 @@ struct RemoteLayerHelperStartTests {
         #expect(stat(path, &info) == 0)
         #expect(info.st_mode & S_IFMT == S_IFSOCK)
         #expect(info.st_mode & 0o777 == 0o600)
+    }
+
+    /// Listening with an admission (an embedded cmux's own code), a connection the admission refuses is closed and never
+    /// connects the helper; one it admits does, and gets `ready`. Without one it took any process of this user.
+    @Test func itClosesAConnectionItsAdmissionRefuses() async throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-admit-\(getpid()).sock"
+        defer { unlink(path) }
+        let admit = OSAllocatedUnfairLock(initialState: false)
+        let helper = RemoteLayerHelper(name: "admit-test", view: NSView())
+        var connections: [Bool] = []
+        helper.onConnection = { connections.append($0) }
+        #expect(helper.start(listen: path, admitting: { _ in admit.withLock { $0 } }))
+
+        let refused = try RemoteLayerListenerTests.ListeningSocket.connect(to: path)
+        defer { Darwin.close(refused) }
+        #expect(try await RemoteLayerListenerTests.readWhenReady(refused) == 0)
+        #expect(connections.isEmpty)
+
+        admit.withLock { $0 = true }
+        let admitted = try RemoteLayerListenerTests.ListeningSocket.connect(to: path)
+        defer { Darwin.close(admitted) }
+        #expect(try await RemoteLayerListenerTests.readWhenReady(admitted) > 0)
+        #expect(connections == [true])
     }
 }

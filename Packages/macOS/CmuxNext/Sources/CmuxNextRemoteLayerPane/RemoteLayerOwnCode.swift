@@ -63,6 +63,13 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         Self.matches(code, loaded().app)
     }
 
+    /// Whether `code`, a process that connected to this cmux where it listens as another cmux's helper
+    /// (``RemoteLayerEmbeddedApp``), may show it: this app, as ``owns(_:)`` takes it. Only a cmux shows panes, so a helper
+    /// it carries never may.
+    func admitsHost(_ code: RemoteLayerCode) -> Bool {
+        Self.matches(code, loaded().app) && Self.isWhole(code)
+    }
+
     /// Own code with the hardened runtime, its files all as its signature seals them; any without it.
     private static func isWhole(_ code: RemoteLayerCode) -> Bool {
         !code.hardenedRuntime || code.filesAreIntact()

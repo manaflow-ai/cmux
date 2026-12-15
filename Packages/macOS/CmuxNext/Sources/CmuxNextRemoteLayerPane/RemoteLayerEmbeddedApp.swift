@@ -9,16 +9,25 @@ import CmuxRemoteLayerKit
 /// Start such a cmux with its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`,
 /// `CMUX_NEXT_SOCKET_PATH`) and `CMUX_NEXT_NO_ACTIVATE=1`; beside a running copy of the same app, also
 /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`, or it hands off to that copy and exits (`SingleInstanceGuard`); that copy also
-/// shares the first one's terminal daemon (``BuildIdentity/appSession`` is the build's), so another build is the way
-/// to show a cmux with terminals of its own. Its code signature is cmux's own, so the cmux that attaches it shows it
-/// without the approval card (``RemoteLayerOwnCode``).
+/// shares the first one's terminal daemon (``BuildIdentity/appSession`` is the build's). Its code signature is cmux's
+/// own, so the cmux that attaches it shows it without the approval card (``RemoteLayerOwnCode``).
+///
+/// Whoever connects sees all of this cmux and drives it as the person would, so only this app may: the socket takes a
+/// process whose running code is this app's, by its signature and whole (``admits(_:ownCode:)``), and closes any other,
+/// as the cmux that attaches checks the code listening. Another build or channel of cmux is other code: it cannot show
+/// this one.
 /// ``RemoteLayerPanes/embedded`` is the app's one.
 @MainActor
 public final class RemoteLayerEmbeddedApp {
     public nonisolated static let listenArgument = "--remote-layer-listen"
     private var helper: RemoteLayerHelper?
+    /// This app's code: the only code the socket takes.
+    private nonisolated let ownCode: RemoteLayerOwnCode
 
-    public nonisolated init() {}
+    /// `ownCode`: this app's, read from its process (``RemoteLayerOwnCode/of(_:)``); with none, the socket takes nobody.
+    public nonisolated init(ownCode: RemoteLayerOwnCode = .none) {
+        self.ownCode = ownCode
+    }
 
     /// The socket this launch listens at: the absolute path after ``listenArgument``; nil on a normal launch.
     public nonisolated static func listenPath(in arguments: [String]) -> String? {
@@ -45,6 +54,13 @@ public final class RemoteLayerEmbeddedApp {
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "cmux"
         let helper = RemoteLayerHelper(name: name, view: content)
         self.helper = helper
-        helper.start(listen: path)
+        helper.start(listen: path, admitting: { [ownCode] token in Self.admits(token, ownCode: ownCode) })
+    }
+
+    /// Whether the process `token` names, which connected to this cmux's socket, may show this cmux: its running code is
+    /// this app's (``RemoteLayerOwnCode/admitsHost(_:)``). Off the main thread: it reads the process's signature.
+    nonisolated static func admits(_ token: audit_token_t, ownCode: RemoteLayerOwnCode) -> Bool {
+        guard case .success(let code) = RemoteLayerCode.process(auditToken: token) else { return false }
+        return ownCode.admitsHost(code)
     }
 }
