@@ -498,6 +498,27 @@ fn adds_the_mac_app_pins_to_its_room_cost_a_following_phone_no_whole_read() {
         now.wire("event:personal-changed"),
         phone.applied
     );
+    // Everything the Mac sent down the phone's line for the adds, by request and event: the
+    // bytes an add costs, not its whole reads alone.
+    let adds = 2 * creates;
+    let total: usize = now.by_name.values().map(|entry| entry.1).sum();
+    for (name, (count, wire, _)) in &now.by_name {
+        println!(
+            "PERSONAL-PINNED-BYTES {name}: {count} lines, {wire} bytes wire, {} per add",
+            wire / adds
+        );
+    }
+    println!(
+        "PERSONAL-PINNED-BYTES all: {total} bytes wire for {adds} adds, {} per add (personal-changed {} per add)",
+        total / adds,
+        now.wire("event:personal-changed") / adds
+    );
+    assert!(
+        now.wire("event:personal-changed") <= adds * 2048,
+        "personal-changed took {} bytes for {adds} adds",
+        now.wire("event:personal-changed")
+    );
+    assert!(total <= adds * 16 * 1024, "the phone's line took {total} bytes for {adds} adds");
     assert_eq!(phone.whole_reads, 0, "list-personal was read whole for a pinned add");
     assert_eq!(now.replies("list-personal"), 0);
     assert!(with_pins >= 1, "no event carried the pins' change set");
