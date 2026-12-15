@@ -530,7 +530,10 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let first = asked.lock().unwrap().clone();
     assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
-    assert!(first.iter().any(|p| p == "/npm/@earendil-works%2Fpi-coding-agent/latest"), "{first:?}");
+    assert!(
+        first.iter().any(|p| p == "/npm/@earendil-works%2Fpi-coding-agent/latest"),
+        "{first:?}"
+    );
     assert!(!first.iter().any(|p| p == "/npm/pi-acp/latest"), "{first:?}");
     // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
     let saved = async {

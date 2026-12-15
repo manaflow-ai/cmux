@@ -19,8 +19,7 @@
 //!   only. Whichever copy runs is stopped, the other never runs, each connection gets one
 //!   -32800, and both entries are freed.
 //!
-//! The first test function sets this process's tracing subscriber, and both of its scenarios
-//! read it; the dual-send test reads no log.
+//! Both peer scenarios read one runtime's trace. The dual-send test reads no log.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
@@ -45,7 +44,7 @@ const WAIT: Duration = Duration::from_secs(30);
 const REQUEST_CANCELLED: i64 = -32800;
 const PERSON_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// Both daemons' log lines, as this process's subscriber writes them.
+/// Both daemons' log lines from this test runtime.
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -60,18 +59,6 @@ impl std::io::Write for Captured {
 }
 
 impl Captured {
-    fn install() -> Self {
-        let captured = Self::default();
-        let writer = captured.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("acpmux::cancel=debug"))
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-        captured
-    }
-
     /// The late answers A dropped so far (from its peer link).
     fn dropped_late(&self) -> Vec<String> {
         let text = String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned();
@@ -354,11 +341,13 @@ fn cancelled(v: &Value) -> bool {
     v["error"]["code"] == json!(REQUEST_CANCELLED)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cancel_peer_link_reaches_the_peer_and_spares_an_older_peer() {
-    let logs = Captured::install();
-    cancel_reaches_a_peer_that_takes_it(&logs).await;
-    no_cancel_frame_for_an_older_peer(&logs).await;
+#[test]
+fn cancel_peer_link_reaches_the_peer_and_spares_an_older_peer() {
+    let logs = Captured::default();
+    super::cancel_trace::run(4, logs.clone(), async {
+        cancel_reaches_a_peer_that_takes_it(&logs).await;
+        no_cancel_frame_for_an_older_peer(&logs).await;
+    });
 }
 
 async fn cancel_reaches_a_peer_that_takes_it(logs: &Captured) {
