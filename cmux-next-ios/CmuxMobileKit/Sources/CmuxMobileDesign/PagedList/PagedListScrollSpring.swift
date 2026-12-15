@@ -25,7 +25,16 @@ final class PagedListScrollSpring {
     /// the offset past the newest end, and UIKit pulled it back outside any pass of the list's: a
     /// move nobody explains under the row being read (PagedList stress 48103586983,
     /// STRESS-up-medium-edits: `spring=true trail=o+18.0,n-2.0`, the row moved 2 pt).
+    /// Read as they are: ``prepare`` has laid out a pass still owed before the frame reads anything.
     var limits: (() -> ClosedRange<CGFloat>)?
+    /// Runs first in every frame, before the offset is read: the list lays out a pass still owed (a
+    /// row that changed moves the newest end), so what that pass did to the offset is read as a move
+    /// from outside instead of being written over, and the range and the target read after it agree.
+    /// Once per frame: a layout forced from inside the range read ran the list's whole pass in the
+    /// middle of a step, after the offset was read, and the step then set the offset it had computed
+    /// before that pass (PagedList stress 49476870054, STRESS-up-medium-sections: the main thread too
+    /// busy for the UI test to read the screen).
+    var prepare: (() -> Void)?
     /// The slide reached its target, after this many display frames.
     var finished: (_ frames: Int) -> Void = { _ in }
 
@@ -87,6 +96,7 @@ final class PagedListScrollSpring {
     func advance(to now: CFTimeInterval, link: CADisplayLink? = nil) {
         let dt = min(max(now - lastTime, 0), 1.0 / 20)
         lastTime = now
+        prepare?()
         if let current, let applied { position += current() - applied }
         if holds() {
             // A resting finger: wait where the rows are, and start again from rest when it lifts

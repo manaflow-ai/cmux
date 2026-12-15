@@ -690,10 +690,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         spring.current = { [weak self] in self?.collectionView.contentOffset.y ?? 0 }
         spring.holds = { [weak self] in self?.collectionView.isTracking ?? false }
         spring.apply = { [weak self] y in self?.moveOffset(to: y) }
+        // Laid out first in each frame: a pass still owed (a row that changed) moves the newest end.
+        spring.prepare = { [weak self] in self?.collectionView.layoutIfNeeded() }
         spring.limits = { [weak self] in
             guard let self else { return 0 ... 0 }
-            // Laid out first: a pass still owed (a row that changed) moves the newest end.
-            collectionView.layoutIfNeeded()
             let top = -collectionView.adjustedContentInset.top
             return top ... max(top, maxOffsetY)
         }
