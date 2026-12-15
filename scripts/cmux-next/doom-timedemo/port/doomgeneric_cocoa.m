@@ -6,9 +6,17 @@
 // doom keys. Doom drives the loop; events are pumped from DG_DrawFrame and
 // DG_SleepMs, so -timedemo runs as fast as real drawing allows.
 //
-// Options: -fps, -fpsfile PATH (see dg_bench.h), -scale N (window scale, 1-4).
+// Options: -fps, -fpsfile PATH (see dg_bench.h), -scale N (window scale, 1-4),
+// -ontop (a floating window, for benches), -cacontext PATH: also put every
+// frame in a CAContext of its own and write that context's id to PATH, so another process can show the frames with
+// CALayerHost (the app pane's layer-host route, no capture). Private
+// QuartzCore API, looked up at run time: without it the flag does nothing.
+// The latency probe: F13 flips a 32x32 marker in the frame's top-left corner
+// (drawn only once F13 was pressed) and draws at once, so a harness can time key to pixel without waiting for
+// Doom's next tic.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
 
 #include "doomgeneric.h"
 #include "doomkeys.h"
@@ -24,6 +32,52 @@ static unsigned kq_w, kq_r;
 static NSWindow *window;
 static NSView *view;
 static CGColorSpaceRef colorspace;
+static CALayer *export_layer;     // root of the exported CAContext, or nil
+static id export_context;         // CAContext, kept alive for the process
+static int probe_used;            // F13 pressed: the marker is drawn
+static int probe_marker;          // the marker is white when 1, else black
+
+#define PROBE_KEYCODE 105         // F13
+#define PROBE_SIZE 32
+
+extern uint32_t CGSMainConnectionID(void) __attribute__((weak_import));
+
+// Makes a CAContext on this process's window server connection, roots it at a
+// fresh layer and writes its id to path. Returns NO when the private API is
+// missing; the window draws as before either way.
+static BOOL export_cacontext(const char *path, CGSize size)
+{
+    Class ctxClass = NSClassFromString(@"CAContext");
+    SEL make = NSSelectorFromString(@"contextWithCGSConnection:options:");
+    if (!ctxClass || !CGSMainConnectionID || ![ctxClass respondsToSelector:make])
+        return NO;
+    id ctx = ((id (*)(id, SEL, uint32_t, id))objc_msgSend)(ctxClass, make, CGSMainConnectionID(), @{});
+    SEL setLayer = NSSelectorFromString(@"setLayer:");
+    SEL contextId = NSSelectorFromString(@"contextId");
+    if (!ctx || ![ctx respondsToSelector:setLayer] || ![ctx respondsToSelector:contextId])
+        return NO;
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, size.width, size.height);
+    root.contentsGravity = kCAGravityResize;
+    root.magnificationFilter = kCAFilterNearest;
+    root.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    ((void (*)(id, SEL, id))objc_msgSend)(ctx, setLayer, root);
+    [CATransaction commit];
+    [CATransaction flush];
+    uint32_t cid = ((uint32_t (*)(id, SEL))objc_msgSend)(ctx, contextId);
+    if (!cid)
+        return NO;
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return NO;
+    fprintf(f, "%u %d %d\n", cid, (int)size.width, (int)size.height);
+    fclose(f);
+    export_context = ctx;
+    export_layer = root;
+    return YES;
+}
 
 static void push_key(int pressed, unsigned char key)
 {
@@ -122,6 +176,8 @@ static unsigned char map_keycode(unsigned short kc, NSString *chars)
 @end
 static DoomDelegate *delegate;
 
+static void blit(void);
+
 static void pump_events(NSDate *until)
 {
     @autoreleasepool
@@ -132,6 +188,21 @@ static void pump_events(NSDate *until)
                                            inMode:NSDefaultRunLoopMode
                                           dequeue:YES]))
         {
+            if (ev.type == NSEventTypeKeyDown && ev.keyCode == PROBE_KEYCODE)
+            {
+                // Taken here, not in the view: an app driven in the
+                // background has no key window to route keyDown to.
+                probe_used = 1;
+                probe_marker = !probe_marker;
+                blit();
+                until = nil;
+                continue;
+            }
+            if (ev.type == NSEventTypeKeyUp && ev.keyCode == PROBE_KEYCODE)
+            {
+                until = nil;
+                continue;
+            }
             [NSApp sendEvent:ev];
             until = nil;   // after the first event, drain without waiting
         }
@@ -187,18 +258,30 @@ void DG_Init(void)
     view.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
     window.contentView = view;
     [window center];
+    if (M_CheckParm("-ontop") > 0)
+        window.level = NSFloatingWindowLevel;
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:view];
     [NSApp activateIgnoringOtherApps:YES];
+    p = M_CheckParmWithArgs("-cacontext", 1);
+    if (p > 0 && !export_cacontext(myargv[p + 1], r.size))
+        fprintf(stderr, "doom: -cacontext: CAContext is not available; window only\n");
     pump_events(nil);
 }
 
-void DG_DrawFrame(void)
+// Puts DG_ScreenBuffer (with the probe marker) on the window's layer and, with
+// -cacontext, on the exported layer, in one transaction.
+static void blit(void)
 {
     @autoreleasepool
     {
-        CFDataRef data = CFDataCreate(NULL, (const UInt8 *)DG_ScreenBuffer,
-                                      W * H * 4);
+        CFMutableDataRef data = CFDataCreateMutable(NULL, W * H * 4);
+        CFDataAppendBytes(data, (const UInt8 *)DG_ScreenBuffer, W * H * 4);
+        uint32_t *px = (uint32_t *)CFDataGetMutableBytePtr(data);
+        uint32_t mark = probe_marker ? 0xffffffffu : 0xff000000u;
+        for (int y = 0; probe_used && y < PROBE_SIZE && y < H; y++)
+            for (int x = 0; x < PROBE_SIZE && x < W; x++)
+                px[y * W + x] = mark;
         CGDataProviderRef prov = CGDataProviderCreateWithCFData(data);
         CGImageRef img = CGImageCreate(
             W, H, 8, 32, W * 4, colorspace,
@@ -207,12 +290,18 @@ void DG_DrawFrame(void)
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         view.layer.contents = (__bridge id)img;
+        export_layer.contents = (__bridge id)img;
         [CATransaction commit];
         [CATransaction flush];
         CGImageRelease(img);
         CGDataProviderRelease(prov);
         CFRelease(data);
     }
+}
+
+void DG_DrawFrame(void)
+{
+    blit();
     dgb_frame();
     pump_events(nil);
 }
