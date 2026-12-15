@@ -22,8 +22,8 @@ actor SidebarSnapshotStore {
     /// a window back (records travel in separate tasks).
     private var sequences: [String: UInt64] = [:]
 
-    init(file: SidebarSnapshotFile?, clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(500)) {
-        let loaded = file?.read() ?? SidebarSnapshotDocument()
+    init(file: SidebarSnapshotFile?, preloaded: SidebarSnapshotDocument?? = nil, clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(500)) {
+        let loaded = (preloaded ?? file?.read()) ?? SidebarSnapshotDocument()
         launchDocument = loaded
         document = loaded
         self.file = file

@@ -421,7 +421,11 @@ async fn with_no_caller_token_the_direct_read_goes_through_gh_never_its_raw_toke
     }
     let calls = std::fs::read_to_string(&calls).unwrap_or_default();
     assert!(!calls.contains("auth"), "the login's token was taken out of gh: {calls:?}");
-    assert!(log.lock().unwrap().is_empty(), "a raw-token read went to GitHub: {:?}", log.lock().unwrap());
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a raw-token read went to GitHub: {:?}",
+        log.lock().unwrap()
+    );
     assert_eq!(reader.counts.requests, 0);
     assert!(calls.contains("api repos/o/r/pulls/7"), "{calls:?}");
     let Ok(Read::Body { body, changed }) = read else { panic!("no body through gh") };

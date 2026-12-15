@@ -62,6 +62,8 @@ final class CloudService {
     @ObservationIgnored let toolCards = AgentToolCards()
     /// Staged uploads into ssh-peer chats (`AgentPeerUploads`).
     @ObservationIgnored let peerUploads = AgentPaneStagedUploads<AgentPeerUploads.Target>(owner: "AgentPeerUploads.stageExpiry")
+    /// Staged uploads into local chats (`AgentChatUploads`).
+    @ObservationIgnored let localUploads = AgentPaneStagedUploads<AgentChatUploads.Target>(owner: "AgentChatUploads.stageExpiry")
     @ObservationIgnored let installIDs: CloudInstallIDs
     @ObservationIgnored private var planGeneration = 0
     #if DEBUG
