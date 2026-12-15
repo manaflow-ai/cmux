@@ -218,8 +218,9 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
                   const seen = await probe(page, row, x, y);
                   const onControl = inside(box, x, y, 0);
                   if (!seen.shown || (onControl && !seen.under.includes(`${where}/${at}`))) {
+                    const now = (await control.boundingBox())!;
                     failures.push(
-                      `${where} control ${at}: path from (${from.x.toFixed(0)}, ${from.y.toFixed(0)}) at (${x.toFixed(1)}, ${y.toFixed(1)}): shown ${seen.shown}, under ${seen.under || "-"}; ${seen.stack.join(" > ")}`,
+                      `${where} control ${at}: path from (${from.x.toFixed(0)}, ${from.y.toFixed(0)}) at (${x.toFixed(1)}, ${y.toFixed(1)}): shown ${seen.shown}, under ${seen.under || "-"}; aimed at ${box.x.toFixed(0)}+${box.width.toFixed(0)}, now ${now.x.toFixed(0)}+${now.width.toFixed(0)}; ${seen.stack.join(" > ")}`,
                     );
                     break;
                   }
@@ -241,7 +242,12 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               const kept = await probe(page, row, slip.x, slip.y);
               if (!kept.shown)
                 failures.push(
-                  `${where}: hidden ${GRACE_PROBE_MS} ms after a slip to (${slip.x.toFixed(0)}, ${slip.y.toFixed(0)})`,
+                  `${where}: hidden ${GRACE_PROBE_MS} ms after a slip to (${slip.x.toFixed(0)}, ${slip.y.toFixed(0)}); ${await row.evaluate(
+                    (row) => {
+                      const s = getComputedStyle(row);
+                      return `transition ${s.transitionProperty} ${s.transitionDuration} ${s.transitionDelay}, opacity ${s.opacity}, transitions ${row.getAnimations().length}, under ${document.elementsFromPoint(0, 0).length}`;
+                    },
+                  )}; ${kept.stack.join(" > ")}`,
                 );
               const box = (await first.boundingBox())!;
               await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
@@ -423,13 +429,16 @@ async function slipPoint(page: Page, owner: Locator, surface: Surface): Promise<
       const free = (x: number, y: number) => {
         if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
         const hit = document.elementFromPoint(x, y);
-        return Boolean(hit) && !hit!.closest(ownerSelector);
+        if (!hit || hit.closest(ownerSelector)) return false;
+        // Into another transcript row is a move to that row (one action row at a time), not a slip.
+        const other = hit.closest(".acpmux-row");
+        return !other || other === owner.closest(".acpmux-row");
       };
       const tries: [number, number][] = [];
       for (let k = 4; k <= 24; k += 4) {
-        tries.push([row.x + row.width / 2, Math.max(row.bottom, box.bottom) + k]);
+        tries.push([Math.max(row.right, box.right) + k, row.y + row.height / 2]);
         tries.push([Math.min(row.x, box.x) - k, row.y + row.height / 2]);
-        tries.push([box.right + k, row.y + row.height / 2]);
+        tries.push([row.x + row.width / 2, Math.max(row.bottom, box.bottom) + k]);
       }
       for (const [x, y] of tries) if (free(x, y)) return { x, y };
       return null;
