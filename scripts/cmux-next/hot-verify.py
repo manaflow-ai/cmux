@@ -6,6 +6,7 @@
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
                        [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
+    hot-verify.py inspect --side NAME
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
 
@@ -867,7 +868,6 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     h = hot()
     src = resolve_source(repo, source)
     head = src["head"]
-    rules = rules_for(repo)
     the_app = real_app(app)
     if base:
         base = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
@@ -892,6 +892,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             out["pr"] = src["pr"]
         out["fleet_app"] = can_build_swift_app(out)
         return out
+    rules = rules_for(repo)
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
@@ -1215,7 +1216,21 @@ class Side:
 
     def remember(self, **fields) -> None:
         data = {**self.state(), **fields}
-        (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
+        target = self.dir() / STATE_FILE
+        # The lifecycle reader can run while a try changes its record. Publish the
+        # complete JSON in one rename so a reader never sees a truncated record.
+        partial = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=target.parent,
+                prefix=f".{STATE_FILE}.", delete=False,
+            ) as out:
+                partial = Path(out.name)
+                out.write(json.dumps(data, indent=2) + "\n")
+            os.replace(partial, target)
+        finally:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
 
     def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
@@ -1247,7 +1262,8 @@ class Side:
         try:
             self.run("stop", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
-            errors.append(str(error))
+            # The copy may still be running. Keep its checkout and cleanup record for a retry.
+            return [str(error)]
         if not errors and state.get("capture_kit"):
             try:
                 finish_kit_home(self, state["capture_kit"])
@@ -1476,8 +1492,13 @@ class Shooter:
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Every capture must produce a new file, including a retry into an existing output path.
+        path.unlink(missing_ok=True)
         if self.kit_steps is not None:
-            return self.kit_steps.window_shot([pid], path)
+            method = self.kit_steps.window_shot([pid], path)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise LookError("the kit's window shot wrote no image")
+            return method
         wid = window_id(pid)
         if wid is None:
             raise LookError("the copy has no on-screen window")
@@ -3195,6 +3216,10 @@ def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, recei
     theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
     TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
     stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    # Invalidate the previous pair before any theme command can fail. A fresh light shot may survive
+    # a later failure, but it must never form a pair with a dark shot from an earlier run.
+    for mode in ("light", "dark"):
+        (out / stage / f"{mode}.png").unlink(missing_ok=True)
     try:
         for index, mode in enumerate(("light", "dark")):
             for note in set_theme(sock, mode, side, pid) or ():
@@ -3584,11 +3609,11 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         return [], info
     try:
         table = ui_routes.load()
-        entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
-        if entry is None:
+        entry, target, paths = ui_routes.pick_target(table, list(planned.get("changed") or []))
+        if entry is None or target is None:
             info["note"] = "no ui goto route shows the change's paths"
             return [], info
-        shown, steps, skipped = ui_routes.expand(table, entry["id"])
+        shown, steps, skipped = ui_routes.expand(table, target)
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
         return [], info
@@ -3717,8 +3742,15 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
             entry["shot"] = f"flow/{stage}-{Path(entry['shot']).name}"
     if flow.get("cleanup"):
         try:
-            run_kit_steps(kit, kit.validate({"steps": flow["cleanup"]}), pid, ctx["sock"], ctx["app"],
-                          work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+            cleanup_steps = kit.validate({"steps": flow["cleanup"]})
+            cleanup_results = run_kit_steps(kit, cleanup_steps, pid, ctx["sock"], ctx["app"],
+                                            work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+            for index, entry in enumerate(cleanup_results):
+                if entry.get("ok") is False:
+                    info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
+                                          f"{str(entry.get('answer') or 'failed')[:200]}")
+            if len(cleanup_results) < len(cleanup_steps):
+                info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             info["errors"].append(f"flow {stage} cleanup: {str(error)[:300]}")
     return results
@@ -4606,7 +4638,8 @@ def command_run(args) -> int:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
         if sys.platform != "darwin":
             raise LookError("a run launches the app: it needs macOS")
-        rules = rules_for(repo)
+        # No layer is classified or applied when the requested app already has the revision.
+        rules = rules_for(repo) if planned["layers"] else repo
         src_tree = resolve_tree(planned, args.source)
         scratch = Path(tempfile.mkdtemp(prefix="hot-verify-run-"))
         if can_build_swift_app(planned):
@@ -4657,14 +4690,20 @@ def command_run(args) -> int:
                 idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
             except ValueError:
                 idle_ttl_s = 7200
-            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
+            try:
+                owner_pid = int(os.environ.get("CMUX_SIDE_TRY_OWNER_PID", ""))
+            except ValueError:
+                owner_pid = None
+            if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
+                owner_pid = None
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
                           try_label=label, try_layers=layers,
                           started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
-                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
+                          # A reused copy belongs to this invocation, even when it has no owner.
+                          owner_pid=owner_pid)
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
@@ -4704,6 +4743,38 @@ def command_run(args) -> int:
         return emit(result, phases, began, EXIT_FAILED)
     finally:
         golden_held.close()
+
+
+def inspect_side(side: Side) -> dict:
+    """Observe a named child once; this is not a capture or input authorization."""
+    result = {"schema": 1, "side": side.name, "state": "unavailable"}
+    if sys.platform != "darwin":
+        result["state"] = "unsupported_platform"
+        return result
+    if not side.exists():
+        return result
+    pid = side.running_pid()
+    if pid is None:
+        result["state"] = "stopped"
+        return result
+    # Inspect only this copy's named endpoint, without the launch-time socket scan.
+    named = side.socket()
+    if not named or rpc(named, "system.identify", timeout=2).get("pid") != pid:
+        result["state"] = "waiting_for_control"
+        return result
+    # Observe a window using the same child-specific selector as the existing look.
+    # A window observation is neither a committed frame nor a grant to view or drive it.
+    wid = window_id(pid)
+    if side.running_pid() != pid:
+        result["state"] = "instance_changed"
+        return result
+    result["state"] = "window_observed" if wid is not None else "waiting_for_window"
+    return result
+
+
+def command_inspect(args) -> int:
+    print(json.dumps(inspect_side(Side(args.side))), flush=True)
+    return EXIT_LOOKED
 
 
 def command_extract(args) -> int:
@@ -4790,6 +4861,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=str(ROOT))
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_golden)
+    p = sub.add_parser("inspect", help="read a named side copy's process, control and window readiness")
+    p.add_argument("--side", required=True)
+    p.set_defaults(func=command_inspect)
     p = sub.add_parser("extract")
     p.add_argument("--side", required=True)
     p.add_argument("--out")
