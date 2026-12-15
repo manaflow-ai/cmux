@@ -15,6 +15,7 @@ import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { MacBuildLinks } from "@/app/[locale]/components/mac-build-links";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
 import { CommunitySection } from "@/app/[locale]/components/community-section";
 import { CyclingTagline } from "./cycling-tagline";
@@ -322,6 +323,7 @@ export default function NextLandingPage() {
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
+        <MacBuildLinks edition="next" location="next-hero" className="mb-1.5" />
         <p className="mb-4 text-[13px] text-muted">
           {t("landing.requirements")}
           {" · "}
@@ -381,6 +383,7 @@ export default function NextLandingPage() {
           <DownloadButton location="next-bottom" edition="next" />
           <GitHubButton />
         </div>
+        <MacBuildLinks edition="next" location="next-bottom" className="mt-2.5 text-center" />
         <div className="mt-3 flex justify-center">
           <WaitlistCallout location="next-bottom" />
         </div>

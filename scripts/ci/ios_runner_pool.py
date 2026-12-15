@@ -188,8 +188,8 @@ simulators, so the next run went to Blacksmith too. A run the picker put on
 the owned pool uploads the fixed-name `owned-pool-watch` marker (the rescue
 sweeper's), so a listing of that name (owned_placements(), at most
 MARKER_PAGES pages) says which runs took the fleet. An `auto` run without it is charged nothing once its runner
-job has had PLACEMENT_GRACE_MINUTES to pick, and so is a re-run attempt,
-which always takes the retry label. A run younger than that, a listing that
+job has had PLACEMENT_GRACE_MINUTES to pick. A marked re-run can keep
+its owned placement, so the live path checks its job labels. A run younger than that, a listing that
 failed, or one older than the listing reaches is charged in full. (The live
 path reads the runs' jobs instead; see Live capacity.)
 
@@ -217,9 +217,9 @@ machine and no simulator, so it needs no SIM_LABEL capacity.
 
 A job left queued on the owned labels, or refused by glaeda at job start, is
 re-run by ci-owned-pool-rescue.yml, which watches the run through the marker
-the runner job uploads (as for E2E). From attempt 2 on every macOS job takes
-`retry_runs_on`: the default when it is a Blacksmith pool, else the 6vcpu
-macOS 26 pool.
+the runner job uploads (as for E2E). From attempt 2, retry_runs_on normally
+selects the default Blacksmith pool or the 6vcpu macOS 26 pool. Xcode 27.2
+keeps each job on its original pool for the host Swift runtime.
 
 API budget: the E2E picker's four requests, plus one page of runs for each
 of the two iOS workflows and up to MARKER_PAGES pages of `owned-pool-watch`
@@ -389,6 +389,10 @@ class Route:
 
     @property
     def retry_runs_on(self) -> str:
+        # An empty override lets each workflow job reuse its own runs-on
+        # expression, including sim-first and the package's pool-only label.
+        if self.persistent and self.retry_label == self.label:
+            return ""
         return json.dumps(self.retry_label)
 
 
@@ -396,9 +400,13 @@ def ephemeral(label: str) -> Route:
     return Route(label, label, False)
 
 
-def retry_label(default: str) -> str:
-    """A Blacksmith pool for re-runs: the default when it is one, else the 6vcpu macOS 26 pool."""
-    return default if default.startswith(pr_runner_pool.EPHEMERAL_PREFIX) else SMALL_RUNNER
+def owned_route(label: str, default: str, *, sim_label: str = "") -> Route:
+    # The workflow carries the original Xcode pin into every attempt. On
+    # macOS 26.3, Xcode 27.2 host tests fail loading _swift_initBorrow.
+    retry = default if default.startswith(pr_runner_pool.EPHEMERAL_PREFIX) else SMALL_RUNNER
+    if pr_runner_pool.ios_retry_keeps_pool(label):
+        retry = label
+    return Route(label, retry, True, sim_label=sim_label)
 
 
 def sim_jobs(lane: str, device_family: str | None, swift_package: str | None = None) -> int:
@@ -465,8 +473,8 @@ def resolve(lane: str, requested: str | None, variable: str | None, *, blacksmit
     however full the pool, but only while the live runners read shows that pool with a runner online, and a
     simulator runner online when the lane needs one (simple_pool_picker's `pool.capacity > 0`): with every
     owned Mac offline, or no live read at all, it keeps the paid route rather than wait out GitHub's queue
-    limit. Its re-runs keep the paid retry label either way (owned_pool_rescue.PICKED_PERSISTENT_RETRY):
-    that is the escape the rescue's OWNED_WAIT_BOUND_SECONDS move sends a stuck attempt 1 to.
+    limit. A pin that needs the owned host runtime uses this same live check even with the switch on,
+    and keeps the original job labels on retries. Other pins keep the paid queue rescue.
     Everything else keeps today's route: the minis cannot run it.
     """
     measure = kwargs.pop("measure")
@@ -484,10 +492,11 @@ def resolve(lane: str, requested: str | None, variable: str | None, *, blacksmit
         return reads[0]
 
     route = _resolve(lane, requested, variable, measure=measured, **kwargs)
-    if blacksmith_on or route.persistent:
+    pools = pr_runner_pool.owned_pools(kwargs.get("pr_xcode_app"))
+    needs_runtime = pools and pr_runner_pool.ios_retry_keeps_pool(pools[0])
+    if route.persistent or (blacksmith_on and not needs_runtime):
         return route
     log = kwargs.get("log") or (lambda message: None)
-    pools = pr_runner_pool.owned_pools(kwargs.get("pr_xcode_app"))
     default = (variable or "").strip() or SMALL_RUNNER
     needed = sim_jobs(lane, kwargs.get("device_family"), kwargs.get("swift_package"))
     capacity = pr_runner_pool.capability_slots(kwargs.get("owned_slots")).get(SIM_LABEL, 0)
@@ -498,21 +507,22 @@ def resolve(lane: str, requested: str | None, variable: str | None, *, blacksmit
                 and LANES[lane].measured and default == SMALL_RUNNER and (capacity >= 1 or not needed) and pools)
     if not eligible:
         return route
+    reason = "Xcode 27.2 requires the owned Swift runtime" if needs_runtime else "Blacksmith macOS is off"
     try:
         live = measured().live
     except Exception as error:  # noqa: BLE001 - no read proves no runner online
         live = None
-        log(f"Blacksmith macOS is off, but the runners could not be read ({error}); keeping {route.label}")
+        log(f"{reason}, but the runners could not be read ({error}); keeping {route.label}")
     if live is None or live.online < 1 or (needed and live.sim_online < 1):
         if live is not None:
-            log(f"Blacksmith macOS is off, but {pools[0]} has {live.online} runner(s) online and {live.sim_online} "
+            log(f"{reason}, but {pools[0]} has {live.online} runner(s) online and {live.sim_online} "
                 f"with {SIM_LABEL}; keeping {route.label} rather than wait on no runner")
         elif not reads or not isinstance(reads[0], Exception):
-            log(f"Blacksmith macOS is off, but no live runners read shows {pools[0]} online; keeping {route.label}")
+            log(f"{reason}, but no live runners read shows {pools[0]} online; keeping {route.label}")
         return route
-    log(f"Blacksmith macOS is off (vars.{BLACKSMITH_SWITCH} is not `on`); waits on {pools[0]} with {SIM_LABEL} "
+    log(f"{reason}; waits on {pools[0]} "
         f"({live.online} runner(s) online, {live.sim_online} with {SIM_LABEL}) instead of {route.label}")
-    return Route(pools[0], retry_label(default), True)
+    return owned_route(pools[0], default)
 
 
 def _resolve(
@@ -565,7 +575,7 @@ def _resolve(
             raise ValueError(f"runner: {OWNED_CHOICE} needs {pr_runner_pool.PR_XCODE_VARIABLE} to name an "
                              "Xcode version (/Applications/Xcode_<version>.app)")
         log(f"runner: {OWNED_CHOICE} -> {pools[0]} with {SIM_LABEL}")
-        return Route(pools[0], retry_label(default), True)
+        return owned_route(pools[0], default)
     if blocker:
         log(f"{blocker}; staying on {default}")
         return ephemeral(default)
@@ -600,20 +610,20 @@ def _resolve(
         if pools and pools[0] in limits.order and load.live.pool >= jobs and load.live.sim >= needed:
             log(f"live: {load.live.pool} owned runner(s) and {load.live.sim} {SIM_LABEL} free, {jobs} and "
                 f"{needed} needed -> {pools[0]} with {SIM_LABEL}")
-            return Route(pools[0], retry_label(default), True)
+            return owned_route(pools[0], default)
         sim_first = pr_runner_pool.sim_first_label(pr_xcode_app)
         if needed and sim_first and pools and pools[0] in limits.order and load.live.sim_first >= needed:
             # See Sim-first runners: the simulator jobs alone, on the sim-first runners of minis whose simulator is free.
             if lane in SIM_FIRST_LANES:
                 log(f"live: {load.live.pool} owned runner(s) and {load.live.sim} {SIM_LABEL} free, {jobs} and "
                     f"{needed} needed; {load.live.sim_first} {sim_first} free -> {sim_first}")
-                return Route(sim_first, retry_label(default), True, sim_label=sim_first)
+                return owned_route(sim_first, default, sim_label=sim_first)
             if lane == "test-ios" and load.live.pool >= jobs:
                 # The build and package jobs keep the pool; the simulator matrix takes the sim-first label.
                 log(f"live: {load.live.pool} owned runner(s) and {load.live.sim} {SIM_LABEL} free, {jobs} and "
                     f"{needed} needed; {load.live.sim_first} {sim_first} free -> {pools[0]} with {SIM_LABEL}, "
                     f"simulator jobs on {sim_first}")
-                return Route(pools[0], retry_label(default), True, sim_label=sim_first)
+                return owned_route(pools[0], default, sim_label=sim_first)
         log(f"live: {load.live.pool} owned runner(s) and {load.live.sim} {SIM_LABEL} free, {jobs} and "
             f"{needed} needed; {load.live.sim_first} {sim_first or 'sim-first'} free; staying on {default}")
         return ephemeral(default)
@@ -636,7 +646,7 @@ def _resolve(
         log(f"{SIM_LABEL}: {free} of {capacity} free, {needed} needed; staying on {default}")
         return ephemeral(default)
     log(f"{choice.reason} -> {choice.runner} with {SIM_LABEL} ({free} of {capacity} free, {needed} needed)")
-    return Route(choice.runner, retry_label(default), True)
+    return owned_route(choice.runner, default)
 
 
 # test-ios.yml's run-name: "iOS tests · REF · PACKAGE|simulator · FILTER · FAMILY · iOS VERSION · on RUNNER".
@@ -652,7 +662,7 @@ class Placements:
     since: str | None = None
 
     def off_fleet(self, run: Mapping[str, Any], now: dt.datetime) -> bool:
-        """True when `run` certainly holds no owned machine: a re-run, or picked a while ago without a marker.
+        """True for runs picked a while ago without a marker.
 
         "A while ago" assumes the picker finished within PLACEMENT_GRACE_MINUTES
         of the run's creation. Neither the run's status nor run_started_at says
@@ -660,9 +670,6 @@ class Placements:
         reads `queued`, and run_started_at is its creation), so only the
         run's jobs could; the live path reads them for runs younger than this.
         """
-        attempt = run.get("run_attempt")
-        if isinstance(attempt, int) and attempt > 1:
-            return True
         if run.get("id") in self.runs:
             return False
         created = str(run.get("created_at") or "")
@@ -757,10 +764,10 @@ class Hold:
     sim_jobs_on: tuple[str, ...] = dataclasses.field(default=(), compare=False)
 
 
-def settled_off(run: Mapping[str, Any]) -> bool:
-    """True when `run`'s title or attempt alone puts it on Blacksmith: a re-run, or a named pool."""
+def settled_off(run: Mapping[str, Any], placements: Placements | None) -> bool:
+    """A named hosted pool, or a retry without an owned placement marker."""
     attempt = run.get("run_attempt")
-    if isinstance(attempt, int) and attempt > 1:
+    if isinstance(attempt, int) and attempt > 1 and (placements is None or run.get("id") not in placements.runs):
         return True
     title = str(run.get("display_title") or "")
     fields = title.split(TITLE_SEPARATOR)
@@ -792,7 +799,7 @@ def hold(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]] | None, pool:
          placements: Placements | None, now: dt.datetime) -> Hold:
     """What `run` holds or will take on `pool`, from its jobs when read (None: unread)."""
     need = Hold(charged_jobs(run), charged_sim_jobs(run))
-    if settled_off(run):
+    if jobs is None and settled_off(run, placements):
         return Hold()
     if jobs is None:
         # Unread: the age rule may settle it; otherwise its title's need, the
@@ -927,7 +934,7 @@ def run_jobs_read(client: Any, runs: Sequence[Mapping[str, Any]], placements: Pl
     Placements.off_fleet()) is not read. A run whose jobs cannot be read is left
     out, and so charged its title's need.
     """
-    wanted = sorted((run for run in runs if isinstance(run.get("id"), int) and not settled_off(run)
+    wanted = sorted((run for run in runs if isinstance(run.get("id"), int) and not settled_off(run, placements)
                      and not (placements is not None and placements.off_fleet(run, now))),
                     key=lambda run: str(run.get("created_at") or ""), reverse=True)
     read: dict[int, list[Mapping[str, Any]]] = {}
@@ -1027,14 +1034,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             jobs=1, env=values, fork=args.fork == "true"))
         label = choice.label or args.variable or SMALL_RUNNER
         persistent = choice.owned and args.owned.strip() == "1" and args.ios_owned.strip() == "1"
-        # A persistent pick's re-runs take the paid label whatever the switch (resolve()).
-        retry = SMALL_RUNNER if persistent else label
+        route = owned_route(label, SMALL_RUNNER) if persistent else ephemeral(label)
         lane_jobs = 1 if args.swift_package else (2 if args.lane == "test-ios" else 1)
-        for key, value in {"label": label, "retry_label": retry,
-                           "runs_on": json.dumps([label, SIM_LABEL] if persistent else label),
-                           "sim_runs_on": json.dumps([label, SIM_LABEL] if persistent else label),
-                           "build_runs_on": json.dumps([label, SIM_LABEL] if persistent else label),
-                           "package_runs_on": json.dumps(label), "retry_runs_on": json.dumps(retry),
+        for key, value in {"label": label, "retry_label": route.retry_label,
+                           "runs_on": route.runs_on, "sim_runs_on": route.sim_runs_on,
+                           "build_runs_on": route.build_runs_on, "package_runs_on": route.package_runs_on,
+                           "retry_runs_on": route.retry_runs_on,
                            "persistent": str(persistent).lower(), "jobs": str(lane_jobs),
                            "sim_jobs": str(1 if persistent else 0)}.items():
             print(f"{key}={value}")

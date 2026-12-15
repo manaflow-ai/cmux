@@ -229,6 +229,7 @@
     "readTheDocs": "문서 읽기",
     "viewChangelog": "변경 로그 보기",
     "otherPlatforms": "다른 플랫폼",
+    "otherBuilds": "다른 빌드:",
     "copyCode": "코드 복사",
     "copied": "복사됨"
   },

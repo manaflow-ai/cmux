@@ -229,6 +229,7 @@
     "readTheDocs": "閱讀文件",
     "viewChangelog": "查看更新日誌",
     "otherPlatforms": "其他平台",
+    "otherBuilds": "其他版本：",
     "copyCode": "複製程式碼",
     "copied": "已複製"
   },
