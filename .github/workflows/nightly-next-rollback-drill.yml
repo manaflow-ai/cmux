@@ -89,9 +89,14 @@ jobs:
             [ "$try" = 3 ] && break
             reset=$(API_CALL_LOG_GH_PROBE=1 gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
             now=$(date +%s)
+            # Keep a rate-limit wait inside this job's own deadline. The runner does not
+            # export JOB_END_EPOCH, so derive the same bound from timeout-minutes here.
+            JOB_END_EPOCH=${JOB_END_EPOCH:-$((now + 70 * 60))}
             case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
             [ "$wait" -lt 10 ] && wait=10
-            [ "$wait" -gt 3610 ] && wait=3610
+            remaining=$((JOB_END_EPOCH - now - 5))
+            [ "$remaining" -le 0 ] && break
+            [ "$wait" -gt "$remaining" ] && wait="$remaining"
             echo "::warning::dispatch of step $STEP failed (try $try); waiting ${wait}s for the token's hour to reset"
             sleep "$wait"
           done
