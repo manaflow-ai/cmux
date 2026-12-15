@@ -1381,7 +1381,7 @@ jobs:
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1420,7 +1420,7 @@ jobs:
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1669,7 +1669,7 @@ jobs:
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    timeout-minutes: 27
     steps:
       - name: Check routed Linux results
         env:

@@ -375,3 +375,26 @@ test("uninstalled harness shows Not installed and Install even if signedOut cont
   expect(action(popup, /Install/)).toBeDefined();
   expect(action(popup, /^Log In$/)).toBeUndefined();
 });
+
+test("signed-out muse-code shows Signed out and Log In, and empty unproven muse-code never claims CLI login", async () => {
+  const muse: Entry = {
+    id: "muse-code",
+    name: "Muse",
+    mark: "muse",
+    models: [],
+    pickable: true,
+  };
+  const { logins, open } = await mountPicker({
+    entries: [claude, muse],
+    signIn: { harnessAuth: { "muse-code": "signedOut" } },
+  });
+  const popup = await open("Muse");
+  expect(popup.textContent).toContain("Signed out");
+  expect(popup.textContent).not.toContain("No models yet");
+  const btn = action(popup, /^Log In$/);
+  expect(btn).toBeDefined();
+  const foot = popup.querySelector<HTMLElement>(".acpmux-cols-profile-foot");
+  expect(foot?.textContent).not.toContain("CLI login");
+  await act(async () => btn!.click());
+  expect(logins).toEqual([["muse-code", "muse login"]]);
+});
