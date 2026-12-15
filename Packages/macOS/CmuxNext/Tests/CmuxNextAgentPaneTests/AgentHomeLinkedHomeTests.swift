@@ -20,6 +20,8 @@ import Testing
     @Test func aBaseUnderALinkedHomeMakesTheFolder() throws {
         let home = try Self.linkedHome()
         let base = home.link + "/Library/Application Support/cmux-next/agent-home"
+        try FileManager.default.createDirectory(atPath: home.real + "/Library/Application Support/cmux-next",
+                                                 withIntermediateDirectories: true)
         #expect(AgentHome(base: base).ensure("home") == nil, "the unresolved base meets the link")
         let anchored = AgentHome.anchored(base, anchors: [home.link])
         #expect(anchored == home.real + "/Library/Application Support/cmux-next/agent-home")
