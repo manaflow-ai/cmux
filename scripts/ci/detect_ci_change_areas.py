@@ -1849,8 +1849,12 @@ def test_registry_change_is_linux_only(base: str, head: str) -> bool:
             seen = set()
             native = []
             for entry in entries:
-                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason"}:
+                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason", "serial"}:
                     raise ValueError("unknown test entry")
+                # Compare native scheduling too. TOML integers 0 and 1 would
+                # otherwise compare equal to Python False and True.
+                if "serial" in entry and not isinstance(entry["serial"], bool):
+                    raise ValueError("invalid serial flag")
                 path, lane = entry.get("path"), entry.get("lane")
                 if not isinstance(path, str) or not isinstance(lane, str) or path in seen:
                     raise ValueError("missing or duplicate test identity")
