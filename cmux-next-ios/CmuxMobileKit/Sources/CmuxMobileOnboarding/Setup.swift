@@ -693,13 +693,22 @@ private struct PairMacStep: View {
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The picture's style (`devswitch.onboarding.mac-art`): Line is `art(ready:)`, the others `ConnectMacArt`.
+    @AppStorage(DevSwitch.onboardingMacArt.key) private var artSwitch = DevSwitch.onboardingMacArt.defaultValue
+    private var artStyle: ConnectMacArtStyle { ConnectMacArtStyle(rawValue: artSwitch) ?? .mirror }
 
     var body: some View {
         // Read here, so the page follows each Mac's answer (live state is observable).
         let approvals = approvals()
         let ready = MacApproval.anyAllowed(approvals)
         SetupPage(title: "Connect your Mac") {
-            art(ready: ready)
+            if artStyle == .line {
+                art(ready: ready)
+            } else {
+                // Ready once `onChange` has stamped `foundAt`, so the moment plays from its start (no settled frame first).
+                ConnectMacArt(style: artStyle, ready: ready && (foundAtStart || foundAt != nil), readyAt: foundAtStart ? nil : foundAt, since: waitingSince,
+                              macName: (approvals.first { $0.state == .allowed } ?? approvals.first)?.name)
+            }
         } content: {
             ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
                             teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
