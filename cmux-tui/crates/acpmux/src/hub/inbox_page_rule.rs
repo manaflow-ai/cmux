@@ -225,10 +225,7 @@ fn foldable(m: &Message<'_>) -> bool {
 /// notice folds only when repeated word for word.
 fn fold_key(m: &Message<'_>) -> String {
     match m.title.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(title) => {
-            let condition = m.condition.filter(|c| !c.trim().is_empty()).unwrap_or(title);
-            format!("{}\n{}", m.from.trim(), normalize_condition(condition))
-        }
+        Some(title) => key_for(m.from, Some(title), m.condition),
         None => format!("{}\n\n{}", m.from.trim(), m.text.trim()),
     }
 }
@@ -239,6 +236,11 @@ pub(super) fn condition_key(m: &Message<'_>) -> String {
 }
 
 pub(super) fn key_for(from: &str, title: Option<&str>, condition: Option<&str>) -> String {
+    if condition.filter(|c| !c.trim().is_empty()).is_none()
+        && let Some(title) = title.filter(|t| !t.trim().is_empty())
+    {
+        return crate::notice_read::condition_key(from, title);
+    }
     let value = condition.filter(|c| !c.trim().is_empty()).or(title).unwrap_or_default();
     format!("{}\n{}", from.trim(), normalize_condition(value))
 }

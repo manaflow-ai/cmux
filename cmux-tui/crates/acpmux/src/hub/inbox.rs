@@ -1836,30 +1836,35 @@ impl Hub {
     /// Acknowledge the condition represented by a thread or prompt id for this session.
     pub fn inbox_ack(
         self: &Arc<Self>,
-        session: &Session,
+        session: &Arc<Session>,
         target: &str,
         why: Option<&str>,
     ) -> Result<Value, RpcError> {
         let (ack, thread) = {
             let mut inbox = session.inbox();
-            let item = inbox
-                .items
-                .iter()
-                .rev()
-                .find(|i| i.prompt_id == target || i.thread == target)
-                .ok_or_else(|| {
-                    RpcError::invalid_params("inbox.ack_target: no matching prompt or thread")
-                })?;
-            let notice = item
-                .tool_notice
-                .clone()
-                .or_else(|| crate::notice_read::read(&item.text));
+            let (thread, from, tool_notice, text) = {
+                let item = inbox
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|i| i.prompt_id == target || i.thread == target)
+                    .ok_or_else(|| {
+                        RpcError::invalid_params("inbox.ack_target: no matching prompt or thread")
+                    })?;
+                (
+                    item.thread.clone(),
+                    item.from.clone(),
+                    item.tool_notice.clone(),
+                    item.text.clone(),
+                )
+            };
+            let notice = tool_notice.or_else(|| crate::notice_read::read(&text));
             let Some(notice) = notice else {
                 return Err(RpcError::invalid_params(
                     "inbox.ack_notice: target has no condition notice",
                 ));
             };
-            let sender = notice.get("sender").and_then(Value::as_str).unwrap_or(&item.from);
+            let sender = notice.get("sender").and_then(Value::as_str).unwrap_or(&from);
             let title = notice.get("title").and_then(Value::as_str);
             let condition = notice.get("condition").and_then(Value::as_str);
             let key = page_rule::key_for(sender, title, condition);
@@ -1877,7 +1882,7 @@ impl Hub {
                 causes: page_rule::causes_for(condition, title),
             };
             inbox.acks.insert(key, ack.clone());
-            (ack, item.thread.clone())
+            (ack, thread)
         };
         self.append(
             session,
