@@ -1048,6 +1048,8 @@ check_no_github_hosted_runners() {
     "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
     # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
     "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
+    # Root PR router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "ci.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
