@@ -85,6 +85,84 @@ import Testing
         #expect(NewTabQuietLoadTests.progressBarOpacity(in: chrome) == 1)
     }
 
+    /// A progress tick while the chrome waits for a new tab (Cmd-T) wakes the progress line's loop; it must stay
+    /// armed, so when the same tab comes back (the new tab went before its page came) later progress and the end of
+    /// the load still reach the line. On 757838153cc the loop read nothing tracked while awaiting and never ran
+    /// again: the line stayed visible after the load ended.
+    @Test func progressLineFollowsTheTabAfterAWaitForANewTab() async throws {
+        let engine = MockBrowserEngine(kind: .cef, completesNavigationsImmediately: false)
+        let url = try #require(URL(string: "https://example.com/"))
+        let tab = engine.makeMockTab(BrowserTabConfiguration(initialURL: url))
+        let design = DesignSettings()
+        design.browserShowsLoadingBar = true
+        let state = BrowserChromeTabState()
+        let chrome = BrowserChromeView(tab: tab, design: design)
+        chrome.bind(tab, state: state)
+        chrome.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        chrome.layoutSubtreeIfNeeded()
+        await NewTabQuietLoadTests.rendered()
+
+        tab.simulate(.progress(0.3))
+        await NewTabQuietLoadTests.rendered()
+        #expect(NewTabQuietLoadTests.progressBarOpacity(in: chrome) == 1, "the loading bar shows while the page loads")
+
+        chrome.awaitNewTab()
+        tab.simulate(.progress(0.5))  // wakes the progress line's loop while it waits
+        await NewTabQuietLoadTests.rendered()
+        chrome.bind(tab, state: state)  // the same tab again
+        await NewTabQuietLoadTests.rendered()
+
+        tab.simulate(.progress(0.8))
+        await NewTabQuietLoadTests.rendered()
+        let width = try #require(Self.progressBarWidth(in: chrome))
+        #expect(abs(width - 0.8 * Self.progressLineWidth(in: chrome)) < 0.5, "later progress reaches the line: \(width)")
+
+        tab.simulate(.stopped)
+        await NewTabQuietLoadTests.rendered()
+        #expect(!tab.state.showsLoad)
+        #expect(NewTabQuietLoadTests.progressBarOpacity(in: chrome) == 0, "the line hides when the load ends")
+    }
+
+    /// The load ends while the chrome waits for a new tab, and nothing changes after the same tab comes back: the line
+    /// shows the tab as it is (hidden), not what it showed before the wait.
+    @Test func progressLineHidesForALoadThatEndedDuringAWaitForANewTab() async throws {
+        let engine = MockBrowserEngine(kind: .cef, completesNavigationsImmediately: false)
+        let url = try #require(URL(string: "https://example.com/"))
+        let tab = engine.makeMockTab(BrowserTabConfiguration(initialURL: url))
+        let design = DesignSettings()
+        design.browserShowsLoadingBar = true
+        let state = BrowserChromeTabState()
+        let chrome = BrowserChromeView(tab: tab, design: design)
+        chrome.bind(tab, state: state)
+        chrome.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        chrome.layoutSubtreeIfNeeded()
+        await NewTabQuietLoadTests.rendered()
+
+        tab.simulate(.progress(0.3))
+        await NewTabQuietLoadTests.rendered()
+        #expect(NewTabQuietLoadTests.progressBarOpacity(in: chrome) == 1, "the loading bar shows while the page loads")
+
+        chrome.awaitNewTab()
+        tab.simulate(.stopped)
+        await NewTabQuietLoadTests.rendered()
+        chrome.bind(tab, state: state)  // the same tab again
+        await NewTabQuietLoadTests.rendered()
+        #expect(NewTabQuietLoadTests.progressBarOpacity(in: chrome) == 0, "the load ended during the wait: the line hides")
+    }
+
+    private static func progressLine(in view: NSView) -> ProgressLineView? {
+        if let line = view as? ProgressLineView { return line }
+        return view.subviews.lazy.compactMap(progressLine(in:)).first
+    }
+
+    private static func progressBarWidth(in view: NSView) -> CGFloat? {
+        progressLine(in: view)?.layer?.sublayers?.first?.frame.width
+    }
+
+    private static func progressLineWidth(in view: NSView) -> CGFloat {
+        progressLine(in: view)?.bounds.width ?? 0
+    }
+
     /// No-op state machine events (unchanged URL, title, history, regressed progress)
     /// must not trigger any Observation wake on `state` or `loadProgress`.
     @Test func noOpEventsSuppressObservationWakes() async throws {
