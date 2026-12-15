@@ -140,6 +140,23 @@ cap_clippy_jobs() {
   jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
   [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
 }
+# Match cmux-tui-clippy-seed.yml and cmux-next-fast-gates.yml: Cargo fingerprints registry crates
+# by their absolute $CARGO_HOME path, so clippy-base-seed.sh restore skips the seed whenever
+# CARGO_HOME differs from the seed's cargo-home. Prepare the seed's CARGO_HOME before restoring.
+prepare_clippy_seed_cargo_home() {
+  local have="${CARGO_HOME:-$HOME/.cargo}" want name
+  if ! want="$(bash "$root/scripts/ci/clippy-base-seed.sh" cargo-home-prepare)" || [[ -z "$want" ]]; then
+    echo "clippy seed cargo-home: keeping $have (seed will be skipped)"
+    return 0
+  fi
+  for name in config.toml config credentials.toml; do
+    if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then
+      ln -s "$have/$name" "$want/$name" || true
+    fi
+  done
+  export CARGO_HOME="$want"
+  echo "CARGO_HOME=$want (was $have)"
+}
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
   local cargo_bin
@@ -488,6 +505,9 @@ if [[ "$mode" == clippy-changed ]]; then
   # reach comes from the shared cache, as the registry crates already do; the lint flags, targets and verdict are the
   # same. head-check sets it too: the two share this target, and a different setting would recheck it all.
   export CARGO_INCREMENTAL=0
+  # Match cmux-tui-clippy-seed.yml and compile-rust so acpmux-build-id / cmux-build-identity stay
+  # fresh against the base seed and never invalidate the shared warm target across commits.
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
@@ -504,6 +524,7 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold step (no free slot) builds it in its own checkout as before, and the worker removes it with the checkout.
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
   # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
   # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
@@ -559,10 +580,12 @@ if [[ "$mode" == head-check ]]; then
   echo "base: $base"
   # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   ghostty_next || exit 3
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3
   use_pinned_go "$root" || exit 3
+  prepare_clippy_seed_cargo_home
   cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
@@ -740,6 +763,7 @@ if [[ "$mode" == compile-rust ]]; then
   step "pinned go" use_pinned_go "$root"
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi

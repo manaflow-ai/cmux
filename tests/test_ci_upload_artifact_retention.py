@@ -77,9 +77,39 @@ UPLOAD_USES = re.compile(r"actions/upload(-pages)?-artifact(/merge)?@")
 INPUT_DAYS = re.compile(r"^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_SAFE_LOAD = yaml.safe_load
+
+
+def _load_yaml(text: str) -> dict:
+    """Parse YAML using libyaml CSafeLoader when available (falling back to yaml.safe_load when mocked or absent)."""
+    if yaml.safe_load is not _ORIG_SAFE_LOAD:
+        return yaml.safe_load(text) or {}
+    return yaml.load(text, Loader=_YAML_LOADER) or {}
+
+
+def _may_affect_artifact_retention(text: str) -> bool:
+    """Sound raw-text prefilter before YAML parsing: returns True whenever a workflow or action file can
+    possibly contain an upload-artifact step or a local reusable-workflow call (./.github/workflows/)."""
+    lower = text.lower()
+    if "upload" in lower and "artifact" in lower:
+        return True
+    if "./.github/workflows/" in text:
+        return True
+    # Conservative fallback for double-quoted YAML escapes that could spell upload-artifact or ./.github/workflows/.
+    if "\\x" in text or "\\u" in text or "\\U" in text:
+        return True
+    return False
+
+
 def workflow_documents(root: Path = ROOT) -> dict[Path, dict]:
-    """Parse each workflow or composite action once for an immutable checkout."""
-    return {path: yaml.safe_load(path.read_text()) or {} for path in workflow_files(root)}
+    """Parse each workflow or composite action once for an immutable checkout, skipping files that cannot
+    hold an upload-artifact step or a reusable-workflow call."""
+    docs: dict[Path, dict] = {}
+    for path in workflow_files(root):
+        text = path.read_text(encoding="utf-8")
+        docs[path] = _load_yaml(text) if _may_affect_artifact_retention(text) else {}
+    return docs
 
 
 def reusable_workflow_findings(root: Path = ROOT, *, documents: dict[Path, dict] | None = None) -> list[str]:
@@ -119,7 +149,11 @@ def reusable_workflow_findings(root: Path = ROOT, *, documents: dict[Path, dict]
 
 def upload_steps(path: Path, root: Path = ROOT, *, document: dict | None = None):
     """(key, step `with:` mapping) for every upload-artifact step in one file."""
-    doc = (yaml.safe_load(path.read_text()) or {}) if document is None else document
+    if document is None:
+        text = path.read_text(encoding="utf-8")
+        doc = _load_yaml(text) if _may_affect_artifact_retention(text) else {}
+    else:
+        doc = document
     rel = path.relative_to(root).as_posix()
     if "runs" in doc:
         jobs = {"(composite)": {"steps": (doc.get("runs") or {}).get("steps") or []}}
@@ -266,6 +300,35 @@ class WorkflowInventoryTests(unittest.TestCase):
                 caller.write_text(caller.read_text().replace("keep: 30", "keep: 3"))
                 self.assertEqual(len(reusable_workflow_findings(root)), 1)
                 self.assertEqual(parse.call_count, 6)
+
+    def test_prefilter_and_fast_loader_match_unfiltered_safe_load(self):
+        """Differential equivalence: prefiltered CSafeLoader matches full yaml.safe_load across relevant,
+        irrelevant, and YAML-escaped workflow fixtures."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf = root / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "noop.yml").write_text("name: noop\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")
+            (wf / "upload.yml").write_text(
+                "jobs:\n  j:\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          name: logs\n          retention-days: 90\n")
+            (wf / "escaped.yml").write_text(
+                "jobs:\n  j:\n    steps:\n      - uses: \"actions/\\x75pload-artifact@v4\"\n        with:\n          name: esc\n          retention-days: 90\n")
+            fast_v = violations(root)
+            fast_r = reusable_workflow_findings(root)
+            with mock.patch.object(sys.modules[__name__], "_may_affect_artifact_retention", return_value=True), \
+                 mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as safe:
+                ref_v = violations(root)
+                ref_r = reusable_workflow_findings(root)
+                self.assertEqual(safe.call_count, 6)
+            self.assertEqual(fast_v, ref_v)
+            self.assertEqual(fast_r, ref_r)
+            self.assertIn(".github/workflows/upload.yml::j::logs", fast_v)
+            self.assertIn(".github/workflows/escaped.yml::j::esc", fast_v)
+            with mock.patch.object(sys.modules[__name__], "_load_yaml", wraps=_load_yaml) as loader:
+                workflow_documents(root)
+                # Skips noop.yml; parses upload.yml and escaped.yml only.
+                self.assertEqual(loader.call_count, 2)
 
 
 class RetentionClassTests(unittest.TestCase):

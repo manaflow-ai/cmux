@@ -44,6 +44,81 @@ class ErrorLineTest(unittest.TestCase):
         self.assertEqual(golden.error_line("error[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`")
 
 
+# 2026-12-12 21:57Z, nightly-next run 49031424916: the CEF header's static assertion comes first, from a cache
+# outside the checkout; the repo file that broke is the second error.
+CEF_ERRORS = (
+    "2026-12-12T22:20:01.1Z /Users/cmux/actions-runner-glaeda-nightly-only-6/_work/_temp/cef-cache/cef-159.0.0-cmux.2/"
+    "include/base/internal/cef_bind_internal.h:1470:11: error: static assertion failed: Capturing lambdas\n"
+    "2026-12-12T22:20:01.2Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/CmuxNext/"
+    "CEFShim/src/browser_host_main.mm:132:3: error: no matching function for call to 'CefPostDelayedTask'\n"
+)
+# 2026-12-13 01:44Z, nightly-next run 49052704281: cargo names the Chief's file from its crate.
+RUSTC_ERROR = (
+    "2026-12-13T02:06:05.9041250Z error[E0609]: no field `load1` on type `Sample`\n"
+    "2026-12-13T02:06:05.9041250Z    --> src/machine_limits.rs:124:18\n"
+    "2026-12-13T02:06:05.9043350Z error: could not compile `optchat-chief` (lib) due to 1 previous error\n"
+)
+
+
+class TipCompileRedLineTest(unittest.TestCase):
+    """nightly tip-compile-red: the line names the repo file that failed, so the tick can tell a fix from a bystander."""
+
+    def test_a_repo_file_error_goes_before_a_header_outside_the_checkout(self):
+        self.assertEqual(
+            golden.error_line(CEF_ERRORS),
+            "Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm:132:3: error: no matching function for call to "
+            "'CefPostDelayedTask'",
+        )
+
+    def test_only_an_outside_error_is_still_named(self):
+        self.assertTrue(golden.error_line(CEF_ERRORS.splitlines(True)[0]).startswith("/Users/cmux/"))
+
+    def test_rustc_error_names_the_file_cargo_points_at(self):
+        self.assertEqual(golden.error_line(RUSTC_ERROR),
+                         "src/machine_limits.rs:124:18: error[E0609]: no field `load1` on type `Sample`")
+
+    def test_a_crate_relative_path_resolves_to_the_one_tracked_file(self):
+        with mock.patch.object(golden.os.path, "exists", return_value=False), \
+                mock.patch.object(golden, "_git", return_value=subprocess.CompletedProcess(
+                    [], 0, "Native/OptChat/optchat-chief/src/machine_limits.rs\n", "")):
+            self.assertEqual(golden.resolve_paths("src/machine_limits.rs:124:18: error[E0609]: x"),
+                             "Native/OptChat/optchat-chief/src/machine_limits.rs:124:18: error[E0609]: x")
+
+    def test_an_ambiguous_path_is_left_alone(self):
+        with mock.patch.object(golden.os.path, "exists", return_value=False), \
+                mock.patch.object(golden, "_git", return_value=subprocess.CompletedProcess(
+                    [], 0, "a/src/lib.rs\nb/src/lib.rs\n", "")):
+            self.assertEqual(golden.resolve_paths("src/lib.rs:1:1: error: x"), "src/lib.rs:1:1: error: x")
+
+    def test_red_records_the_tip_compile_red_status_and_alerts(self):
+        calls = []
+        with mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: calls.append(a) or True), \
+                mock.patch.object(golden, "alert", return_value=0) as alert:
+            self.assertEqual(golden.red("o/r", "a" * 40, "Packages/x.mm:1:1: error: y", "nightly", "https://run",
+                                        also_alert=True), 0)
+        self.assertEqual(calls[0][0], "repos/o/r/statuses/" + "a" * 40)
+        self.assertIn("context=nightly-next/tip-compile-red", calls[0])
+        self.assertIn("state=failure", calls[0])
+        alert.assert_called_once()
+
+    def test_every_nightly_next_build_job_records_its_final_compile_red(self):
+        text = (ROOT / "scripts/ci/nightly-steps/app-build-release.sh").read_text()
+        fn = text[text.index("nightly_next_build_job() {"):]
+        fn = fn[:fn.index("\n}\n")]
+        for job in ("nightly-next-one", "nightly-next-build", "nightly-next-prebuild"):
+            self.assertIn(job, fn)
+        # Final only: with no retry left, or after the retry failed, never before a cache retry.
+        self.assertIn('[[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red', text)
+        self.assertIn('nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"', text)
+        chief = (ROOT / "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh").read_text()
+        self.assertIn("nightly_golden.py red", chief)
+
+    def test_red_without_a_compiler_error_records_nothing(self):
+        with mock.patch.object(golden, "gh_call") as call:
+            self.assertEqual(golden.main(["red", "--sha", "a" * 40, "--log", "/nonexistent"]), 0)
+        call.assert_not_called()
+
+
 class RecordTest(unittest.TestCase):
     def run_record(self, result, log):
         calls = []

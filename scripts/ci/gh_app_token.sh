@@ -30,6 +30,19 @@ REAL_GH=gh # --install writes the real gh's path here
 
 set -u
 
+# A loop of gh wrappers ends here. 2026-12-15, a CI host: two wrappers that each named the other as the real gh nested one
+# `gh` call to ~53,000 bash processes, the runner group OOM-looped and sshd hung. A real call nests at most a few
+# wrappers (this one, gh_budget_wait.sh or gh_app_token.sh, gh's own credential helper), so past 12 it is a loop.
+if [ "${1:-}" != "--install" ]; then
+  _gh_depth="${CMUX_GH_WRAPPER_DEPTH:-0}"
+  case "$_gh_depth" in '' | *[!0-9]*) _gh_depth=0 ;; esac
+  if [ "$_gh_depth" -ge 12 ]; then
+    echo "::error title=gh wrapper loop::$0 is nested $_gh_depth gh wrappers deep (REAL_GH=$REAL_GH); not calling gh" >&2
+    exit 70
+  fi
+  export CMUX_GH_WRAPPER_DEPTH=$((_gh_depth + 1))
+fi
+
 dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-app-token"
 # The ledger is this job's alone: a self-hosted runner can keep $RUNNER_TEMP across jobs (2026-12-03: an
 # earlier job's 08:31Z deadline left in it cut RFD 0135 gates (move) at 09:30Z, run 47076421035), so the
@@ -69,6 +82,13 @@ if [ "${1:-}" = "--install" ]; then
   mkdir -p "$dir/bin"
   (umask 077 && printf '%s' "$GH_APP_TOKEN" >"$dir/token")
   printf '%s' "$GH_FALLBACK_TOKEN" | digest >"$dir/fallback.sha256"
+  # Installed already in this job ($dir/bin is on PATH): a second --install would record the wrapper first on PATH
+  # (this one, or the other wrapper that recorded this one) as the real gh, and the two would call each other without
+  # end (the depth bound above stops one that does).
+  case ":$PATH:" in *":$dir/bin:"*)
+    echo "gh wrapper already installed in this job ($dir/bin); kept as is"
+    exit 0 ;;
+  esac
   sed "s|^REAL_GH=gh |REAL_GH='$real' |" "$0" >"$dir/bin/gh"
   chmod +x "$dir/bin/gh"
   echo "$dir/bin" >>"$GITHUB_PATH"

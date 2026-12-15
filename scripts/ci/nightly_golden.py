@@ -60,6 +60,11 @@ def _refusal_reason(error: BaseException) -> str:
     return github_refusal.gh_reason(str(error)) or github_refusal.describe(error)
 
 STATUS_CONTEXT = "nightly-golden/compile"
+# nightly tip-compile-red (Leo, 2026-12-15: "maybe preempt some other fialure modes too ... accelerate our checks to
+# fail fast and loud"): a nightly-next build whose Release compile or bundled crate fails on a compiler error writes
+# this status on its own commit, naming the file; request-nightly-next.sh then holds every descendant that has not
+# touched that file's directory (red_ancestor_holds), so one red costs one nightly, not one per promotion.
+TIP_RED_CONTEXT = "nightly-next/tip-compile-red"
 GOLDEN_REF = "refs/golden/compile"
 LABEL = "nightly-fail-fast"
 ANNOTATION_TITLE = "nightly compile error"
@@ -69,6 +74,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # A Swift or clang diagnostic with a file position, or a rustc "error[E0000]: ..." / "error: ..." line.
 _DIAG = re.compile(r"^(?P<path>/\S.*?):(?P<line>\d+):(?P<col>\d+): error: (?P<msg>.+)$")
 _RUSTC = re.compile(r"^error\[E\d+\]: (?P<msg>.+)$")
+_RUSTC_AT = re.compile(r"^\s*--> (?P<path>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$")
 _PREFIXES = (
     re.compile(r"^.*?/(?=Packages/|App/|Sources/|Native/|vendor/|cmux-tui/)"),
     re.compile(r"^/Users/[^/]+/(?:[^/]+/)*?(?=Packages/|App/|Native/|vendor/|cmux-tui/)"),
@@ -81,22 +87,54 @@ def clean(line: str) -> str:
 
 
 def error_line(text: str) -> str:
-    """The first compiler error of a build log, shortened to the repo-relative path. Empty when it has none."""
-    first_rustc = ""
+    """The first compiler error of a build log, shortened to the repo-relative path. Empty when it has none.
+
+    An error in a repo file goes before one outside the checkout (nightly tip-compile-red): on 2026-12-12 the CEF
+    header's static assertion, from the runner's CEF cache, came first and browser_host_main.mm second, and only the
+    repo file tells the tick which later commit could have fixed it. A rustc error carries the file its `-->` line
+    names (cargo writes it from the crate; resolve_paths finds it in the repo)."""
+    first_diag = first_rustc = ""
+    rustc_at = False
     for raw in text.splitlines():
         line = clean(raw)
         if any(n in line for n in _NOISE):
             continue
+        if rustc_at:
+            rustc_at = False
+            at = _RUSTC_AT.match(line)
+            if at:
+                first_rustc = f"{_repo_path(at['path'])}:{at['line']}:{at['col']}: {first_rustc}"
+                continue
         m = _DIAG.match(line)
         if m:
-            path = m["path"]
-            for pattern in _PREFIXES:
-                path = pattern.sub("", path, count=1)
-            return f"{path}:{m['line']}:{m['col']}: error: {m['msg']}"
+            path = _repo_path(m["path"])
+            found = f"{path}:{m['line']}:{m['col']}: error: {m['msg']}"
+            if not path.startswith("/"):
+                return found
+            first_diag = first_diag or found
+            continue
         r = _RUSTC.match(line)
         if r and not first_rustc and "linker" not in line:
-            first_rustc = line
-    return first_rustc
+            first_rustc, rustc_at = line, True
+    return first_diag or first_rustc
+
+
+def _repo_path(path: str) -> str:
+    for pattern in _PREFIXES:
+        path = pattern.sub("", path, count=1)
+    return path
+
+
+def resolve_paths(err: str) -> str:
+    """The error line with a path relative to a crate (cargo's `src/x.rs`) replaced by the one tracked file that ends
+    with it; unchanged when the path is already a repo path, absolute, or not unique."""
+    m = re.match(r"^(?P<path>[^\s:/][^\s:]*):(?P<rest>\d+:.*)$", err, re.DOTALL)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if not m or os.path.exists(os.path.join(root, m["path"])):
+        return err
+    out = _git(["ls-files", "--", "*/" + m["path"]], dict(os.environ))
+    hits = out.stdout.split() if out is not None and out.returncode == 0 else []
+    return f"{hits[0]}:{m['rest']}" if len(hits) == 1 else err
 
 
 def has_compile_error(text: str) -> bool:
@@ -274,6 +312,18 @@ def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
         print(f"nightly_golden: issue search failed: {exc}", file=sys.stderr)
     gh_call(f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}", "-f", f"labels[]={LABEL}")
     return 0
+
+
+def red(repo: str, sha: str, err: str, source: str, run_url: str, *, also_alert: bool = False) -> int:
+    """nightly tip-compile-red: the loud annotation and the status the tick reads (and the fail-fast alert when asked:
+    the Release build alerts at its first failure, before a cache retry, and records the red only once it is final)."""
+    print(f"::error title=nightly tip-compile-red::{sha[:12]} {err}")
+    if re.fullmatch(r"[0-9a-f]{40}", sha):
+        if not gh_call(f"repos/{repo}/statuses/{sha}", "-f", "state=failure", "-f", f"context={TIP_RED_CONTEXT}",
+                       "-f", f"description={err[:140]}", "-f", f"target_url={run_url}", wait_s=120):
+            print(f"::warning title=tip-compile-red not recorded::{TIP_RED_CONTEXT} on {sha} could not be written; "
+                  "the tick may promote a descendant that fails the same way")
+    return alert(repo, sha, err, source, run_url) if also_alert else 0
 
 
 def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_ref: bool = False) -> int:
@@ -549,7 +599,7 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary"):
+    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary", "red"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
@@ -563,6 +613,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
+        if name == "red":
+            p.add_argument("--alert", action="store_true", help="also open or update the fail-fast issue")
     ns = ap.parse_args(argv)
     if ns.cmd == "advance-ref":
         if not re.fullmatch(r"[0-9a-f]{40}", ns.sha):
@@ -576,6 +628,9 @@ def main(argv: list[str]) -> int:
     if ns.cmd == "error-line":
         print(error_line(text))
         return 0
+    if ns.cmd == "red":
+        err = resolve_paths(error_line(text))
+        return red(ns.repo, ns.sha, err, ns.source, run_url, also_alert=ns.alert) if err else 0
     if ns.cmd == "alert":
         return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":

@@ -24,10 +24,27 @@ trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/d
 # alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
 # hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
 # matrix is another job and runs on.
+# nightly tip-compile-red: the Release build moved to nightly-next-build (and its prebuild twin), where this alert
+# never fired (it named nightly-next-one only), so the CEF shim break of 2026-12-12 failed nine nightlies in a row with
+# no alert and no record.
+nightly_next_build_job() {
+  [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]] || return 1
+  case "${GITHUB_JOB:-}" in nightly-next-one|nightly-next-build|nightly-next-prebuild) return 0 ;; esac
+  return 1
+}
 nightly_fail_fast() { # LOG
-  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
+  nightly_next_build_job || return 0
   python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
   python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+    --log "$1" --source "nightly primary build" || true
+}
+# The build's last word on a compiler error (no retry left): nightly-next/tip-compile-red on the commit and an
+# `::error title=nightly tip-compile-red::` annotation. The tick then holds every descendant that has not touched the
+# failing file (request-nightly-next.sh, red_ancestor_holds). Not before a retry: a cache retry that passes would
+# leave a false red holding the feed.
+nightly_compile_red() { # LOG
+  nightly_next_build_job || return 0
+  python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
     --log "$1" --source "nightly primary build" || true
 }
 kill_descendants() { # PID
@@ -397,6 +414,7 @@ fi
 if [[ -n "$release_retry" ]] && cmux_next_build_service_crashed "$RUNNER_TEMP/nightly-release-build.log"; then
   retry_mode=2
 fi
+[[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build.log"
 if [[ -n "$release_retry" ]]; then
   echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 ]] && echo 'without the compilation cache' || echo 'with the local cache')"
   # The one retry. Its failure ends the step red; there is no third build.
@@ -410,6 +428,7 @@ if [[ -n "$release_retry" ]]; then
     stall_samples="$(find "$CMUX_XCODEBUILD_STALL_DIR" -name '*.sample.txt' 2>/dev/null | sort | paste -sd' ' - || true)"
     echo "::error::the Release build stalled again on its retry, with a new build service; the build service's stacks: ${stall_samples:-none taken (see $CMUX_XCODEBUILD_STALL_DIR)}"
   fi
+  [[ "$retry_status" -eq 0 ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"
   [[ "$retry_status" -eq 0 ]] || { fail_host_build "$retry_status"; exit "$retry_status"; }
   summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$([[ $build_cache == fleet ]] && echo fallback || echo "$build_cache")"
   finalize_release_products
