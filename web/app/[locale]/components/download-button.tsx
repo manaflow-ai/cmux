@@ -7,18 +7,22 @@ import { useState } from "react";
 import { Link, usePathname } from "../../../i18n/navigation";
 import {
   BROWSER_NIGHTLY_PAGE,
-  CMUX_RELEASE_PAGE_URLS,
-  DOWNLOAD_CONFIRMATION_HREF,
-  DOWNLOAD_CONFIRMATION_PATH,
   DOWNLOAD_PLATFORMS,
-  DOWNLOAD_URL,
+  downloadConfirmationHref,
+  isDownloadConfirmationPath,
+  MAC_ARCH_LABELS,
+  MAC_DOWNLOAD_ARCHES,
+  macDownloadUrl,
   PLATFORM_DOWNLOADS,
   WAITLIST_PLATFORMS,
+  type MacDownloadArch,
+  type MacDownloadEdition,
   type WaitlistPlatform,
 } from "../../lib/download";
 import { ctaButtonStyle } from "./cta-styles";
 import { PlatformIcon } from "./platform-icons";
 import type { SiteEdition } from "./site-hrefs";
+import { useDetectedMacArch } from "./use-detected-mac-arch";
 import { WaitlistDialog } from "./waitlist-dialog";
 
 // Per-size pill padding in px. downloadRight = gap LEFT of the divider,
@@ -65,12 +69,17 @@ export function DownloadButton({
   // On the confirmation page itself, navigating to the same route is a no-op
   // (the page stays mounted, so its auto-download won't re-fire). Point the CTA
   // straight at the asset there so it still works as a retry; everywhere else
-  // it navigates same-tab to the confirmation page (no popup, no new tab).
-  const onConfirmationPage = pathname === DOWNLOAD_CONFIRMATION_PATH;
-  const macHref = edition
-    ? CMUX_RELEASE_PAGE_URLS[edition]
-    : onConfirmationPage ? DOWNLOAD_URL : DOWNLOAD_CONFIRMATION_HREF;
-  const plainMacLink = onConfirmationPage || edition != null;
+  // it navigates same-tab to the confirmation page (no popup, no new tab, and
+  // no detour to GitHub).
+  const detectedArch = useDetectedMacArch();
+  const resolvedEdition: MacDownloadEdition = edition ?? "classic";
+  const onConfirmationPage = isDownloadConfirmationPath(pathname);
+  const macHrefFor = (arch: MacDownloadArch) =>
+    onConfirmationPage
+      ? macDownloadUrl(arch, resolvedEdition)
+      : downloadConfirmationHref({ arch, edition: resolvedEdition });
+  const macHref = macHrefFor(detectedArch);
+  const plainMacLink = onConfirmationPage;
 
   // Resolve padding from the per-size config; applied inline so odd px render
   // exactly.
@@ -104,8 +113,13 @@ export function DownloadButton({
   const caretZone =
     "group flex items-center justify-center hover:bg-background/[0.04] dark:hover:bg-background/[0.03] data-[popup-open]:bg-background/[0.04] dark:data-[popup-open]:bg-background/[0.03]";
 
-  const captureMac = () =>
-    posthog.capture("cmuxterm_download_clicked", { location, platform: "mac" });
+  const captureMac = (arch: MacDownloadArch = detectedArch) =>
+    posthog.capture("cmuxterm_download_clicked", {
+      location,
+      platform: "mac",
+      arch,
+      edition: resolvedEdition,
+    });
 
   // The Apple mark artwork has an 814:1000 aspect ratio. Derive the box width
   // from its height so the glyph fills the frame instead of letterboxing inside
@@ -163,7 +177,9 @@ export function DownloadButton({
         {plainMacLink ? (
           <a
             href={macHref}
-            onClick={captureMac}
+            download=""
+            rel="noopener"
+            onClick={() => captureMac(detectedArch)}
             className={downloadZone}
             style={downloadStyle}
             aria-label={t("downloadAccessibleName")}
@@ -174,7 +190,7 @@ export function DownloadButton({
         ) : (
           <Link
             href={macHref}
-            onClick={captureMac}
+            onClick={() => captureMac(detectedArch)}
             className={downloadZone}
             style={downloadStyle}
             aria-label={t("downloadAccessibleName")}
@@ -197,21 +213,30 @@ export function DownloadButton({
           <Menu.Portal>
             <Menu.Positioner side="bottom" align="end" sideOffset={8} className="z-[1000]">
               <Menu.Popup className="z-[1000] min-w-52 origin-[var(--transform-origin)] rounded-lg border border-border bg-background p-1.5 text-foreground shadow-xl shadow-black/10 outline-none transition duration-150 ease-out data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0">
-                <Menu.Item
-                  render={
-                    plainMacLink ? (
-                      // biome-ignore lint/a11y/useAnchorContent: Base UI injects the Menu.Item children into this anchor.
-                      <a href={macHref} />
-                    ) : (
-                      <Link href={macHref} />
-                    )
-                  }
-                  onClick={captureMac}
-                  className={menuItemClass}
-                >
-                  <PlatformIcon name="macos" />
-                  <span className="flex-1 text-left">{tp("macos")}</span>
-                </Menu.Item>
+                {MAC_DOWNLOAD_ARCHES.map((arch) => {
+                  const archHref = macHrefFor(arch);
+                  return (
+                    <Menu.Item
+                      key={arch}
+                      render={
+                        plainMacLink ? (
+                          // biome-ignore lint/a11y/useAnchorContent: Base UI injects the Menu.Item children into this anchor.
+                          <a href={archHref} download="" rel="noopener" />
+                        ) : (
+                          <Link href={archHref} />
+                        )
+                      }
+                      onClick={() => captureMac(arch)}
+                      className={menuItemClass}
+                    >
+                      <PlatformIcon name="macos" />
+                      <span className="flex-1 text-left">{tp("macos")}</span>
+                      <span className="text-xs text-muted">
+                        {MAC_ARCH_LABELS[arch]}
+                      </span>
+                    </Menu.Item>
+                  );
+                })}
                 <Menu.Item
                   render={<Link href="/next" />}
                   onClick={() =>

@@ -26,7 +26,7 @@ export interface SiteHrefs {
  * changes hands: cmux NEXT's home is / and its other pages stay under /next (/next/docs,
  * /next/pricing, /next/blog, /next/community); classic cmux's home is /classic and every other
  * classic page keeps its root URL.
- * A page without its own edition is cmux NEXT's only at / or under /next.
+ * A page without its own edition is cmux NEXT's at /, /ios or under /next after launch.
  *
  * @param edition the page's own copy, when it has one.
  * @param pathname the page's path without its locale, for shared pages.

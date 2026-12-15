@@ -229,6 +229,7 @@
     "readTheDocs": "อ่านเอกสาร",
     "viewChangelog": "ดู Changelog",
     "otherPlatforms": "แพลตฟอร์มอื่น ๆ",
+    "otherBuilds": "บิลด์อื่น:",
     "copyCode": "คัดลอกโค้ด",
     "copied": "คัดลอกแล้ว"
   },
@@ -3549,7 +3550,6 @@
       "classicCallout": "รุ่นเดิม: <link>cmux classic</link>",
       "tagline": "มัลติเพล็กเซอร์โอเพนซอร์สสำหรับงานเอเจนต์",
       "subtitle": "เทอร์มินัล Ghostty แชตเอเจนต์ และเบราว์เซอร์ Chromium ในแอปเดียว โดยมี Chief ประสานงานทั้งหมด แท็บแนวตั้ง, วงแหวนแจ้งเตือนเมื่อ agent ต้องการความสนใจ, แยกหน้าจอ และ CLI สำหรับการเขียนโปรแกรม",
-      "requirements": "Apple silicon · macOS 14 ขึ้นไป",
       "heroAlt": "cmux: คอลัมน์เทอร์มินัล Ghostty เรียงเป็นแถบที่เลื่อนไปด้านข้างได้ พร้อมกลุ่มเวิร์กสเปซแยกสีในแถบด้านข้าง",
       "docsLink": "อ่านเอกสาร",
       "showcases": {
@@ -5689,6 +5689,17 @@
     "successBody": "เราจะส่งอีเมลถึงคุณเมื่อเวอร์ชัน {platform} พร้อมใช้งาน",
     "successBodyAny": "เราจะส่งอีเมลถึงคุณเมื่อ cmux พร้อมใช้งานบนแพลตฟอร์มของคุณ",
     "done": "เสร็จสิ้น"
+  },
+  "ios": {
+    "ctaAppStore": "ดาวน์โหลดบน App Store",
+    "chiefAlt": "การสนทนากับ Chief เกี่ยวกับโปรเจกต์บน Mac",
+    "workspacesAlt": "รายการพื้นที่ทำงานของ Mac ใน cmux บน iPhone",
+    "galleryTitle": "สำรวจ cmux สำหรับ iPhone",
+    "terminalLabel": "{name} ในเทอร์มินัล",
+    "chatLabel": "แชตกับ {name}",
+    "browserLabel": "เบราว์เซอร์",
+    "tabsLabel": "ภาพรวมแท็บ",
+    "galleryItemAlt": "{name} ใน cmux บน iPhone"
   },
   "browserDownloads": {
     "eyebrow": "เบราว์เซอร์ cmux",
