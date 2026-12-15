@@ -17,6 +17,7 @@ import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import { coversText, markerSpot, textNear } from "./markerClearance";
+import { selectTripleClickTarget } from "../agent-session/acpmux/annotations/textAnchor";
 import "./annotations.css";
 import "../theme/annotationEditor.css";
 
@@ -423,8 +424,13 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       down = false;
       schedule();
     };
+    const click = (event: MouseEvent) => {
+      if (event.detail < 3) return;
+      if (selectTripleClickTarget(doc, event.target)) schedule();
+    };
     doc.addEventListener("pointerdown", pointerDown, true);
     doc.addEventListener("pointerup", pointerUp, true);
+    doc.addEventListener("click", click, true);
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
@@ -433,6 +439,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);
       doc.removeEventListener("pointerup", pointerUp, true);
+      doc.removeEventListener("click", click, true);
       doc.removeEventListener("keyup", schedule);
       doc.removeEventListener("dblclick", schedule);
       doc.removeEventListener("selectionchange", schedule);
