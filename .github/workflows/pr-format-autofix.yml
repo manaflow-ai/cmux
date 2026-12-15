@@ -31,6 +31,11 @@ on:
   pull_request:
     branches: [feat-cmux-next, main]
     types: [labeled]
+    paths:
+      - "cmux-tui/**/*.rs"
+      - "Native/OptChat/**/*.rs"
+      - "webviews/**"
+      - ".github/workflows/pr-format-autofix.yml"
   push:
     branches: [feat-cmux-next]
     paths:
