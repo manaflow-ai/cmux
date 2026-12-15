@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49600467166",
+  "recorded_at": "2026-12-15T17:36:05Z",
+  "reason": "cmux-tui 39d84a8e4a41 changes the image's cmux-tui (pinned 0272ce67acd3)",
+  "dry_run": false,
+  "cmux_tui": "39d84a8e4a411de5eb99cc48f730d13a6daadfad",
+  "fixes": [
+    {
+      "sha": "39d84a8e4a411de5eb99cc48f730d13a6daadfad",
+      "mergedAt": "2026-12-15T16:56:27Z",
+      "subject": "test(cmux-git): differential proptest + cargo-fuzz for the #84266 SWAR parsers (#84502)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T17:36:05Z",
+    "snapshot_id": "sh-e1e706859b6f49008b66190bc28d944f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49600467166): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c2591616729ba7b1412d8198ba2b53bed7de5b76",
+    "image": "cloud-native-auto-39d84a8e-49600467166-1",
+    "revision": "ci-49600467166-1",
+    "at": "2026-12-15T17:36:05Z"
+  },
+  "rolled_back": false
+}
