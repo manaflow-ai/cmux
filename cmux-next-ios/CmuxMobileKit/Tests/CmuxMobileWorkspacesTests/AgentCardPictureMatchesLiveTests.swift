@@ -313,8 +313,8 @@ import UIKit
         window.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         var origin = CGPoint.zero
         var frames: [String: CGRect] = [:]
-        PreviewRowProbe.report = { id, frame in frames[id] = frame }
-        defer { PreviewRowProbe.report = nil }
+        PreviewRowProbe.report(store) { id, frame in frames[id] = frame }
+        defer { PreviewRowProbe.report(store, nil) }
         let host = UIHostingController(rootView: LiveCard(store: store, turns: turns, colorScheme: colorScheme) { origin = $0 })
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -339,7 +339,7 @@ import UIKit
         }
         // The rows' frames in the live layout; the picture's own layout reports through the probe too.
         let liveFrames = frames
-        PreviewRowProbe.report = nil
+        PreviewRowProbe.report(store, nil)
         let shown = AgentChatPreviewModel().tail(of: store, turns: turns)
         let rows = shown.compactMap { row -> (id: String, kind: String, frame: CGRect)? in
             guard let frame = liveFrames[row.id] else { return nil }
@@ -367,9 +367,9 @@ import UIKit
                                                  topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale, layoutScale: screen)
             try #require(key.isDrawable)
             var pictureFrames: [String: CGRect] = [:]
-            PreviewRowProbe.report = { id, frame in pictureFrames[id] = frame }
+            PreviewRowProbe.report(store) { id, frame in pictureFrames[id] = frame }
             let drawn = AgentCardRasterizer.render(feed, key)
-            PreviewRowProbe.report = nil
+            PreviewRowProbe.report(store, nil)
             let picture = try #require(drawn)
             // Whole pixels: at a card's scale the page's height rounds up by under a pixel.
             try #require(picture.size.width == Self.page.width && abs(picture.size.height - Self.page.height) * scale < 1, "picture \(picture.size)")
