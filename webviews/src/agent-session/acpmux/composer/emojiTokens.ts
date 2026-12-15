@@ -24,9 +24,11 @@ export function emojiTextBefore(state: EditorState, max = EMOJI_READ_MAX): strin
   if (!block.isTextblock || block.type.spec.code) return undefined;
   const offset = $from.parentOffset;
   const from = Math.max(0, offset - max - 1);
+  if (offset <= from) return "";
+  const $at = state.doc.resolve($from.start() + from);
   let out = "";
-  let childStart = 0;
-  for (let index = 0; index < block.childCount && childStart < offset; index++) {
+  let childStart = from - $at.textOffset;
+  for (let index = $at.index(); index < block.childCount && childStart < offset; index++) {
     const child: ProseNode = block.child(index);
     const end = childStart + child.nodeSize;
     if (end > from) {

@@ -640,16 +640,27 @@ impl<D: Daemon> Caller<D> {
                     .get_mut()
                     .write_all(line.as_bytes())
                     .map_err(|e| Attempt::Transport(e.to_string()))?;
-                read_json(&mut reader).map_err(|e| Attempt::Transport(e.to_string()))?;
+                loop {
+                    let reply =
+                        read_json(&mut reader).map_err(|e| Attempt::Transport(e.to_string()))?;
+                    if reply.get("id") != request.get("id") {
+                        continue;
+                    }
+                    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+                        return Err(Attempt::Worker(
+                            "the worker refused session attachment".into(),
+                        ));
+                    }
+                    break;
+                }
                 Ok((reader, unbounded))
             })
         else {
             return;
         };
-        *attached = Some(endpoint.clone());
         unbounded();
         let (slot, held) = (std::sync::Arc::clone(&self.attached), endpoint.clone());
-        let _ = std::thread::Builder::new().name("cu-attach".into()).spawn(move || {
+        let watcher = std::thread::Builder::new().name("cu-attach".into()).spawn(move || {
             // Nothing comes on it; it ends when the worker goes.
             let mut sink = [0u8; 256];
             while matches!(reader.get_mut().read(&mut sink), Ok(n) if n > 0) {}
@@ -659,6 +670,12 @@ impl<D: Daemon> Caller<D> {
                 *attached = None;
             }
         });
+        // Publish presence only after the matching acknowledgment and a
+        // watcher that can clear it. The slot lock is still held, so a watcher
+        // that exits immediately clears the published state after this.
+        if watcher.is_ok() {
+            *attached = Some(endpoint.clone());
+        }
     }
 
     /// The cmux workspace the agent runs in: its name is the cursor's default tag.
@@ -847,7 +864,15 @@ impl<D: Daemon> Caller<D> {
     }
 
     fn send(&self, request: &Value) -> Result<Value, Outcome> {
-        let deadline = Instant::now() + self.budget;
+        self.send_with_clock(request, Instant::now)
+    }
+
+    fn send_with_clock(
+        &self,
+        request: &Value,
+        clock: impl Fn() -> Instant,
+    ) -> Result<Value, Outcome> {
+        let deadline = clock() + self.budget;
         let mut backoff = FIRST_BACKOFF;
         let mut last = String::new();
         // `status` reports a daemon that is not running at once; a call gives it a short grace.
@@ -860,27 +885,32 @@ impl<D: Daemon> Caller<D> {
             let endpoint = match cached {
                 Some(endpoint) => Some(endpoint),
                 None => match self.daemon.endpoint() {
-                    Ok(data) => match EndpointState::parse(&data) {
-                        EndpointState::Ready(endpoint) => {
-                            if let Ok(mut slot) = self.endpoint.lock() {
-                                *slot = Some(endpoint.clone());
+                    Ok(data) => {
+                        // The daemon answered. Any later socket absence begins a
+                        // new grace period, even while its worker is starting.
+                        missing_since = None;
+                        match EndpointState::parse(&data) {
+                            EndpointState::Ready(endpoint) => {
+                                if let Ok(mut slot) = self.endpoint.lock() {
+                                    *slot = Some(endpoint.clone());
+                                }
+                                Some(endpoint)
                             }
-                            Some(endpoint)
+                            EndpointState::Off(reason) => return Err(Outcome::Off(reason)),
+                            EndpointState::Starting(reason) => {
+                                last = if reason.is_empty() {
+                                    "the worker is starting".into()
+                                } else {
+                                    reason
+                                };
+                                None
+                            }
+                            EndpointState::Unavailable(reason) => {
+                                last = reason;
+                                None
+                            }
                         }
-                        EndpointState::Off(reason) => return Err(Outcome::Off(reason)),
-                        EndpointState::Starting(reason) => {
-                            last = if reason.is_empty() {
-                                "the worker is starting".into()
-                            } else {
-                                reason
-                            };
-                            None
-                        }
-                        EndpointState::Unavailable(reason) => {
-                            last = reason;
-                            None
-                        }
-                    },
+                    }
                     Err(DaemonError::Refused { code, message }) => {
                         // A daemon without the command never gets it by waiting. An older
                         // daemon an update left running was already swapped for the
@@ -895,8 +925,9 @@ impl<D: Daemon> Caller<D> {
                     Err(e) => {
                         last = e.to_string();
                         if let Some(why) = self.daemon.not_running() {
-                            let since = *missing_since.get_or_insert_with(Instant::now);
-                            if since.elapsed() >= grace {
+                            let now = clock();
+                            let since = *missing_since.get_or_insert(now);
+                            if now.saturating_duration_since(since) >= grace {
                                 return Err(Outcome::Failed {
                                     code: DAEMON_NOT_RUNNING.into(),
                                     message: why,
@@ -924,7 +955,7 @@ impl<D: Daemon> Caller<D> {
                     }
                 }
             }
-            let now = Instant::now();
+            let now = clock();
             if now >= deadline {
                 return Err(Outcome::Failed {
                     code: "computer_use_unavailable".into(),

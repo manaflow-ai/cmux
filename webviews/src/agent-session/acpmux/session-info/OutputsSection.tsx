@@ -106,88 +106,99 @@ export function OutputsSection({
 }) {
   const t = useT();
   const [all, setAll] = useState(false);
-  const rows: ReactNode[] = [
-    ...produced.map((link) => (
-      <li key={link.key}>
-        <ProducedRow link={link} repository={repository} onOpen={onOpenProduced} />
-      </li>
-    )),
-    ...(onOpenDocument
-      ? documents.map((document) => (
-          <li key={document.key}>
-            <button
-              type="button"
-              className="acpmux-session-info-row acpmux-session-info-row--button"
-              onClick={() => onOpenDocument(document.artifact)}
-            >
-              <Icon name={document.artifact.kind === "markdown" ? "file.text" : "code"} size={ROW_ICON} row />
-              <span className="acpmux-session-info-row__name">{document.title ?? t("render.untitled")}</span>
-              <span className="acpmux-session-info-row__end">{t("sessionInfo.outputs.artifact")}</span>
-            </button>
-          </li>
-        ))
-      : []),
-    ...(artifacts > 0 && onOpenArtifacts
-      ? [
-          <li key="gallery">
-            <button
-              type="button"
-              className="acpmux-session-info-row acpmux-session-info-row--button"
-              onClick={onOpenArtifacts}
-            >
-              <Icon name="view.grid" size={ROW_ICON} row />
-              <span className="acpmux-session-info-row__name">{t("summary.gallery")}</span>
-              <span className="acpmux-session-info-row__end">{artifacts}</span>
-            </button>
-          </li>,
-        ]
-      : []),
-    ...files.map((file) => {
-      const cut = file.displayPath.lastIndexOf("/");
-      const name = cut >= 0 ? file.displayPath.slice(cut + 1) : file.displayPath;
-      const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
-      const content = (
-        <>
-          <FileKindIcon path={file.path} size={ROW_ICON} className="acpmux-row-glyph" />
-          <span className="acpmux-session-info-row__name">{name}</span>
-          {folder && <span className="acpmux-session-info-row__detail">{folder}</span>}
-        </>
-      );
+  const documentCount = onOpenDocument ? documents.length : 0;
+  const galleryCount = artifacts > 0 && onOpenArtifacts ? 1 : 0;
+  const total = produced.length + documentCount + galleryCount + files.length;
+  // Resolve an index only when the virtualizer draws it. Even a collapsed Outputs section
+  // must not construct thousands of invisible React elements or split their file paths.
+  const renderAt = (index: number): ReactNode => {
+    if (index < produced.length) {
+      const link = produced[index]!;
       return (
-        <li key={file.path}>
-          {onOpenFile ? (
-            <button
-              type="button"
-              className="acpmux-session-info-row acpmux-session-info-row--button"
-              onClick={() => onOpenFile(file.path)}
-            >
-              {content}
-            </button>
-          ) : (
-            <div className="acpmux-session-info-row">{content}</div>
-          )}
+        <li key={link.key}>
+          <ProducedRow link={link} repository={repository} onOpen={onOpenProduced} />
         </li>
       );
-    }),
-  ];
-  const folds = rows.length - OUTPUTS_SHOWN >= 2;
+    }
+    const documentIndex = index - produced.length;
+    if (documentIndex < documentCount && onOpenDocument) {
+      const document = documents[documentIndex]!;
+      return (
+        <li key={document.key}>
+          <button
+            type="button"
+            className="acpmux-session-info-row acpmux-session-info-row--button"
+            onClick={() => onOpenDocument(document.artifact)}
+          >
+            <Icon name={document.artifact.kind === "markdown" ? "file.text" : "code"} size={ROW_ICON} row />
+            <span className="acpmux-session-info-row__name">{document.title ?? t("render.untitled")}</span>
+            <span className="acpmux-session-info-row__end">{t("sessionInfo.outputs.artifact")}</span>
+          </button>
+        </li>
+      );
+    }
+    const galleryIndex = documentIndex - documentCount;
+    if (galleryIndex === 0 && galleryCount && onOpenArtifacts) {
+      return (
+        <li key="gallery">
+          <button
+            type="button"
+            className="acpmux-session-info-row acpmux-session-info-row--button"
+            onClick={onOpenArtifacts}
+          >
+            <Icon name="view.grid" size={ROW_ICON} row />
+            <span className="acpmux-session-info-row__name">{t("summary.gallery")}</span>
+            <span className="acpmux-session-info-row__end">{artifacts}</span>
+          </button>
+        </li>
+      );
+    }
+    const file = files[galleryIndex - galleryCount]!;
+    const cut = file.displayPath.lastIndexOf("/");
+    const name = cut >= 0 ? file.displayPath.slice(cut + 1) : file.displayPath;
+    const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
+    const content = (
+      <>
+        <FileKindIcon path={file.path} size={ROW_ICON} className="acpmux-row-glyph" />
+        <span className="acpmux-session-info-row__name">{name}</span>
+        {folder && <span className="acpmux-session-info-row__detail">{folder}</span>}
+      </>
+    );
+    return (
+      <li key={file.path}>
+        {onOpenFile ? (
+          <button
+            type="button"
+            className="acpmux-session-info-row acpmux-session-info-row--button"
+            onClick={() => onOpenFile(file.path)}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className="acpmux-session-info-row">{content}</div>
+        )}
+      </li>
+    );
+  };
+  const folds = total - OUTPUTS_SHOWN >= 2;
   // Show more grows the list in place and Show less closes it over the rows that go (foldMotion.ts).
   const fold = useFoldMotion<HTMLDivElement>(all, (box) =>
     heightAbove(box, box.querySelector("ul")?.children[OUTPUTS_SHOWN]),
   );
+  const { ref: foldRef } = fold;
   // Reuse the shared passive scroll/resize tracking; the ref removes it on unmount.
   const scrollEdges = useScrollEdges();
   return (
     <>
-      <div ref={fold.ref} className="acpmux-outputs-edges">
+      <div ref={foldRef} className="acpmux-outputs-edges">
         {/* Unfolded, the list scrolls past about eight rows, its edges faded (outputsEdge.css). */}
         <ul ref={scrollEdges} className="acpmux-session-info-list acpmux-session-info-scroll" data-section="outputs">
-          <WindowedRows items={folds && !fold.drawn ? rows.slice(0, OUTPUTS_SHOWN) : rows} render={(row) => row} />
+          <WindowedRows count={folds && !fold.drawn ? OUTPUTS_SHOWN : total} renderAt={renderAt} />
         </ul>
       </div>
       {folds && (
         <SessionInfoFold open={all} onToggle={() => fold.toggle(!all, setAll)}>
-          {all ? t("sessionInfo.outputs.showLess") : t("sessionInfo.list.showMore", { n: rows.length - OUTPUTS_SHOWN })}
+          {all ? t("sessionInfo.outputs.showLess") : t("sessionInfo.list.showMore", { n: total - OUTPUTS_SHOWN })}
         </SessionInfoFold>
       )}
     </>

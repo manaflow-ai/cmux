@@ -13,8 +13,8 @@ import datetime as dt
 import gzip
 import json
 import os
+import re
 import runpy
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,7 +31,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-SCRIPT = "scripts/ci-infra-local-overlay"
+SCRIPT = "scripts/ci/nightly-steps/use-local-cmux-infra.sh"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -50,6 +50,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                    "smoke": "nightly-next-one"}.get(
                 layout, "runner-preflight")
             steps = jobs[job]["steps"]
+            # The signer uses checked-in scripts directly (#79728). Exercise its actual pick before ci-stable.
             if layout == "smoke":
                 step = next(s for s in steps if "launch-smoke-gate.sh" in s.get("run", ""))
             elif layout == "signer":
@@ -93,12 +94,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                                   and (layout != "smoke" or s.get("with", {}).get("path") == ".publish-tooling"))
                     self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
-                    expected_ref = (
-                        "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}"
-                        if layout == "picker"
-                        else "${{ github.sha }}"
-                    )
-                    self.assertEqual(inputs["ref"], expected_ref)
+                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
                     checkout = workspace / inputs.get("path", "")
                     self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
@@ -106,35 +102,24 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     run("git", "sparse-checkout", "set", cone, "--stdin", cwd=checkout, stdin=inputs["sparse-checkout"])
                     run("git", "checkout", "-q", "--detach", sha, cwd=checkout)
 
-                if layout in ("signer", "smoke"):
-                    overlay = next(s for s in steps[steps.index(action) + 1 : steps.index(step)]
-                                   if s.get("name", "").startswith("Run cmux-infra's CI scripts"))
-                    target = checkout / "scripts/ci" / (
-                        "nightly-steps/launch-smoke-gate.sh" if layout == "smoke" else "nightly_next_signer_pick.py"
-                    )
-                    self.assertFalse(target.exists(), f"checkout supplied {target.name}")
-                    pin = "1" * 40
-                    cache = root / "cmux-ci-infra" / pin
-                    shutil.copytree(ROOT / "scripts/ci", cache / "scripts/ci")
-                    (cache / ".complete").touch()
-                    (cache / ".cmux-infra-sha").write_text(pin)
-                    git_fixture_env.init_repo(root / "cmux.git", "--bare", cwd=root, env=env)
-                    env.update(CI_INFRA_PIN=pin, GITHUB_WORKFLOW_SHA=sha, GITHUB_STEP_SUMMARY=str(root / "summary"))
-                    run("bash", "-eo", "pipefail", "-c", overlay["run"])
-                    self.assertTrue(target.is_file())
-                    if layout == "smoke":
-                        self.check_launch_smoke(checkout, env, run, step["run"])
-                    else:
-                        self.check_signer(checkout, env, run, step["run"])
+                if layout == "smoke":
+                    self.check_launch_smoke(checkout, env, run, step["run"])
+                    continue
+                if layout == "signer":
+                    self.check_signer(checkout, env, run, step["run"])
                     continue
 
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
+                original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
+                # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
+                wd = str(step.get("working-directory") or "").replace("${{ github.workspace }}", "").strip("/")
+                step_cwd = workspace / wd if wd else workspace
                 env["CI_INFRA_PIN"] = "1" * 40
                 self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
-                self.assertIn("no local copy", run(*command))
-                self.assertFalse(target.exists(), "checkout supplied the moved CI script")
+                self.assertIn("no local copy", run(*command, cwd=step_cwd))
+                self.assertEqual(target.read_bytes(), original)
                 del env["CI_INFRA_PIN"]
                 # A reused picker workspace can also have a stale copy at the root.
                 stale = workspace if layout == "picker" else workspace / "unrelated"
@@ -142,12 +127,11 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 helper.parent.mkdir(parents=True)
                 helper.write_text("exit 47\n")
                 stale_target = stale / "scripts/ci" / script
-                stale_target.parent.mkdir(parents=True)
                 stale_target.write_text("unrelated")
                 source = host / "scripts/ci" / script
                 source.parent.mkdir(parents=True)
                 source.write_text("local overlay")
-                run(*command)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 self.assertEqual(stale_target.read_text(), "unrelated")
 
@@ -155,8 +139,8 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 env["GITHUB_REF"] = "refs/heads/rc/test"
                 if layout != "picker":
                     env["GITHUB_JOB"] = "decide"
-                target.unlink()
-                run(*command)
+                target.write_bytes(original)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 env.update(GITHUB_JOB=job, GITHUB_REF="refs/heads/nightly-next")
 
@@ -166,13 +150,23 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 for state in ("broken", "missing"):
                     if state == "missing":
                         required.unlink()
-                    result = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=10)
+                    result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
                     self.assertNotIn(result.returncode, (0, 47), state)
                 if layout == "picker":
-                    env["GITHUB_REF"] = "refs/heads/main"  # This ref intentionally skips checkout.
-                    run(*command)
+                    # Another ref skips the checkout, so the step is gated on the same ref condition
+                    # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
+                    action_if = re.sub(
+                        r"\s*&&\s*steps\.mirror-1\.outputs\.served\s*!=\s*'true'$",
+                        "",
+                        str(action.get("if") or ""),
+                    )
+                    if action_if.startswith("(") and action_if.endswith(")"):
+                        action_if = action_if[1:-1]
+                    self.assertEqual(step.get("if"), action_if)
+                    self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):
+        # The signer smokes through its own sparse copy before any CI overlay can fill missing files.
         # Use the fresh-home suite's fake bundle, console session and image in place of macOS.
         fixture = runpy.run_path(str(ROOT / "tests/test_fresh_home_launch_smoke.py"))
         root = Path(env["RUNNER_TEMP"])

@@ -16,9 +16,8 @@ import { importWithDom } from "./support/importWithDom";
 
 const { HarnessesScreen } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/HarnessesScreen"));
 const { INSTALL_COMMANDS } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/harnessRows"));
-const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await importWithDom(
-  () => import("../src/agent-session/acpmux/modelCatalogData"),
-);
+const { buildPickerCatalog } = await importWithDom(() => import("../src/agent-session/acpmux/modelCatalogData"));
+const { BUNDLED_MODEL_CATALOG } = await importWithDom(() => import("../src/agent-session/acpmux/bundledModelCatalog"));
 const { NewTabScreen } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/NewTabScreen"));
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
@@ -63,7 +62,7 @@ type Call = { method: string; params: Record<string, unknown> };
 // This Mac: Claude Code signed in, Codex signed out, Grok (no catalog entry) ready; OpenCode, Pi
 // and Vercel AI Gateway are not installed.
 const acpmux: AcpmuxSnapshot["catalog"] = [
-  { id: "claude", name: "Claude Code", family: "claude", models: [] },
+  { id: "claude", name: "Claude Code", family: "claude", kind: "claude-stdio", models: [] },
   { id: "codex", name: "Codex", family: "codex", models: [], auth: { login: "codex login" } },
   { id: "grok", name: "Grok", family: "grok", models: [] },
 ];
@@ -190,8 +189,13 @@ test("the page shows each harness's state on this Mac", async () => {
     DeepSeek: "notInstalled",
     OpenClaw: "notInstalled",
     Kiro: "notInstalled",
+    "Muse Code": "notInstalled",
+    "Kimi Code": "notInstalled",
+    "Qwen Code": "notInstalled",
+    "Factory Droid": "notInstalled",
+    "GitHub Copilot CLI": "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
-    "GitHub Copilot": "notInstalled",
+    "GitHub Copilot (OpenCode)": "notInstalled",
     OpenRouter: "notInstalled",
   });
 });
@@ -210,6 +214,7 @@ test("Sign In runs the CLI's login in a terminal tab in the chat's folder", asyn
         cwd: "/Users/you/src/cmux",
         run: true,
         keep: true,
+        beside: true,
       },
     },
   ]);
@@ -397,6 +402,15 @@ test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
   expect(calls.find((call) => call.method === "shell.run")?.params.command).toBe(INSTALL_COMMANDS.pi);
   expect(calls.some((call) => call.method === "tab.open")).toBe(false);
+});
+
+test("Vercel AI Gateway opens Models settings instead of installing a CLI", async () => {
+  const calls: Call[] = [];
+  const container = await renderPage(calls, []);
+  const button = row(container, "Vercel AI Gateway")?.querySelector<HTMLButtonElement>("button");
+  if (!button) return;
+  await act(async () => button.click());
+  expect(calls.some((call) => call.method === "shell.run")).toBe(false);
 });
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {
@@ -840,4 +854,113 @@ test("an install waits for discovery when the first rescan is still missing", as
       true,
     ),
   ).toBe("signIn");
+});
+
+// Cursor, 2026-12-13: Install finished (~/.local/bin/cursor-agent, `cursor-agent acp` initialized,
+// authMethods [cursor_login]) and the first rescan read it installed with no sign-in evidence yet, so
+// the setup went ready. Its model probe then failed with Cursor's own answer, -32000 "Authentication
+// required. Please run 'agent login' first", acpmux never listed its models, and the strip said
+// "Finished, but cmux can't run it yet" with Try Again. A harness that installed but is signed out
+// (or still owes its setup, as OpenClaw's Gateway) offers its sign-in; the failure stays for a
+// program that does not run.
+test("an install that then reads signed out offers sign-in, never 'cannot run it yet'", async () => {
+  const container = installDom();
+  const answers = [
+    { id: "cursor", verdict: "ready", auth: "unknown", path: "/Users/you/.local/bin/cursor-agent" },
+    {
+      id: "cursor",
+      verdict: "installed-signed-out",
+      auth: "signedOut",
+      authDetail: "Authentication required. Please run 'agent login' first",
+      login: "cursor-agent login",
+      path: "/Users/you/.local/bin/cursor-agent",
+    },
+  ];
+  let index = 0;
+  const logins: string[] = [];
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "cursor", name: "Cursor", model: "composer-2.5" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          return { health: answers[Math.min(index++, answers.length - 1)] };
+        },
+        logIn: async (login) => {
+          logins.push(login);
+          return true;
+        },
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => ["failed", "signIn"].includes(container.textContent ?? ""), "setup to settle after ready");
+  expect(container.textContent).toBe("signIn");
+  await act(async () => clearHarnessSetup());
+});
+
+// oh-my-pi, 2026-12-13: Install finished and acpmux found `omp` ready (signed in, `omp acp` answering),
+// but its catalog row took longer than the first wait to show (a 302 MB binary's first start), so the
+// strip said "Finished, but cmux can't run it yet" for a harness that ran. A harness acpmux still
+// reads as ready keeps the setup waiting (its catalog read again) rather than failing on one look.
+test("a ready install acpmux lists late keeps waiting instead of reading 'cannot run it yet'", async () => {
+  const container = installDom();
+  let checks = 0;
+  let refreshed = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "omp", name: "oh-my-pi", model: "" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          checks++;
+          return { health: { id: "omp", verdict: "ready", auth: "signedIn", path: "/Users/you/.local/bin/omp" } };
+        },
+        refreshCatalog: async () => void refreshed++,
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => checks >= 4, "the late listing to be looked for again");
+  expect(container.textContent).toBe("ready");
+  expect(refreshed).toBeGreaterThanOrEqual(3);
+  await act(async () => clearHarnessSetup());
+});
+
+test("an install whose program still does not run after ready says so", async () => {
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "cursor", name: "Cursor", model: "composer-2.5" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          return { health: { id: "cursor", verdict: "ready", auth: "unknown", path: "/x/cursor-agent" } };
+        },
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => container.textContent === "failed", "setup to fail");
+  await act(async () => clearHarnessSetup());
 });

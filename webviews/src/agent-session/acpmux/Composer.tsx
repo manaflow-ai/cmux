@@ -54,6 +54,7 @@ import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
+import type { QueueReturns } from "./composerRestore";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
@@ -217,14 +218,17 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  annotationFilesReading,
+  annotationReadsSettled,
+  filesTooLargeForMessage,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
-  trackSentAnnotations,
-  untrackSentAnnotations,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
+  trackSentAnnotations,
+  untrackSentAnnotations,
 } from "./annotations/annotationModel";
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
@@ -390,6 +394,7 @@ type Props = {
   onResume?(): Promise<void | boolean>;
   /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
+  queueReturns?: QueueReturns;
   /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
   /// Pulls multiple queued prompts into the composer at once in queue order; returns per-item removal success.
@@ -762,10 +767,10 @@ function useRelayProps(props: Props): Props {
 /// The composer redraws only when a prop changes: handlers keep identity across pane renders
 /// (stableHandlers.ts) and the snapshot keeps identity while nothing shown changed
 /// (composer/composerView.ts). A relayed one (`relay`) is the same composer.
-/// Function props called only at send, never while drawing, are held like `on*` handlers. The pane
+/// Function props called only on send or queue restore, never while drawing, are held like `on*` handlers. The pane
 /// passes `holdsSend` inline, so every streamed tool-output chunk redrew the composer in the frames
 /// a typed key waits on.
-const CALL_TIME_PROPS = ["holdsSend"] as const;
+const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
@@ -800,6 +805,7 @@ function ComposerFrame({
   transcriptFollowing,
   onStop,
   onResume,
+  queueReturns,
   onQueueRemove,
   onQueueCancelEdit,
   onQueuePullAll,
@@ -1827,6 +1833,17 @@ function ComposerFrame({
     writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
+  // Detach at commit. Reattach after the session reset and its saved chips, even
+  // when the next chat uses the same component. A later draft read merges this edit.
+  useLayoutEffect(() => () => queueReturns?.detach(), [queueReturns, sessionId, keptRead, relayed]);
+  useEffect(() => {
+    if (!queueReturns || !sessionId || !keptRead || relayed) return;
+    queueReturns.show(sessionId, (items) => {
+      if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+      noteDraftEdited(sessionId);
+      restoreAllNow.current(items);
+    });
+  }, [queueReturns, sessionId, keptRead, relayed]);
   useEffect(() => {
     if (sessionId || !onUnsentDraft) return;
     const throttle = createUnsentDraftThrottle({
@@ -2352,6 +2369,15 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
+    // A file still being read for an annotation is not on its comment yet: this send waits for it, since the
+    // annotation goes with this send and the file would land on one already gone.
+    if (!isCommand && annotationFilesReading(sessionId) > 0 && sessionId) {
+      void annotationReadsSettled(sessionId).then((settled) => {
+        if (settled) resumeSend(() => submitNow.current(force, steer, kept));
+        else setAttachError(t("annotation.readTimedOut"));
+      });
+      return false;
+    }
     // Annotations go with a command's words never: they wait for the next prompt.
     const sentAnnotations = isCommand ? [] : annotationsNow();
     if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
@@ -2369,6 +2395,12 @@ function ComposerFrame({
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
     const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
+    // One message carries 31 MiB (acpmux): the annotations' files and the composer's together must fit, said
+    // here with the draft kept, not refused by the host.
+    if (sentAnnotations.length && filesTooLargeForMessage(sent)) {
+      setAttachError(t("annotation.sendTooLarge"));
+      return false;
+    }
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.

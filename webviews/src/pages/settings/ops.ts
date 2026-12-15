@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
+export type WebKitRuleSite = { site: string; built_in: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -247,6 +250,9 @@ export type HostLists = {
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
+  /** Settings > Browser > Sites Moved to WebKit: the browser.siteEngines sites the router sends to
+   * WebKit, listed read-only above the person's own; `built_in` marks a default. */
+  browser_webkit_sites?: WebKitRuleSite[];
   /**
    * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
@@ -1003,6 +1009,8 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
   canCheckAccess?: boolean;
   /** Unix seconds for a Claude token captured on this Mac. */
@@ -1228,6 +1236,8 @@ export type AgentHarnessRow = {
   unavailable?: string;
   probeError?: string;
   sourcePath?: string;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
 };
 
 export type AgentDoctorStep = {

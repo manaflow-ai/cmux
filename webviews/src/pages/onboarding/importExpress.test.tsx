@@ -59,6 +59,40 @@ test("ready renders the fanned browser icons, checked-browser subtitle, and inte
   expect(root.querySelectorAll(".bi-row[data-row]").length).toBeGreaterThan(0);
 });
 
+test("Chrome profiles share a browser count and have individually named choices", async () => {
+  const { root } = await mount("chromeProfiles");
+  expect(root.querySelector(".bi-sub")?.textContent).toContain("Google Chrome (4 profiles)");
+  const labels = [...root.querySelectorAll(".bi-profile-row input[type=checkbox]")].map(
+    (input) => input.getAttribute("aria-label") ?? "",
+  );
+  expect(labels).toEqual([
+    "Google Chrome · Personal",
+    "Google Chrome · Work (Profile 1)",
+    "Google Chrome · Work (Profile 2)",
+    "Google Chrome · School",
+  ]);
+  expect([...root.querySelectorAll(".bi-profile-row .bi-row-title")].map((title) => title.textContent ?? "")).toEqual(
+    labels,
+  );
+});
+
+test("a partial import tells you what came over and which data couldn't be read", async () => {
+  const { root } = await mount("signInsFailed");
+  const result = root.querySelector(".bi-summary");
+  expect(result?.textContent).toContain("42");
+  expect(result?.textContent).toContain(strings.t("onboarding.import.cookiesNotRead"));
+  expect(result?.getAttribute("data-warn")).toBe("true");
+});
+
+test("a zero-item import reports that no data came over and has no success mark", async () => {
+  const { root } = await mount("emptyImport");
+  expect(root.querySelector(".bi-summary")?.textContent).toBe(strings.t("onboarding.import.noDataImported"));
+  expect(root.querySelector(".bi-status-ok")).toBeNull();
+  expect(root.querySelector('.bi-row[data-state="done"] .bi-row-detail')?.textContent).toBe(
+    strings.t("onboarding.import.noDataImported"),
+  );
+});
+
 test("kind pills and Keep history in sync switch fire direct user-gesture ops once each", async () => {
   const { calls, root } = await mount();
   const bookmarks = root.querySelector<HTMLInputElement>('.bi-kind-pill[data-kind="bookmarks"] input[type="checkbox"]');

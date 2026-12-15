@@ -1,4 +1,4 @@
-# nightly.yml: job `recover-nightly-next-notarization`, step "Claim the whole Mac for signing"
+# nightly.yml: job `recover-nightly-next-notarization`, step "Claim the signing slot"
 
 Moved out of `.github/workflows/nightly.yml` to keep it under GitHub's workflow file size limit (`tests/test_ci_workflow_file_size.py`); the workflow keeps a `# Why:` line where it stood.
 

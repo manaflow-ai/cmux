@@ -70,13 +70,33 @@ jobs:
     permissions:
       actions: write # dispatch nightly-next-rollback-drill.yml
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The dispatch is one core call on the job token. When the token's hour is spent (or under the
+    # api_call_log reserve floor) the call fails, and the drill's pull then never runs: 2026-12-14
+    # run 49264031845 met "0 core calls left ... until" a reset 80 s away and the probe waited
+    # 5100 s for nothing. So a failed dispatch waits for the hour's reset (GET /rate_limit costs
+    # no quota) and tries again, at most 3 tries inside the job's 70 minutes.
+    timeout-minutes: 70
     env:
       GH_TOKEN: ${{ github.token }}
       STEP: ${{ github.event.schedule == '15 9 * * 1' && 'publish' || 'pull' }}
     steps:
       - name: Dispatch the step on nightly-next
-        run: gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"
+        run: |
+          for try in 1 2 3; do
+            if gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"; then
+              exit 0
+            fi
+            [ "$try" = 3 ] && break
+            reset=$(API_CALL_LOG_GH_PROBE=1 gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
+            now=$(date +%s)
+            case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
+            [ "$wait" -lt 10 ] && wait=10
+            [ "$wait" -gt 3610 ] && wait=3610
+            echo "::warning::dispatch of step $STEP failed (try $try); waiting ${wait}s for the token's hour to reset"
+            sleep "$wait"
+          done
+          echo "::error::could not dispatch step $STEP on nightly-next after 3 tries"
+          exit 1
 
   publish:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.step == 'publish'

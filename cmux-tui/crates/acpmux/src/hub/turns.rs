@@ -103,6 +103,23 @@ impl Hub {
             }
             return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
         }
+        // The person's own words while one question waits on them are its answer, not a prompt
+        // the agent would refuse (`prompt_while_asking.rs`).
+        let persons = opts.human_authenticated
+            && !super::inbox::is_notice(opts.provenance.as_ref())
+            && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
+                .is_none();
+        if persons
+            && session.has_pending_permissions()
+            && let Some(answered) = self.prompt_answers_question(session, &blocks, control).await
+        {
+            let receipt = json!({"sessionId": session.id, "promptId": prompt_id, "queued": false,
+                                     "state": "answered", "answeredPermission": answered});
+            if let Some(accept) = opts.on_accepted.take() {
+                accept(receipt.clone());
+            }
+            return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
+        }
         let mut on_accepted = self.with_host_pressure(opts.on_accepted);
         // The prompts this one replaced (`supersede.rs`), named in its acceptance: set where it
         // is committed (queued, started, or steered in), never before a refusal.
@@ -1130,6 +1147,12 @@ impl Hub {
             self.clear_deferred_unread(session);
         }
         self.end_foreground_subagents(session);
+        // An agent still waiting on a permission or a question refuses a new prompt (Antigravity),
+        // or takes it only once answered (Claude Code): it is written once nothing is pending
+        // (`prompt_while_asking.rs`).
+        if !resumed {
+            self.hold_while_asking(session).await;
+        }
         self.set_status(session, NotWaiting::Running);
         self.watch_silent_turn(session, &turn_id).await;
         // Tests only: a pause right before the write (`full_access_bound::WriteSeam`).

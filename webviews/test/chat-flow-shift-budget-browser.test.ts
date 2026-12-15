@@ -479,14 +479,23 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       } catch {
         // WebKit: no layout-shift entries.
       }
-      // The live line's place in the viewport, each painted frame (both engines): reply text that
-      // streams in above it must not push it down the pane.
-      const live = window as unknown as { cmuxLiveTops: number[] };
-      live.cmuxLiveTops = [];
+      // The live line's gap under the nearest drawn row above it, each painted frame (both engines):
+      // `Thinking` must travel up with `Working for` / the sent prompt and stay connected under the
+      // reply rather than sitting stranded at the foot of the send room.
+      const live = window as unknown as { cmuxLiveGaps: number[] };
+      live.cmuxLiveGaps = [];
       window.cmuxAfterPaint(() => {
         const row = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
         const box = row?.getBoundingClientRect();
-        if (box && box.height > 0) live.cmuxLiveTops.push(Math.round(box.top * 10) / 10);
+        if (!row || !box || box.height <= 0) return;
+        let aboveBottom = -Infinity;
+        for (const candidate of document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")) {
+          if (candidate === row) continue;
+          const rect = candidate.getBoundingClientRect();
+          if (rect.height <= 0 || rect.bottom > box.top + 0.5) continue;
+          if (rect.bottom > aboveBottom) aboveBottom = rect.bottom;
+        }
+        if (Number.isFinite(aboveBottom)) live.cmuxLiveGaps.push(Math.round((box.top - aboveBottom) * 10) / 10);
       });
     });
   /** The layout-shift sources since the last read, largest first (empty in WebKit). */
@@ -500,13 +509,13 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       w.cmuxFlowClsBy = [];
       return by;
     });
-  /** How far the live line travelled in the viewport since the last read (0 when it never showed). */
-  const takeLiveDrift = (page: Page) =>
+  /** Largest gap (px) between `thinking-live` and the nearest drawn row above it since the last read. */
+  const takeMaxLiveGap = (page: Page) =>
     page.evaluate(() => {
-      const w = window as unknown as { cmuxLiveTops?: number[] };
-      const tops = w.cmuxLiveTops ?? [];
-      w.cmuxLiveTops = [];
-      return tops.length > 0 ? Math.round((Math.max(...tops) - Math.min(...tops)) * 10) / 10 : 0;
+      const w = window as unknown as { cmuxLiveGaps?: number[] };
+      const gaps = w.cmuxLiveGaps ?? [];
+      w.cmuxLiveGaps = [];
+      return gaps.length > 0 ? Math.max(...gaps) : 0;
     });
   const takeCls = (page: Page) =>
     page.evaluate(() => {
@@ -706,10 +715,11 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         for (const text of await page.locator(TRANSCRIPT_ROW).allInnerTexts())
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
-          // The send flow's reply streams in over a live line that stays where it first showed.
-          if (flow === "send" && step === "reply") await takeLiveDrift(page);
+          // The send flow's live line must stay connected right under `Working for` and the reply.
+          if (flow === "send" && (step === "send" || step === "reply")) await takeMaxLiveGap(page);
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
-          if (flow === "send" && step === "reply" && !seeded) expect(await takeLiveDrift(page)).toBeLessThanOrEqual(1);
+          if (flow === "send" && (step === "send" || step === "reply") && !seeded)
+            expect(await takeMaxLiveGap(page)).toBeLessThanOrEqual(24.5);
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did

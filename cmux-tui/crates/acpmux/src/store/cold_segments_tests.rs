@@ -251,7 +251,7 @@ fn results_back(store: &LocalStore) -> (Vec<u64>, u64) {
 fn a_read_back_for_indexed_kinds_reads_cold_segments_copies_not_their_chunks() {
     let (_home, sessions, store) = chat_with_turns(1500);
     let want: Vec<u64> = (1..=1500).rev().filter(|s| s % 50 == 0).collect();
-    // Every sealed segment has its copy (the append path's, `store/segment_writer.rs`).
+    // The first indexed read makes the copies before the segments go cold.
     assert_eq!(results_back(&store).0, want);
     let moved = move_all(&store);
     assert!(moved > 3, "{moved} segments went cold");
@@ -1327,4 +1327,144 @@ fn a_settle_compresses_the_plain_copies_an_older_store_left_for_cold_segments() 
     assert_eq!(store.seal_cold_copies(ID, 64).unwrap(), 0, "nothing left to compress");
     assert_eq!(prompts_forward(&store), want);
     assert_eq!(prompts_forward(&self::store(&sessions)), want);
+}
+
+#[test]
+fn reused_zstd_context_is_wire_compatible_with_streaming_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_path = dir.path().join("legacy.zst");
+    let raw_payload: Vec<u8> = (0..256)
+        .flat_map(|i| {
+            format!(r#"{{"seq":{i},"kind":"agent_message_chunk","msg":{{"text":"hello {i}"}}}}"#)
+                .into_bytes()
+                .into_iter()
+                .chain(std::iter::once(b'\n'))
+        })
+        .collect();
+    // Write a frame with legacy zstd::stream::write::Encoder (no pledged content size).
+    let mut enc = zstd::stream::write::Encoder::new(Vec::new(), DEFAULT_LEVEL).unwrap();
+    enc.include_checksum(true).unwrap();
+    enc.write_all(&raw_payload).unwrap();
+    let legacy_frame = enc.finish().unwrap();
+    std::fs::write(&legacy_path, &legacy_frame).unwrap();
+
+    let mut f = File::open(&legacy_path).unwrap();
+    let mut decoder = segment_file::ChunkDecoder::new(&f).unwrap();
+    let mut decoded = Vec::new();
+    let chunk = [0, raw_payload.len() as u64, 0, legacy_frame.len() as u64, 1];
+    decoder.decode_into(&mut f, &chunk, &mut decoded).unwrap();
+    assert_eq!(decoded, raw_payload);
+
+    // And a frame written by write_archive decodes cleanly with legacy zstd::stream::Decoder.
+    let src = dir.path().join("000000.ndjson");
+    let dst = dir.path().join("000000.zst");
+    std::fs::write(&src, &raw_payload).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let (tmp, doc, _, _) = write_archive(&src, &dst, DEFAULT_LEVEL, "compat").unwrap();
+    let archive_bytes = std::fs::read(&tmp).unwrap();
+    let mut legacy_out = Vec::new();
+    for c in &doc.chunks {
+        let slice = &archive_bytes[c[2] as usize..(c[2] + c[3]) as usize];
+        zstd::stream::Decoder::new(slice).unwrap().read_to_end(&mut legacy_out).unwrap();
+    }
+    assert_eq!(legacy_out, raw_payload);
+}
+
+#[test]
+#[ignore = "micro-benchmark: 8.4 MiB segment compress+verify before (fresh Encoder/Decoder per chunk) vs after (reused Compressor/ChunkDecoder)"]
+fn bench_cold_segment_8mb_context_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("000000.ndjson");
+    let mut raw = Vec::with_capacity(8_500_000);
+    let mut seq = 1u64;
+    while raw.len() < 8_388_770 {
+        let line = format!(
+            r#"{{"seq":{seq},"at":1797200000000,"dir":"in","kind":"agent_message_chunk","msg":{{"type":"text","text":"segment payload {seq} {}"}}}}"#,
+            "abcdefghij0123456789".repeat((seq as usize % 20) + 5)
+        );
+        raw.extend_from_slice(line.as_bytes());
+        raw.push(b'\n');
+        seq += 1;
+    }
+    std::fs::write(&src, &raw).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    // Baseline: per-chunk Encoder::new + per-chunk Decoder::new (exact prior implementation).
+    let rounds = 5;
+    let t_old = std::time::Instant::now();
+    let mut old_comp_len = 0usize;
+    for _ in 0..rounds {
+        let mut out = Vec::new();
+        let mut ranges = Vec::new();
+        for slice in raw.chunks(CHUNK_RAW) {
+            let mut enc = zstd::stream::write::Encoder::new(Vec::new(), DEFAULT_LEVEL).unwrap();
+            enc.include_checksum(true).unwrap();
+            enc.write_all(slice).unwrap();
+            let c = enc.finish().unwrap();
+            let off = out.len();
+            out.extend_from_slice(&c);
+            ranges.push((off, c.len(), slice.len()));
+        }
+        old_comp_len = out.len();
+        let mut hash = Sha256::new();
+        for (off, clen, rlen) in ranges {
+            let mut buf = Vec::with_capacity(rlen);
+            zstd::stream::Decoder::new(&out[off..off + clen])
+                .unwrap()
+                .take(rlen as u64 + 1)
+                .read_to_end(&mut buf)
+                .unwrap();
+            assert_eq!(buf.len(), rlen);
+            hash.update(&buf);
+        }
+        std::hint::black_box(hash.finalize());
+    }
+    let old_ms = t_old.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+    // New: reused bulk Compressor + reused bulk Decompressor & scratch buffers.
+    let t_new = std::time::Instant::now();
+    let mut new_comp_len = 0usize;
+    for _ in 0..rounds {
+        let mut compressor = zstd::bulk::Compressor::new(DEFAULT_LEVEL).unwrap();
+        compressor.include_checksum(true).unwrap();
+        let mut comp = Vec::with_capacity(zstd::zstd_safe::compress_bound(CHUNK_RAW));
+        let mut out = Vec::new();
+        let mut ranges = Vec::new();
+        for slice in raw.chunks(CHUNK_RAW) {
+            let bound = zstd::zstd_safe::compress_bound(slice.len());
+            if comp.len() < bound {
+                comp.resize(bound, 0);
+            }
+            let n = compressor.compress_to_buffer(slice, &mut comp).unwrap();
+            let off = out.len();
+            out.extend_from_slice(&comp[..n]);
+            ranges.push((off, n, slice.len()));
+        }
+        new_comp_len = out.len();
+        let mut decompressor = zstd::bulk::Decompressor::new().unwrap();
+        let mut buf = Vec::with_capacity(CHUNK_RAW + 1);
+        let mut hash = Sha256::new();
+        for (off, clen, rlen) in ranges {
+            buf.resize(rlen + 1, 0);
+            let n = decompressor.decompress_to_buffer(&out[off..off + clen], &mut buf).unwrap();
+            assert_eq!(n, rlen);
+            hash.update(&buf[..n]);
+        }
+        std::hint::black_box(hash.finalize());
+    }
+    let new_ms = t_new.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+    eprintln!(
+        "BENCH cold_segments 8.4MB (level={DEFAULT_LEVEL}, chunks={}): before={old_ms:.2}ms (comp={old_comp_len}B) after={new_ms:.2}ms (comp={new_comp_len}B) speedup={:.2}x",
+        raw.len().div_ceil(CHUNK_RAW),
+        old_ms / new_ms
+    );
 }

@@ -56,7 +56,7 @@ def is_mint(step: dict) -> bool:
 # The one environment a job that holds only CI routing credentials may name (#75796, for
 # tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
 # ci-routing-agent has no protection rules, no reviewers and no environment secrets.
-ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
 POOL_TOKENS = {f"CI_POOL_TOKEN_{i}" for i in range(1, 6)}
 
 

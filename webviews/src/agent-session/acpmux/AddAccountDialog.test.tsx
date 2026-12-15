@@ -258,29 +258,36 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
 });
 
 test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
   const terminal: string[] = [];
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
+  const googleUrl = "https://accounts.google.com/o/oauth2/auth";
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(["start", ...args]);
         return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "antigravity",
-              loginId: "login-g",
-              url: "https://accounts.google.com/o/oauth2/auth",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: false,
-            },
-          },
+          account: "antigravity",
+          loginId: "login-g",
+          url: googleUrl,
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: false,
         };
-      return { ok: true as const, value: {} };
-    },
-  };
+      },
+      accountSignInFinish: async (...args) => {
+        calls.push(["finish", ...args]);
+        return { signedIn: true, account: "antigravity" };
+      },
+      accountSignInCancel: async (...args) => {
+        calls.push(["cancel", ...args]);
+        return {};
+      },
+    }),
+    openURL: (url) => opened.push(url),
+  });
   const dialog = await render("antigravity", added, [], undefined, {
     harnessName: "Antigravity",
     signIn,
@@ -289,7 +296,8 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
   expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
   await submit(dialog);
   await settleReact();
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
   expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
@@ -319,6 +327,25 @@ test("Copilot uses its product name and opens the terminal without adding an emp
   expect(panel.textContent).not.toContain("(copilot)");
   await submit(panel);
   expect(events).toEqual(["login", "close"]);
+});
+
+test("Muse Code opens terminal login before health loads, without adding an account route", async () => {
+  const { loginFor } = await import("./localAccountSignIn");
+  const added: NewChatAccount[] = [];
+  const terminals: string[] = [];
+  const dialog = await render("muse-code", added, [], undefined, {
+    harnessName: "Muse Code (code)",
+    logIn: async () => {
+      const command = loginFor([], [], "muse-code");
+      if (!command) return "none";
+      terminals.push(command);
+      return "opened";
+    },
+  });
+  expect(dialog.textContent).toContain("Opens Muse Code sign-in in a terminal tab");
+  await submit(dialog);
+  expect(terminals).toEqual(["muse login"]);
+  expect(added).toEqual([]);
 });
 
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
@@ -512,7 +539,7 @@ for (const [family, text] of [
   ["copilot", "cmux harness login copilot"],
   ["github-copilot-cli", "cmux harness login github-copilot-cli"],
   ["github-copilot", "opencode auth login --provider github-copilot"],
-  ["openrouter", "opencode auth login --provider openrouter"],
+  ["openrouter", "cmux openrouter login"],
   ["kiro", "kiro-cli login"],
   ["openclaw", "openclaw onboard"],
   ["hermes", "hermes model"],
@@ -532,7 +559,7 @@ for (const [family, text] of [
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true }], "close"]);
+    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
     expect(added).toEqual([]);
   });
 }

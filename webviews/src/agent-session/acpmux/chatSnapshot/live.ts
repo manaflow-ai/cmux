@@ -18,7 +18,7 @@ import {
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { skeletonField } from "./skeleton";
+import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { LIVE_THINKING } from "../conversation/turns";
 
@@ -348,6 +348,9 @@ export function handOverSkeleton(doc: Document = document): void {
   const view = doc.defaultView;
   if (!field || !view || handingOver.has(field)) return;
   handingOver.add(field);
+  // The copy is gone (or the live composer shows through its hole): the field, and its caret, wait on the
+  // live prompt where it lays out, never where the copy's prompt was (skeleton.ts `followShownPrompt`).
+  followLivePrompt(field);
   let timer: number | undefined;
   let waitingComposition = false;
 
@@ -378,7 +381,7 @@ export function handOverSkeleton(doc: Document = document): void {
     const focused = doc.activeElement === field;
     const selection = captureSkeletonSelection(doc, field);
     const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
-    field.remove();
+    dropSkeleton(field);
     if (!live || !(focused || text.length > 0)) return;
     // The person's own typing goes on in the live prompt: theirs, so a `system` move's typing guard
     // (which sees them typing in the field) does not refuse it.
@@ -449,36 +452,63 @@ export function liveStepsBack(doc: Document = document): boolean {
   // When hidden tabs temporarily release mounted row DOM (`useHiddenRelease`), 0 rows is expected
   // rather than a short live transcript stepping back behind the saved copy.
   if (root.querySelector("[data-rows-released]")) return false;
-  const live = bandAboveRows(root);
   const drawn = bandAboveRows(copy);
-  return live !== undefined && drawn !== undefined && live > drawn + BAND_SLACK_PX;
+  if (drawn === undefined) return false;
+  const live = bandAboveRows(root);
+  if (live === undefined) {
+    // A mounted transcript scroller whose height is still 0 has not laid out yet (unlike an error
+    // or New Tab screen, which renders no transcript scroller): hold the cached copy so the pane
+    // never blanks between copy removal and the live transcript's first layout.
+    const scroller =
+      root.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ?? root.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+    return scroller !== null && scroller.clientHeight === 0;
+  }
+  return live > drawn + BAND_SLACK_PX;
 }
 
 /// Ends a takeover waiting for the live rows to fill the view (``swapChatSnapshot``).
 let stopCoverWait: (() => void) | undefined;
 
-/// Reads `step` again at the frame after the live page next changes, once: a page drawn from what it
-/// kept waits so for acpmux's answer (``swapChatSnapshot``), whose rows land as markup.
-function waitForFinal(doc: Document, root: HTMLElement, step: () => void): void {
+/// Reads `step` again at the frame after the live page next changes (or resizes, or after `capMs`
+/// when bounded), once: avoids polling `liveMatchesCopy` layout reads on idle animation frames
+/// while still swapping on the exact frame a mutation settles or when the cap expires.
+function waitForSwapChange(doc: Document, root: HTMLElement, step: () => void, capMs?: number): void {
   const view = doc.defaultView ?? window;
   stopCoverWait?.();
   let frame: number | undefined;
+  let timer: number | undefined;
+  const run = () => {
+    stopCoverWait?.();
+    stopCoverWait = undefined;
+    step();
+  };
   const again = () => {
     if (frame !== undefined) return;
     frame = view.requestAnimationFrame(() => {
       frame = undefined;
-      stopCoverWait?.();
-      stopCoverWait = undefined;
-      step();
+      run();
     });
   };
   const observer = new view.MutationObserver(again);
   observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
-  answerLanded = again;
+  view.addEventListener("resize", again);
+  if (capMs === undefined) {
+    answerLanded = again;
+  } else {
+    timer = view.setTimeout(
+      () => {
+        timer = undefined;
+        run();
+      },
+      Math.max(0, capMs),
+    );
+  }
   stopCoverWait = () => {
     observer.disconnect();
+    view.removeEventListener("resize", again);
     if (answerLanded === again) answerLanded = undefined;
     if (frame !== undefined) view.cancelAnimationFrame(frame);
+    if (timer !== undefined) view.clearTimeout(timer);
   };
 }
 
@@ -530,11 +560,13 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
     if (!matched && capFrom === undefined && final()) capFrom = now;
     if (!matched && capFrom === undefined && root) {
-      waitForFinal(doc, root, step);
+      waitForSwapChange(doc, root, step);
       return;
     }
-    if (!matched && now - (capFrom ?? start) < SWAP_MATCH_MS) {
-      view.requestAnimationFrame(step);
+    const remaining = SWAP_MATCH_MS - (now - (capFrom ?? start));
+    if (!matched && remaining > 0) {
+      if (root) waitForSwapChange(doc, root, step, remaining);
+      else view.requestAnimationFrame(step);
       return;
     }
     const held = { ms: waited, matched };

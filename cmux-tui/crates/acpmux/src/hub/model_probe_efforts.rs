@@ -1,0 +1,231 @@
+//! Part of `Hub`; see `hub/mod.rs`. The reasoning levels of every model a probe's harness lists,
+//! for a harness that names a model's levels only once that model is selected.
+//!
+//! OpenCode 1.19 lists every model in one `model` config option and adds its `effort` option
+//! (category `thought_level`) for the selected model alone: its default (`opencode/big-pickle`)
+//! has none, so a probe that read only `session/new` showed no levels for any OpenCode model
+//! (the person, 2026-12-13: "model evfforts don't show up for some rason for opencode"). The probe
+//! selects each listed model on its own throwaway session and keeps the levels the answer names.
+//! Selecting a model there runs nothing and writes nothing of the person's (checked on
+//! `opencode acp` 1.19.6 with its state in a temporary home). Pi (pi-acp 0.0.36) names the levels
+//! of its running model alone the same way: Opus 5.5 low to max, Opus 4.x and Haiku 4.5 `off` and
+//! `minimal` besides.
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// The agent programs whose effort option follows the selected model and whose model switch is
+/// only that session's: OpenCode (and every provider harness it runs: GitHub Copilot, OpenRouter,
+/// whatever family their profile declares), Pi through pi-acp (whose RPC `set_model` saves no
+/// default), and DeepSeek (`dsh acp`, whose `session/set_config_option` is per-session and writes
+/// no saved default). Another agent's switch may be the person's saved default, so an agent is
+/// added here only once that is checked.
+const PER_MODEL_FAMILIES: [&str; 3] = ["opencode", "pi", "deepseek"];
+
+/// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
+/// were measured, so a few hundred models fit with room for a slow machine.
+// timeout: a bounded background walk; past it the probe keeps the levels read so far.
+const WALK_BUDGET: Duration = Duration::from_secs(20);
+
+/// The longest one selection waits for its answer.
+// timeout: one unanswered selection must not hold the whole walk; the model keeps no levels.
+const STEP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether `family` names a model's levels only once that model is selected.
+pub(super) fn walks_models(family: &str) -> bool {
+    PER_MODEL_FAMILIES.contains(&family)
+}
+
+/// Whether the probe of harness `name` running `profile` walks its models: what the profile runs
+/// decides, not the family it declares (OpenRouter's is `openrouter` and runs `opencode acp`; the
+/// 2026-12-13 live sweep found its 217 models with levels all shown without any).
+pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -> bool {
+    walks_models(&crate::config::base_agent(name, profile))
+}
+
+/// The probe's refusal for an agent of `family` whose `session/new` answer lists no model: oh-my-pi
+/// (omp 19.6.0) with no provider signed in answers with only its mode and thinking options, and
+/// its "use existing local credentials" method makes it look signed in (a Nightly read "No models
+/// yet" with nothing to press, 2026-12-14). Worded as a sign-in refusal (`probe_needs_person`), so
+/// the picker offers its Sign In (`omp login`). Hermes Agent 1.0.4 with no provider set up answers
+/// the same way (only its edit-approval and reasoning options, scratch HOME 2026-12-14): its
+/// `hermes model` is owed. Only these two: another agent may list its models later or not at all.
+pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+    let refusal = match family {
+        "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
+        "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
+        "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
+        "prime" => "Prime Agent is not signed in. Run `prime-agent`.",
+        _ => return None,
+    };
+    let options = session_new.get("configOptions").and_then(Value::as_array);
+    let has_model_option = options.is_some_and(|o| {
+        o.iter().any(|o| {
+            o.get("id").and_then(Value::as_str) == Some("model")
+                && !crate::model_catalog::choices(o).is_empty()
+        })
+    });
+    let has_models = session_new
+        .get("models")
+        .and_then(|m| m.get("availableModels"))
+        .and_then(Value::as_array)
+        .is_some_and(|m| !m.is_empty());
+    (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
+}
+
+/// OpenClaw before `openclaw onboard` (no `openclaw.json`), GitHub Copilot (OpenCode) without a
+/// `github-copilot` sign-in, and native Copilot CLI without a Copilot sign-in: refused before the
+/// probe starts, as the setup/sign-in owed, so the picker offers Log In immediately instead of
+/// retrying as Checking. `program`: the harness's own program; `env`: its profile's environment.
+pub(super) fn setup_owed_refusal(
+    family: &str,
+    program: Option<&std::path::Path>,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let refusal = match family {
+        "openclaw" => {
+            "Authentication required: OpenClaw is not set up yet. Run `openclaw onboard`."
+        }
+        "github-copilot" => {
+            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`."
+        }
+        "copilot" | "github-copilot-cli" => {
+            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`."
+        }
+        "muse" | "muse-code" => {
+            "Authentication required: Muse Code is not signed in. Run `muse login`."
+        }
+        "hermes" => {
+            "Authentication required: Hermes has no model provider set up. Run `hermes model`."
+        }
+        "prime" => "Authentication required: Prime Agent is not signed in. Run `prime-agent`.",
+        _ => return None,
+    };
+    let program = program?.file_name()?.to_string_lossy().to_lowercase();
+    let env = crate::login_env::effective_for(Some(family), env);
+    let (auth, _) = crate::harness_health::agent_files::file_auth(family, &program, &env)?;
+    (auth == crate::harness_health::Auth::SignedOut).then(|| refusal.to_owned())
+}
+
+/// The model ids `session/new` lists in its `model` option, except the one it runs now (its
+/// levels are already in the answer).
+fn listed_models(config_options: &[Value]) -> Vec<String> {
+    let Some(option) =
+        config_options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model"))
+    else {
+        return Vec::new();
+    };
+    let current = option.get("currentValue").and_then(Value::as_str);
+    crate::model_catalog::choices(option)
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| Some(id.as_str()) != current)
+        .collect()
+}
+
+/// Each listed model's levels, asked of `child`'s session `session_new` answered: select the model,
+/// read the effort option its answer (or nothing) names. A model the harness refuses or that has
+/// no levels gets no entry; the walk stops at its budget with what it learned.
+pub(super) async fn walk(
+    child: &crate::agent::ChildAgent,
+    session_new: &Value,
+) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    let Some(session) = session_new.get("sessionId").and_then(Value::as_str) else { return out };
+    let Some(options) = session_new.get("configOptions").and_then(Value::as_array) else {
+        return out;
+    };
+    let started = Instant::now();
+    for model in listed_models(options) {
+        if started.elapsed() >= WALK_BUDGET {
+            tracing::debug!(learned = out.len(), "model effort walk stopped at its budget");
+            break;
+        }
+        let asked = child.request(
+            crate::rpc::method::SESSION_SET_CONFIG_OPTION,
+            json!({"sessionId": session, "configId": "model", "value": model}),
+        );
+        let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else { continue };
+        let Some(answered) = answer.get("configOptions").and_then(Value::as_array) else {
+            continue;
+        };
+        if let Some((selected, levels)) =
+            crate::model_catalog::option_efforts(answered, answer.get("models"))
+            && selected == model
+        {
+            out.insert(model, levels);
+        }
+    }
+    out
+}
+
+/// Per-model reasoning levels and Fast switches beyond `session/new`: Cursor returns every model's
+/// `configOptions` in one read-only `cursor/list_available_models` RPC (never calling
+/// `session/set_config_option`, which persists to `cli-config.json`); OpenCode and Pi walk each
+/// listed model on the throwaway session.
+pub(super) async fn collect(
+    family: &str,
+    walks: bool,
+    child: &crate::agent::ChildAgent,
+    session_new: &Value,
+) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    if family == "cursor" {
+        return cursor_catalog(child).await;
+    }
+    if walks {
+        return (walk(child, session_new).await, Default::default());
+    }
+    Default::default()
+}
+
+/// Each Cursor model's reasoning levels and Fast switch from `cursor/list_available_models`
+/// (cursor-agent 2026.12.10, signed in, 2026-12-14). One read-only RPC returns every model's
+/// `configOptions` without calling `session/set_config_option` (which would overwrite the
+/// person's saved default in `cli-config.json`).
+pub(super) async fn cursor_catalog(
+    child: &crate::agent::ChildAgent,
+) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    let asked = child.request("cursor/list_available_models", json!({}));
+    let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else {
+        return Default::default();
+    };
+    parse_cursor_catalog(&answer)
+}
+
+fn parse_cursor_catalog(response: &Value) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+    let Some(models) = response.get("models").and_then(Value::as_array) else {
+        return Default::default();
+    };
+    let mut efforts = HashMap::new();
+    let mut fast_rows = Vec::with_capacity(models.len());
+    for model in models {
+        let Some(id) = model.get("value").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let opts =
+            model.get("configOptions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+        if let Some(effort_id) = crate::model_catalog::effort_option_id(opts)
+            && let Some(option) = opts
+                .iter()
+                .find(|o| o.get("id").and_then(Value::as_str) == Some(effort_id.as_str()))
+        {
+            let levels: Vec<String> =
+                crate::model_catalog::choices(option).into_iter().map(|(value, _)| value).collect();
+            if !levels.is_empty() {
+                efforts.insert(id.to_owned(), levels);
+            }
+        }
+        fast_rows.push((id.to_owned(), opts.iter().any(super::meta_fast::is_speed)));
+    }
+    let fast = if fast_rows.iter().any(|(_, has)| *has) {
+        fast_rows.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
+    (efforts, fast)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_efforts_tests.rs"]
+mod tests;

@@ -82,18 +82,25 @@ struct SignedHelperStagingTests {
         #expect(staging.destination(for: source).lastPathComponent == "cmux NIGHTLY Helper.app")
     }
 
-    @Test func oneFolderPerChannelNotPerBuild() {
+    @Test func theChannelAppKeepsItsFolderAndEveryOtherBuildGetsItsOwn() {
         let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
         let helper = "/Users/me/Library/Application Support/cmux-next/helper/"
-        // Every DEV tag shares the DEV helper's folder.
-        for app in ["com.cmuxterm.app.debug", "com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.debug.pr.50535"] {
-            #expect(SignedHelperStaging.screenSharing(bundleID: app, home: home).folder.path == helper + "com.cmuxterm.app.debug.screen-sharing")
+        let dev = helper + "com.cmuxterm.app.debug.screen-sharing"
+        // The untagged DEV app keeps the DEV helper's folder; a tagged one gets its own inside it.
+        #expect(SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.debug", home: home).folder.path == dev)
+        for app in ["com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.debug.pr.50535"] {
+            #expect(SignedHelperStaging.screenSharing(bundleID: app, home: home).folder.path == dev + "/" + app)
         }
         #expect(SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app", home: home).folder.path == helper + "com.cmuxterm.app.screen-sharing")
-        // A NIGHTLY side build carries NIGHTLY's helper: the helper's own id names the folder.
+        // A NIGHTLY side build carries NIGHTLY's helper id, in its own folder: the two never take
+        // turns replacing one copy.
         let side = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly.side-glass-f7de48",
                                                      helperBundleID: "com.cmuxterm.app.nightly.screen-sharing", home: home)
-        #expect(side.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")
+        #expect(side.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing/com.cmuxterm.app.nightly.side-glass-f7de48")
+        let nightly = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly",
+                                                        helperBundleID: "com.cmuxterm.app.nightly.screen-sharing", home: home)
+        #expect(nightly.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")
+        #expect(side.folder.path != nightly.folder.path)
         // An id that would make a path falls back to the channel's.
         let odd = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly", helperBundleID: "../x", home: home)
         #expect(odd.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")

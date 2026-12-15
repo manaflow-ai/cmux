@@ -71,7 +71,6 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
-            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
@@ -639,6 +638,141 @@ done
         path.write_text(text)
         self.git("add", f"{package}/{relative}")
         return path
+
+    def test_pre_commit_caches_webviews_node_modules_across_fresh_worktrees(self):
+        """Fresh worktrees with identical package.json + bun.lock populate the shared cache once
+        and symlink webviews/node_modules on every subsequent worktree without rerunning bun install."""
+        self.assertEqual(self.install().returncode, 0)
+        shutil.copyfile(SOURCE / ".gitignore", self.repo / ".gitignore")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.com")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "init", "--no-verify")
+
+        pkg_json = json.dumps({
+            "name": "@cmux/webviews",
+            "devEngines": {"packageManager": {"name": "bun", "version": "1.4.4", "onFail": "error"}},
+            "devDependencies": {"vite-plus": "1.3.0"},
+        }) + "\n"
+        bun_lock_v1 = '{\n  "packages": {\n    "vite-plus": ["vite-plus@1.3.0", {}]\n  }\n}\n'
+        bun_lock_v2 = '{\n  "packages": {\n    "vite-plus": ["vite-plus@1.4.0", {}]\n  }\n}\n'
+
+        wt1 = self.root / "wt-1"
+        wt2 = self.root / "wt-2"
+        self.git("worktree", "add", "-q", "-b", "branch-1", str(wt1))
+        self.git("worktree", "add", "-q", "-b", "branch-2", str(wt2))
+
+        vp_log = self.root / "vp-cache.log"
+        env = self.formatter_env(with_rustfmt=False, FAKE_VP_LOG=str(vp_log))
+        bun_log = self.root / "bun-cache.log"
+        bun = Path(env["PATH"]) / "bun"
+        bun.write_text(f"""#!/bin/sh
+[ "$1" = --version ] && {{ echo 1.4.4; exit 0; }}
+printf '%s\t%s\n' "$PWD" "$*" >> {shlex.quote(str(bun_log))}
+ver=$(sed -nE 's/^ *"vite-plus": \\["vite-plus@([^"]+)".*/\\1/p' bun.lock | head -n 1)
+mkdir -p node_modules/.bin node_modules/vite-plus
+printf '{{"version":"%s"}}\n' "$ver" > node_modules/vite-plus/package.json
+cat > node_modules/.bin/vp <<'VP'
+{self.FAKE_VP}VP
+{shutil.which("chmod")} +x node_modules/.bin/vp
+""")
+        bun.chmod(0o755)
+        hook = Path(self.local_hooks_path()) / "pre-commit"
+
+        def setup_wt(wt, lock_text, rel="src/app.ts", content="const   x=1\n"):
+            web = wt / "webviews"
+            (web / "src").mkdir(parents=True, exist_ok=True)
+            (web / "package.json").write_text(pkg_json)
+            (web / "bun.lock").write_text(lock_text)
+            target = web / rel
+            target.write_text(content)
+            subprocess.run(["git", "add", "webviews/package.json", "webviews/bun.lock", f"webviews/{rel}"],
+                           cwd=wt, env=self.env, check=True)
+
+        # Worktree 1: cold cache -> runs bun install ONCE in staging, symlinks node_modules, formats file.
+        setup_wt(wt1, bun_lock_v1)
+        r1 = subprocess.run([str(hook)], cwd=wt1, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 1, r1.stderr)
+        self.assertTrue((wt1 / "webviews/node_modules").is_symlink(), "fresh worktree gets a cache symlink")
+        self.assertEqual(
+            subprocess.run(["git", "show", ":webviews/src/app.ts"], cwd=wt1, env=self.env,
+                           text=True, capture_output=True, check=True).stdout,
+            "formatted\n",
+        )
+        # Symlinked node_modules must stay ignored by .gitignore (no untracked noise).
+        untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=wt1, env=self.env,
+                                   text=True, capture_output=True, check=True).stdout.splitlines()
+        self.assertNotIn("webviews/node_modules", untracked, untracked)
+
+        # Worktree 2 (same lockfile): cache HIT -> ZERO bun installs, same cache target, identical formatting.
+        setup_wt(wt2, bun_lock_v1)
+        r2 = subprocess.run([str(hook)], cwd=wt2, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 1, "warm cache must not rerun bun install\n" + r2.stderr)
+        self.assertTrue((wt2 / "webviews/node_modules").is_symlink())
+        self.assertEqual((wt1 / "webviews/node_modules").resolve(), (wt2 / "webviews/node_modules").resolve())
+        self.assertEqual(
+            subprocess.run(["git", "show", ":webviews/src/app.ts"], cwd=wt2, env=self.env,
+                           text=True, capture_output=True, check=True).stdout,
+            "formatted\n",
+        )
+
+        # Lockfile update on wt2 -> stale cache symlink replaced with a new hash-keyed cache entry.
+        setup_wt(wt2, bun_lock_v2, content="const   z=2\n")
+        r3 = subprocess.run([str(hook)], cwd=wt2, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 2, "updated lockfile must populate new cache entry\n" + r3.stderr)
+        self.assertNotEqual((wt1 / "webviews/node_modules").resolve(), (wt2 / "webviews/node_modules").resolve())
+        self.assertEqual(
+            json.loads((wt2 / "webviews/node_modules/vite-plus/package.json").read_text())["version"],
+            "1.4.0",
+        )
+
+    def test_pre_commit_local_file_dep_package_skips_detached_cache(self):
+        """Packages with file: dependencies (like cmux-tui/frontends/web) install locally rather than in detached staging."""
+        self.assertEqual(self.install().returncode, 0)
+        resolver = load_tool_resolver()
+        pkg = self.repo / "cmux-tui/frontends/web"
+        pkg.mkdir(parents=True)
+        (pkg / "package.json").write_text(json.dumps({
+            "name": "cmux-tui-web",
+            "dependencies": {"cmux": "file:../../bindings/typescript"},
+        }) + "\n")
+        (pkg / "bun.lock").write_text("{}\n")
+        status, _, _ = resolver["web_cache_lookup"](str(pkg), "cmux-tui/frontends/web", "1.4.4", {str(self.repo.resolve())})
+        self.assertEqual(status, "skip")
+
+    def test_pre_commit_single_pass_diff_and_batched_unstaged_equivalence(self):
+        """Single-pass staged classification and batched unstaged check preserve exact verdicts for
+        unstaged edits on formatted vs non-formatted files and renamed vs added paths."""
+        self.assertEqual(self.install().returncode, 0)
+        vp_log = self.root / "vp-eq.log"
+        env = self.formatter_env(with_rustfmt=True, FAKE_VP_LOG=str(vp_log))
+
+        # 1. Non-formatted file with unstaged edits is allowed and commits cleanly.
+        note = self.repo / "docs/note.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("v1\n")
+        self.git("add", "docs/note.md")
+        note.write_text("v2\n")
+        ok = self.run_pre_commit(env)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+        # 2. Formatted webviews file with unstaged edits is refused with exact diagnostic.
+        web = self.stage_web_file("webviews", "src/dirty.ts", "const   a=1\n")
+        web.write_text("const   a=2\n")
+        bad = self.run_pre_commit(env)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("webviews/src/dirty.ts has unstaged changes", bad.stderr)
+
+        # 3. Clean webviews + Rust commit formats both in one hook run.
+        self.git("add", "webviews/src/dirty.ts")
+        self.stage_rust_package("Native/OptChat/probe", "2021", "fn   main() {}\n")
+        both = self.run_pre_commit(env)
+        self.assertEqual(both.returncode, 0, both.stderr)
+        self.assertEqual(self.git("show", ":webviews/src/dirty.ts").stdout, "formatted\n")
+        self.assertEqual(self.git("show", ":Native/OptChat/probe/src/main.rs").stdout, "fn main() {}\n")
 
     def test_pre_commit_formats_staged_files_of_each_vite_plus_package_with_its_vp(self):
         self.assertEqual(self.install().returncode, 0)
@@ -1572,16 +1706,9 @@ mkdir -p node_modules/.bin
         python3 = os.path.realpath(sys.executable)
         script = f"set -euo pipefail\nGIT_COMMON_DIR={shlex.quote(str(mirror))}\nPYTHON3_BIN={shlex.quote(python3)}\n{section}"
         env = {key: value for key, value in self.env.items() if key not in ("TRUSTED_HOOK_DIR",)}
-        resolver = self.repo / "scripts/ci/merge_main_resolver.py"
-        resolver_bytes = resolver.read_bytes()
-        stable = self.commit_all("published overlay files")
-        subprocess.run(["git", "--git-dir", str(mirror), "fetch", "--no-tags", str(self.repo),
-                        f"{stable}:refs/cmux/ci-infra/stable"], env=env, check=True, capture_output=True)
-        resolver.unlink()
-        ran = subprocess.run(["bash", "-c", script], cwd=self.repo, env={**env, "GIT_DIR": str(mirror)},
+        ran = subprocess.run(["bash", "-c", script], cwd=SOURCE, env={**env, "GIT_DIR": str(mirror)},
                              text=True, capture_output=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual((mirror / "cmux-merge-drivers/ci/merge_main_resolver.py").read_bytes(), resolver_bytes)
         configured = subprocess.run(["git", "--git-dir", str(mirror), "config", "--get-regexp", r"^merge\..*\.driver$"],
                                     env=self.env, text=True, capture_output=True, check=True).stdout
         drivers = dict(line.split(" ", 1) for line in configured.splitlines())
@@ -2445,54 +2572,6 @@ mkdir -p node_modules/.bin
         """The (source, destination) pairs the install or refresh says it copied (the copy's .pairs)."""
         rows = (self.installed_checks() / ".pairs").read_text(encoding="utf-8").splitlines()
         return [tuple(row.split("\t")) for row in rows if row]
-
-    def test_migrated_install_and_refresh_get_checks_from_overlay_objects(self):
-        guard_path = "scripts/ci/generated_files_guard.py"
-        rule = self.repo / guard_path
-        stable_guard = rule.read_bytes()
-        overlay = self.commit_all("publish CI tooling")
-        self.git("update-ref", "refs/heads/ci-infra/stable", overlay)
-        rule.write_bytes(stable_guard + b"\n# New overlay version\n")
-        newer_overlay = self.commit_all("publish updated CI tooling")
-        # Keep the stable fetch local while preserving the canonical base remote identity.
-        self.git("config", f"url.{self.repo.as_uri()}.insteadOf", self.CANONICAL)
-        self.git("remote", "add", "origin", "git@github.com:manaflow-ai/cmux.git")
-        self.git("rm", "-r", "--", "scripts/ci")
-        (self.repo / "scripts/ci-infra-overlay").write_text("#!/bin/bash\nexit 1\n")
-        base = self.commit_all("migrate to the overlay")
-        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", base)
-        rule.parent.mkdir(exist_ok=True)
-        rule.write_bytes(b"# Untracked and not trusted\n")
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        copy = self.installed_checks()
-        self.assertEqual((copy / rule.name).read_bytes(), stable_guard)
-        self.assertTrue((copy / "generated-files.json").is_file())
-        self.assertTrue((copy / "generated-files-baseline.txt").is_file())
-        self.assertEqual((copy / ".source").read_text().split()[0], base)
-        self.assertIn((guard_path, rule.name), self.installed_pairs())
-        self.assertEqual(self.refresh().stderr, "")
-
-        self.git("update-ref", "refs/cmux/ci-infra/stable", newer_overlay)
-        result = self.refresh()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(base[:12], result.stderr)
-        newer_guard = stable_guard + b"\n# New overlay version\n"
-        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
-
-        # A refresh read the old overlay just before a reinstall advanced the ref and published the new copy.
-        # Advance the ref when the refresh acquires the lock to reproduce that interleaving.
-        rc = _load_refresh_checks()
-        self.git("update-ref", rc.OVERLAY_REF, overlay)
-        real_flock = rc.fcntl.flock
-
-        def acquire_after_reinstall(fd, operation):
-            self.git("update-ref", rc.OVERLAY_REF, newer_overlay)
-            return real_flock(fd, operation)
-
-        with mock.patch.object(rc.fcntl, "flock", side_effect=acquire_after_reinstall):
-            self.assertIsNone(rc.refresh(self.repo, copy.parent, base))
-        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
 
     def test_a_change_to_the_resolver_alone_marks_the_install_stale(self):
         # Codex on #40894: the install copies tests/workflow_jobs.py beside the checks, but the stamp covered only

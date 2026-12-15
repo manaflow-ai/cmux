@@ -55,16 +55,16 @@ jobs:
             scripts/ci
             tests
             .github/workflows
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: The readers on fixtures
         run: python3 tests/test_cloud_ops_served_by_platform.py
       - name: Mint the cmux-platform read token
@@ -89,16 +89,9 @@ jobs:
           sparse-checkout: "src\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.platform-token.outputs.token != ''"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.platform-token.outputs.token != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: ".cmux-platform/scripts/ci"
       - name: Every client Cloud op is one cmux-platform defines
         if: ${{ steps.platform-token.outputs.token != '' }}
         run: python3 scripts/ci/cloud_ops_served_by_platform.py --platform .cmux-platform

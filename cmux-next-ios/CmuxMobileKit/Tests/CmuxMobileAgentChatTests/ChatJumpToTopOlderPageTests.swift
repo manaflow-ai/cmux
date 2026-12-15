@@ -128,7 +128,28 @@ import UIKit
         for _ in 0 ..< 400 where !done() { await chat.frames() }
     }
 
+    /// The one-step jump exists on the list the app runs (`ChatTranscriptList.showOldest` needs the
+    /// steady list) and on a chosen route. A unit test gets neither unless it says so: it runs the
+    /// classic list (`ChatListEngine.isSteady`) on the default route `pages`.
+    ///
+    /// The list ignores memory warnings: other suites of the full kit
+    /// run post the system's warning, and one landing mid-test spilled the 60 turns to the newest
+    /// 20 (`AgentChatStore.pressureKeep`), so the window started at t100 before any first page.
+    private func onTheOneStepJump(_ body: () async throws -> Void) async throws {
+        try await ChatListEngine.$steadyInThisTest.withValue(true) {
+            try await ChatJumpTop.$routeInThisTest.withValue(.cut) {
+                try await ChatListMemoryPressure.$ignoredInThisTest.withValue(true) { try await body() }
+            }
+        }
+    }
+
+    /// On a route that shows the first page in one step (`ChatJumpTop.Route.cut`): the build's
+    /// default is `pages`, through each older page, since #81703 made the one-step jump a choice.
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
+        try await onTheOneStepJump { try await showsTheFirstPageInOneStep() }
+    }
+
+    private func showsTheFirstPageInOneStep() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         // Not read ahead yet: the jump asks for the first page, and for no older page.
@@ -163,6 +184,10 @@ import UIKit
     /// older page goes in above the reader as before, and the first page is still kept, so the
     /// next jump to the top shows it at once.
     @Test func aJumpToTheNewestRowLeavesTheFirstPageAndTheNextJumpHasIt() async throws {
+        try await onTheOneStepJump { try await leavesTheFirstPageAndTheNextJumpHasIt() }
+    }
+
+    private func leavesTheFirstPageAndTheNextJumpHasIt() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))

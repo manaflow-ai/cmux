@@ -49,7 +49,7 @@ pub(super) fn make_room(
     // A delete of a machine that is already gone made the room all the same (deleted in the meantime, or the
     // fault drill's id no machine has, start_fault.rs): the start runs again.
     if let Err(refused) = step_result(&runner.cmux(&room.command()))
-        && !(!room.archive && machine_gone(&refused))
+        && (room.archive || !machine_gone(&refused))
     {
         let message = at(&refused, "message").as_str().unwrap_or("it was refused").to_owned();
         return failed(
