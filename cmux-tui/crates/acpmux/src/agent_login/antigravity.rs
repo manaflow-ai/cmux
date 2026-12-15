@@ -21,5 +21,9 @@ pub(super) fn antigravity_token_paths(cli: &Cli, store: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "claude_wrapper_tests.rs"]
+mod claude_wrapper_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "lifecycle_journey_tests.rs"]
 mod lifecycle_journey_tests;
