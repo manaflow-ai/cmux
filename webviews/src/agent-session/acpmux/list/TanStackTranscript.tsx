@@ -2280,9 +2280,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         setBehind(nextBehind);
       }
 
-      if (!fromScrollEvent || clampedOlder || clampedNewer) {
-        minimapPlaced.current?.(top);
-      }
+      // The rail's band follows every scroll from the offset read above: no second layout read here.
+      minimapPlaced.current?.(top);
       if (reservePlanner.noteUnder(followingRef.current ? undefined : Math.max(0, top - olderRoomRef.current))) {
         setReserveTick((t) => t + 1);
       }
