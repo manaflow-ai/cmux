@@ -236,3 +236,34 @@ async fn a_cursor_probe_reads_parameterized_efforts_and_fast_without_mutating_se
     assert_eq!(list.fast.get("composer-2.5"), Some(&true));
     assert_eq!(list.fast.get("gpt-5.4"), Some(&false));
 }
+
+/// DeepSeek CLI (`dsh acp` 0.3.0-rc.2, live 2026-12-14) lists grouped models
+/// (`deepseek-v4-flash`, `DeepSeek-V4.1-Flash`, `DeepSeek-V4-Pro`) and reports `reasoning_effort`
+/// (`off`, `low`, `high`, `max`) for the currently selected model only; switching models on its
+/// throwaway session persists no default, so its probe walks all listed models.
+#[test]
+fn deepseek_is_walked_and_lists_grouped_models() {
+    let found = crate::config::discover_harnesses_from(None, &on_path(&["dsh"]));
+    let deepseek = found.get("deepseek").expect("deepseek discovered");
+    assert!(probe_walks("deepseek", deepseek), "deepseek ({:?}) must be walked", deepseek.argv);
+    let options = [json!({
+        "id": "model", "category": "model", "type": "select",
+        "currentValue": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+        "options": [
+            {"group": "deepseek-official", "name": "DeepSeek API", "options": [
+                {"value": "[\"deepseek-official\",\"deepseek-v4-flash\"]", "name": "deepseek-v4-flash"},
+            ]},
+            {"group": "deepseek-account", "name": "DeepSeek Account", "options": [
+                {"value": "[\"deepseek-account\",\"deepseek-flash\"]", "name": "DeepSeek-V4.1-Flash"},
+                {"value": "[\"deepseek-account\",\"deepseek-v4-pro\"]", "name": "DeepSeek-V4-Pro"},
+            ]},
+        ],
+    })];
+    assert_eq!(
+        listed_models(&options),
+        [
+            "[\"deepseek-account\",\"deepseek-flash\"]",
+            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
+        ]
+    );
+}
