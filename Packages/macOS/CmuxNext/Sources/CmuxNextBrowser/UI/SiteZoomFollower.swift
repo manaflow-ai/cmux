@@ -67,3 +67,16 @@ final class SiteZoomFollower {
         }
     }
 }
+
+extension SiteZoomLevels {
+    /// Synchronously reconciles a tab's zoom on a document commit (used by engines like WebKit so
+    /// background tabs, popups, and cross-host redirects never wait for `SiteZoomFollower`'s async loop).
+    func reconcileOnCommit(tab: any BrowserTab, url: URL?, previousHost: String?) {
+        guard let host = url?.host()?.lowercased() else { return }
+        if let stored = level(host: host, profile: tab.profileID) {
+            if abs(tab.state.zoom - stored) > 0.001 { tab.setZoom(stored) }
+        } else if isLoaded(tab.profileID), wasReset(host: host, profile: tab.profileID) || (previousHost != nil && previousHost != host) {
+            if abs(tab.state.zoom - 1) > 0.001 { tab.setZoom(1) }
+        }
+    }
+}
