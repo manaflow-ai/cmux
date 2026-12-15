@@ -1,6 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// `debug.ax_tree` (DEBUG and bench builds): one window's accessibility tree, read in process through
 /// `NSAccessibilityProtocol`, so an agent driving the app over its socket (`cmux app inner ax`) reads what a
@@ -79,7 +79,7 @@ public struct AccessibilityTree {
                 let name = NSStringFromClass(type(of: view))
                 guard !remoteViewNames.contains(where: name.contains) else { continue }
             }
-            guard let element = next as? NSAccessibilityProtocol, !element.isAccessibilityHidden() else { continue }
+            guard let element = next as? any NSAccessibilityProtocol, !element.isAccessibilityHidden() else { continue }
             var childDepth = depth
             if element.isAccessibilityElement(), let role = element.accessibilityRole() {
                 nodes.append(Node(depth: depth, role: role.rawValue, subrole: element.accessibilitySubrole()?.rawValue,
@@ -105,7 +105,7 @@ public struct AccessibilityTree {
     }
 
     @MainActor
-    private static func text(of element: NSAccessibilityProtocol) -> String {
+    private static func text(of element: any NSAccessibilityProtocol) -> String {
         for text in [element.accessibilityTitle(), element.accessibilityLabel(), element.accessibilityValue() as? String] {
             if let text, !text.isEmpty { return text }
         }
