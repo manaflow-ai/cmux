@@ -88,7 +88,7 @@ jobs:
     # cmux-linux), and CI_OVERFLOW_LINUX is rewritten by the pool writer and falls back to cmux-linux. So it asks for the
     # sponsored Blacksmith label directly. Later, once an owned Docker runner without fleet secrets exists, ask for
     # cmux-linux plus cmux-has-docker (RFD 0185 traits) instead.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CONTRACT_DOCKER_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 10
     defaults:
       run:
