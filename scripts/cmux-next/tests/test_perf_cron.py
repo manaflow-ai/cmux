@@ -6729,6 +6729,8 @@ class UnreadPartFirstTests(unittest.TestCase):
     def test_memory_agents_goal_rows_cover_both_goals_it_feeds(self):
         pat = cron.PART_BY_NAME["memory-agents"]["goal_rows"]
         for row in ("memory.app_agents.ratio_vs_empty@mac20-bench",
+                    "memory.app_agents.idle_gpu_device_pct@mac20-bench",
+                    "memory.app_agents.idle_disk_write_mb_per_h@mac20-bench",
                     "memory.app_agents.breakdown.idle_gpu_disk_settled_windows@mac20-bench"):
             self.assertTrue(re.match(pat, row), row)
         self.assertFalse(re.match(pat, "memory.app_agents.settled.ratio_vs_empty@mac20-bench"))
