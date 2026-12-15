@@ -113,10 +113,21 @@ struct DiagnosticsSharingNotice: View {
                     Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
                 }
                 Text(String(localized: "mobile.diagnostics.notice", defaultValue: "Reports stay 30 days under a random install ID, without terminal content, messages or files. Our crash provider may keep your IP to estimate location.", bundle: .module))
-                if let url = URL(string: "https://cmux.com/privacy-policy") {
-                    Link(String(localized: "mobile.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
-                }
+                DiagnosticsSharingPolicyLink()
             }
+            .accessibilityIdentifier("settings.diagnostics.notice")
+        }
+    }
+}
+
+/// The compact disclosure shown under the top-level Settings toggle.
+/// The Help page keeps the fuller collection description below its Diagnostics section.
+struct DiagnosticsSharingPolicyLink: View {
+    var body: some View {
+        if let url = URL(string: "https://cmux.com/privacy-policy") {
+            Link(String(localized: "mobile.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
+                .tint(.blue)
+                .accessibilityIdentifier("settings.diagnostics.policy")
         }
     }
 }
