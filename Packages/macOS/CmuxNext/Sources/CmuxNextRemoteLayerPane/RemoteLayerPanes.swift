@@ -164,7 +164,7 @@ public final class RemoteLayerPanes {
             if let top = params["pin_top"] as? Bool { session.view.pinsPictureTop = top }
             // false: a `frame` in a live resize steps at once, as outside one.
             if let waits = params["frame_waits"] as? Bool { session.view.frameNudge.waitsInLiveResize = waits }
-            // false: in a live resize every size goes to the helper at once, not at most once a refresh.
+            // true: in a live resize at most one size a refresh goes to the helper; false, the default: every size at once.
             if let paces = params["live_pacing"] as? Bool { session.view.sizePacer.pacesLiveResize = paces }
             // The helper's time to draw each size in step; 0: a frame of the pane's screen.
             if let budget = (params["budget_ms"] as? NSNumber)?.doubleValue { session.resizing.budget = budget > 0 ? .milliseconds(budget) : nil }

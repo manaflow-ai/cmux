@@ -32,7 +32,8 @@ public final class RemoteLayerPaneView: NSView {
     private var remote: CALayer?
     /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
     private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
-    /// Sends the pane's new sizes to the helper at most once a refresh in a live resize of the window.
+    /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
+    /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
