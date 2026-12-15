@@ -117,7 +117,10 @@ def plan(days: int, everything: bool, exists=published) -> list[dict]:
     for name in sorted(git("ls-files", "--", notes.HIGHLIGHTS).split()):
         if not name.endswith(".md"):
             continue
-        born = git("log", "--diff-filter=A", "--format=%ct %H", "-1", "HEAD", "--", name).split()
+        # At a shallow boundary Git reports the entire tree as added, even for
+        # a recent merge with one old parent. Only a diff against a real parent
+        # establishes when a highlight first appeared and supplies its before.
+        born = git("log", "--min-parents=1", "--diff-filter=A", "--format=%ct %H", "-1", "HEAD", "--", name).split()
         if not born or int(born[0]) < since:
             continue
         meta, _ = notes.front_matter((ROOT / name).read_text(encoding="utf-8"))
