@@ -239,5 +239,16 @@ import CmuxTabsKit
         #expect(source.rasterizer.lastKey.map { $0.page == CGSize(width: 402, height: 874) } ?? true,
                 "the card's picture key: \(String(describing: source.rasterizer.lastKey?.page))")
     }
+    /// 2026-12-14: on the first grid of a launch the cards of chats not read yet were built empty
+    /// and their rows cut in one by one after the zoom had landed. Only a card going from nothing
+    /// to something dissolves in: one built with rows or with its picture kept is shown at once,
+    /// and a picture that replaces the live rows (or goes, on a memory warning) changes nothing.
+    @Test func onlyACardBuiltBeforeItsChatDissolvesIn() {
+        #expect(!AgentCardArrival.filled(turnsEmpty: true, hasPicture: false))
+        #expect(AgentCardArrival.filled(turnsEmpty: false, hasPicture: false))
+        #expect(AgentCardArrival.filled(turnsEmpty: false, hasPicture: true))
+        #expect(AgentCardArrival.filled(turnsEmpty: true, hasPicture: true))
+        #expect(AgentCardArrival.fade > 0.1 && AgentCardArrival.fade <= 0.25)
+    }
 }
 #endif

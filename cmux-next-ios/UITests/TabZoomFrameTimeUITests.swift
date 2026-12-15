@@ -38,7 +38,11 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         let screen = app.windows.firstMatch.frame
         func done() -> XCUIElement? {
             app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.first { e in
-                e.exists && e.isHittable && e.frame.minY > screen.height * 0.8
+                // By its frame, not `isHittable`: asked in mid-zoom, that threw "Failed to determine
+                // hittability ... Activation point invalid" and failed the test.
+                guard e.exists else { return false }
+                let frame = e.frame
+                return !frame.isEmpty && frame.minY > screen.height * 0.8 && screen.intersects(frame)
             }
         }
         // A quiet second after launch, so the first zoom is not measured against launch work.
@@ -114,6 +118,11 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 15), "the tabs button\n\(app.debugDescription)")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // The terminal's page is the one on screen when its key row is: a neighbouring page stays
+        // in the accessibility tree one page width to the side. (Not `isHittable`: the row's last
+        // key sits under the row's trailing fade and is never hittable.)
+        let screen = app.windows.firstMatch.frame
+        func terminalOnScreen() -> Bool { keyRow.exists && screen.contains(keyRow.frame) }
 
         /// Opens the grid and taps the first card on screen that `wanted` accepts.
         func open(_ wanted: (String) -> Bool, _ what: String) {
@@ -132,9 +141,9 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         for cycle in 0 ..< 3 {
             open({ !$0.hasPrefix("zsh") }, "a card of another tab, cycle \(cycle)")
             XCTAssertTrue(tabs.waitForExistence(timeout: 10), "a page after the card tap, cycle \(cycle)\n\(app.debugDescription)")
-            XCTAssertFalse(keyRow.exists && keyRow.isHittable, "the terminal's page was left, cycle \(cycle)\n\(app.debugDescription)")
+            XCTAssertFalse(terminalOnScreen(), "the terminal's page was left, cycle \(cycle)\n\(app.debugDescription)")
             open({ $0.hasPrefix("zsh") }, "the terminal's card, cycle \(cycle)")
-            XCTAssertTrue(keyRow.waitForExistence(timeout: 10) && keyRow.isHittable,
+            XCTAssertTrue(keyRow.waitForExistence(timeout: 10) && terminalOnScreen(),
                           "the terminal's live page landed, cycle \(cycle)\n\(app.debugDescription)")
         }
 
