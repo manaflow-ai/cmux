@@ -431,6 +431,8 @@ impl Hub {
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
+                        let family = profile.family.as_deref().unwrap_or(&name);
+                        hub.record_probe_sign_in(&name, family, reported_models);
                         hub.clear_probe_error_for_run(
                             &name,
                             super::probe_retry::ProbeKind::Acp,
@@ -995,6 +997,9 @@ mod early_options;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_parity_tests.rs"]
+mod parity_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
