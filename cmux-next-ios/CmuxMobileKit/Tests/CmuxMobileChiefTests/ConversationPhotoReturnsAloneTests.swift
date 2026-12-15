@@ -29,66 +29,61 @@ struct ConversationPhotoReturnsAloneTests {
         try expectOwnFlight(video: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("returns-alone.mov"))
     }
 
-    @Test func aPhotoStaysVisibleFromTheFirstFrameOfItsReturn() async throws {
-        try await expectVisibleReturn(video: nil)
+    @Test func aPhotoIsWholeOnTheFirstFrameOfItsWayOutAndBack() throws {
+        try expectWholeFirstFrames(video: nil)
     }
 
-    @Test func aVideoStaysVisibleFromTheFirstFrameOfItsReturn() async throws {
-        try await expectVisibleReturn(video: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("returns-alone.mov"))
+    @Test func aVideoIsWholeOnTheFirstFrameOfItsWayOutAndBack() throws {
+        try expectWholeFirstFrames(video: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("returns-alone.mov"))
     }
 
-    /// Opens the viewer, lets it land, taps Close's action and reads the flight on its first frame.
-    private func expectVisibleReturn(video: URL?) async throws {
-        let controller = ConversationViewController(store: ConversationStore(backend: ReturnQuietBackend()))
-        defer { controller.store.stop() }
+    /// Runs the flight's own first frame, out and back, and reads what it draws. The flight draws
+    /// that frame itself, before the display's next one, so it is what the person sees the moment
+    /// the bubble or Close is tapped. (No display ticks in this test: nothing here waits for one.)
+    private func expectWholeFirstFrames(video: URL?) throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = controller
         window.isHidden = false
-        defer {
-            controller.presentedViewController?.dismiss(animated: false)
-            window.isHidden = true
-        }
-        controller.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+        let transcript = UIView(frame: window.bounds)
+        window.addSubview(transcript)
         let bubble = UIImageView(image: Self.picture(CGSize(width: 120, height: 260)))
         bubble.frame = CGRect(x: 262, y: 300, width: 120, height: 260)
-        controller.view.addSubview(bubble)
-        controller.presentPhotoViewer(from: bubble, video: video)
-        let viewer = try #require(controller.presentedViewController as? ConversationPhotoViewerController, "the viewer opened")
-        try await Self.wait("the viewer landed") { !viewer.isBeingPresented && Self.flight(in: window) == nil }
-        #expect(bubble.alpha == 1, "the bubble shows again under the open viewer's page")
+        transcript.addSubview(bubble)
+        let container = UIView(frame: window.bounds)
+        window.addSubview(container)
 
-        viewer.dismiss(animated: true)
-        try await Self.wait("the flight back began") { Self.flight(in: window) != nil }
-        let flight = try #require(Self.flight(in: window))
-        // The flight's first frame is drawn before the display's next one: what it shows is what
-        // the person sees the moment Close is tapped.
-        if viewer.style == .topBar27 {
-            #expect(flight.alpha == 1, "the picture is whole on the first frame of its return (iOS \(UIDevice.current.systemVersion))")
-            #expect(flight.carriesLiveVideo == (video != nil), "a video's playing frame flies back, over its poster")
-        } else {
-            #expect(flight.alpha < 1, "iOS 26 fades the bubble's content in with the transcript")
-            #expect(!flight.carriesLiveVideo)
-        }
-        #expect(viewer.photoView.isHidden, "the viewer's own picture is away while the flight carries it")
-        #expect(bubble.alpha == 0, "the bubble is empty until the picture lands: it never shows twice")
+        for opening in [true, false] {
+            let way = opening ? "out" : "back"
+            let viewer = ConversationPhotoViewerController(image: Self.picture(CGSize(width: 120, height: 260)), video: video)
+            let transition = ConversationPhotoZoomTransition(
+                source: ConversationPhotoSource(view: bubble, side: .trailing, tailed: true, isVideo: video != nil))
+            if opening {
+                _ = transition.animationController(forPresented: viewer, presenting: viewer, source: viewer)
+            } else {
+                // Open and at rest, as when Close is tapped.
+                viewer.view.frame = container.bounds
+                container.addSubview(viewer.view)
+                viewer.view.layoutIfNeeded()
+                _ = transition.animationController(forDismissed: viewer)
+            }
+            let context = ReturnTransitionContext(container: container, viewer: viewer, opening: opening)
+            transition.animateTransition(using: context)
 
-        try await Self.wait("the picture landed") { controller.presentedViewController == nil && Self.flight(in: window) == nil }
-        #expect(bubble.alpha == 1, "the bubble has its picture back")
-    }
+            let flight = try #require(container.subviews.compactMap { $0 as? ConversationPhotoFlightView }.first, "the flight \(way) began")
+            if viewer.style == .topBar27 {
+                #expect(flight.alpha == 1, "the picture is whole on the first frame of its way \(way) (iOS \(UIDevice.current.systemVersion))")
+                #expect(flight.carriesLiveVideo == (video != nil && !opening), "a video's playing frame flies back over its poster")
+            } else {
+                #expect(flight.alpha == 0, "iOS 26 fades the picture in from nothing on its way \(way)")
+                #expect(!flight.carriesLiveVideo)
+            }
+            #expect(viewer.photoView.isHidden, "the viewer's own picture is away while the flight carries it (\(way))")
+            #expect(bubble.alpha == 0, "the bubble is empty while its picture is away: it never shows twice (\(way))")
+            #expect(!context.completed, "the flight is still on its way \(way)")
 
-    private static func flight(in view: UIView) -> ConversationPhotoFlightView? {
-        if let flight = view as? ConversationPhotoFlightView { return flight }
-        for child in view.subviews {
-            if let found = flight(in: child) { return found }
-        }
-        return nil
-    }
-
-    private static func wait(_ what: String, _ done: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !done() {
-            try #require(ContinuousClock.now < deadline, "timed out waiting: \(what)")
-            try await Task.sleep(for: .milliseconds(5))
+            flight.removeFromSuperview()
+            viewer.view.removeFromSuperview()
+            bubble.alpha = 1
         }
     }
 
@@ -133,6 +128,40 @@ struct ConversationPhotoReturnsAloneTests {
             context.fill(CGRect(origin: .zero, size: size))
         }
     }
+}
+
+/// The transition's context, as UIKit hands it over: the container, the viewer on its way in or out.
+@MainActor
+private final class ReturnTransitionContext: NSObject, UIViewControllerContextTransitioning {
+    let containerView: UIView
+    private let viewer: UIViewController
+    private let opening: Bool
+    private(set) var completed = false
+
+    init(container: UIView, viewer: UIViewController, opening: Bool) {
+        containerView = container
+        self.viewer = viewer
+        self.opening = opening
+    }
+
+    var isAnimated: Bool { true }
+    var isInteractive: Bool { false }
+    var transitionWasCancelled: Bool { false }
+    var presentationStyle: UIModalPresentationStyle { .overFullScreen }
+    var targetTransform: CGAffineTransform { .identity }
+    func updateInteractiveTransition(_ percentComplete: CGFloat) {}
+    func finishInteractiveTransition() {}
+    func cancelInteractiveTransition() {}
+    func pauseInteractiveTransition() {}
+    func completeTransition(_ didComplete: Bool) { completed = true }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? {
+        key == (opening ? .to : .from) ? viewer : nil
+    }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? {
+        key == (opening ? .to : .from) ? viewer.view : nil
+    }
+    func initialFrame(for vc: UIViewController) -> CGRect { containerView.bounds }
+    func finalFrame(for vc: UIViewController) -> CGRect { containerView.bounds }
 }
 
 private final class ReturnQuietBackend: ConversationBackend, Sendable {
