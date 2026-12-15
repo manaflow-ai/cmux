@@ -509,3 +509,20 @@ fn plain_fast_path_does_not_skip_case_insensitive_autolinks() {
         assert_eq!(t.spans[0].style, style::LINK);
     }
 }
+
+#[test]
+fn escaped_backtick_splitting_a_run_still_closes_its_code_span() {
+    // The first opener has no closer, so the scan marks every length it saw at most once as
+    // unclosed; the escape then splits the next raw run, so the parser opens a shorter run the
+    // scan never counted, and that run does close.
+    for (input, code) in [("```\\``a`", "a"), ("`\\`````\\````", "\\")] {
+        let t = parse_inline(input, true, &DefaultPolicy);
+        let spans: Vec<&str> = t
+            .spans
+            .iter()
+            .filter(|s| s.style == style::CODE)
+            .map(|s| &t.string[s.location..s.location + s.length])
+            .collect();
+        assert_eq!(spans, vec![code], "{input:?} -> {:?}", t.string);
+    }
+}

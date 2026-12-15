@@ -186,6 +186,8 @@ const terminalLogins = new Map([
   // Droid has no login subcommand: its own TUI signs in on first run (the ACP Registry's
   // `factory-droid` runs `droid`).
   ["factory-droid", "droid"],
+  ["kimi-code", "cmux harness login kimi-code"],
+  ["qwen-code", "cmux harness login qwen-code"],
   ["droid", "droid"],
   ["muse", "muse login"],
   ["muse-code", "muse login"],
