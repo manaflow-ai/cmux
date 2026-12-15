@@ -3,7 +3,8 @@
 // test/browser/settings-frame-time.html: the real page over the in-memory mock host.
 //   switch   ms from a category click to its frame painted, over every category in the list (p50, p95, max, worst 3);
 //   scroll   main-thread ms per frame while each section scrolls 24 px a frame (p50, p95, share over 8.3 ms, 120 Hz);
-//   toggle   ms from a switch's click to its frame painted (p50, p95).
+//   split    main-thread ms per switch spent in script, style recalc and layout (CDP Performance metrics);
+//   toggle   ms from a switch's click to its frame painted (p50, p95; two painted frames are its floor).
 // LOAD=perSecond,rooms (default 10,200) runs each pass again while the host pushes its lists that
 // often with that many rooms (a busy app); CPU=N (default 4) slows the page's CPU N times.
 //   bun bench/settings-frame-time.bench.ts
@@ -84,17 +85,33 @@ async function settle(page: Page) {
   for (let i = 0; i < 6; i++) await page.evaluate(() => window.cmuxPaintFrame());
 }
 
-async function run(page: Page, label: string) {
+type Cdp = Awaited<ReturnType<import("playwright").BrowserContext["newCDPSession"]>>;
+const SPLIT = ["ScriptDuration", "RecalcStyleDuration", "LayoutDuration", "TaskDuration"] as const;
+
+/** The page's cumulative main-thread seconds by kind (CDP Performance metrics). */
+async function metrics(cdp: Cdp): Promise<Record<string, number>> {
+  const { metrics } = await cdp.send("Performance.getMetrics");
+  return Object.fromEntries(metrics.map((m: { name: string; value: number }) => [m.name, m.value]));
+}
+
+async function run(page: Page, cdp: Cdp, label: string) {
   const sections = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLAnchorElement>("nav a[href*='/settings/']")]
       .map((a) => a.getAttribute("href")!.replace(/^.*#/, "#"))
       .filter((href, at, all) => all.indexOf(href) === at),
   );
   const switches: Array<{ section: string; ms: number }> = [];
+  // Main-thread ms per switch by kind (script, style, layout, all tasks), over the measured rounds.
+  const split: Record<string, number> = Object.fromEntries(SPLIT.map((k) => [k, 0]));
   for (let round = 0; round < ROUNDS; round++) {
     for (const section of sections) {
+      const before = await metrics(cdp);
       const ms = await timedFrame(page, "hash", section);
-      if (round > 0 || ROUNDS === 1) switches.push({ section, ms });
+      const after = await metrics(cdp);
+      if (round > 0 || ROUNDS === 1) {
+        switches.push({ section, ms });
+        for (const k of SPLIT) split[k]! += ((after[k] ?? 0) - (before[k] ?? 0)) * 1000;
+      }
       await settle(page);
     }
   }
@@ -105,6 +122,11 @@ async function run(page: Page, label: string) {
       `p95=${f(pct(switchMs, 0.95))}ms max=${f(Math.max(...switchMs))}ms worst=${worst
         .map((w) => `${w.section.replace("#/settings/", "")}:${f(w.ms)}`)
         .join(",")}`,
+  );
+  const per = (k: string) => f(split[k]! / Math.max(1, switches.length));
+  console.log(
+    `settings-frame-time ${label} switch-split per switch: script=${per("ScriptDuration")}ms ` +
+      `style=${per("RecalcStyleDuration")}ms layout=${per("LayoutDuration")}ms tasks=${per("TaskDuration")}ms`,
   );
   const allScroll: number[] = [];
   for (const section of SCROLL_SECTIONS) {
@@ -144,11 +166,12 @@ try {
   await requireProductionReact(page, { dev: served.dev });
   await page.waitForFunction(() => window.benchReady === true && !!document.querySelector("main.content"));
   const cdp = await context.newCDPSession(page);
+  await cdp.send("Performance.enable");
   if (CPU > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
   await settle(page);
-  await run(page, `cpu=${CPU}x idle`);
+  await run(page, cdp, `cpu=${CPU}x idle`);
   await page.evaluate(([rate, rooms]) => window.benchHostLoad(rate!, rooms!), [LOAD_RATE, LOAD_ROOMS]);
-  await run(page, `cpu=${CPU}x load=${LOAD_RATE}/s,${LOAD_ROOMS}rooms`);
+  await run(page, cdp, `cpu=${CPU}x load=${LOAD_RATE}/s,${LOAD_ROOMS}rooms`);
   await page.evaluate(() => window.benchHostLoad(0, 0));
   if (errors.length) console.log(`page errors: ${errors.slice(0, 3).join(" | ")}`);
   await context.close();
