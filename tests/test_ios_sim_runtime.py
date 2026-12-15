@@ -186,9 +186,9 @@ class IOSSimRuntimeTest(unittest.TestCase):
         # On App Review's iPads the app runs in compatibility mode, as every App Store build is
         # iPhone-only: the step must build TARGETED_DEVICE_FAMILY=1 for each of them.
         script = SCRIPT.read_text()
-        case = re.search(r'case "\$device_name" in\n\s*(.+?)\) family_settings=\(TARGETED_DEVICE_FAMILY=1\)', script)
+        # Keep this tied to the case arm while allowing shell formatting and a trailing ``;;``.\n        case = re.search(r'case "\$device_name" in(?P<body>.*?)\n\s*esac', script, re.S)
         self.assertIsNotNone(case)
-        patterns = [s.strip().strip('"').rstrip("*").rstrip('"') for s in case.group(1).split("|")]
+        arm = re.search(r'(?P<patterns>.+?)\)\s*family_settings=\(TARGETED_DEVICE_FAMILY=1\)', case.group("body"), re.S)\n        self.assertIsNotNone(arm)\n        patterns = [s.strip().strip('"').rstrip("*").rstrip('"') for s in arm.group("patterns").split("|")]
         sys.path.insert(0, str(HELPER.parent))
         import ios_sim_runtime
         for name in ios_sim_runtime.IPAD_REVIEW:
@@ -212,9 +212,10 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     def test_step_script_builds_iphone_only_on_the_13_inch_ipad(self):
         text = SCRIPT.read_text()
-        self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
-        for array in ("build_settings+=", "ui_prebuild_args+=", "    ${family_settings[@]+"):
-            self.assertIn(array, text)
+        self.assertRegex(text, r'"iPad Pro 13-inch"\*\s*\|\s*"iPad Air 13-inch"\*\s*\|\s*"iPad Air 11-inch"\*\)\s*family_settings=\(TARGETED_DEVICE_FAMILY=1\)')
+        # Both the normal app build and the parallel UI prebuild carry the override.
+        self.assertRegex(text, r'build_settings\+=\(\$\{family_settings\[@\]\+')
+        self.assertRegex(text, r'ui_prebuild_args\+=\(\$\{family_settings\[@\]\+')
 
     def test_an_ipad_mini_stands_in_for_an_unfolded_foldable(self):
         for want in ("iPad mini (A17 Pro)", "iPad-mini-A17-Pro"):
