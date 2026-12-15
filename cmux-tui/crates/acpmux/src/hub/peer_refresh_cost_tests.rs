@@ -121,3 +121,9 @@ fn a_peers_refresh_costs_the_rows_writer_lock_no_walk_of_its_rows() {
     assert_eq!(again.holds, 0, "nothing to mark takes no lock: {again:?}");
     assert_eq!(load, under_writer::Cost { holds: 1, walked: 0, built: 0 });
 }
+
+/// The peer snapshot bench (store writes a round, the warm row step); here, as `hub/mod.rs` is
+/// past its size bound.
+#[cfg(unix)]
+#[path = "peer_snapshot_bench_tests.rs"]
+mod peer_snapshot_bench_tests;
