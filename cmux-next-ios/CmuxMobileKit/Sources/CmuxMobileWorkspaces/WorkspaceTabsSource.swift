@@ -199,7 +199,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // 2026-11-21: "it brought me out of the terminal tab and into a browser tab").
             // The phone-side Screen Sharing tab is never a stand-in: it lists only once the screen
             // offers Screen Sharing, and while that feature is hidden it never does.
-            if let chosen = store.chosenTab(for: workspace), !Self.isPhoneTab(chosen),
+            if let chosen = store.chosenTab(for: workspace), chosen != Self.screenSharingTabID,
                !workspace.tabs.contains(where: { $0.id == chosen }) {
                 selectedTabID = chosen
             }
@@ -229,7 +229,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         noteUsage()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
-        if let selectedTabID, !Self.isPhoneTab(selectedTabID), isListed(selectedTabID) {
+        if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
             store.noteOpened(tabID: selectedTabID, in: workspaceID)
         }
         store.workspaceOnScreen = store.resolvedWorkspaceID(workspaceID)
@@ -417,9 +417,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let key = WorkspaceKey(macID: workspace.macID, title: workspace.title, directory: workspace.directory)
         var next: [TabsKitTab] = []
-        next.reserveCapacity(workspace.tabs.count + 1)
-        // Chief, in its own workspace: the card the Chief tab zooms out of, first.
-        if let chief = chiefKitTab { next.append(chief) }
+        next.reserveCapacity(workspace.tabs.count)
         for tab in workspace.tabs {
             if let entry = entries[tab.id] {
                 if entry.tab != tab { entry.tab = tab }
@@ -559,8 +557,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Mac's tabs (as the Mac's Mac Screen is a tab). Phone-side, so the Mac lists no such tab
     /// (`openScreenSharingTab`, `closeScreenSharingTab`).
     public internal(set) var screenSharingTabOpen = false
-    /// Chief as this workspace's first tab (`WorkspaceChiefTab`): set for Chief's own workspace only.
-    @ObservationIgnored public var chiefTab: WorkspaceChiefTab?
     /// The account's Screen Sharing, for the tab's page (the screen sets it; nil signed out).
     @ObservationIgnored public var screenSharing: ScreenSharingService?
     /// Workspaces whose Screen Sharing tab is open, for this run of the app: leaving the
@@ -712,7 +708,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func activate(_ id: TabsKitTab.ID) {
-        if id == WorkspaceChiefTab.id { return activateChiefTab() }
         if id == Self.screenSharingTabID {
             guard isScreenSharingTabListed else { return }
             selectedTabID = id
@@ -807,8 +802,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func close(_ id: TabsKitTab.ID) async -> Bool {
-        // Chief stays: it is the Chief tab itself, not one of its tabs.
-        if id == WorkspaceChiefTab.id { return false }
         if id == Self.screenSharingTabID {
             closeScreenSharingTab()
             return true
@@ -1693,8 +1686,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func overviewVisibilityChanged(_ visible: Bool) {
-        // The zoom settled on Chief's card (its own workspace): back to the live Chief screen.
-        if !visible, chiefTab != nil, selectedTabID == WorkspaceChiefTab.id { chiefTabShown() }
         setCardsFollow(shown: visible)
         if !visible {
             gridIdle = false

@@ -46,8 +46,6 @@ struct WorkspaceTabCard: View {
         // values only: no host or store is made here.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
             ScreenSharingTabCard(insets: insets)
-        } else if tabID == WorkspaceChiefTab.id {
-            ChiefTabStill(still: source.chiefTab?.still)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             #if DEBUG
             if ListStressSettings.shared.plainCards.contains(tab.kind.rawValue) {

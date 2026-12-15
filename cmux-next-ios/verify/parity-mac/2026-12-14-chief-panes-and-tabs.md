@@ -2,6 +2,6 @@
 
 - Section: Chief
 - Mac sends: daemon `list-workspaces` (the Home row, `kind: "home"`: its screens, split tree, columns with the `agent_chat` dock, tabs); no new message. The phone keeps it as `AppStore.chiefHomes` less the chat dock (`ChiefArea`)
-- Phone: the Chief tab's zoom-out button (the workspace page's tab button, `square.on.square`): Chief's area opens in the workspace page with Chief as its first tab and zooms out of it into the tab grid (Chief's card, then every tab Chief has open). A tab opens as in any workspace; Chief's card zooms back into the Chief screen
+- Phone: the Chief tab's tabs button (the workspace page's tab button, `square.on.square`) pushes Chief's area onto the Chief stack, opened on its tab grid: only the tabs Chief has open, never Chief itself, so Chief is never closed from it. A tab opens as in any workspace; Back, from the grid or from that tab, returns to the Chief screen
 - State: works
 - Notes: verified on the simulator with mock data (`-cmux-mobile-demo chief-panes`, `CMUX_MOBILE_MOCK_CHIEF_TABS=N`; `UITests/ChiefPanesUITests.swift`); not yet against a live Mac's Home.

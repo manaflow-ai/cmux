@@ -40,9 +40,6 @@ struct ChiefScreen: View {
     static let tabSymbol = "bubble.left"
     let shell: ShellModel
 
-    /// The zoom-out button's state (``ChiefZoomOut``): Chief's other open tabs, as a workspace's.
-    @State private var zoom = ChiefZoomOut()
-
     var body: some View {
         @Bindable var shell = shell
         let panes = ChiefPanesContext(shell: shell)
@@ -60,14 +57,13 @@ struct ChiefScreen: View {
                       openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
                       open: { shell.openInChief($0) })
                 .agentChatDestinations()
-                .toolbar { ChiefZoomOutButton(context: panes, zoom: zoom) }
+                .toolbar { ChiefTabsButton(context: panes) }
+                .chiefTabsDestination(shell)
         }
-        .modifier(ChiefZoomOutCover(shell: shell, zoom: zoom))
         .task(id: panes.area?.id) {
-            guard ChiefZoomOut.opensAtLaunch, let area = panes.area, zoom.shown == nil else { return }
-            // After the Chief screen's first frames, so the picture is the screen.
-            try? await Task.sleep(for: .seconds(2))
-            zoom.open(area, from: nil)
+            guard ChiefPanesContext.opensAtLaunch, panes.area != nil, shell.chiefPath.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(1))
+            panes.open()
         }
     }
 }

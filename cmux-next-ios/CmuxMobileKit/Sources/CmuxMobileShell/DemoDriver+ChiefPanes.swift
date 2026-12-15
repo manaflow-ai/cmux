@@ -7,7 +7,7 @@ import Foundation
 /// `-cmux-mobile-demo chief-panes`: the Chief tab with a Mac whose Home holds Chief's own panes and
 /// tabs, the Mac's `list-workspaces` row mapped by the app's own `DaemonTree` (the chat dock column
 /// on the left, Chief's splits to its right). `CMUX_MOBILE_MOCK_CHIEF_TABS=N` (default 6, 0 for
-/// none) sets how many tabs Chief has open, spread over up to three panes. The Chief bar's zoom-out
+/// none) sets how many tabs Chief has open, spread over up to three panes. The Chief bar's tabs
 /// button shows them; `-cmux-mobile-chief-tabs-open` presses it at launch.
 extension DemoDriver {
     nonisolated static let chiefPanesNames: Set<String> = ["chief-panes"]

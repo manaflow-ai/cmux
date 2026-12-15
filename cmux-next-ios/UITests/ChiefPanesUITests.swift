@@ -1,53 +1,53 @@
 import XCTest
 
-/// The Chief tab's zoom-out button (verify/parity-mac/2026-12-14-chief-panes-and-tabs.md): like a
-/// workspace's tab button it zooms out into the tab grid, Chief's card first and every tab Chief has
-/// open on the Mac beside it (the Mac's Home less its chat dock, `-cmux-mobile-demo chief-panes`).
-/// A tab opens as in any workspace; Chief's card zooms back into the Chief screen.
+/// The Chief tab's tabs button (verify/parity-mac/2026-12-14-chief-panes-and-tabs.md): like a
+/// workspace's tab button it shows the tab grid, here only the tabs Chief has open on the Mac (the
+/// Mac's Home less its chat dock, `-cmux-mobile-demo chief-panes`), never Chief itself. A tab opens as
+/// in any workspace, and Back, from the grid or from that tab, returns to the Chief screen.
 final class ChiefPanesUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// The button zooms out to the grid: Chief's card and Chief's six tabs; a tab opens its page.
+    /// The grid holds Chief's six tabs and no Chief card; a tab opens its page, and its Back returns
+    /// to the Chief screen.
     @MainActor
-    func testZoomOutShowsChiefTabsAndOpensOne() {
+    func testGridShowsChiefTabsAndTabBackReturnsToChief() {
         let app = launch(tabs: 6)
-        zoomOut(app)
-        XCTAssertTrue(app.buttons["Chief, tab"].waitForExistence(timeout: 10), "Chief's card\n\(app.debugDescription)")
+        showTabs(app)
         let tab = app.buttons["cargo test -p acpmux, tab"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "a tab Chief opened on the Mac\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone, tab"].exists, "Chief's browser tab")
+        XCTAssertFalse(app.buttons["Chief, tab"].exists, "Chief is not one of the tabs in the grid")
         shot(app, "grid-6")
         tab.tap()
         // The terminal's page is up (its key row and composer), the same page a workspace opens.
         XCTAssertTrue(app.textViews["terminal.composer.field"].waitForExistence(timeout: 15),
                       "the tab's terminal page\n\(app.debugDescription)")
         shot(app, "tab-open")
-    }
-
-    /// Chief's card zooms back into the Chief screen.
-    @MainActor
-    func testChiefCardGoesBackToChief() {
-        let app = launch(tabs: 6)
-        zoomOut(app)
-        let chief = app.buttons["Chief, tab"]
-        XCTAssertTrue(chief.waitForExistence(timeout: 10))
-        chief.tap()
+        back(app)
         XCTAssertTrue(app.buttons["chief.tabs"].waitForExistence(timeout: 10), "back on the Chief screen\n\(app.debugDescription)")
-        XCTAssertFalse(app.descendants(matching: .any)["chief.workspace"].exists, "Chief's workspace is gone")
+        XCTAssertFalse(app.descendants(matching: .any)["chief.workspace"].exists, "Chief's tabs page is gone")
         shot(app, "back-to-chief")
     }
 
-    /// Nothing open on the Mac: the grid holds Chief's card alone.
+    /// Back from the grid returns to the Chief screen.
     @MainActor
-    func testEmptyGridHasChiefOnly() {
+    func testGridBackReturnsToChief() {
+        let app = launch(tabs: 6)
+        showTabs(app)
+        back(app)
+        XCTAssertTrue(app.buttons["chief.tabs"].waitForExistence(timeout: 10), "back on the Chief screen\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["chief.workspace"].exists)
+    }
+
+    /// Nothing open on the Mac: an empty grid, no Chief card in it.
+    @MainActor
+    func testEmptyGridHasNoChiefCard() {
         let app = launch(tabs: 0)
-        zoomOut(app)
-        XCTAssertTrue(app.buttons["Chief, tab"].waitForExistence(timeout: 10))
+        showTabs(app)
+        XCTAssertFalse(app.buttons["Chief, tab"].exists)
         XCTAssertFalse(app.buttons["cargo test -p acpmux, tab"].exists)
-        // Chief can't be closed from the grid: its card has no close button.
-        XCTAssertFalse(app.buttons.matching(identifier: "xmark").firstMatch.exists, "Chief's card draws no close button")
         shot(app, "grid-0")
     }
 
@@ -78,13 +78,21 @@ final class ChiefPanesUITests: XCTestCase {
     }
 
     @MainActor
-    private func zoomOut(_ app: XCUIApplication) {
+    private func showTabs(_ app: XCUIApplication) {
         let button = app.buttons["chief.tabs"]
-        XCTAssertTrue(button.waitForExistence(timeout: 30), "the zoom-out button\n\(app.debugDescription)")
+        XCTAssertTrue(button.waitForExistence(timeout: 30), "the tabs button\n\(app.debugDescription)")
         shot(app, "chief")
         button.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chief.workspace"].waitForExistence(timeout: 10), "Chief's workspace")
+        XCTAssertTrue(app.descendants(matching: .any)["chief.workspace"].waitForExistence(timeout: 10), "Chief's tabs")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    }
+
+    /// The navigation bar's Back (it pops the Chief stack).
+    @MainActor
+    private func back(_ app: XCUIApplication) {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "a Back button\n\(app.debugDescription)")
+        back.tap()
     }
 
     @MainActor

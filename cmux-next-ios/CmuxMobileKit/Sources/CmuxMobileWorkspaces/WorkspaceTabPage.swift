@@ -30,8 +30,6 @@ struct WorkspaceTabPage: View {
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
             ScreenSharingTabPage(source: source, context: context)
-        } else if tabID == WorkspaceChiefTab.id {
-            ChiefTabStill(still: source.chiefTab?.still)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
                 // A chat on a page the person does not look at now (a neighbour page, the tab grid,

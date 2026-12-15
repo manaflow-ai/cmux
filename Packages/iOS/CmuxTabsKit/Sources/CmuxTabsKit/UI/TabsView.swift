@@ -884,8 +884,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Not on a settled page: it is invisible there (opacity 0) and
             // its `accessibilityHidden` did not keep it out of the page's
             // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID,
-               activeTab?.features.contains(.permanent) != true {
+            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID {
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }

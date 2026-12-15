@@ -32,7 +32,7 @@ extension WorkspaceTabsSource {
     func holdSelectedTab(in published: Workspace?, linked: Bool) -> Workspace? {
         // A workspace briefly missing (a resync replacing the Mac's list) keeps the hold for its return.
         guard var workspace = published else { return nil }
-        guard let id = selectedTabID, !Self.isPhoneTab(id) else { return releaseHold(workspace) }
+        guard let id = selectedTabID, id != Self.screenSharingTabID else { return releaseHold(workspace) }
         if let index = workspace.tabs.firstIndex(where: { $0.id == id }) {
             removedHere.remove(id)
             stopHoldClock()

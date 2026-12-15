@@ -101,15 +101,11 @@ public struct WorkspaceScreen: View {
     private let openWorkspace: (@MainActor (Workspace) -> Void)?
     /// Set when the page is a split view's detail, the list beside it; nil when pushed.
     private let splitDetail: WorkspaceSplitDetail?
-    /// Chief's own workspace (`WorkspaceChiefTab`): the screen opens on Chief and zooms out to the
-    /// grid at once, as a workspace's tab button does; the grid closing on Chief hands back to it.
-    private let zoomsOutOfChief: Bool
-    @State private var zoomedOutOfChief = false
 
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil, warmUp: Bool = false, chiefTab: WorkspaceChiefTab? = nil) {
+                splitDetail: WorkspaceSplitDetail? = nil, warmUp: Bool = false) {
         makeSource = {
             // `warmUp` (`WorkspaceOpenWarm.screen`, built off screen and never shown): chats of
             // its own, in no shared directory, and no usage counted for it.
@@ -118,17 +114,9 @@ public struct WorkspaceScreen: View {
             source.isWarmUp = warmUp
             source.offersScreenSharing = screenSharing != nil
             source.screenSharing = screenSharing
-            if let chiefTab {
-                // Chief's own workspace: Chief is its first tab and the one on screen, so the zoom out
-                // starts from the Chief screen (`zoomsOutOfChief`).
-                source.chiefTab = chiefTab
-                source.selectedTabID = WorkspaceChiefTab.id
-                source.refreshTabs(preparingCards: false)
-            }
             return source
         }
         _showsGrid = State(initialValue: startsInGrid)
-        zoomsOutOfChief = chiefTab != nil
         self.openWorkspace = openWorkspace
         self.screenSharing = screenSharing
         self.splitDetail = splitDetail
@@ -199,16 +187,6 @@ public struct WorkspaceScreen: View {
                 source.openedTab = nil
                 if showsGrid { showsGrid = false }
             }
-            // Chief's own workspace: zoom out of the Chief tab once the screen is up. The grid closing
-            // on Chief's card hands back to the live Chief screen once the zoom has settled on it
-            // (`WorkspaceTabsSource.overviewVisibilityChanged`).
-            .task {
-                guard zoomsOutOfChief, !zoomedOutOfChief else { return }
-                zoomedOutOfChief = true
-                await Task.yield()
-                showsGrid = true
-            }
-
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
             .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))

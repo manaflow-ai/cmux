@@ -58,7 +58,7 @@ extension WorkspaceTabsSource {
                                       macID: macID, subjectID: held.tab.id), shown: shown)
             return false
         }
-        guard let id = selectedTabID, !Self.isPhoneTab(id), !removedHere.contains(id), !closingHere.contains(id),
+        guard let id = selectedTabID, id != Self.screenSharingTabID, !removedHere.contains(id), !closingHere.contains(id),
               !published.tabs.contains(where: { $0.id == id }),
               let cause = store.closedTab(id, macID: macID), !listedElsewhere(id, macID: macID) else { return true }
         let closed = shown.tabs.first { $0.id == id } ?? heldTab?.tab

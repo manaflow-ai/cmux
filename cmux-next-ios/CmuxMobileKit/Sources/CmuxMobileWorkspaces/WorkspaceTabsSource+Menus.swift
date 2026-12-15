@@ -244,7 +244,6 @@ extension WorkspaceTabsSource {
     /// (`drawerMenu(for:)`); a row that left the drawer is still here, so the palette finds it.
     public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
-        if kit.id == WorkspaceChiefTab.id { return [] }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
         let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab) + savedGroupItems(tab)
         // Mention in Chief… (the Mac's tab and chat row action): Chief opens with a link to this
