@@ -208,6 +208,10 @@ import QuartzCore
 
     /// One display frame of a gesture: the pages go part of the way to the fingers, by the time since the last frame.
     func follow(_ tick: FrameTick) -> Bool {
+        // A frame after the sidebar closed (its window went mid-swipe, or a test's sidebar ended) has no pages to
+        // move: reading the unowned `host` then traps (`swift_abortRetainUnowned` in `page`, cmux-next swift test,
+        // run 49412285673). The frame ends the follower.
+        guard liveHost != nil else { return false }
         guard let pager else { return settleCue() }
         let target = pager.offset, pull = pager.index == pager.count - 1 ? max(0, pager.raw) : 0
         let step = CGFloat(1 - exp(-tick.frameElapsed / Self.followTime))
