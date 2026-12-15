@@ -1,0 +1,31 @@
+# The checks job's [tier-routing] and [script-tests] groups ran only on a base push or with full-ci (a feat-cmux-next pull
+# request skips the checks job), so a change that broke one was first seen on the base: 2026-12-14 run 49442464641 found
+# Script tests (an acpmux fetch on Linux, a hung ui-preview test, a second omnibar) and Tier routing red for days.
+# Each runs here on the files its tests read, red only when this change adds it (tests/test_ci_step_table.py
+# test_every_checks_job_slow_group_runs_on_the_pull_request).
+[step.next-script-tests]
+job = "linux"
+# 187 commands, 4 at a time; about 10 min on the checks job's runner.
+timeout = 1500
+title = "Script tests (cmux-next scripts' own tests)"
+about = "the [script-tests] commands of scripts/ci/cmux-next-slow-checks.txt (the cmux-next.yml checks step of the same name), red only when this change adds it"
+land_gate = true
+# Its tests run the scripts under these folders; `**` routes on a pull request only with pr_scope = false (#57511).
+inputs = [
+  "ci/steps.d/next-script-tests.toml",
+  "scripts/cmux-next/**",
+  "scripts/cef/**",
+  "scripts/ci/tests/**",
+  "scripts/lib/**",
+  "scripts/ci/cmux-next-slow-checks.txt",
+  "tests/test_cmux_next_prepush_gate.py",
+  "tests/test_cmux_next_prepush_main_twin.py",
+  "tests/test_nightly_*.py",
+  "tests/test_ios_internal_*.py",
+  "tests/test_strip_release_bundle*.sh",
+]
+pr_scope = false
+run = '''
+group() { awk -v g=script-tests '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }
+scripts/ci/new_red_only.sh "Script tests" -- bash -c "$(declare -f group); group | scripts/ci/run-checks-concurrently.sh"
+'''
