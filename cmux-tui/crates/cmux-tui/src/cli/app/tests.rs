@@ -1249,6 +1249,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Health(_)
         | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
+        | AppCommand::Inner(_)
         | AppCommand::Try(_)
         | AppCommand::Share(_)
         | AppCommand::Published(_)
