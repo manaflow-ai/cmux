@@ -27,7 +27,7 @@ Parts (--parts, both by default):
             (or Post Event) for this process and the app; where they are missing the part reports `missing` with
             the reason instead of a number.
   --record films each pane run at 120 Hz: the app's own recorder (`debug.motion`, no Screen Recording) for
-  `present`, keyprobe's ScreenCaptureKit film for `keypress`.
+  `present` and for the pane's `keypress` run.
 
   app-pane-latency.py --app "<cmux DEV tag.app>" --out DIR [--json FILE] [--parts present,keypress]
       [--presenters metal,displayLinked] [--runs 3] [--presses 60] [--record] [--marker]
@@ -232,9 +232,15 @@ def run_keypress(opts, scratch, launch_app):
                 time.sleep(3.0)  # sleep-ok: the loopback session's connect and first frame; keyprobe calibrates after
                 pid = app.process.pid
                 activate(app)
+                # The film is the app's own recorder, as for `present`: keyprobe's SCRecordingOutput shows a
+                # menu bar item from a ScreenCaptureKit queue, and AppKit raises there (macOS 27.2).
                 film = os.path.join(films, f"keypress-pane-{presenter}.mov") if opts.record else None
+                film = film if film and film_start(app, film, opts.presses + 30) else None
                 pane = keyprobe(probe, ["--capture-pid", str(pid), "--post-hid", "--click-center",
-                                        "--count", str(opts.presses), *mark, *(["--record", film] if film else [])])
+                                        "--count", str(opts.presses), *mark])
+                if film:
+                    film_stop(app)
+                pane["film"] = film
                 log(f"keypress pane {presenter}: " + json.dumps(pane))
                 out["surfaces"][f"pane.{presenter}"] = pane
                 direct = keyprobe(probe, ["--capture-pid", str(pid), "--post-pid", str(doom_proc.pid),

@@ -31,10 +31,15 @@ fi
 work="$(mktemp -d "$out/.build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-fetch() {  # URL SHA256 FILE
-  curl -fsSL --retry 3 -o "$3" "$1"
+fetch() {  # URL SHA256 FILE: a download kept by its sha256 in $out/downloads, so a rebuild fetches nothing
+  local kept="$out/downloads/$2"
+  if [[ -s "$kept" && "$(shasum -a 256 "$kept" | cut -d' ' -f1)" == "$2" ]]; then cp "$kept" "$3"; return; fi
+  # A stalled transfer (under 10 KB/s for 30 s) is retried, never waited on (2026-12-15: a GitHub release
+  # download sat at 13 MB for 25 minutes).
+  curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --speed-limit 10000 --speed-time 30 -o "$3" "$1"
   got="$(shasum -a 256 "$3" | cut -d' ' -f1)"
   [[ "$got" == "$2" ]] || { echo "doom-timedemo build: $1: sha256 $got, expected $2" >&2; exit 1; }
+  mkdir -p "$out/downloads" && cp "$3" "$kept.tmp.$$" && mv "$kept.tmp.$$" "$kept"
 }
 
 fetch "$DG_URL" "$DG_SHA256" "$work/dg.tgz"
