@@ -1,6 +1,7 @@
 // The model button's menu as columns (QuickModelColumns.tsx): the rail, the models and the shown
 // model's settings, with the account avatar in the search row's corner.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -1985,6 +1986,33 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+test("failed setup strip stacks text above a wrapping action row so buttons never crush text or overflow into Reasoning", async () => {
+  await openMenu(undefined, "medium", undefined, {
+    setup: {
+      text: "Couldn’t set up Pi",
+      detail: "Finish installing Pi",
+      busy: false,
+      actions: [
+        { label: "Try again", run: () => undefined },
+        { label: "Setup guide", run: () => undefined },
+        { label: "Dismiss", run: () => undefined },
+      ],
+    },
+  });
+  const strip = popup().querySelector(".acpmux-cols-setup")!;
+  const head = strip.querySelector(":scope > .acpmux-cols-setup-head");
+  const actions = strip.querySelector(":scope > .acpmux-cols-setup-actions");
+  expect(head?.textContent).toContain("Couldn’t set up Pi");
+  expect([...(actions?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
+    "Try again",
+    "Setup guide",
+    "Dismiss",
+  ]);
+  const css = readFileSync(new URL("./quickModelColumns.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.acpmux-cols-setup\s*\{[^}]*flex-direction:\s*column;/);
+  expect(css).toMatch(/\.acpmux-cols-setup-actions\s*\{[^}]*flex-wrap:\s*wrap;/);
 });
 
 // A trace of the real app (2026-12-06): a search for "o" matched 773 models, every match was drawn, and

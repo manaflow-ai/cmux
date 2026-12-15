@@ -2710,26 +2710,32 @@ function Columns({
                   {shownSetup && (
                     <div className="acpmux-cols-setup-wrap">
                       <output className="acpmux-cols-setup" data-busy={shownSetup.busy ? "" : undefined}>
-                        {shownSetup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
-                        <span className="acpmux-cols-setup-text">
-                          <span>{shownSetup.text}</span>
-                          {shownSetup.detail && (
-                            // tooltip-allow: the installer's last line can run long; the strip shows one line
-                            <span className="acpmux-cols-setup-detail" title={shownSetup.detail}>
-                              {shownSetup.detail}
-                            </span>
-                          )}
-                        </span>
-                        {shownSetup.actions.map((action) => (
-                          <button
-                            key={action.label}
-                            type="button"
-                            className="acpmux-cols-update-action"
-                            onClick={action.run}
-                          >
-                            {action.label}
-                          </button>
-                        ))}
+                        <div className="acpmux-cols-setup-head">
+                          {shownSetup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                          <span className="acpmux-cols-setup-text">
+                            <span>{shownSetup.text}</span>
+                            {shownSetup.detail && (
+                              // tooltip-allow: the installer's last line can run long; the strip shows one line
+                              <span className="acpmux-cols-setup-detail" title={shownSetup.detail}>
+                                {shownSetup.detail}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {shownSetup.actions.length > 0 && (
+                          <div className="acpmux-cols-setup-actions">
+                            {shownSetup.actions.map((action) => (
+                              <button
+                                key={action.label}
+                                type="button"
+                                className="acpmux-cols-update-action"
+                                onClick={action.run}
+                              >
+                                {action.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </output>
                       <hr className="acpmux-cols-sep" />
                     </div>

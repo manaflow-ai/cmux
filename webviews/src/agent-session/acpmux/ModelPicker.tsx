@@ -964,10 +964,18 @@ export function ModelPicker(given: ModelPickerProps) {
   const refreshCloudServed = cloudSetup?.refresh;
   const refreshCloudServedRef = useRef(refreshCloudServed);
   refreshCloudServedRef.current = refreshCloudServed;
+  // When any harness is still marked signed out, reopening the picker rechecks health so a sign-in
+  // completed in an external terminal or after a slow background probe clears "Signed out" at once.
+  const recheckHealthOnOpenRef = useRef(signInCtx?.recheckHealth);
+  recheckHealthOnOpenRef.current = signInCtx?.recheckHealth;
+  const hasSignedOutRef = useRef(false);
+  hasSignedOutRef.current = Boolean(signedOut && Object.keys(signedOut).length > 0);
   const shown = open || quickOpen;
   useRefreshOnPickerOpen(shown);
   useEffect(() => {
-    if (shown) refreshCloudServedRef.current?.();
+    if (!shown) return;
+    refreshCloudServedRef.current?.();
+    if (hasSignedOutRef.current) recheckHealthOnOpenRef.current?.();
   }, [shown]);
   if (modelsNeeded && !hasOpened) setHasOpened(true);
   const [openHeight, setOpenHeight] = useState<number>();

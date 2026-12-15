@@ -982,27 +982,49 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   cursor: default;
 }
 .acpmux-cols-update-action:hover { background: color-mix(in srgb, var(--agent-text) 16%, transparent); }
-/* A picked model's harness being set up: the same strip as the auth one, its text in the body
-   color while it works, and the installer's last line under it in the muted one. */
+/* A picked model's harness being set up: text wraps cleanly at full column width and action
+   buttons sit in a wrapping row underneath (matching `.acpmux-cols-auth`), never crushing the
+   status text or overflowing into the Reasoning column. */
 .acpmux-cols-setup {
   contain: inline-size;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--ds-space-2);
   min-height: var(--ds-control-row);
-  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1) calc(var(--acpmux-cols-pad) + var(--acpmux-cols-inline));
+  padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-2) calc(var(--acpmux-cols-pad) + var(--acpmux-cols-inline));
   color: var(--agent-text);
   font-size: var(--text-caption);
 }
-.acpmux-cols-setup-spinner { flex: none; color: var(--agent-muted); }
-.acpmux-cols-setup-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.acpmux-cols-setup-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.acpmux-cols-setup-spinner { flex: none; margin-top: 2px; color: var(--agent-muted); }
+.acpmux-cols-setup-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .acpmux-cols-setup-detail {
   overflow: hidden;
   color: var(--agent-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.acpmux-cols-setup > button { flex: none; }
+.acpmux-cols-setup-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  max-width: 100%;
+}
+.acpmux-cols-setup-actions > button { flex: none; min-width: 0; max-width: 100%; }
 
 /* A column that scrolls fades the edge with more rows past it: 32px at the bottom, 24px at the top
    (QuickModelColumns.tsx markFades). */
