@@ -22,8 +22,9 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
     @State private var fieldPress = ComposerFieldPress()
+    /// What the attach menu's rows do (`TerminalAttachMenu`): kept for the composer's life.
+    @State private var attachActions = TerminalAttachActions()
     @Environment(\.layoutDirection) private var layoutDirection
-    private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -40,8 +41,15 @@ struct TerminalComposer: View {
             } else {
                 GlassEffectContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
-                        if model.attachmentsAvailable { attachMenu }
-                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        // Each its own view: the composer redraws with every letter typed and every
+                        // change to the send circle, and the voice button follows the tab's agent
+                        // (its status and animated title, many times a second while it works).
+                        // The attach menu is built once (`TerminalAttachMenu`): a menu rebuilt while
+                        // it is open drops the finger's highlight, so its rows could not be picked.
+                        if model.attachmentsAvailable {
+                            attachMenu
+                        }
+                        TerminalComposerVoiceButton(model: model)
                         fieldContainer
                     }
                 }
@@ -93,48 +101,13 @@ struct TerminalComposer: View {
         }
     }
 
-    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
-    /// which cmux NEXT offers as well.
+    /// The attach menu, its Paste reaching it through one object kept for the composer's life
+    /// (`TerminalAttachActions`), never as a new closure: a closure is a new value on every redraw,
+    /// so the menu looked changed to SwiftUI and was built again.
     private var attachMenu: some View {
-        Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-            Section {
-                if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { model.showCamera = true }
-                } else {
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
-                }
-            }
-        } label: {
-            ComposerCircleLabel(systemImage: "paperclip")
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Add Attachment")
-        .accessibilityIdentifier("terminal.composer.attach")
-    }
-
-    /// Voice mode on this terminal's agent (replaces classic's dictation
-    /// mic): its replies read aloud, the user's speech typed in as prompts.
-    /// Filled and moving while it runs here; a tap ends it.
-    private func voiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            ComposerCircleLabel(systemImage: "waveform",
-                                foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
-                                tint: active ? Color.cmuxMobileAccent : nil)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
+        let actions = attachActions
+        actions.paste = { pasteFromClipboard() }
+        return TerminalAttachMenu(model: model, actions: actions).equatable()
     }
 
     /// The text's inset from the field's leading edge.
@@ -333,6 +306,88 @@ struct TerminalComposer: View {
         generator.maximumSize = CGSize(width: 168, height: 168)
         guard let image = try? await generator.image(at: .zero).image else { return nil }
         return UIImage(cgImage: image)
+    }
+}
+
+#if DEBUG
+/// How many times the composer's attach menu was built (`TerminalAttachMenuStableTests`).
+@MainActor enum TerminalAttachMenuProbe {
+    /// Per page (its model), so another terminal on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
+}
+#endif
+
+/// What the attach menu's rows do in the composer: one instance for the composer's life (its
+/// `@State`), its Paste set again on each redraw to the composer's current one.
+@MainActor final class TerminalAttachActions {
+    /// The composer's Paste (it reads the pasteboard on the person's own tap).
+    var paste: @MainActor () -> Void = {}
+}
+
+/// The composer's paperclip menu, classic's order: Photo Library, Choose Files, Paste; then
+/// Camera, which cmux NEXT offers as well. Its rows never change while the page is open, so it
+/// is equal to any other for the same page and SwiftUI builds it once: the composer around it
+/// redraws often (typing, the send circle), and a menu rebuilt while it is open drops the
+/// finger's highlight and the tap with it. Its body reads nothing observed; the rows read the
+/// model when tapped.
+struct TerminalAttachMenu: View, Equatable {
+    let model: TerminalModel
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: TerminalAttachActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model && lhs.actions === rhs.actions }
+
+    var body: some View {
+        #if DEBUG
+        TerminalAttachMenuProbe.builds[ObjectIdentifier(model), default: 0] += 1
+        #endif
+        return Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { actions.paste() }
+            Section {
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
+                }
+            }
+        } label: {
+            ComposerCircleLabel(systemImage: "paperclip")
+        }
+        .buttonStyle(.cmuxPressFill)
+        .accessibilityLabel("Add Attachment")
+        .accessibilityIdentifier("terminal.composer.attach")
+    }
+}
+
+/// Voice mode on this terminal's agent (replaces classic's dictation mic): its replies read
+/// aloud, the user's speech typed in as prompts. Shown only while an agent runs in the tab, which
+/// it reads from the shell's tab list; that read is here, so its changes redraw this button
+/// alone. Filled and moving while it runs here; a tap ends it.
+struct TerminalComposerVoiceButton: View {
+    let model: TerminalModel
+    private let voice = AgentVoiceLauncher.shared
+
+    var body: some View {
+        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable {
+            let active = voice.isActive(source.voiceSourceID)
+            Button {
+                voice.toggle(source)
+            } label: {
+                ComposerCircleLabel(systemImage: "waveform",
+                                    foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                    tint: active ? Color.cmuxMobileAccent : nil)
+                    .symbolEffect(.variableColor.iterative, isActive: active)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+            .accessibilityIdentifier("terminal.composer.voice")
+        }
     }
 }
 
