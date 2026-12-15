@@ -460,6 +460,7 @@ test("mounted Working for shrink moves Thinking without leaving a gap", async ()
 
     const workedAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
     const liveAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
+    console.log("thinking gap", before, placedY(liveAfter) - placedY(workedAfter));
     expect(placedY(liveAfter) - placedY(workedAfter)).toBeLessThanOrEqual(100);
   } finally {
     await act(async () => root.unmount());
