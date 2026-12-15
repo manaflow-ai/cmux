@@ -315,10 +315,13 @@ pub fn decide(
                 attempts.saturating_sub(outages) >= policy.max_attempts
             };
             if spent {
+                let tries = if outage {
+                    format!("{outages} waits for capacity")
+                } else {
+                    format!("{} tries", attempts.saturating_sub(outages))
+                };
                 return Decision::Report {
-                    gave_up: Some(format!(
-                        "{reason} (auto-resume gave up after {attempts} tries)"
-                    )),
+                    gave_up: Some(format!("{reason} (auto-resume gave up after {tries})")),
                 };
             }
             let attempt = attempts + 1;
@@ -914,7 +917,7 @@ mod tests {
         ));
         assert!(matches!(
             decide(&k, MAX_OUTAGE_RESUMES, MAX_OUTAGE_RESUMES, &p, true, "a1"),
-            Decision::Report { gave_up: Some(_) }
+            Decision::Report { gave_up: Some(g) } if g.ends_with("(auto-resume gave up after 24 waits for capacity)")
         ));
     }
 
