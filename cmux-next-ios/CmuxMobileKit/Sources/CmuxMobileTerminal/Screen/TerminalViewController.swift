@@ -441,6 +441,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// else 0. Always active (only its constant changes), so the stack's
     /// height stays fully determined.
     private var keyRowGap: NSLayoutConstraint!
+    /// The Jump to bottom row's height in the stack: the pill's while it
+    /// shows, 0 otherwise.
+    private var jumpRowSpace: NSLayoutConstraint!
+    /// The pill's own height (its SwiftUI size, the same shown or hidden).
+    private var jumpPillHeight: CGFloat = 0
+    private var jumpRowShown = false
     /// The stack's 8 pt bottom margin; 0 once Hide Toolbar folds everything.
     private var dockBottomMargin: NSLayoutConstraint!
     /// The docked keyboard's top edge, which the bottom stack rides.
@@ -714,6 +720,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         composerCollapsed = composer.view.heightAnchor.constraint(equalToConstant: 0)
         keyRowGap = composer.view.topAnchor.constraint(equalTo: keyBarClip.bottomAnchor, constant: TerminalDockMetrics.keyRowGap)
         dockBottomMargin = composer.view.bottomAnchor.constraint(equalTo: bottomStack.bottomAnchor, constant: -8)
+        jumpRowSpace = keyBarClip.topAnchor.constraint(equalTo: bottomStack.topAnchor)
         NSLayoutConstraint.activate([
             bottomStack.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor),
             prioritized(bottomStack.bottomAnchor.constraint(equalTo: guide.topAnchor), .defaultHigh),
@@ -741,12 +748,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             stackRestingLimit,
             // Rest on the chrome's line when nothing pins the stack higher.
             prioritized(bottomStack.bottomAnchor.constraint(equalTo: view.bottomAnchor), .defaultLow),
-            jumpRow.view.topAnchor.constraint(equalTo: bottomStack.topAnchor),
+            // The pill keeps its own height above the key row, shown or not;
+            // the stack's top is `jumpRowSpace` above the key row: the pill's
+            // height while it shows, 0 otherwise (the hidden pill then sits
+            // over the page's last rows, outside the stack).
+            jumpRow.view.bottomAnchor.constraint(equalTo: keyBarClip.topAnchor),
             jumpRow.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
             jumpRow.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
-            // Empty, the row has no intrinsic height; this keeps it at 0 pt.
-            prioritized(jumpRow.view.heightAnchor.constraint(equalToConstant: 0), .fittingSizeLevel),
-            keyBarClip.topAnchor.constraint(equalTo: jumpRow.view.bottomAnchor),
+            jumpRowSpace,
             keyBarClip.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
             keyBarClip.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
             prioritized(keyBarClip.heightAnchor.constraint(equalToConstant: TerminalDockMetrics.keyRowHeight), .defaultHigh),
@@ -1301,28 +1310,50 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         applyScroll()
     }
 
-    /// The Jump to bottom row's SwiftUI height changed: the stack and the
-    /// page's insets follow in this pass, like the composer card's.
+    /// The Jump to bottom pill's SwiftUI height (measured once, and again
+    /// with the text size): the row it takes while it shows.
     func jumpRowHeightChanged(_ height: CGFloat) {
-        guard let host = jumpRowHost else { return }
+        jumpPillHeight = height
+        layoutJumpRow()
+    }
+
+    /// The pill shows or hides (`TerminalJumpToBottomRow`): the stack gives
+    /// it its row or takes it back, and the page's insets follow in this
+    /// pass, like the composer card's. Only the stack's top moves: the pill
+    /// is built and laid out from the page's first layout, so a show costs
+    /// no SwiftUI layout of it (the first one took 36 to 46 ms of a drag's
+    /// frames on a 120 Hz iPhone when the pill was built here).
+    func jumpRowShows(_ shows: Bool) {
+        jumpRowShown = shows
+        layoutJumpRow()
+    }
+
+    private func layoutJumpRow() {
+        guard jumpRowSpace != nil else { return }
         #if DEBUG
-        let start = CACurrentMediaTime()
+        let start = CACurrentMediaTime(), before = jumpRowSpace.constant
         defer {
-            let ms = String(format: "%.1f", (CACurrentMediaTime() - start) * 1000)
-            sizingLog.notice("jump row: \(Int(height), privacy: .public) pt laid out in \(ms, privacy: .public) ms")
+            if jumpRowSpace.constant != before {
+                let ms = String(format: "%.1f", (CACurrentMediaTime() - start) * 1000)
+                sizingLog.notice("jump row: \(Int(self.jumpRowSpace.constant), privacy: .public) pt laid out in \(ms, privacy: .public) ms")
+            }
         }
         #endif
         measured("jump-row") {
-            host.view.invalidateIntrinsicContentSize()
-            host.view.setNeedsLayout()
-            view.setNeedsLayout()
-            view.layoutIfNeeded()
+            setJumpRowSpace()
             updateBottomBacking()
             applyScroll()
         }
     }
 
-    private var jumpRowHeight: CGFloat { jumpRowHost?.view.bounds.height ?? 0 }
+    private func setJumpRowSpace() {
+        let space = jumpRowShown ? jumpPillHeight : 0
+        guard jumpRowSpace.constant != space else { return }
+        jumpRowSpace.constant = space
+        view.layoutIfNeeded()
+    }
+
+    private var jumpRowHeight: CGFloat { jumpRowSpace?.constant ?? 0 }
 
     /// The solid background under the stack shows while any row of it does:
     /// the key row, the composer, or the Jump to bottom pill (with Hide
@@ -3406,10 +3437,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // came one frame later).
         guard !visible, let host = jumpRowHost?.view else { return }
         UIView.performWithoutAnimation {
-            host.invalidateIntrinsicContentSize()
+            // SwiftUI's pass now (the pill goes transparent), then its row.
             host.setNeedsLayout()
             host.layoutIfNeeded()
-            view.layoutIfNeeded()
+            jumpRowShown = false
+            setJumpRowSpace()
         }
         updateBottomBacking()
     }
