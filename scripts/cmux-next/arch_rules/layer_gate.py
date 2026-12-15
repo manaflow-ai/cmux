@@ -78,7 +78,7 @@ from typing import Any, Iterable
 def _load_counts():
     """scripts/cmux-next/arch_counts.py, the directory above this one (the installed hook copy has the same
     shape); the module arch-ratchet.py already loaded when it is there."""
-    name = "cmux_next_arch_counts"
+    name = "arch_counts"
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "arch_counts.py")

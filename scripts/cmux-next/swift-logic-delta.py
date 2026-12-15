@@ -47,7 +47,7 @@ HERE = Path(__file__).resolve().parent
 
 def load_logic():
     """swift-logic-lines.py next to this file."""
-    name = "cmux_next_swift_logic_lines"
+    name = "swift_logic_lines"
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, HERE / "swift-logic-lines.py")

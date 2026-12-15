@@ -65,7 +65,7 @@ BENCHES = "scripts/cmux-next/perf-hot-benches.json"
 
 def load_arch_counts():
     """scripts/cmux-next/arch_counts.py: the one definition of the architecture rows and the layer rule."""
-    name = "cmux_next_arch_counts"
+    name = "arch_counts"
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, HERE / "arch_counts.py")
