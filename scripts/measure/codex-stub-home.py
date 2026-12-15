@@ -6,7 +6,7 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
   - model_stub.py on 127.0.0.1, a free port, scripted by cloud-move-matrix-stub.json (the matrix's prompts);
   - a made-up ChatGPT sign-in (auth.json), as stubCodexAuth: unsigned JWTs with an expiry far ahead and a fresh
     last_refresh, so Codex never refreshes it against OpenAI;
-  - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (CODEX_STUB_CONFIG).
+  - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (codexStubConfig()).
 
   codex-stub-home.py pick-home HOME WORK  print the folder the stub's Codex goes in: HOME/.codex, unless that holds a
                                          real login or config (then WORK/codex-home)
@@ -23,9 +23,11 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
 import base64
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -77,6 +79,18 @@ def pick_home(home: Path, work: Path) -> Path:
     return work / "codex-home"
 
 
+def own_sqlite_home(config: Path) -> Path:
+    """Codex keeps its state database in `sqlite_home` (default: CODEX_HOME). The stub's CODEX_HOME is $HOME/.codex,
+    which persists across runs and is the home every other Codex on the Mac opens too, so a database a newer Codex
+    migrated stops this run's: run 48716557019's codex 0.156.1 never answered initialize ("failed to initialize sqlite
+    state runtime under ..."), and every codex row failed before it started. This run's Codex gets a database of its
+    own, made new."""
+    fresh = Path(tempfile.mkdtemp(prefix="cmm-codex-sqlite-"))
+    lines = [line for line in config.read_text().splitlines() if not re.match(r"\s*sqlite_home\s*=", line)]
+    config.write_text("\n".join([f"sqlite_home = {json.dumps(str(fresh))}", *lines]) + "\n")
+    return fresh
+
+
 def local(home: Path, logdir: Path) -> int:
     home.mkdir(parents=True, exist_ok=True)
     logdir.mkdir(parents=True, exist_ok=True)
@@ -106,6 +120,7 @@ def local(home: Path, logdir: Path) -> int:
         print(f"config: {r.stdout[-200:]} {r.stderr[-200:]}", file=sys.stderr)
         p.kill()
         return 1
+    own_sqlite_home(home / "config.toml")
     print(f"port {port} pid {p.pid}")
     return 0
 

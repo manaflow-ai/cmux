@@ -43,11 +43,7 @@ impl Fixture {
         std::fs::write(&cache, rows.to_string()).unwrap();
         let preference = root.join("auto-update.json");
         std::fs::write(&preference, "[\"claude\"]").unwrap();
-        let answers = if registry {
-            vec![("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version":"2.0.9"}))]
-        } else {
-            vec![]
-        };
+        let answers = if registry { claude_native_latest(json!("2.0.9")) } else { vec![] };
         let (port, asked) = latest_server(answers);
         let hub = hub_for(&root, &user, &home);
         hub.health.attach(Settings {
@@ -56,6 +52,7 @@ impl Fixture {
                 brew: format!("http://127.0.0.1:{port}/brew"),
                 antigravity: format!("http://127.0.0.1:{port}/antigravity"),
                 claude: format!("http://127.0.0.1:{port}/claude"),
+                codex: format!("http://127.0.0.1:{port}/codex"),
             }),
             cache: Some(cache),
             home,
@@ -76,6 +73,7 @@ impl Fixture {
                 brew: format!("http://127.0.0.1:{port}/brew"),
                 antigravity: format!("http://127.0.0.1:{port}/antigravity"),
                 claude: format!("http://127.0.0.1:{port}/claude"),
+                codex: format!("http://127.0.0.1:{port}/codex"),
             }),
             cache: Some(self.root.join("health.json")),
             home: self.root.join("home"),
@@ -274,10 +272,7 @@ async fn cmux_next_harness_inventory_refresh_invalid_versions_do_not_replace_kno
     .enumerate()
     {
         let f = Fixture::new(&format!("inventory-refresh-invalid-{index}"), true, true);
-        let (port, asked) = latest_server(vec![(
-            "/npm/@anthropic-ai%2Fclaude-code/latest",
-            json!({"version":invalid}),
-        )]);
+        let (port, asked) = latest_server(claude_native_latest(json!(invalid)));
         f.use_registry(port);
         let mut client = Client::open(&f.hub, Origin::Local);
         let refreshed = client.call(REFRESH, json!({})).await.unwrap();

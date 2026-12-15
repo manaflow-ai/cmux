@@ -15,9 +15,10 @@ export type PrefixFlat<R, T> = {
 };
 
 /// What the maker of an array said of its kept prefix (`noteKeptPrefix`): the array it was made
-/// from, by number (holding the array would keep every earlier snapshot alive through the next, as
-/// rowChanges.ts says), and how many leading rows it kept.
-const told = new WeakMap<readonly unknown[], { from: number; count: number }>();
+/// from, by number and weak reference, and how many leading rows it kept. A strong predecessor
+/// reference would retain the whole snapshot chain (rowChanges.ts).
+type PrefixNote = { from: number; count: number; previous: WeakRef<readonly unknown[]> };
+const told = new WeakMap<readonly unknown[], PrefixNote>();
 const serials = new WeakMap<readonly unknown[], number>();
 let serial = 0;
 
@@ -38,7 +39,11 @@ export function noteKeptPrefix(
   if (rows === previous) return;
   let from = serials.get(previous);
   if (from === undefined) serials.set(previous, (from = serial += 1));
-  const said = { from, count: Math.max(0, Math.min(count, rows.length, previous.length)) };
+  const said = {
+    from,
+    count: Math.max(0, Math.min(count, rows.length, previous.length)),
+    previous: new WeakRef(previous),
+  };
   told.set(rows, said);
   if (!chain) return;
   let own = serials.get(rows);
@@ -51,7 +56,7 @@ export function noteKeptPrefix(
 /// What each noted array's maker said, by the array's number, for the newest CHAIN_KEPT arrays: so
 /// `keptPrefix` can answer for two snapshots a few apart (the pane's drawn rows and the client's
 /// newest, while streamed tokens skip the pane: streamingRow.ts) by the notes between them, the
-/// least count along the way, not by walking the chat. Numbers only: no row or array is held.
+/// least count along the way, not by walking the chat. No row or array is held strongly.
 const hops = new Map<number, { from: number; count: number }>();
 const CHAIN_KEPT = 256;
 /// The most notes `keptPrefix` follows back from `rows` to `previous`.
@@ -175,13 +180,16 @@ export class PrefixFlatCache<R, T> {
   read(rows: readonly R[]): PrefixFlat<R, T> {
     const known = this.passes.get(rows);
     if (known) return known;
-    let best: { ref: WeakRef<readonly R[]>; pass: PrefixFlat<R, T> } | undefined;
+    // The producer can name a still-live predecessor even if other views displaced it from the
+    // small fallback search list. The weak-key pass cache still has its result. Follow that exact
+    // predecessor without widening the recent list or retaining closed chats.
+    const predecessor = told.get(rows)?.previous.deref() as readonly R[] | undefined;
+    const direct = predecessor && this.passes.get(predecessor);
+    let best: { ref?: WeakRef<readonly R[]>; pass: PrefixFlat<R, T> } | undefined = direct
+      ? { pass: direct }
+      : undefined;
     let bestKept = 0;
     const live: WeakRef<readonly R[]>[] = [];
-    // The rows its maker made them from (`noteKeptPrefix`), when a pass here read them: this view's
-    // last snapshot. It starts from that pass with no walk against the other views' passes, each of
-    // which was a walk over the chat.
-    const said = told.get(rows);
     const held: { ref: WeakRef<readonly R[]>; pass: PrefixFlat<R, T>; bound: number }[] = [];
     for (const ref of this.refs) {
       const read = ref.deref();
@@ -189,7 +197,7 @@ export class PrefixFlatCache<R, T> {
       if (!pass) continue;
       live.push(ref);
       held.push({ ref, pass, bound: Math.min(rows.length, pass.rows.length) });
-      if (said && serials.get(read) === said.from) best = { ref, pass };
+      if (read === predecessor) best = { ref, pass };
     }
     // No pass can keep more than both arrays hold, so the longest go first: this view's last pass,
     // which kept all but the rows the update changed. Once the best leaves few rows to gain against

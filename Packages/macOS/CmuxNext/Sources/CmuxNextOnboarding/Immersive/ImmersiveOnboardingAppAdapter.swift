@@ -123,16 +123,12 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func closeTabs(_ ids: [String], inPaneID paneID: String?)
     func openNewTabPage(inPaneID paneID: String?, reusingShown: Bool)
     func allAgentPaneViews() -> [NSView]
+    func agentChatViewportRectInWindow(inPaneID paneID: String?) -> NSRect?
     func openAgentTab(inPaneID paneID: String)
     func openTerminalTab(inPaneID paneID: String, typing command: String?)
     func isCurrentTabNewTabPage(inPaneID paneID: String) -> Bool
     func hasActiveAgentChatView() -> Bool
-    func callAgentChatScript(
-        _ script: String,
-        arguments: [String: Any],
-        inPaneID paneID: String?,
-        timeoutMs: Int
-    ) async -> Any?
+    func callAgentChatScript(_ script: String, arguments: [String: Any], inPaneID paneID: String?, timeoutMs: Int) async -> Any?
 
     func openBrowserTab(
         inPaneID paneID: String,

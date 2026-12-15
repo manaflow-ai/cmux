@@ -90,10 +90,19 @@ public nonisolated struct AnimatedFrame: Hashable, Sendable {
     /// How near its target an edge lands: a quarter point.
     public static let landingDistance: CGFloat = 0.25
 
-    /// The rect is within a quarter point of its target on every edge and slower than 2 pt/s: where
-    /// ``advance(_:parameters:alphaParameters:)`` would snap it.
+    /// Every edge and extent is within a quarter point of its target and moves at most 2 pt/s. The
+    /// far edge combines the start and extent, so checking only the four components can settle too early.
+    /// The existing component limits remain in force alongside the far-edge limits.
     public var geometryNearRest: Bool {
-        [x, y, width, height].allSatisfy { abs($0.value - $0.target) <= Self.landingDistance && abs($0.velocity) <= 2 }
+        func axisNearRest(_ start: SpringValue, _ extent: SpringValue) -> Bool {
+            let near = start.value - start.target
+            let size = extent.value - extent.target
+            return abs(near) <= Self.landingDistance && abs(size) <= Self.landingDistance
+                && abs(near + size) <= Self.landingDistance
+                && abs(start.velocity) <= 2 && abs(extent.velocity) <= 2
+                && abs(start.velocity + extent.velocity) <= 2
+        }
+        return axisNearRest(x, width) && axisNearRest(y, height)
     }
 
     /// Puts the rect on its target at rest; the alpha keeps moving.

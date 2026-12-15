@@ -1206,3 +1206,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 .acpmux-cols .acpmux-cols-row:not(:hover, :has([data-popup-open])) .acpmux-cols-star {
   opacity: 0;
 }
+/* The footer's chevron sits right after the account's name: it opens the accounts view. */
+.acpmux-cols-profile-lead > .acpmux-cols-profile-chev {
+  margin-inline-start: -3px;
+}

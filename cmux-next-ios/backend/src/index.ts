@@ -3,7 +3,7 @@ import type { Env } from "./env.ts"
 import { cachedIceServers, hopServers } from "./ice.ts"
 import { cachedUserTeams, failureLog, forgetUserTeams } from "./membership.ts"
 import { createTeam, sendTeamInvite, userEmail } from "./stack.ts"
-import { handleTelemetry, telemetrySwitch, TelemetryError } from "./telemetry.ts"
+import { handleTelemetry, handleTimelineGrant, telemetrySwitch, TelemetryError } from "./telemetry.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
   apnsConfig,
@@ -463,7 +463,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
@@ -481,6 +481,20 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     }
     try {
       const r = await handleTelemetry(req, env, ctx, who, colo(req))
+      return json(r.body, r.status)
+    } catch (e) {
+      if (e instanceof TelemetryError) return fail(e.status, e.code, e.message)
+      throw e
+    }
+  }
+  if (path === "/v1/diagnostics/timeline" && method === "GET") {
+    // docs/OBSERVABILITY.md "Session timeline": whether this account records a verbose timeline. The answer comes
+    // from the account's verified email (manaflow.ai), never from anything the request says.
+    if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
+    const a = await timingFor(ctx).span("auth", authenticate(env, bearer.token))
+    if (!("caller" in a)) return fail(401, "unauthorized", `missing or invalid Stack access token (${a.rejection})`)
+    try {
+      const r = await handleTimelineGrant(env, a.caller)
       return json(r.body, r.status)
     } catch (e) {
       if (e instanceof TelemetryError) return fail(e.status, e.code, e.message)

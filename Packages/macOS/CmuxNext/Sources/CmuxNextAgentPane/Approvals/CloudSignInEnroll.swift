@@ -119,7 +119,9 @@ public final class CloudSignInEnroll {
         // task-owner: one change's request, after the one before; ends with it.
         work = Task { [weak self] in
             await before?.value
-            guard let self, self.generation == mine else { return }
+            // A new change always goes, after the one before (acpmux reads `previous` from it); a newer
+            // change only ends this one's retries. A sign-in followed at once by a sign-out sends both.
+            guard let self, attempt == 0 || self.generation == mine else { return }
             let whole = await self.sendWhole(userId, previous: previous)
             guard !whole, self.generation == mine, attempt < self.retryDelays.count else { return }
             // One wait before the next try; a newer change cancels it (bounded by `retryDelays`).

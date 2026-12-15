@@ -65,6 +65,18 @@ class SideInstanceCliEnvTests(unittest.TestCase):
         self.assertEqual(seen["CMUX_SOCKET_PATH"], self.sock)
         self.assertEqual(seen["CMUX_BUNDLE_ID"], "com.cmuxterm.app.nightly.side-t")
 
+    def test_env_names_the_settings_file_as_the_app_does(self):
+        """The app sends its settings file through Swift's standardizedFileURL, which drops /private from an
+        existing /private/tmp or /private/var path; a copy's CMUX_NEXT_CONFIG_FILE that kept /private made its
+        daemon refuse every settings write as another file. The copy's env names it without /private, the same
+        file. (On Linux, with no /private, the physical path stands.)"""
+        out = self.run_side("env", "t")
+        named = re.search(r"CMUX_NEXT_CONFIG_FILE=(\S+)", out).group(1)
+        physical = Path(os.path.realpath(self.tmp / "side/t"))
+        self.assertFalse(named.startswith("/private/"), named)
+        self.assertEqual(Path(named).name, "cmux-next.json")
+        self.assertTrue(os.path.samefile(Path(named).parent.parent, physical), named)
+
     def test_env_carries_the_cli_scoping_too(self):
         out = self.run_side("env", "t")
         self.assertIn("unset " + " ".join(FOREIGN), out)

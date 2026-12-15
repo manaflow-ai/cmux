@@ -31,7 +31,7 @@ fn a_short_prompt_stays() {
 async fn a_throwaway_session_logs_no_long_prompt_body() {
     use crate::config::{Config, StoreMode};
     use crate::hub::{Hub, NewRequest};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
@@ -72,7 +72,7 @@ async fn a_throwaway_session_logs_no_long_prompt_body() {
 async fn a_throwaway_session_asks_for_no_title() {
     use crate::config::{Config, StoreMode};
     use crate::hub::{Hub, NewRequest};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();

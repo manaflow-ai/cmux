@@ -140,6 +140,10 @@ pub(super) struct Connection {
     pub cloud_families: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_harness: Option<&'static str>,
+    /// An endpoint that runs Particle's inference (`byo_endpoint::is_particle`): the app lists it
+    /// only while Particle's release gate is open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub particle: bool,
 }
 
 /// An API-key provider: its label, the families it serves and its base URLs.
@@ -421,6 +425,7 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
                 if provider.family() == "github-copilot" { "opencode" } else { provider.family() }
             })
         }),
+        particle: false,
     }
 }
 
@@ -510,6 +515,7 @@ fn endpoint_connection(
         endpoint_credentials: can_serve_cloud.then_some(true),
         cloud_families: None,
         launch_harness: can_serve_cloud.then(|| kind.harness()),
+        particle: byo_endpoint::is_particle(id, profile),
     })
 }
 
@@ -1204,6 +1210,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         endpoint_credentials: None,
         cloud_families: None,
         launch_harness: None,
+        particle: false,
     })
 }
 
@@ -1214,6 +1221,23 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
         rows.retain(|row| row.id != "gemini-login");
     }
     rows
+}
+
+/// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
+/// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
+pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
+    superseded_gemini(
+        NATIVE_SIGN_INS
+            .into_iter()
+            .filter_map(|(agent, id, label)| {
+                let cli = super::agent_login::cli_for(config, agent, None)?;
+                native_sign_in(agent, id, label, &cli)
+            })
+            .collect(),
+    )
+    .into_iter()
+    .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
+    .collect()
 }
 
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {

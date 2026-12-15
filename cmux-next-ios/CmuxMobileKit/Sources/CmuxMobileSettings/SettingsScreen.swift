@@ -218,6 +218,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
+                #else
+                // Granted accounts only (a verified manaflow.ai email): the Session Timeline's switch.
+                SessionTimelineDeveloperSection()
                 #endif
                 Section {
                     // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.

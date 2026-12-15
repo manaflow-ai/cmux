@@ -21,7 +21,7 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { AddAccountPanel } from "./AddAccountDialog";
+import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
@@ -59,7 +59,7 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
+import { heldRanks, inHeldOrder } from "./pickerHeldOrder";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -876,6 +876,9 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
+  // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
+  // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
+  const shownSetup = shown?.setup ?? setup;
   const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
   const groups = useMemo(
     () => (found ? searchGroups(found, list, families.current) : undefined),
@@ -1013,7 +1016,10 @@ function Columns({
   );
   const levelsOf = (model: QuickModel): Choice[] => {
     if (model.efforts?.length === 0) return [];
-    if (runs(model)) return sessionLevels;
+    // When the live session reports levels, those are authoritative for the running model; if the
+    // session has not reported an effort option yet (reattaching, resuming, or switching), fall
+    // back to the model's catalog/probed efforts instead of showing Reasoning: None.
+    if (runs(model) && sessionLevels.length > 0) return sessionLevels;
     if (!model.efforts) return [];
     const levels = reasoningChoices(
       model.efforts.map((value) => ({ value })),
@@ -1044,33 +1050,44 @@ function Columns({
     (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
   const ownLadder = focus ? levelsOf(focus) : [];
-  // Every level of the tab's rows, the shown model's own enabled and the rest disabled, so the column
-  // keeps its rows as the highlight or a pick moves between models (Max and Ultra came and went). A
-  // search mixes harnesses' ladders and keeps the shown model's own.
-  const ownLevelIds = new Set(ownLadder.map((choice) => choice.id));
-  const ladder =
-    ownLadder.length > 0 && !groups
-      ? mergedLadder([ownLadder, ...rows.map(levelsOf)]).map(
-          (choice) => ownLadder.find((own) => own.id === choice.id) ?? choice,
-        )
-      : ownLadder;
-  const levelOff = (id: string) => !ownLevelIds.has(id);
+  // Only the shown model's own levels (the person, 2026-12-14, on Grok's Opus 5.5 drawn with other models'
+  // Minimal, None and Extra High dimmed: "we should just not show it in the reasoning, if it is not an
+  // available effort to pick"). The column's fixed default height keeps its size as the highlight moves.
+  const ladder = ownLadder;
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
+  // The size an opening first draws at is the size it keeps (cmux#83634: the menu resized itself while
+  // open). Names, levels and fonts that change while it is open (a pick the session answers with other
+  // levels, another harness's catalog landing, a web font loading, a first level row drawing after an
+  // opening on a model with none) are measured at the next opening, never under the pointer. Only the
+  // person's own Text Size, density or interface size (the names' font) measures an open menu again.
+  const sizedOpening = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
-    if (natural?.key === key) return;
+    if (!open) {
+      sizedOpening.current = undefined;
+      return;
+    }
+    const font = menuNameFont(modelsList.current);
+    if (sizedOpening.current !== undefined && sizedOpening.current === font) return;
+    const key = `${namesKey}\u0001${effortKey}\u0001${font}`;
+    if (natural?.key === key) {
+      sizedOpening.current = font;
+      return;
+    }
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
       ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    const effortWidth = effortColumnWidth(effortLabels, tune);
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
+    const measuredEffort = effortColumnWidth(effortLabels, tune);
     const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
+    const measuredHeight = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
+    // Settled only on this opening's own measures, so the next opening measures again what this one could not.
+    const settled = (measuredEffort !== undefined && measuredHeight !== undefined) || effortLabels.length === 0;
+    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's meanwhile.
+    const effortWidth = measuredEffort ?? natural?.effort;
+    const height = measuredHeight ?? natural?.height;
+    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
     const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
     const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
     // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
@@ -1081,7 +1098,19 @@ function Columns({
         ...(effortWidth ? { effort: effortWidth } : {}),
         ...(height ? { height } : {}),
       });
-  }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
+    if (width && em > 0) sizedOpening.current = font;
+  }, [
+    open,
+    names,
+    namesKey,
+    effortLabels,
+    effortKey,
+    natural?.key,
+    natural?.effort,
+    natural?.height,
+    popupNode,
+    tuneHasLevels,
+  ]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
   type Shown = {
@@ -1136,7 +1165,7 @@ function Columns({
   const level = setting?.effort;
   const levelChosen = !!setting?.chosen;
   const fastOn = !!setting?.fast;
-  const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
+  const canLandEffort = focusRuns ? !!effort || menu.inlineEffort === true : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
@@ -1275,8 +1304,12 @@ function Columns({
   const land = (row: QuickModel, next: Shown, byHand = false) => {
     if (row.disabled) return;
     const target = next.model;
-    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session.
-    const canLand = runs(row) && byHand ? !!effort : menu.inlineEffort === true || (runs(row) && !!effort);
+    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
+    // (or via `onModelEffort` when the session has not reported its live effort option yet).
+    const canLand =
+      runs(row) && byHand
+        ? !!effort || menu.inlineEffort === true
+        : menu.inlineEffort === true || (runs(row) && !!effort);
     // A held pick with no level keeps none: the column's carried level is no choice.
     const lands = canLand && (next.chosen || !next.picked) ? next.effort : undefined;
     const pendingHere = !!pending && keyOf(target) === keyOf(pending.model);
@@ -1292,7 +1325,10 @@ function Columns({
       if (same) return;
       setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });
       if (pendingHere) setPending(undefined);
-      if (lands && lands !== now.effort) effort?.onPick(lands);
+      if (lands && lands !== now.effort) {
+        if (effort) effort.onPick(lands);
+        else menu.onModelEffort?.(target.id, lands);
+      }
       if (fast && next.fast !== now.fast) fast.onChange(next.fast);
       return;
     }
@@ -1347,20 +1383,22 @@ function Columns({
   const runTune = (index: number) => {
     const row = tuneRows[index];
     if (!row) return;
-    if (row.kind === "level") return levelOff(row.choice.id) ? undefined : pickLevel(row.choice.id);
+    if (row.kind === "level") return pickLevel(row.choice.id);
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
+  };
+  /// Starts a launch-only route and closes. A refused launch (signed out, needs setup) leaves the menu open, never a closed menu with nothing started.
+  const launchRoute = (id: string): boolean => {
+    if (families.onLaunch?.(id) === false) return false;
+    close();
+    return true;
   };
   /// A rail tab: a family whose one route only starts its harness starts it, as the old rail did.
   const showTab = (index: number) => {
     const entry = tabs[index];
     if (!entry) return;
     const family = leadRoute(entry, families.current);
-    if (entry.routes.length === 1 && family.launch && !family.note) {
-      close();
-      families.onLaunch?.(family.id);
-      return;
-    }
+    if (entry.routes.length === 1 && family.launch && !family.note && launchRoute(family.id)) return;
     setTab(family.id);
     setQuery("");
     setAccountView("closed");
@@ -1381,11 +1419,7 @@ function Columns({
   };
   // A pick in the card's Harness section stays on the card, which now shows that harness's accounts.
   const showRoute = (route: QuickFamily) => {
-    if (route.launch && !route.note) {
-      close();
-      families.onLaunch?.(route.id);
-      return;
-    }
+    if (route.launch && !route.note && launchRoute(route.id)) return;
     setTab(route.id);
     setQuery("");
     setModelHl(-1);
@@ -1435,8 +1469,7 @@ function Columns({
       // A launch-only tab reached by arrows starts its harness on Return, like a click.
       const launchOnly = shownTab?.routes.length === 1 && shown?.launch && !shown.note ? shown : undefined;
       if (launchOnly && (col === 0 || rows.length === 0)) {
-        onOpenChange(false);
-        families.onLaunch?.(launchOnly.id);
+        if (families.onLaunch?.(launchOnly.id) !== false) onOpenChange(false);
         return;
       }
       // Return commits: it lands the highlighted row and closes the menu.
@@ -1501,9 +1534,20 @@ function Columns({
   const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
   const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
-  const accounts = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  const chatAccountList = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  // On a chat, another harness's accounts are that harness's own list (the one a New Tab reads), so
+  // every account shows and a pick sets the account its chats start on. Without it the view had
+  // only that harness's CLI login, which read as the one account.
+  const otherHarness = !!account?.sessionId && !onChatTab && !!account.accounts.listFamily;
+  const harnessAccountList = useAccountList(
+    open && otherHarness,
+    otherHarness ? { accounts: account.accounts } : undefined,
+    owner?.accountFamily,
+  );
+  const accounts = otherHarness ? harnessAccountList : chatAccountList;
   const showAccountsForOwner =
-    onChatTab || (!account?.sessionId && !!accounts.list && accounts.list.family === owner?.accountFamily);
+    onChatTab ||
+    ((!account?.sessionId || otherHarness) && !!accounts.list && accounts.list.family === owner?.accountFamily);
   const rawActiveAccount = showAccountsForOwner
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;
@@ -1570,30 +1614,6 @@ function Columns({
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
-  // A row's detail: the account's plan or credential kind (never raw login method like "OAuth" or "CLI").
-  const formatAccountPlan = (family: string | undefined, plan: string | null | undefined): string | undefined => {
-    const raw = plan?.trim();
-    if (!raw) return undefined;
-    const lower = raw.toLowerCase();
-    if (family === "claude") {
-      if (lower === "ultra" || lower.includes("max_20x") || lower.includes("default_claude_ultra"))
-        return "Claude Ultra";
-      if (lower === "max" || lower.includes("max_5x")) return "Claude Max";
-      if (lower === "pro" || lower === "default_claude_pro") return "Claude Pro";
-      if (lower === "team") return "Claude Team";
-      if (lower === "enterprise") return "Claude Enterprise";
-      if (lower === "free") return "Claude Free";
-    } else if (family === "codex") {
-      if (lower === "plus") return "ChatGPT Plus";
-      if (lower === "pro") return "ChatGPT Pro";
-      if (lower === "team") return "ChatGPT Team";
-      if (lower === "business") return "ChatGPT Business";
-      if (lower === "enterprise") return "ChatGPT Enterprise";
-      if (lower === "edu") return "ChatGPT Edu";
-      if (lower === "free") return "ChatGPT Free";
-    }
-    return raw;
-  };
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key"
       ? t("turn.signIn.keyLabel")
@@ -1659,7 +1679,6 @@ function Columns({
       group.members.map((member) => member.email?.trim()).find(Boolean) ||
       group.email ||
       undefined;
-    const plan = formatAccountPlan(addFamily, group.bestPlan);
     if (group.primary.kind === "route") {
       const choice = group.primary.account;
       const name = custom || defaultAccountLabel(choice.id, choice.name, email);
@@ -1667,7 +1686,9 @@ function Columns({
       const kind =
         choice.kind === "direct-api-key" || choice.kind === "claude-token"
           ? kindLabel(choice.kind)
-          : (plan ?? kindLabel(choice.kind));
+          : kindLabel(choice.kind) === "Subscription"
+            ? undefined
+            : kindLabel(choice.kind);
       return {
         name,
         detail: emailDiffers ? email : kind,
@@ -1679,15 +1700,8 @@ function Columns({
     const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-    const detail = custom
-      ? emailDiffers
-        ? email
-        : (plan ?? signIn ?? "Default")
-      : email
-        ? (plan ?? signIn ?? undefined)
-        : hasOtherRoutes
-          ? undefined
-          : (plan ?? "Default");
+    // No "Default" line: the picker uses the last account picked, so no account is the default.
+    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1728,7 +1742,9 @@ function Columns({
   const faceName = planAccount
     ? planAccount
     : notConnected
-      ? ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
+      ? owner?.notInstalled
+        ? t("harnesses.notInstalled")
+        : ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
       : activeGroupInfo
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
@@ -1750,12 +1766,10 @@ function Columns({
           ? fallbackRouteEmail
           : activeKind
         : customBuiltinLabel
-          ? (builtinEmail ?? signIn ?? "Default")
+          ? (builtinEmail ?? signIn)
           : builtinEmail
-            ? (signIn ?? undefined)
-            : hasOtherRoutes
-              ? undefined
-              : "Default";
+            ? signIn
+            : undefined;
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
     : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
@@ -1838,11 +1852,17 @@ function Columns({
     if (addReturnTo === "models") returnToModels();
     else setAccountView("accounts");
   };
-  /// An account switches in place and returns to the model columns with the picker open; on
-  /// failure it stays in the accounts view so the error message remains visible.
+  /// An account switches in place: the model columns come back at once with the picked account
+  /// in the footer, and a failed switch opens the accounts view again with its error.
+  // The harness the picker shows now: a failure that lands after the person moved to another tab
+  // leaves that tab alone.
+  const shownOwner = useRef(owner?.id);
+  shownOwner.current = owner?.id;
   const pickAccount = async (routeId: string | null) => {
+    const pickedOn = owner?.id;
+    returnToModels();
     const ok = await accounts.pick(routeId);
-    if (ok) returnToModels();
+    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -1874,6 +1894,14 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
+  // One key per group, whichever member a pick uses, so the active row and the same row before the
+  // pick keep one place in the frozen order.
+  const groupKey = (group: MergedPickerAccountGroup) =>
+    group.email
+      ? `email:${group.email}`
+      : group.primary.kind === "builtin"
+        ? "login"
+        : `account:${group.primary.routeId}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1886,11 +1914,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = group.email
-              ? `email:${group.email}`
-              : pickMember.kind === "builtin"
-                ? "login"
-                : `account:${pickMember.routeId}`;
+            const key = groupKey(group);
             return {
               key,
               face: info.face,
@@ -1902,18 +1926,31 @@ function Columns({
             };
           })
       : [];
-  const accountsLoading = showAccountsForOwner && !!account && !accounts.list;
+  // The rows keep the order they had when the menu opened: a pick moves only the check, and the
+  // picked account goes first the next time the menu opens.
+  const activeKey = activeGroup ? groupKey(activeGroup) : "active";
+  const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
+  if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
+  if (open && !rowOrder.current && showAccountsForOwner && accounts.list)
+    rowOrder.current = {
+      family: addFamily,
+      keys: [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)],
+    };
+  const placeOf = (key: string) => {
+    const index = rowOrder.current?.keys.indexOf(key) ?? -1;
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const accountRowKeys = [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)]
+    .map((key, index) => ({ key, index }))
+    .sort((a, b) => placeOf(a.key) - placeOf(b.key) || a.index - b.index)
+    .map((entry) => entry.key);
+  // Another harness's list still loading: only the loading row, never its CLI login marked current.
+  const harnessLoading = otherHarness && !accounts.list;
+  const accountsLoading = (showAccountsForOwner || otherHarness) && !!account && !accounts.list;
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
-  const isSingleFooter = !accountsLoading && visibleAccountCount <= 1 && harnessRows.length <= 1;
-  const showDirectFooterAdd = avatarShown && isSingleFooter && canAdd;
-  const addMethodsHint =
-    addFamily === "claude"
-      ? "Browser, token, or key"
-      : addFamily === "codex"
-        ? "Browser, CLI, or key"
-        : accountLogIn
-          ? "Sign in or key"
-          : "Browser or key";
+  // Add account stays in the footer at every account count, so the footer reads the same everywhere.
+  const showDirectFooterAdd = avatarShown && canAdd;
+  const addMethodsHint = "Browser, CLI, or API key";
   const addRowLabel =
     signedOut && !accountLogIn
       ? t("picker.useApiKey")
@@ -1998,7 +2035,7 @@ function Columns({
                 openAdd("accounts");
                 return;
               }
-              close();
+              if (!owner?.logInKeepsOpen) close();
               if (owner?.logIn) owner.logIn();
               else auth?.onLogin?.();
             }}
@@ -2044,7 +2081,7 @@ function Columns({
                     openAdd("accounts");
                     return;
                   }
-                  close();
+                  if (!owner?.logInKeepsOpen) close();
                   if (owner?.logIn) owner.logIn();
                   else auth?.onLogin?.();
                 }}
@@ -2089,30 +2126,61 @@ function Columns({
               {harnessRows.length > 0 && (
                 <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
-              {!notConnected && (
-                <DrivenRow
-                  tabbable
-                  kind="button"
-                  aria-current={true}
-                  className="acpmux-cols-row acpmux-cols-acct-row"
-                  data-current=""
-                  data-selected=""
-                  title={activeKind ? `${faceName} (${activeKind})` : faceName}
-                  onPick={returnToModels}
-                >
-                  <AccountTile face={face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{faceName}</span>
-                    {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check">
-                      <CheckIcon />
+              {accountRowKeys.map((key) => {
+                if (key === activeKey && !notConnected) {
+                  if (harnessLoading) return null;
+                  return (
+                    <DrivenRow
+                      key={activeKey}
+                      tabbable
+                      kind="button"
+                      aria-current={true}
+                      className="acpmux-cols-row acpmux-cols-acct-row"
+                      data-current=""
+                      data-selected=""
+                      title={activeKind ? `${faceName} (${activeKind})` : faceName}
+                      onPick={returnToModels}
+                    >
+                      <AccountTile face={face} />
+                      <span className="acpmux-cols-acct-main">
+                        <span className="acpmux-cols-name">{faceName}</span>
+                        {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
+                      </span>
+                      <span className="acpmux-cols-acct-trail">
+                        {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                        <span className="acpmux-cols-check">
+                          <CheckIcon />
+                        </span>
+                      </span>
+                    </DrivenRow>
+                  );
+                }
+                const other = others.find((candidate) => candidate.key === key);
+                if (!other) return null;
+                return (
+                  <DrivenRow
+                    tabbable
+                    key={other.key}
+                    kind="button"
+                    aria-disabled={other.disabled ? true : undefined}
+                    className="acpmux-cols-row acpmux-cols-acct-row"
+                    title={other.detail ? `${other.name} (${other.detail})` : other.name}
+                    onPick={() => {
+                      if (!other.disabled) other.pick();
+                    }}
+                  >
+                    <AccountTile face={other.face} />
+                    <span className="acpmux-cols-acct-main">
+                      <span className="acpmux-cols-name">{other.name}</span>
+                      {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
                     </span>
-                  </span>
-                </DrivenRow>
-              )}
+                    <span className="acpmux-cols-acct-trail">
+                      {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                      <span className="acpmux-cols-check" />
+                    </span>
+                  </DrivenRow>
+                );
+              })}
               {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {t("picker.accountSwitchFailed")}
@@ -2123,29 +2191,6 @@ function Columns({
                   {accounts.failed ? t("picker.accountFailed") : "…"}
                 </div>
               )}
-              {others.map((other) => (
-                <DrivenRow
-                  tabbable
-                  key={other.key}
-                  kind="button"
-                  aria-disabled={other.disabled ? true : undefined}
-                  className="acpmux-cols-row acpmux-cols-acct-row"
-                  title={other.detail ? `${other.name} (${other.detail})` : other.name}
-                  onPick={() => {
-                    if (!other.disabled) other.pick();
-                  }}
-                >
-                  <AccountTile face={other.face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{other.name}</span>
-                    {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check" />
-                  </span>
-                </DrivenRow>
-              ))}
               {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
                 <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
                   <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
@@ -2621,20 +2666,20 @@ function Columns({
 
                   {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
               column, never cutting across the left harness rail. */}
-                  {setup && (
+                  {shownSetup && (
                     <div className="acpmux-cols-setup-wrap">
-                      <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                        {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                      <output className="acpmux-cols-setup" data-busy={shownSetup.busy ? "" : undefined}>
+                        {shownSetup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
                         <span className="acpmux-cols-setup-text">
-                          <span>{setup.text}</span>
-                          {setup.detail && (
+                          <span>{shownSetup.text}</span>
+                          {shownSetup.detail && (
                             // tooltip-allow: the installer's last line can run long; the strip shows one line
-                            <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                              {setup.detail}
+                            <span className="acpmux-cols-setup-detail" title={shownSetup.detail}>
+                              {shownSetup.detail}
                             </span>
                           )}
                         </span>
-                        {setup.actions.map((action) => (
+                        {shownSetup.actions.map((action) => (
                           <button
                             key={action.label}
                             type="button"
@@ -2668,7 +2713,7 @@ function Columns({
                         className="acpmux-cols-row acpmux-cols-unlock"
                         data-cloud-connect=""
                         onPick={() => {
-                          close();
+                          if (!shown.logInKeepsOpen) close();
                           shown.logIn?.();
                         }}
                       >
@@ -2730,7 +2775,7 @@ function Columns({
                             openAdd("models");
                             return;
                           }
-                          close();
+                          if (!shown.logInKeepsOpen) close();
                           shown.logIn?.();
                         }}
                       >
@@ -2746,12 +2791,19 @@ function Columns({
                       <DrivenRow
                         kind="button"
                         className="acpmux-cols-row"
+                        aria-disabled={shown.setup?.busy || undefined}
                         onPick={() => {
+                          // An install runs in place, in the background: the menu stays open on its
+                          // progress, and the person may pick any other harness's model meanwhile.
+                          if (shown.setUpInPlace) {
+                            if (!shown.setup?.busy) shown.setUp?.();
+                            return;
+                          }
                           close();
                           shown.setUp?.();
                         }}
                       >
-                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                        <span className="acpmux-cols-name">{shown.setUpLabel ?? t("harnesses.install")}</span>
                       </DrivenRow>
                     )}
                     <ModelRowWindow
@@ -2806,7 +2858,7 @@ function Columns({
                           tuneRow(
                             choice.id,
                             levelChosen && choice.id === level,
-                            focusOff || !canLandEffort || levelOff(choice.id),
+                            focusOff || !canLandEffort,
                             () => pickLevel(choice.id),
                             <>
                               <span className="acpmux-cols-name">{choice.name}</span>
@@ -2886,6 +2938,7 @@ function Columns({
                             </span>
                             {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
                             <span className="acpmux-cols-profile-name">{faceName}</span>
+                            <ChevronRightIcon />
                           </span>
                         </button>
                       </div>
@@ -2933,7 +2986,12 @@ function Columns({
                         <UserIcon size={14} />
                       </span>
                       <span className="acpmux-cols-profile-name">
-                        {owner ? t("picker.notSignedIn") : t("picker.account")}
+                        {/* A harness this Mac lacks has no sign-in to speak of yet. */}
+                        {owner
+                          ? owner.notInstalled
+                            ? t("harnesses.notInstalled")
+                            : t("picker.notSignedIn")
+                          : t("picker.account")}
                       </span>
                     </span>
                   </span>

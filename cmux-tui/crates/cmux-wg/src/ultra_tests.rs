@@ -836,8 +836,8 @@ fn class_media_reads_the_peers_loss_report() {
     assert!(!ultra.class_loss(Priority::Media));
 }
 
-/// The lossy report turns on above 1 % over enough datagrams and off at or
-/// below 0.5 %, not on every crossing of the line.
+/// The lossy report turns on above media's line (0.25 %) over enough
+/// datagrams and off at or below 0.05 %, not on every crossing of the line.
 #[test]
 fn the_lossy_report_has_hysteresis() {
     let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
@@ -847,11 +847,11 @@ fn the_lossy_report_has_hysteresis() {
         ultra.trade_loss(false)
     };
     assert!(!add(&mut ultra, 1, 9), "one of ten is too few to report");
-    assert!(add(&mut ultra, 2, 188), "3 of 200 is above 1 %");
-    assert!(add(&mut ultra, 0, 100), "1 % stays on");
-    assert!(add(&mut ultra, 0, 200), "0.6 % stays on");
-    assert!(!add(&mut ultra, 0, 200), "0.43 % turns it off");
-    assert!(!add(&mut ultra, 3, 197), "0.6 % does not turn it back on");
+    assert!(add(&mut ultra, 2, 988), "3 of 1000 is above 0.25 %");
+    assert!(add(&mut ultra, 0, 1000), "0.15 % stays on");
+    assert!(add(&mut ultra, 0, 1000), "1 of 1500 (halved) stays on");
+    assert!(!add(&mut ultra, 0, 1000), "a clean window turns it off");
+    assert!(!add(&mut ultra, 2, 998), "1 of 1125 does not turn it back on");
 }
 
 #[test]
@@ -871,4 +871,118 @@ fn screen_is_repaired_only_above_one_percent_loss() {
         assert_eq!(class_cost(mode, Priority::Screen, 10, 1000).1, 0, "{mode:?}: exactly 1 %");
         assert!(class_cost(mode, Priority::Screen, 20, 1000).1 > 0, "{mode:?}: 2 %");
     }
+}
+
+/// An underlay in the Auto setting's mode with repair on, and what it sent.
+fn repairing() -> (UltraUnderlay, Wire) {
+    let sent: Wire = Arc::default();
+    let script = Script { inbox: VecDeque::new(), sent: Arc::clone(&sent) };
+    (UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default()), sent)
+}
+
+/// A paced bulk flow on a link it fills sends one datagram a pass. While the pacer holds
+/// more, those datagrams fill groups of four with two parities each: half as many bytes
+/// again, not three times.
+#[test]
+fn a_paced_bulk_flows_one_datagram_a_pass_fills_its_groups() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for counter in 0..8 {
+        ultra.send_classified(&data([3, 3, 3, 3], counter, 1200, 1), Priority::Bulk);
+        ultra.flush();
+    }
+    assert_eq!(ultra.counters.snapshot().parity_sent, 4, "two groups of four, two parities each");
+    assert_eq!(wire.lock().unwrap().len(), 12);
+}
+
+/// The last datagrams of a held group get their parity at the first pass that ends with
+/// nothing held by the pacer: no later than that.
+#[test]
+fn a_held_groups_parity_leaves_when_the_pacer_holds_nothing() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 1, "the group waits for the pacer's next datagram");
+    ultra.hold_bulk(false);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 3, "a lone datagram and its two parities");
+}
+
+/// A keystroke's group is never held: its parity leaves with its pass, whatever the pacer
+/// holds. A bulk group waiting in front of it closes first.
+#[test]
+fn a_keystrokes_parity_never_waits_for_the_pacer() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    ultra.send_classified(&data([3, 3, 3, 3], 1, 60, 2), Priority::Interactive);
+    assert_eq!(wire.lock().unwrap().len(), 4, "the bulk group closed when the keystroke came");
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 6, "and the keystroke's two parities left in its pass");
+}
+
+/// A host watching the repair state sees each turn of Auto with its cause and the tunnel's
+/// counters at that moment.
+#[test]
+fn a_turn_of_auto_reaches_the_watch_with_its_cause() {
+    let (ultra, _) = repairing();
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending();
+    assert_eq!(next(), None, "off, and nothing turned it");
+    ultra.note_auto(true, LossSample::default(), 3);
+    let on = next().expect("the turn on");
+    assert!(on.on);
+    assert_eq!((on.why, on.resent, on.stats.auto_on), (RepairWhy::Resent, 3, 1));
+    ultra.note_auto(false, LossSample::default(), 0);
+    let off = next().expect("the turn off");
+    assert_eq!((off.on, off.why), (false, RepairWhy::Clean));
+    ultra.note_auto(true, LossSample { lost: 2, gaps: 5, ..LossSample::default() }, 0);
+    let lost = next().expect("the second turn on");
+    assert_eq!((lost.why, lost.lost, lost.gaps, lost.stats.auto_on), (RepairWhy::Lost, 2, 5, 2));
+    ultra.note_auto(true, LossSample { gaps: 1, ..LossSample::default() }, 0);
+    assert_eq!(next().map(|turn| turn.why), Some(RepairWhy::Gap));
+    assert_eq!(next(), None);
+}
+
+/// On the real pair the Mac logged three "turned on=false" lines whose counter said Auto had
+/// turned on 5, 7 and 8 times, and no line for any of those turns on: a turn off followed each
+/// before the logger ran, and the watch kept only the last.
+#[test]
+fn a_turn_on_that_a_turn_off_follows_at_once_still_reaches_the_watch() {
+    let (ultra, _) = repairing();
+    let mut watch = RepairWatch::new(&ultra.counters);
+    for _ in 0..3 {
+        ultra.note_auto(true, LossSample::default(), 1);
+        ultra.note_auto(false, LossSample::default(), 0);
+    }
+    let mut told = Vec::new();
+    while let Some(turn) = watch.pending() {
+        told.push((turn.on, turn.stats.auto_on));
+    }
+    assert_eq!(told, [(true, 1), (false, 1), (true, 2), (false, 2), (true, 3), (false, 3)]);
+}
+
+/// The Mac's repair bytes grew from 967,973 to 1,627,700 while its lines said the repair data
+/// was off: it sent repair data because the phone asked, and only its own Auto was logged.
+#[test]
+fn repair_data_sent_on_the_peers_ask_reaches_the_watch() {
+    let (mut ultra, _) = repairing();
+    ultra.set_mode(UltraMode::Off);
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending().map(|turn| (turn.on, turn.why));
+    // The agreed mode turns on with this end's Auto off.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Peer)));
+    ultra.set_mode(UltraMode::Off);
+    assert_eq!(next(), Some((false, RepairWhy::Stopped)));
+    // This end's own Auto turns, then what it sends.
+    ultra.note_auto(true, LossSample::default(), 1);
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Resent)));
+    assert_eq!(next(), Some((true, RepairWhy::Sending)));
+    // A mode that stays on is not a turn.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), None);
 }

@@ -279,7 +279,7 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
 
 - The machine limits local subagents at work (src/machine_limits.rs): at most
   `max(2, min(2 x cores, RAM GiB / 2))` (24 on a 15-core, 48 GB Mac), and while
-  the machine is over budget (load1 >= 2 x cores, or memory pressure warn or
+  the machine is over budget (CPUs >= 90% busy, or memory pressure warn or
   critical) no new one starts past those at work (at least 2). Over it a
   subagent is queued with its place in line (`a5: queued, #2 in line`), never
   refused, and starts when a slot frees or the machine has room (checked every

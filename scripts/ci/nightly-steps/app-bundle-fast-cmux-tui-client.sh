@@ -9,7 +9,8 @@
 # compiles, so the history deepen (1.5 to 11 minutes) is off this path.
 set -euo pipefail
 app="build-universal/Build/Products/Release/cmux.app"
-local_client="$GITHUB_WORKSPACE/cmux-tui/target/aarch64-apple-darwin/release/cmux-tui"
+target_dir="${CMUX_TUI_FAST_TARGET_DIR:-$GITHUB_WORKSPACE/cmux-tui/target}"
+local_client="$target_dir/aarch64-apple-darwin/release/cmux-tui"
 test -x "$local_client"
 CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:?the fast cmux-tui build commit is required}"
 CMUX_TUI_CLIENT_LOCAL="$local_client" \

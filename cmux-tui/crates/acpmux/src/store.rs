@@ -27,10 +27,12 @@ pub(crate) mod cold_segments;
 pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
+mod write_if_changed;
 pub use superseded::{Superseded, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
 mod segment_kinds;
 mod segment_starts;
@@ -897,7 +899,7 @@ pub struct LinePos {
 }
 
 #[cfg(test)]
-pub(crate) use log_line::{HEADS_READ, PARSED_LINES};
+pub(crate) use log_line::{HEADS_READ, PARSED_BYTES, PARSED_LINES};
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
@@ -937,7 +939,7 @@ mod journal_store;
 #[cfg(test)]
 pub(crate) use journal_store::open_with_journal;
 #[cfg(test)]
-pub(crate) use journal_store::{DISK_RESERVE, set_test_free};
+pub(crate) use journal_store::{CHECKPOINT_BYTES, DISK_RESERVE, set_test_free};
 mod log_sync;
 mod segment_writer;
 pub use segment_writer::GROWN_EVERY;
@@ -974,7 +976,7 @@ fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {
 pub struct LocalStore {
     root: PathBuf,
     segment_bytes: u64,
-    writers: Mutex<Writers>,
+    writers: std::sync::RwLock<Writers>,
     /// The most logs held open ([`open_logs`]).
     open_logs: usize,
     /// Read-held by every write, true once `seal` ran: a write either lands before the seal
@@ -1009,6 +1011,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
     /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
     turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
@@ -1025,8 +1029,9 @@ pub struct LocalStore {
 #[derive(Default)]
 struct Writers {
     open: HashMap<String, SegmentWriter>,
-    /// Counts appends; a writer's `used` is the count at its last one.
-    clock: u64,
+    /// Counts appends; a writer's `used` is the count at its last one. Atomic, so an append to
+    /// an open segment counts under the map's read lock (`LocalStore::segment_for`).
+    clock: std::sync::atomic::AtomicU64,
     /// Each chat's count of changes to lines already written, once read (`store/log_bytes.rs`):
     /// read and bumped only under this lock.
     stamps: HashMap<String, u64>,
@@ -1038,13 +1043,20 @@ const PARKED: &str = "parked.json";
 const HELD: &str = "held";
 
 impl LocalStore {
+    /// The writers' map to change it (open, evict, rotate, close, cut, stamp) or to hold every
+    /// append off: all but an append to an open segment with room, which reads it
+    /// (`LocalStore::segment_for`).
+    fn lock_writers(&self) -> std::sync::RwLockWriteGuard<'_, Writers> {
+        self.writers.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn new(root: PathBuf, segment_bytes: u64) -> Result<Self> {
         crate::config::private_state_dir(&root)
             .with_context(|| format!("create private store {}", root.display()))?;
         Ok(Self {
             root,
             segment_bytes: segment_bytes.max(64 * 1024),
-            writers: Mutex::new(Writers::default()),
+            writers: std::sync::RwLock::new(Writers::default()),
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
@@ -1058,6 +1070,7 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
             turn_index: Default::default(),
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
@@ -1370,7 +1383,7 @@ impl Store for LocalStore {
     }
 
     fn flush_session(&self, id: &str) -> Result<()> {
-        let writers = self.writers.lock_or_recover();
+        let writers = self.lock_writers();
         if let Some(writer) = writers.open.get(id) {
             log_sync::sync_segment(writer.file(), true).map_err(SyncFailed)?;
         }
@@ -1567,7 +1580,8 @@ impl Store for LocalStore {
     /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
     /// first line is the digest of the compaction marker it was saved under.
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
-        let mut bytes = held_file_bytes(&self.dir(id).join(ADOPTION_CHECKPOINT))?;
+        let path = self.dir(id).join(ADOPTION_CHECKPOINT);
+        let mut bytes = write_if_changed::read_noted(&path, held_file_bytes)?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
         if bytes[..nl] != *self.compaction_digest(id).as_bytes() {
             return None;
@@ -1588,7 +1602,7 @@ impl Store for LocalStore {
         let mut head = self.compaction_digest(id).into_bytes();
         head.push(b'\n');
         bytes.splice(..0, head);
-        write_atomic(&dir.join(ADOPTION_CHECKPOINT), &bytes)
+        write_if_changed::write_atomic_if_changed(&dir.join(ADOPTION_CHECKPOINT), &bytes)
     }
 
     /// Reads each line's head (`RecordHead::read`) and parses only the lines the reader asks
@@ -1734,30 +1748,21 @@ impl Store for LocalStore {
     }
 
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(RESTORE_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(RESTORE_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
-        let dir = self.dir(id);
-        // A chat whose folder went away (a delete) gets no file of its own again. Read in the
-        // held home, never by path (#41721 review F1).
-        let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
-        anyhow::ensure!(folder, "no folder for {id}");
-        write_atomic(&dir.join(RESTORE_POINT), bytes)
+        write_if_changed::save_in_chat_folder(&self.dir(id), id, RESTORE_POINT, bytes)
     }
 
     fn inbox_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(INBOX_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(INBOX_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
-        let dir = self.dir(id);
-        // As the restore point's: a deleted chat's folder is not made again (#41721 review F1).
-        let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
-        anyhow::ensure!(folder, "no folder for {id}");
-        write_atomic(&dir.join(INBOX_POINT), bytes)
+        write_if_changed::save_in_chat_folder(&self.dir(id), id, INBOX_POINT, bytes)
     }
 
     fn text_entries(
@@ -1873,7 +1878,7 @@ impl Store for LocalStore {
     }
 
     fn flush(&self) -> Result<()> {
-        for w in self.writers.lock_or_recover().open.values() {
+        for w in self.lock_writers().open.values() {
             log_sync::sync_segment(w.file(), false)?;
         }
         Ok(())
@@ -1889,7 +1894,7 @@ impl Store for LocalStore {
     }
 
     fn close_log(&self, id: &str) {
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.close_writer_locked(id, &mut writers);
     }
 
@@ -2075,11 +2080,12 @@ impl Store for LocalStore {
 
     fn delete(&self, id: &str) -> Result<()> {
         let _open = self.writable()?;
-        if let Some(w) = self.writers.lock_or_recover().open.remove(id) {
+        if let Some(w) = self.lock_writers().open.remove(id) {
             w.retire();
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
         self.segment_starts.forget(id);
         self.segment_kinds.forget(id);
