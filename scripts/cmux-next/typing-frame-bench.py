@@ -175,7 +175,7 @@ SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 SCRATCH = tempfile.mkdtemp(prefix=f"typing-{TAG}-")
 WORK = os.path.realpath(tempfile.mkdtemp(prefix=f"typing-work-{TAG}-"))
 CONFIG = os.path.join(SCRATCH, "cmux.json")
-PROBE = os.path.join(OUT, "typing.csv")
+PROBE = None  # assigned per app launch in run_session
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
 WINDOW = (40, 40, 1400, 900)
 BUSY = "while :; do printf '%s busy line %s %s\\n' $RANDOM $RANDOM $RANDOM; done"
@@ -1175,6 +1175,7 @@ def measure(surface, phase, params, column, pid, streams=()):
         "round": ROUND, "focus": LOAD.get("focus"),
         "view_churn": churn, "control_publishes": {"count": len(publishes), "ms": pct(publishes),
                                                    "total_ms": round(sum(publishes), 1)},
+        "probe_csv": os.path.relpath(PROBE, OUT),
         "probe_rows": {"all": len(every), "complete": sum(r.get("complete") == "1" for r in every),
                        "marks": {m: sum(bool(r.get(m)) for r in every) for m in marks}},
         "stream_replies": LOAD.get("stream_replies", [])[:4],
@@ -1452,11 +1453,16 @@ SURFACES = {"terminal": surface_terminal, "home": surface_home, "dock": surface_
 def run_session(session, phases=None, backdrop="default"):
     """One launch of the app (scripts/cmux-next/bench_launch.py): the light session, or STRESS (built first); every
     surface and phase in it (`phases`, default --phases), --rounds times, with the window's `backdrop` (BACKDROPS)."""
-    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH
+    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH, PROBE
     SESSION = session if backdrop == "default" else f"{session}/{backdrop}"
     LAUNCH_SWITCH = None  # one switch proof per launch, read by the first row of this one
     LOAD.clear()
     LOAD.update({"made": False, "workspaces": [], "chat_panes": []})
+    # The native probe truncates its file on first use. Never count a previous launch's
+    # rows as the starting offset for this one, even when repeating the same session.
+    PROBE = os.path.join(OUT, "typing.csv")
+    if os.path.exists(PROBE):
+        PROBE = os.path.join(tempfile.mkdtemp(prefix="launch-", dir=OUT), "typing.csv")
     env = {"CMUX_NEXT_TYPING_PROBE": PROBE, "CMUX_NEXT_HANG_THRESHOLD_MS": "8"}
     if opts.cef_switches:
         env["CMUX_NEXT_CEF_EXTRA_SWITCHES"] = opts.cef_switches
