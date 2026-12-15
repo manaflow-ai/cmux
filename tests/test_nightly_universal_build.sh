@@ -594,7 +594,19 @@ ci_stable = [
     "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
     "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
 ]
-sys.exit(0 if all(b in lines for b in in_tree) or all(b in lines for b in ci_stable) else 1)
+# The dispatch selector maps RC variants to their feeds. Keep each complete layout
+# separate so a mixture of old and new decisions cannot satisfy the guard.
+dispatch = [
+    "const rcVariantMap = {\nall: ['arm64', 'x86_64', 'universal'],\nsplit: ['arm64', 'x86_64'],\narm64: ['arm64'],\nx86_64: ['x86_64'],\nuniversal: ['universal'],\n};",
+    "const variants = fastBuild\n? ['arm64']\n: track === 'nightly-next'\n? ['arm64', 'x86_64']\n: track === 'rc'\n? rcVariantMap[rcMode]\n: ['arm64'];",
+    "const optionalVariants = !fastBuild && track === 'nightly-next'\n? ['x86_64']\n: !fastBuild && track === 'rc' && !isRcDryRun && variants.length > 1\n? variants.filter((v) => v !== 'arm64')\n: [];",
+    "const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;",
+    "const feeds = track === 'nightly-next'\n? ['appcast-arm64.xml', 'appcast-x86_64.xml']\n: track === 'rc' && !fastBuild\n? variants.map((v) => (v === 'universal' ? 'appcast.xml' : `appcast-${v}.xml`))\n: ['appcast-arm64.xml'];",
+    *ci_stable[3:],
+    "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));",
+]
+layouts = (in_tree, ci_stable, dispatch)
+sys.exit(0 if any(all(b in lines for b in layout) for layout in layouts) else 1)
 NIGHTLY_VARIANTS
 then
   echo "FAIL: main NIGHTLY builds and publishes arm64 only, nightly-next adds only an optional Intel leg (arm64 on the one-Mac path), and only a full RC builds universal"
