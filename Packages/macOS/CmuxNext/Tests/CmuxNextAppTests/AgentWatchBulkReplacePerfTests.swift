@@ -92,7 +92,7 @@ struct AgentWatchBulkReplacePerfTests {
         #expect(page.peers == AgentPeerRow.rows(result))
     }
 
-    @Test func bulkReplacePreservesSemanticsAwaitedSignalsAndBatching() {
+    @Test func bulkReplacePreservesSemanticsAwaitedSignalsAndBatching() throws {
         let result = Self.makeResult(count: 500)
         let page = AgentWatchPage(result: result)
         let store = AgentTurnStateStore()
@@ -131,9 +131,12 @@ struct AgentWatchBulkReplacePerfTests {
         #expect(store.isFamily("sess-19", of: "sess-18"))
         #expect(store.peerRows("sess-23") == page.peers["sess-23"])
 
-        // Follow-up replace that transitions working sessions to idle and drops a session.
+        // Follow-up replace that transitions working sessions to idle and drops a session. sess-0 is a
+        // peer's row (`i % 23 == 0`), never this Mac's state (`AgentTurnStates`): the local working
+        // session whose turn ends is sess-10.
+        try #require(store.state(for: ref) == .working, "SETUP: sess-10 is working on this Mac")
         var nextStates = page.states
-        nextStates.set("sess-0", nil)
+        nextStates.set("sess-10", nil)
         var nextTitles = page.titles
         nextTitles["sess-1"] = nil
         var nextDetails = page.details
@@ -156,7 +159,7 @@ struct AgentWatchBulkReplacePerfTests {
                       titles: nextTitles, generatedTitles: nextGen, sessionNames: nextNames,
                       identities: nextIds, details: nextDetails, peers: nextPeers,
                       keeping: ["sess-5"])
-        #expect(endedSessions.contains("sess-0"), "working -> idle transition must fire onTurnEnded")
+        #expect(endedSessions.contains("sess-10"), "working -> idle transition must fire onTurnEnded")
         #expect(store.sessions["sess-1"] == nil, "dropped session must be removed")
         #expect(store.sessions["sess-5"] != nil, "kept session must be preserved")
     }
