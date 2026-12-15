@@ -156,17 +156,57 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MARK_STALE_WAIT_MAX_S: "150"
+        # A spent API hour is infrastructure, not the pull request: a quota 403 here went red under
+        # continue-on-error and land-judge refused cmux#84305 on it (run 49540938104, 2026-12-15). The step waits
+        # for a reset that comes within MARK_STALE_WAIT_MAX_S (inside timeout-minutes: 5) and retries once, else
+        # skips with a warning; the next run writes the line. Any other error still fails
+        # (tests/test_ci_gallery_mark_stale_quota.py).
         run: |
           set -euo pipefail
           test -f scripts/ci/gallery_select.py || exit 0  # a base before this workflow change
           python3 - <<'PY'
-          import os, sys
+          import os, re, sys, time
           sys.path.insert(0, "scripts/ci")
           import gallery_select, pr_status
           repo, pr = os.environ["REPOSITORY"], int(os.environ["PR"])
-          text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
-          if text is not None:
-              print(pr_status.upsert(repo, pr, "gallery", text))
+          spent = getattr(pr_status, "QuotaSpent", None) or type("NoQuotaSpent", (Exception,), {})
+          budget = float(os.environ.get("MARK_STALE_WAIT_MAX_S") or 150)
+
+          def mark():
+              text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
+              if text is not None:
+                  print(pr_status.upsert(repo, pr, "gallery", text))
+
+          def reset_in(error):
+              """Seconds until the 'spent until HH:MM:SSZ' in QuotaSpent's message, or None."""
+              m = re.search(r"until (\d\d):(\d\d):(\d\d)Z", str(error))
+              if not m:
+                  return None
+              now = time.time()
+              h, mi, s = (int(x) for x in m.groups())
+              at = now - now % 86400 + h * 3600 + mi * 60 + s
+              if at < now - 60:
+                  at += 86400  # the reset is past midnight UTC
+              return max(0.0, at - now)
+
+          def skip(error):
+              print(f"::warning title=gallery mark-stale::#{pr} quota spent, skipped: {str(error)[:300]}"
+                    " (advisory; the next run writes the stale line)")
+              sys.exit(0)
+
+          try:
+              mark()
+          except spent as error:
+              wait = reset_in(error)
+              if wait is None or wait + 5 > budget:
+                  skip(error)
+              print(f"#{pr}: the API quota resets in {wait:.0f}s; waiting once, then retrying", flush=True)
+              time.sleep(wait + 5)
+              try:
+                  mark()
+              except spent as again:
+                  skip(again)
           PY
 
   capture:

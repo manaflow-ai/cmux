@@ -118,9 +118,6 @@ public final class SidebarPriorityFeed {
         // task-owner: the sidebar bridge (cancelled in teardown); event-driven (Observation)
         // The task holds the feed: it lives as long as the window's sidebar shows it.
         return Task { [self, weak view] in
-            if initial == nil, !Task.isCancelled {
-                finishUpdate()
-            }
             for await panel in later {
                 apply(panel, to: view)
             }
@@ -129,6 +126,11 @@ public final class SidebarPriorityFeed {
 
     private func apply(_ panel: SidebarPriorityPanel?, to view: SidebarView?) {
         view?.showPriority(panel)
+        guard panel != nil else {
+            built = nil
+            nextChange.cancel()
+            return
+        }
         finishUpdate()
     }
 
@@ -140,7 +142,7 @@ public final class SidebarPriorityFeed {
         // A store is empty while its watch is down or not up yet (a machine's tree while it
         // is not connected): pruning then would drop the marks of every chat it reports, so
         // prune only while every one is live.
-        if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
+        if marks.hasStoredIDs, chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
     }
 
     /// The chats the last `panel` built, for that change's next wake and prune.

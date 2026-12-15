@@ -5,6 +5,18 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      variants:
+        description: "macOS variant(s): all (arm64 + x86_64 + universal in parallel), split (arm64 + x86_64), or single (arm64, x86_64, universal)."
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - split
+          - arm64
+          - x86_64
+          - universal
 
 permissions: {}
 
@@ -250,6 +262,67 @@ jobs:
           CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
         run: python3 scripts/ci/signing_runner.py
 
+  resolve-variants:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      variants: ${{ steps.resolve.outputs.variants }}
+      primary_variant: ${{ steps.resolve.outputs.primary_variant }}
+    steps:
+      - name: Resolve release variant matrix
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VARIANTS: ${{ inputs.variants }}
+        run: |
+          set -euo pipefail
+          mode="all"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VARIANTS:-}" ]; then
+            mode="$INPUT_VARIANTS"
+          fi
+          case "$mode" in
+            all)
+              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"},{"variant":"universal","arch":"arm64 x86_64"}]'
+              variants="arm64 x86_64 universal"
+              primary="arm64"
+              ;;
+            split)
+              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"}]'
+              variants="arm64 x86_64"
+              primary="arm64"
+              ;;
+            arm64)
+              matrix='[{"variant":"arm64","arch":"arm64"}]'
+              variants="arm64"
+              primary="arm64"
+              ;;
+            x86_64)
+              matrix='[{"variant":"x86_64","arch":"x86_64"}]'
+              variants="x86_64"
+              primary="x86_64"
+              ;;
+            universal)
+              matrix='[{"variant":"universal","arch":"arm64 x86_64"}]'
+              variants="universal"
+              primary="universal"
+              ;;
+            *)
+              echo "Unsupported release variants mode: $mode" >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "mode=$mode"
+            echo "matrix=$matrix"
+            echo "variants=$variants"
+            echo "primary_variant=$primary"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release variant mode: $mode ($variants; primary=$primary)"
+
   build-sign-notarize:
     permissions: &build-sign-notarize-permissions
       contents: write
@@ -258,7 +331,14 @@ jobs:
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
-    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner]
+    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants]
+    strategy: &build-sign-notarize-strategy
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve-variants.outputs.matrix) }}
+    env: &build-sign-notarize-env
+      RELEASE_VARIANT: ${{ matrix.variant }}
+      NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
     # Build the app on macOS 26 so SDK-gated SwiftUI Liquid Glass code compiles
     # into stable releases. The real universal Ghostty CLI helper is built on
     # macOS 15 above because Zig 0.15.2 cannot link it on macOS 26.
@@ -666,7 +746,7 @@ jobs:
         env:
           # The App Store signing key (scripts/ci/store-signing-key.sh): a 0600 file for this step only.
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
-          CMUX_CLOUD_V2_BRIDGE_TARGET: universal
+          NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           scripts/ci/store-signing-key.sh start
@@ -702,7 +782,7 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/')
         continue-on-error: true
         env:
-          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           if [[ -f scripts/ci/nightly_mobile_host_reuse.py ]]; then
@@ -722,7 +802,7 @@ jobs:
       - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
-          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
           REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
           TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
         run: |
@@ -734,10 +814,10 @@ jobs:
       # the app calls. A stale committed pin moves, in this checkout only, to the published release of HEAD's
       # FFI sources, else to a CCmuxAppFFI compiled from this checkout with both slices (NIGHTLY_COMPILE_ARCHS):
       # an arm64-only one fails the x86_64 link on every _cmux_* symbol (rc/v2.0.0 run 48504326134).
-      - name: Pin the app FFI to this commit's FFI sources (arm64 + x86_64)
+      - name: Pin the app FFI to this commit's FFI sources
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
-          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
@@ -748,20 +828,20 @@ jobs:
               echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
           fi
 
-      - name: Build universal app (Release)
+      - name: Build app (Release)
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath build-universal \
             -destination 'generic/platform=macOS' \
             -clonedSourcePackagesDirPath .spm-cache \
-            ARCHS="arm64 x86_64" \
+            ARCHS="$NIGHTLY_COMPILE_ARCHS" \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO build
 
       - name: Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
-          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
 
       - name: Report the embedded Chromium engine
@@ -771,9 +851,15 @@ jobs:
           app="build-universal/Build/Products/Release/cmux.app"
           # An app built for the fleet benches keeps the debug.* commands; it never ships.
           ./scripts/cmux-next/check-no-bench-hooks.sh "$app"
+          if [ "$RELEASE_VARIANT" != universal ]; then
+            ./scripts/cmux-next/drop-cef-without-arch.sh "$app" "$RELEASE_VARIANT"
+            if [ -x ./scripts/cmux-next/drop-remote-browser-host-without-arch.sh ]; then
+              ./scripts/cmux-next/drop-remote-browser-host-without-arch.sh "$app" "$RELEASE_VARIANT"
+            fi
+          fi
           framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
-          # A release offers Intel and Apple silicon installs; both need their engine slice.
-          ./scripts/cmux-next/require-cef-archs.sh "$app" "arm64 x86_64"
+          # Require every Chromium engine slice this variant ships.
+          ./scripts/cmux-next/require-cef-archs.sh "$app" "$NIGHTLY_COMPILE_ARCHS"
           # Chromium's license notices must ship with the engine (not CEF's sample page).
           ./scripts/cmux-next/check-cef-credits.sh "$app"
 
@@ -794,7 +880,7 @@ jobs:
             --assets-dir remote-daemon-assets --app "$app" --embed
 
       - name: Attest SSH daemon release assets
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
@@ -829,16 +915,22 @@ jobs:
           # commit (whose push built x86_64-apple-darwin) or fails here. An arm64-only CLI
           # with an arm64-gated appcast item would leave every Intel Mac on classic.
           # A dry run may still bundle arm64 only, with a warning.
-          tui_arch=universal
-          if ! curl -fsSL --retry 3 "$manifest_url" \
-              | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
-            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-              echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
-              exit 1
+          tui_arch="$RELEASE_VARIANT"
+          if [[ "$RELEASE_VARIANT" != arm64 ]]; then
+            if ! curl -fsSL --retry 3 "$manifest_url" \
+                | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
+              if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+                echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
+                exit 1
+              fi
+              if [[ "$RELEASE_VARIANT" == x86_64 ]]; then
+                echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build for x86_64 variant."
+                exit 1
+              fi
+              echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
+              tui_arch=arm64
+              echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
             fi
-            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
-            tui_arch=arm64
-            echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
           fi
           ./scripts/install-cmux-tui-client.sh \
             build-universal/Build/Products/Release/cmux.app \
@@ -849,6 +941,9 @@ jobs:
             --require-acpmux
           ./scripts/cmux-next/write-cmux-tui-version.sh \
             build-universal/Build/Products/Release/cmux.app "$cmux_tui_commit" "$CMUX_TUI_CLIENT_KEY"
+          if [[ "$RELEASE_VARIANT" != universal ]]; then
+            ./scripts/thin-app-bundle.sh build-universal/Build/Products/Release/cmux.app "$RELEASE_VARIANT"
+          fi
           # The bundled daemon must serve every capability the app relies on.
           ./scripts/cmux-next/check-daemon-capabilities.sh \
             --static-only \
@@ -870,26 +965,40 @@ jobs:
           echo "CLI binary architectures: $CLI_ARCHS"
           echo "Ghostty helper architectures: $HELPER_ARCHS"
           echo "App SDK version: $SDK_VERSION"
-          [[ "$APP_ARCHS" == *arm64* && "$APP_ARCHS" == *x86_64* ]]
-          [[ "$CLI_ARCHS" == *arm64* && ( "$CLI_ARCHS" == *x86_64* || -n "${CMUX_TUI_ARM64_ONLY:-}" ) ]]
-          [[ "$HELPER_ARCHS" == *arm64* && "$HELPER_ARCHS" == *x86_64* ]]
+          check_expected_archs() {
+            local got="$1" expected="$2"
+            for want in $expected; do
+              [[ " $got " == *" $want "* ]] || { echo "Expected arch $want in '$got' (want '$expected')" >&2; return 1; }
+            done
+          }
+          check_expected_archs "$APP_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
+          if [[ -n "${CMUX_TUI_ARM64_ONLY:-}" ]]; then
+            check_expected_archs "$CLI_ARCHS" "arm64"
+          else
+            check_expected_archs "$CLI_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
+          fi
+          check_expected_archs "$HELPER_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
           # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
           # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
           for helper in optchat-chief cmux-mobile-host; do
             helper_archs="$(/usr/bin/lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
             echo "bin/$helper architectures: $helper_archs"
-            [[ "$helper_archs" == *arm64* && "$helper_archs" == *x86_64* ]]
+            check_expected_archs "$helper_archs" "$NIGHTLY_COMPILE_ARCHS"
           done
           screen_helpers=(build-universal/Build/Products/Release/cmux.app/Contents/Library/*" Helper.app/Contents/MacOS/cmux-screen-sharing")
           [[ -x "${screen_helpers[0]}" ]] || { echo "no Screen Sharing helper in the app" >&2; exit 1; }
           screen_archs="$(/usr/bin/lipo -archs "${screen_helpers[0]}")"
           echo "Screen Sharing helper architectures: $screen_archs"
-          [[ "$screen_archs" == *arm64* && "$screen_archs" == *x86_64* ]]
+          check_expected_archs "$screen_archs" "$NIGHTLY_COMPILE_ARCHS"
           for alias in cmux-tui acpmux; do
             [[ "$(readlink "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$alias")" == cmux ]] || {
               echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
           done
-          ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
+          sidecar_args=(--archs "$NIGHTLY_COMPILE_ARCHS")
+          if [[ "$RELEASE_VARIANT" == x86_64 && "$(uname -m)" == arm64 ]]; then
+            sidecar_args+=(--static-only)
+          fi
+          ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" "${sidecar_args[@]}"
           # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
           # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
           SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
@@ -1059,7 +1168,7 @@ jobs:
           notary_auth_init "$NOTARY_TMP"
           APP_PATH="build-universal/Build/Products/Release/cmux.app"
           ZIP_SUBMIT="cmux-notary.zip"
-          DMG_RELEASE="cmux-macos.dmg"
+          DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_SUBMIT"
           APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json)"
           APP_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$APP_SUBMIT_JSON")"
@@ -1151,124 +1260,72 @@ jobs:
             echo "Missing SPARKLE_PRIVATE_KEY secret" >&2
             exit 1
           fi
-          # The item carries the bundle's macOS floor (14.0 for cmux-next since 2026-10-13). A
-          # pinned final legacy item, when present, keeps macOS 14/15 on the
-          # last legacy build (skills/cmux-release/references/cmux-next-update-floor.md).
+          DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
+          APPCAST_OUT="appcast-${RELEASE_VARIANT}.xml"
+          DELTA_PREFIX="${DMG_RELEASE%.dmg}"
           SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor build-universal/Build/Products/Release/cmux.app)"
           export SPARKLE_MINIMUM_SYSTEM_VERSION
           if [ -f scripts/cmux-next/legacy-appcast-item.xml ]; then
             export SPARKLE_LEGACY_APPCAST_ITEM_FILE=scripts/cmux-next/legacy-appcast-item.xml
           fi
-          # Sparkle deltas from the last STABLE_DELTA_BASES stable releases (Leo, 2026-11-29: "and are we
-          # doing hte incremental downloads for ios and mac app?"). Until now every stable update was the
-          # whole DMG; NIGHTLY has had deltas since hq#13299. A base whose app embeds another Sparkle key is
-          # dropped (a delta from it can never install). Any failure here publishes full-only, as before:
-          # a Mac without a matching delta downloads the DMG.
-          rm -f cmux-macos-*.delta
+          rm -f "${DELTA_PREFIX}"-*.delta "$APPCAST_OUT"
           previous="${RUNNER_TEMP:-/tmp}/previous-stable-dmgs"
           rm -rf "$previous"
           bases=0
           if bases="$(python3 scripts/ci/previous_stable_dmgs.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
-              --count "$STABLE_DELTA_BASES" --asset cmux-macos.dmg --out "$previous")"; then
+              --count "$STABLE_DELTA_BASES" --asset "$DMG_RELEASE" --out "$previous")"; then
             bash scripts/ci/drop-previous-nightlies-with-other-sparkle-key.sh "$previous" "$SPARKLE_PUBLIC_KEY" || true
             bases="$(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')"
           else
-            echo "::warning title=stable deltas::could not fetch earlier stable DMGs; this release is full-only"
+            echo "::warning title=stable deltas::could not fetch earlier $DMG_RELEASE builds; this variant is full-only"
             bases=0
           fi
           with_deltas=false
           if [ "$bases" != 0 ]; then
             if SPARKLE_PREVIOUS_ARCHIVES_DIR="$previous" SPARKLE_MAXIMUM_DELTAS="$bases" SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 \
-                ./scripts/sparkle_generate_appcast.sh cmux-macos.dmg "$GITHUB_REF_NAME" appcast.xml; then
+                ./scripts/sparkle_generate_appcast.sh "$DMG_RELEASE" "$GITHUB_REF_NAME" "$APPCAST_OUT"; then
               with_deltas=true
             else
-              echo "::warning title=stable deltas::building deltas from $bases earlier release(s) failed; this release is full-only"
-              rm -f cmux-macos-*.delta appcast.xml
+              echo "::warning title=stable deltas::building deltas from $bases earlier release(s) failed; this variant is full-only"
+              rm -f "${DELTA_PREFIX}"-*.delta "$APPCAST_OUT"
             fi
           fi
           if [ "$with_deltas" != true ]; then
-            ./scripts/sparkle_generate_appcast.sh cmux-macos.dmg "$GITHUB_REF_NAME" appcast.xml
-            if grep -q 'sparkle:deltas' appcast.xml; then
+            ./scripts/sparkle_generate_appcast.sh "$DMG_RELEASE" "$GITHUB_REF_NAME" "$APPCAST_OUT"
+            if grep -q 'sparkle:deltas' "$APPCAST_OUT"; then
               echo "ERROR: a full-only appcast must contain the full archive only" >&2
               exit 1
             fi
           fi
           {
-            echo "### Stable Sparkle deltas"
-            echo "full DMG: $(wc -c < cmux-macos.dmg | tr -d ' ') bytes; bases: $bases"
-            for delta in cmux-macos-*.delta; do
+            echo "### Stable Sparkle deltas ($RELEASE_VARIANT)"
+            echo "full DMG: $(wc -c < "$DMG_RELEASE" | tr -d ' ') bytes; bases: $bases"
+            for delta in "${DELTA_PREFIX}"-*.delta; do
               [ -f "$delta" ] || continue
               echo "- $delta: $(wc -c < "$delta" | tr -d ' ') bytes"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
           rm -rf "$previous"
-          # macOS /bin/bash 3.2 can report "unbound variable" from a script with
-          # an EXIT trap and still exit 0; dry run 34227505375 (2026-09-08)
-          # uploaded a DMG with no appcast that way. The feed must exist, carry
-          # an EdDSA signature and point at this DMG before anything uploads it.
-          test -s appcast.xml
-          grep -q 'sparkle:edSignature' appcast.xml
-          grep -q 'cmux-macos.dmg' appcast.xml
-          grep -q "<sparkle:minimumSystemVersion>${SPARKLE_MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>" appcast.xml
-          # An arm64-only bin/cmux (see "Install universal Ghostty CLI helper") must not reach
-          # Intel Macs: Sparkle 2.9+ skips an item that requires arm64 there. The item's
-          # EdDSA signature covers the DMG only, so the edit keeps it valid.
-          if [ -n "${CMUX_TUI_ARM64_ONLY:-}" ]; then
+          test -s "$APPCAST_OUT"
+          grep -q 'sparkle:edSignature' "$APPCAST_OUT"
+          grep -q "$DMG_RELEASE" "$APPCAST_OUT"
+          grep -q "<sparkle:minimumSystemVersion>${SPARKLE_MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>" "$APPCAST_OUT"
+          if [ "$RELEASE_VARIANT" = arm64 ] || [ -n "${CMUX_TUI_ARM64_ONLY:-}" ]; then
             python3 tests/test_appcast_require_arm64.py
-            python3 scripts/cmux-next/appcast-require-arm64.py appcast.xml
-            grep -q '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' appcast.xml
+            python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT"
+            grep -q '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' "$APPCAST_OUT"
           fi
-          # Classic cmux stable (main) reads releases/latest/download/appcast-<arch>.xml
-          # (UpdateFeedResolver rewrites appcast.xml for cmux's own stable feeds). The
-          # universal DMG serves both architectures, so the per-arch feeds are copies of
-          # appcast.xml; without them every classic stable install reads a 404 once a
-          # cmux-next release is latest and never updates
-          # (plans/cmux-next/classic-migration-DESIGN.md section 5, Stable step 2).
-          cp appcast.xml appcast-arm64.xml
-          cp appcast.xml appcast-x86_64.xml
-
-      - name: Upload build artifacts (dry-run)
-        if: steps.guard_release_assets.outputs.skip_upload != 'true' && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cmux-release-dry-run
-          retention-days: 7  # retention-class: publish
-          path: |
-            cmux-macos.dmg
-            appcast.xml
-            appcast-arm64.xml
-            appcast-x86_64.xml
-            cmux-macos-*.delta
-            remote-daemon-assets/cmuxd-remote-*
-            docs/mdm/com.manaflow.cmux.*
-            docs/mdm/cmux-example.mobileconfig
-            docs/mdm/ddm-legacy-profile-declaration.json
-            docs/mdm/managed-preferences.md
-          if-no-files-found: error
-
-      # The MDM schema for this release (enterprise P17-5): administrators fetch
-      # https://github.com/manaflow-ai/cmux/releases/download/<tag>/com.manaflow.cmux.plist
-      # (Jamf JSON, Intune plist, example profile, DDM declaration, key table) for the
-      # exact version they deploy. ManagedPreferencesManifestTests keeps docs/mdm current.
-      - name: Upload release asset
-        id: upload_release
-        if: steps.guard_release_assets.outputs.skip_upload != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/publish-release-assets.py \
-            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
-            --github-output "$GITHUB_OUTPUT" \
-            --immutable cmux-macos.dmg \
-            --optional-immutable 'cmux-macos-*.delta' \
-            --immutable 'remote-daemon-assets/cmuxd-remote-*' \
-            --immutable 'docs/mdm/com.manaflow.cmux.*' \
-            --immutable docs/mdm/cmux-example.mobileconfig \
-            --immutable docs/mdm/ddm-legacy-profile-declaration.json \
-            --immutable docs/mdm/managed-preferences.md \
-            --feed appcast-arm64.xml \
-            --feed appcast-x86_64.xml \
-            --feed appcast.xml
+          mkdir -p release-handoff
+          mv "$DMG_RELEASE" "release-handoff/$DMG_RELEASE"
+          mv "$APPCAST_OUT" "release-handoff/$APPCAST_OUT"
+          for delta in "${DELTA_PREFIX}"-*.delta; do
+            [ -f "$delta" ] || continue
+            mv "$delta" "release-handoff/$delta"
+          done
+          if [ "$RELEASE_VARIANT" = "${{ needs.resolve-variants.outputs.primary_variant }}" ]; then
+            mkdir -p release-handoff/remote-daemon-assets
+            cp -a remote-daemon-assets/cmuxd-remote-* release-handoff/remote-daemon-assets/
+          fi
 
       # GNU libintl is LGPL-2.1-or-later. GhosttyKit and the ghostty CLI helper
       # are built with -Di18n=false, so no shipped Mach-O may define a libintl
@@ -1285,12 +1342,145 @@ jobs:
           fi
           python3 scripts/verify_app_libintl.py "${args[@]}"
 
-      # Installs read releases/latest/download/appcast.xml, so only the
-      # highest stable version may become latest. A backport tag (for
-      # example v0.62.1 after v0.63.1) is published without taking it over.
+      - name: Upload signed variant bundle
+        if: steps.guard_release_assets.outputs.skip_upload != 'true'
+        env:
+          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-release-variant-${{ matrix.variant }}
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          path: |
+            release-handoff/*
+            release-handoff/remote-daemon-assets/cmuxd-remote-*
+
+      - name: Cleanup keychain
+        if: always()
+        run: |
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
+          rm -f /tmp/cert.p12
+
+  build-sign-notarize-blacksmith:
+    permissions: *build-sign-notarize-permissions
+    environment: release
+    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-sign-notarize]
+    strategy: *build-sign-notarize-strategy
+    env: *build-sign-notarize-env
+    # The same run signs on Blacksmith when the owned Mac took build-sign-notarize but its claim gate never passed
+    # (glaeda refused the job).
+    if: "!cancelled() && github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned != '' && needs.build-sign-notarize.result != 'skipped' && needs.build-sign-notarize.result != 'cancelled' && needs.build-sign-notarize.outputs.claim != 'owned'"
+    # Blacksmith only: this run's sign when the owned Mac refused the job (its claim gate).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
+    timeout-minutes: 100
+    outputs: *build-sign-notarize-outputs
+    steps: *build-sign-notarize-steps
+
+  publish-release:
+    permissions:
+      contents: write
+    environment: release
+    needs: [resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
+    if: "!cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
+      - name: Download signed variant bundles
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: cmux-release-variant-*
+          merge-multiple: true
+          path: release-stage
+
+      - name: Compose stable Sparkle appcasts
+        id: compose
+        env:
+          RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
+        run: |
+          set -euo pipefail
+          cd release-stage
+          ls -la
+          has_arm=0; has_x64=0; has_uni=0
+          [ -f appcast-arm64.xml ] && has_arm=1
+          [ -f appcast-x86_64.xml ] && has_x64=1
+          [ -f appcast-universal.xml ] && has_uni=1
+          if [ "$has_uni" = 1 ] && [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
+            python3 ../scripts/ci/compose_stable_appcast.py \
+              --universal appcast-universal.xml \
+              --arm64 appcast-arm64.xml \
+              --x86_64 appcast-x86_64.xml \
+              --out appcast.xml
+            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
+          elif [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
+            python3 ../scripts/ci/compose_stable_appcast.py \
+              --arm64 appcast-arm64.xml \
+              --x86_64 appcast-x86_64.xml \
+              --out appcast.xml
+            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
+          elif [ "$has_uni" = 1 ]; then
+            cp appcast-universal.xml appcast.xml
+            cp appcast-universal.xml appcast-arm64.xml
+            cp appcast-universal.xml appcast-x86_64.xml
+            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
+          elif [ "$has_arm" = 1 ]; then
+            feeds="appcast-arm64.xml"
+          elif [ "$has_x64" = 1 ]; then
+            feeds="appcast-x86_64.xml"
+          else
+            echo "No variant appcasts found in release-stage" >&2
+            exit 1
+          fi
+          if [ -f appcast.xml ]; then
+            test -s appcast.xml
+            grep -q 'sparkle:edSignature' appcast.xml
+          fi
+          echo "feeds=$feeds" >> "$GITHUB_OUTPUT"
+          echo "Composed stable feeds: $feeds"
+
+      - name: Upload release asset
+        id: upload_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEEDS: ${{ steps.compose.outputs.feeds }}
+        run: |
+          set -euo pipefail
+          args=()
+          for dmg in release-stage/cmux-macos.dmg release-stage/cmux-macos-arm64.dmg release-stage/cmux-macos-x86_64.dmg; do
+            [ -f "$dmg" ] && args+=(--immutable "$dmg")
+          done
+          args+=(--optional-immutable 'release-stage/cmux-macos-*.delta')
+          if compgen -G 'release-stage/remote-daemon-assets/cmuxd-remote-*' >/dev/null; then
+            args+=(--immutable 'release-stage/remote-daemon-assets/cmuxd-remote-*')
+          fi
+          args+=(
+            --immutable 'docs/mdm/com.manaflow.cmux.*'
+            --immutable docs/mdm/cmux-example.mobileconfig
+            --immutable docs/mdm/ddm-legacy-profile-declaration.json
+            --immutable docs/mdm/managed-preferences.md
+          )
+          for feed in $FEEDS; do
+            args+=(--feed "release-stage/$feed")
+          done
+          python3 scripts/ci/publish-release-assets.py \
+            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${args[@]}"
+
       - name: Decide whether this release is latest
         id: latest_release
-        if: (steps.guard_release_assets.outputs.skip_upload != 'true' || steps.guard_release_assets.outputs.resume_release_id != '') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1304,89 +1494,42 @@ jobs:
             echo "make_latest=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # A rerun whose guard found a complete staged release builds nothing, so
-      # take the appcast the R2 step uploads from that release itself. It was
-      # signed for exactly the DMG on the release.
-      - name: Download the staged appcast for a resumed release
-        if: steps.guard_release_assets.outputs.resume_release_id != '' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESUME_RELEASE_ID: ${{ steps.guard_release_assets.outputs.resume_release_id }}
-        run: |
-          python3 scripts/ci/finalize-release.py download \
-            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --release-id "$RESUME_RELEASE_ID" \
-            --asset appcast.xml --dest .
-          # The per-arch feeds are copies of appcast.xml (see Generate Sparkle appcast).
-          for arch in arm64 x86_64; do
-            cp appcast.xml "appcast-$arch.xml"
-          done
-
-      # Publish the exact release the upload step staged (or the guard found),
-      # by id. A tag lookup cannot see drafts: softprops/action-gh-release made
-      # a second release for v0.65.2 and published it with 0 assets while the
-      # assets sat on the staged draft. finalize-release.py refuses any other
-      # release for the tag and verifies the published release by tag.
       - name: Publish verified release
-        if: (steps.guard_release_assets.outputs.skip_upload != 'true' || steps.guard_release_assets.outputs.resume_release_id != '') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.upload_release.outputs.release_id || steps.guard_release_assets.outputs.resume_release_id }}
+          RELEASE_ID: ${{ steps.upload_release.outputs.release_id }}
           UPLOADED_ASSETS: ${{ steps.upload_release.outputs.asset_names }}
           UPLOADED_COUNT: ${{ steps.upload_release.outputs.asset_count }}
-          RESUME_ASSETS: ${{ steps.guard_release_assets.outputs.resume_assets }}
-          RESUME_COUNT: ${{ steps.guard_release_assets.outputs.resume_asset_count }}
           MAKE_LATEST: ${{ steps.latest_release.outputs.make_latest }}
         run: |
           set -euo pipefail
           expect=()
-          names=()
-          if [ -n "$UPLOADED_ASSETS" ]; then
-            read -ra names <<<"$UPLOADED_ASSETS"
-            for name in ${names[@]+"${names[@]}"}; do expect+=(--expect-asset "$name"); done
-            expect+=(--expect-count "$UPLOADED_COUNT")
-          else
-            # Resumed: everything on the release plus the MDM files the upload
-            # step publishes, which the immutable-asset guard does not list.
-            read -ra names <<<"$RESUME_ASSETS"
-            for name in ${names[@]+"${names[@]}"}; do expect+=(--expect-asset "$name"); done
-            expect+=(--expect-count "$RESUME_COUNT")
-            for file in docs/mdm/com.manaflow.cmux.* docs/mdm/cmux-example.mobileconfig \
-              docs/mdm/ddm-legacy-profile-declaration.json docs/mdm/managed-preferences.md; do
-              expect+=(--expect-asset "$(basename "$file")")
-            done
-          fi
+          read -ra names <<<"$UPLOADED_ASSETS"
+          for name in ${names[@]+"${names[@]}"}; do expect+=(--expect-asset "$name"); done
+          expect+=(--expect-count "$UPLOADED_COUNT")
           python3 scripts/ci/finalize-release.py publish \
             --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --release-id "$RELEASE_ID" \
             --generate-notes --prerelease false --make-latest "$MAKE_LATEST" ${expect[@]+"${expect[@]}"}
 
       - name: Upload release appcast to R2
-        if: (steps.guard_release_assets.outputs.skip_upload != 'true' || steps.guard_release_assets.outputs.resume_release_id != '') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          FEEDS: ${{ steps.compose.outputs.feeds }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
         run: |
           set -euo pipefail
-
-          # Guard: only upload if this tag is the highest semver release.
-          # Prevents a backport tag (e.g. v0.62.1 after v0.63.1) from
-          # overwriting the stable appcast with an older version.
           LATEST=$(gh release list --exclude-drafts --exclude-pre-releases \
             --json tagName -q '.[].tagName' | sort -V | tail -1)
           if [ -n "$LATEST" ] && [ "$LATEST" != "$GITHUB_REF_NAME" ]; then
             echo "Skipping R2 stable upload: $GITHUB_REF_NAME is not the latest release ($LATEST)"
             exit 0
           fi
-
-          # Upload after GitHub Release publish so the appcast never references
-          # a DMG that doesn't exist yet. R2 PutObject is atomic, so the appcast
-          # is either the old version or the new one, never missing.
-          # The per-arch feeds first and appcast.xml last, as on GitHub.
-          for feed in appcast-arm64.xml appcast-x86_64.xml appcast.xml; do
+          for feed in $FEEDS; do
             python3 scripts/ci/upload-r2-object.py \
-              --file "$feed" \
+              --file "release-stage/$feed" \
               --endpoint-url "$R2_ENDPOINT" \
               --bucket cmux-binaries \
               --key "stable/$feed" \
@@ -1394,23 +1537,3 @@ jobs:
               --cache-control "no-cache, no-store, must-revalidate"
             echo "R2 appcast upload complete: https://files.cmux.com/stable/$feed"
           done
-
-      - name: Cleanup keychain
-        if: always()
-        run: |
-          ./scripts/ci/signing-keychain.sh delete \
-            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
-          rm -f /tmp/cert.p12
-
-  build-sign-notarize-blacksmith:
-    permissions: *build-sign-notarize-permissions
-    environment: release
-    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, build-sign-notarize]
-    # The same run signs on Blacksmith when the owned Mac took build-sign-notarize but its claim gate never passed
-    # (glaeda refused the job).
-    if: "!cancelled() && github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned != '' && needs.build-sign-notarize.result != 'skipped' && needs.build-sign-notarize.result != 'cancelled' && needs.build-sign-notarize.outputs.claim != 'owned'"
-    # Blacksmith only: this run's sign when the owned Mac refused the job (its claim gate).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
-    timeout-minutes: 100
-    outputs: *build-sign-notarize-outputs
-    steps: *build-sign-notarize-steps
