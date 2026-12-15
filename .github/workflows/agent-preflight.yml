@@ -1,0 +1,152 @@
+name: agent-preflight
+
+# Fast, machine-readable pre-commit/pre-push parity and merge-readiness Check Run for
+# hookless/MCP-only agents (e.g., GitHub MCP connectors without local git hooks or CLIs).
+# Publishes one structured GitHub Check Run (`agent-preflight`) with title verdict
+# (PASS / NEEDS_FIX / BLOCKED / MERGED), compact Markdown + fenced JSON summary, and
+# native file/line annotations — zero PR comment spam.
+#
+# Trusted boundary: scripts always come from the base branch (`base/`), never the PR tree.
+# PR head files are fetched read-only into `pr-head/` and inspected as data.
+on:
+  pull_request:
+    branches: [feat-cmux-next, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to evaluate and refresh the agent-preflight Check Run for
+        required: true
+        type: string
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - ".github/workflows/agent-preflight.yml"
+
+permissions: {}
+
+concurrency:
+  group: agent-preflight-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  preflight:
+    name: agent-preflight
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+      statuses: read
+    steps:
+      - name: Resolve PR base and head
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_INPUT: ${{ inputs.pr }}
+          PR_NUM_EVENT: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            pr="$PR_NUM_EVENT"
+            base_ref="$PR_BASE_REF"
+            base_sha="$PR_BASE_SHA"
+            head_sha="$PR_HEAD_SHA"
+            draft="$PR_DRAFT"
+          else
+            [[ "$PR_INPUT" =~ ^[0-9]+$ ]] || { echo "::error::inputs.pr must be a numeric PR number"; exit 2; }
+            pr="$PR_INPUT"
+            IFS=$'\t' read -r base_ref base_sha head_sha draft < <(
+              timeout 30 gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" \
+                --jq '[.base.ref, .base.sha, .head.sha, (.draft | tostring)] | @tsv'
+            )
+          fi
+          {
+            echo "pr=$pr"
+            echo "base_ref=$base_ref"
+            echo "base_sha=$base_sha"
+            echo "head_sha=$head_sha"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted preflight scripts from base branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ steps.meta.outputs.base_sha }}
+          path: base
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/cmux-next/agent_preflight.py
+            scripts/cmux-next/arch-ratchet.py
+            scripts/cmux-next/arch_counts.py
+            scripts/cmux-next/arch_rules
+            scripts/cmux-next/check-no-godfiles.sh
+            scripts/cmux-next/godfile-baseline.tsv
+            scripts/check-profanity.py
+            scripts/profanity
+            scripts/lint-xcstrings.py
+            scripts/normalize-pbxproj.py
+            scripts/ci/check-swift-acpmux-protocol.py
+            scripts/ci/swift-acpmux-protocol-allowlist.txt
+            scripts/ci/validate_test_execution_registry.py
+            scripts/ci/test_execution_registry.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout PR head read-only for diff and parity inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ steps.meta.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
+          PR_NUM: ${{ steps.meta.outputs.pr }}
+        run: |
+          set -euo pipefail
+          mkdir -p pr-head
+          git -C pr-head init --quiet
+          git -C pr-head remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Fetch base and PR head commits with bounded timeout and minimal transfer.
+          timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
+            timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+              fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
+          git -C pr-head -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
+
+      - name: Run parity checks and publish agent-preflight Check Run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ steps.meta.outputs.pr }}
+          BASE_REF: ${{ steps.meta.outputs.base_ref }}
+          BASE_SHA: ${{ steps.meta.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
+          IS_DRAFT: ${{ steps.meta.outputs.draft }}
+        run: |
+          set -euo pipefail
+          script="base/scripts/cmux-next/agent_preflight.py"
+          if [ ! -f "$script" ]; then
+            echo "::notice::Base commit lacks scripts/cmux-next/agent_preflight.py; skipping until landed on base."
+            exit 0
+          fi
+          draft_flag=()
+          [ "$IS_DRAFT" = "true" ] && draft_flag+=(--draft)
+          python3 -I "$script" check \
+            --repo pr-head \
+            --trusted-scripts-root base \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --base-ref "$BASE_REF" \
+            --pr "$PR_NUM" \
+            --repo-slug "$GITHUB_REPOSITORY" \
+            --fetch-github \
+            --publish \
+            --step-summary "$GITHUB_STEP_SUMMARY" \
+            --json-out "$RUNNER_TEMP/agent-preflight.json" \
+            ${draft_flag[@]+"${draft_flag[@]}"}
