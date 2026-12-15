@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49632160015",
+  "recorded_at": "2026-12-15T20:02:20Z",
+  "reason": "cmux-tui 1fdf47e6d6c5 changes the image's cmux-tui (pinned 6f1b9e65961c)",
+  "dry_run": false,
+  "cmux_tui": "1fdf47e6d6c5b5b0ccdbb086432b66aa38fba643",
+  "fixes": [
+    {
+      "sha": "24091850c318e61c189d03b3e094fb6172e728c6",
+      "mergedAt": "2026-12-15T19:18:29Z",
+      "subject": "App pane base: window sessions drive their app in the background, and cmux.rd/1 can pick one window (#83870)"
+    },
+    {
+      "sha": "d56af6497b69944381c79cad7bf304ce63ef1bb4",
+      "mergedAt": "2026-12-15T19:17:57Z",
+      "subject": "perf(focus): O(1) indexed tab-switch lookups and lazy topology indexing on tab and workspace switches (#84170)"
+    },
+    {
+      "sha": "65329a3808f3c405663ba55f9ab63b32b3d97539",
+      "mergedAt": "2026-12-15T19:09:17Z",
+      "subject": "fix(terminal-prediction): guard undisplayed line-erase masking and preserve primary tail on mid-chunk alt-screen exit (#84507)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T20:02:20Z",
+    "snapshot_id": "sh-9d4cc9e07e724e7f961f4f74a8843b82",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49632160015): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64871c2090009c41579ad5eb3b8a7c44aba26f3e",
+    "image": "cloud-native-auto-1fdf47e6-49632160015-1",
+    "revision": "ci-49632160015-1",
+    "at": "2026-12-15T20:02:20Z"
+  },
+  "rolled_back": false
+}
