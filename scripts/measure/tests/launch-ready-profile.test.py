@@ -53,6 +53,38 @@ class TaggedBacktraceTests(unittest.TestCase):
     def test_other_processes_kept_apart(self):
         self.assertEqual(self.others, [(250592458, 1000000, "simdiskimaged (478)")])
 
+    def test_running_samples_without_frames_keep_time_but_name_no_functions(self):
+        xml = b"""<root>
+            <row><thread id="1" fmt="Main Thread (cmux, pid: 42)"/><sample-time>1000000</sample-time>
+            <thread-state id="2">Running</thread-state><weight id="3">750000</weight>
+            <tagged-backtrace id="4" fmt="private"><backtrace><sentinel/></backtrace></tagged-backtrace></row>
+            <row><thread ref="1"/><sample-time>2000000</sample-time><thread-state ref="2"/>
+            <weight ref="3"/><tagged-backtrace ref="4"/></row>
+        </root>"""
+        counts = {}
+        samples, others, images = module.parse(xml, 42, counts)
+        self.assertEqual(samples, [(1000000, 750000, []), (2000000, 750000, [])])
+        self.assertEqual(counts["stacks"], 0)
+        self.assertEqual(counts["unattributed"], 2)
+        self.assertIn("tagged-backtrace/backtrace/sentinel:2", counts["stack_shapes"])
+        self.assertNotIn("private", str(counts))
+        self.assertEqual((others, images), ([], {}))
+        marks = {"window.flush_done": 0.5, "frame.loop_1": 2.5, "first_window_frame_committed": 3.0}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            module.report("head", samples, 0, marks, 0.1, 3.0)
+        self.assertIn("phase window.flush_done..frame.loop_1 1.5 ms", out.getvalue())
+        self.assertNotIn(" self ", out.getvalue())
+        self.assertNotIn(" binary ", out.getvalue())
+
+    def test_no_cpu_estimate_for_incomplete_or_nonrunning_stackless_rows(self):
+        for state, weight in [("Waiting", "1000000"), ("", "1000000"), ("Running", ""),
+                              ("Running", "unknown"), ("Running", "0")]:
+            with self.subTest(state=state, weight=weight):
+                xml = (f'<root><row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time>'
+                       f'<thread-state>{state}</thread-state><weight>{weight}</weight><sentinel/></row></root>')
+                self.assertEqual(module.parse(xml, 42)[0], [])
+
     def test_images_with_their_load_address(self):
         self.assertEqual(self.images, {"cmux": {"load": "0x102300000", "uuid": "D61F3064-FA02-36DF-8B91-B1D69F7DC881"}})
 
