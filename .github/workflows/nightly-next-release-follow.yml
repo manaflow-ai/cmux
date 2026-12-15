@@ -35,8 +35,9 @@ env:
 jobs:
   check:
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    container: ${{ vars.CI_JOB_CONTAINER }}
+    # A hosted light job (.github/runners.json hosted_light_jobs): it only reads the feed, the tag and the release body,
+    # so it starts at once instead of queueing behind fleet work while the release lags the feed.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       # A short bounded wait keeps this scheduled comparison from turning a spent GitHub budget into a job timeout.
