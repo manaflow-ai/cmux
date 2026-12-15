@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "resolve-nightly-cmux-tui-client",
-  "step": "Bring the mirror-checkout action from the host's git mirror",
-  "plumbing": true
-}

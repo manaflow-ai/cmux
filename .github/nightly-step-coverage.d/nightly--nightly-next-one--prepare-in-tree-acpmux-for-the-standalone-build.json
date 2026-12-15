@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Prepare in-tree acpmux for the standalone build",
-  "nightly_only": "The standalone publisher uses the locally resolved companion directly. Actions starts and joins the in-tree build separately."
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Wait for the nearest deltas and the notes fetch",
-  "plumbing": true
-}

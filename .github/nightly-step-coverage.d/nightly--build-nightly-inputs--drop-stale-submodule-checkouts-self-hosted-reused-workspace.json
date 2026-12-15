@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-inputs",
-  "step": "Drop stale submodule checkouts (self-hosted reused workspace)",
-  "plumbing": true
-}

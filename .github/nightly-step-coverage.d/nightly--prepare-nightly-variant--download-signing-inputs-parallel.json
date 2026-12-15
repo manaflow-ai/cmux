@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "prepare-nightly-variant",
-  "step": "Download signing inputs (parallel)",
-  "plumbing": true
-}

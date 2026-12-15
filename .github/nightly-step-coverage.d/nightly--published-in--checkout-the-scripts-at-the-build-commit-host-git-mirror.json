@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "published-in",
-  "step": "Checkout the scripts at the build commit (host git mirror)",
-  "plumbing": true
-}

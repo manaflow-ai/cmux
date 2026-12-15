@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "check-nightly-webviews",
-  "step": "Report the lint-class webview checks",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate lint-class webview checks are fixed forward on the nightly"
-}

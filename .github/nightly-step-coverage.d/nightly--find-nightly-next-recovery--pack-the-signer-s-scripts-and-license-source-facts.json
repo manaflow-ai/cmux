@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "find-nightly-next-recovery",
-  "step": "Pack the signer's scripts and license source facts",
-  "plumbing": true
-}
