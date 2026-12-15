@@ -16,19 +16,15 @@ struct WrappedShareCard: View {
         ZStack(alignment: .topLeading) {
             palette.base
             Circle().fill(palette.shape)
-                .frame(width: 330, height: 330)
-                .position(x: 330, y: 60)
-            Capsule().fill(palette.shapeAlt)
-                .frame(width: 70, height: 230)
-                .rotationEffect(.degrees(28))
-                .position(x: 330, y: 610)
+                .frame(width: 250, height: 250)
+                .position(x: 345, y: 20)
             VStack(alignment: .leading, spacing: 0) {
                 Text(wl("cmux Wrapped"))
                     .font(.system(size: 17, weight: .black).width(.expanded))
-                    .foregroundStyle(palette.onAccent)
+                    .foregroundStyle(palette.ink)
                 Text(verbatim: String(year.year))
                     .font(.system(size: 64, weight: .black).width(.compressed))
-                    .foregroundStyle(palette.onAccent)
+                    .foregroundStyle(palette.ink)
                     .padding(.top, -6)
                 Spacer(minLength: 10)
                 if year.isEmpty {

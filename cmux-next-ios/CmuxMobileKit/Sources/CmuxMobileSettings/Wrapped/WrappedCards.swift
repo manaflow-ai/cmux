@@ -267,9 +267,8 @@ private struct ClockCard: View {
         if let peak = year.peakHour {
             let persona = WrappedDeck.persona(peakHour: peak)
             Bottom(spacing: 12) {
-                HourDial(hours: year.hours, peak: peak, palette: palette)
-                    .frame(maxWidth: 250, maxHeight: 250)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HourBars(hours: year.hours, peak: peak, palette: palette)
+                    .padding(.bottom, 18)
                 WrappedLine(text: wl("You're a"), palette: palette, size: .title).wrappedRise(1)
                 WrappedSticker(palette: palette, tilt: -5) {
                     Text(persona.title)
@@ -289,44 +288,38 @@ private struct ClockCard: View {
     }
 }
 
-/// A 24-hour sunburst: a thick ray per hour, as long as the sessions started then, the peak in the pop color.
-private struct HourDial: View {
+/// The day in 24 bars, one per hour, as tall as the agents started then; the peak hour in the pop color.
+private struct HourBars: View {
     let hours: [Int]
     let peak: Int
     let palette: WrappedPalette
-    @State private var progress: Double = 0
+    @State private var grown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let maxValue = Double(max(1, hours.max() ?? 1))
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) / 2
-            let inner = radius * 0.22
-            context.fill(Path(ellipseIn: CGRect(x: center.x - inner * 0.8, y: center.y - inner * 0.8, width: inner * 1.6, height: inner * 1.6)),
-                         with: .color(palette.ink))
-            for hour in 0..<24 {
-                let angle = (Double(hour) / 24) * 2 * .pi - .pi / 2
-                let length = (radius - inner) * (0.1 + 0.9 * Double(hours[hour]) / maxValue)
-                var path = Path()
-                path.move(to: CGPoint(x: center.x + inner * cos(angle), y: center.y + inner * sin(angle)))
-                path.addLine(to: CGPoint(x: center.x + (inner + length) * cos(angle), y: center.y + (inner + length) * sin(angle)))
-                context.stroke(path, with: .color(hour == peak ? palette.accent : palette.ink),
-                               style: StrokeStyle(lineWidth: hour == peak ? 16 : 10, lineCap: .round))
+        let maxValue = CGFloat(max(1, hours.max() ?? 1))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Capsule(style: .continuous)
+                        .fill(hour == peak ? palette.accent : palette.ink)
+                        .frame(height: grown ? max(6, 170 * CGFloat(hours[hour]) / maxValue) : 6)
+                        .frame(maxWidth: .infinity)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.35).delay(0.15 + 0.025 * Double(hour)), value: grown)
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        // A Canvas draws its last state, never the frames between: the burst grows and spins into place as a whole.
-        .scaleEffect(0.2 + 0.8 * progress)
-        .rotationEffect(.degrees(-160 * (1 - progress)))
-        .opacity(progress)
-        .onAppear {
-            if reduceMotion {
-                progress = 1
-            } else {
-                withAnimation(.spring(duration: 1.0, bounce: 0.35).delay(0.1)) { progress = 1 }
+            .frame(height: 170, alignment: .bottom)
+            HStack {
+                ForEach([0, 6, 12, 18], id: \.self) { hour in
+                    Text(Calendar.current.date(from: DateComponents(hour: hour))?.formatted(.dateTime.hour()) ?? "\(hour)")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
+        .onAppear { grown = true }
         .accessibilityHidden(true)
     }
 }

@@ -88,7 +88,8 @@ extension WrappedCard {
     /// Which arrangement of shapes sits behind the card.
     var motif: WrappedMotif {
         switch self {
-        case .intro, .summary: return .orbit
+        case .intro: return .orbit
+        case .summary: return .plain
         case .fresh, .pullRequests: return .stairs
         case .agents, .harnesses: return .bigDisc
         case .turns, .models: return .stripes
@@ -106,7 +107,7 @@ extension Color {
     }
 }
 
-enum WrappedMotif { case orbit, stairs, bigDisc, stripes, corner, halfDisc, pills, ring }
+enum WrappedMotif { case plain, orbit, stairs, bigDisc, stripes, corner, halfDisc, pills, ring }
 
 /// The card's ground: one flat color and a few big solid shapes that swing in when the card shows and
 /// then drift slowly (still with Reduce Motion).
@@ -116,12 +117,16 @@ struct WrappedBackground: View {
     let animated: Bool
     @State private var arrived = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 palette.base
-                if animated && !reduceMotion {
+                // At accessibility text sizes the words fill the screen: the ground stays, the shapes go.
+                if typeSize.isAccessibilitySize {
+                    EmptyView()
+                } else if animated && !reduceMotion {
                     TimelineView(.animation(minimumInterval: 1 / 30)) { context in
                         shapes(size: proxy.size, t: context.date.timeIntervalSinceReferenceDate)
                     }
@@ -142,6 +147,7 @@ struct WrappedBackground: View {
         }
     }
 
+    /// Every shape stays in the top third: a card's words sit at the bottom, and never under a shape.
     @ViewBuilder
     private func shapes(size: CGSize, t: Double) -> some View {
         let w = size.width, h = size.height
@@ -149,38 +155,37 @@ struct WrappedBackground: View {
         let turn = Angle.degrees(sin(t * 0.25) * 4)
         let away: CGFloat = arrived ? 0 : 1
         switch motif {
+        case .plain:
+            EmptyView()
         case .orbit:
             Circle().fill(palette.shape)
-                .frame(width: w * 1.1, height: w * 1.1)
-                .position(x: w * 0.95 + away * w, y: h * 0.12 + drift)
+                .frame(width: w * 1.05, height: w * 1.05)
+                .position(x: w * 0.95 + away * w, y: h * 0.1 + drift)
             Circle().fill(palette.shapeAlt)
-                .frame(width: w * 0.42, height: w * 0.42)
-                .position(x: w * 0.08 - away * w, y: h * 0.86 - drift)
+                .frame(width: w * 0.3, height: w * 0.3)
+                .position(x: w * 0.12 - away * w, y: h * 0.3 - drift)
         case .stairs:
             ForEach(0..<4, id: \.self) { step in
-                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(step.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
-                    .frame(width: w * (0.34 + 0.16 * CGFloat(step)), height: h * 0.075)
-                    .position(x: w - w * (0.17 + 0.08 * CGFloat(step)) + away * w, y: h * (0.66 + 0.085 * CGFloat(step)) + drift * 0.3)
+                RoundedRectangle(cornerRadius: 24, style: .continuous).fill(step.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
+                    .frame(width: w * (0.3 + 0.14 * CGFloat(step)), height: h * 0.06)
+                    .position(x: w - w * (0.15 + 0.07 * CGFloat(step)) + 24 + away * w, y: h * (0.12 + 0.07 * CGFloat(step)) + drift * 0.3)
             }
         case .bigDisc:
             Circle().fill(palette.shape)
-                .frame(width: w * 1.25, height: w * 1.25)
-                .position(x: w * 0.78, y: h * 1.02 + away * h * 0.6 + drift)
+                .frame(width: w * 1.1, height: w * 1.1)
+                .position(x: w * 0.2, y: -w * 0.12 - away * w + drift)
         case .stripes:
-            ForEach(0..<5, id: \.self) { band in
+            ForEach(0..<4, id: \.self) { band in
                 Capsule().fill(band.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
-                    .frame(width: w * 1.6, height: h * 0.05)
-                    .rotationEffect(.degrees(-24) + turn)
-                    .position(x: w * 0.75 + away * w * 1.4, y: h * (0.08 + 0.075 * CGFloat(band)) + drift)
+                    .frame(width: w * 1.5, height: h * 0.045)
+                    .rotationEffect(.degrees(-22) + turn)
+                    .position(x: w * 0.8 + away * w * 1.4, y: h * (0.02 + 0.075 * CGFloat(band)) + drift)
             }
         case .corner:
             RoundedRectangle(cornerRadius: 60, style: .continuous).fill(palette.shape)
                 .frame(width: w * 0.9, height: w * 0.9)
                 .rotationEffect(.degrees(18) + turn)
                 .position(x: w * 1.05 + away * w, y: h * 0.06 + drift)
-            Circle().fill(palette.shapeAlt)
-                .frame(width: w * 0.26, height: w * 0.26)
-                .position(x: w * 0.86, y: h * 0.93 + away * h * 0.3 - drift)
         case .halfDisc:
             Circle().fill(palette.shape)
                 .frame(width: w * 1.3, height: w * 1.3)
@@ -188,15 +193,15 @@ struct WrappedBackground: View {
         case .pills:
             ForEach(0..<3, id: \.self) { pill in
                 Capsule().fill(pill == 1 ? palette.shapeAlt : palette.shape)
-                    .frame(width: w * 0.22, height: h * (0.3 + 0.08 * CGFloat(pill)))
+                    .frame(width: w * 0.2, height: h * (0.24 + 0.05 * CGFloat(pill)))
                     .rotationEffect(.degrees(28) + turn)
-                    .position(x: w * (0.68 + 0.17 * CGFloat(pill)), y: h * (0.88 - 0.05 * CGFloat(pill)) + away * h * 0.6 + drift)
+                    .position(x: w * (0.52 + 0.19 * CGFloat(pill)), y: h * (0.08 + 0.03 * CGFloat(pill)) - away * h * 0.5 + drift)
             }
         case .ring:
-            Circle().strokeBorder(palette.shape, lineWidth: w * 0.16)
-                .frame(width: w * 1.2, height: w * 1.2)
+            Circle().strokeBorder(palette.shape, lineWidth: w * 0.14)
+                .frame(width: w * 0.95, height: w * 0.95)
                 .rotationEffect(turn)
-                .position(x: w * 0.9 + away * w, y: h * 0.9 + drift)
+                .position(x: w * 0.98 + away * w, y: h * 0.08 + drift)
         }
     }
 }
