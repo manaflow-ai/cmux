@@ -5841,7 +5841,7 @@
 
 :root[data-settings-look="refined"] .settings .vc-chrome-sheet {
   flex: 1;
-  border-radius: 4px;
+  border-radius: calc(var(--ds-radius-control) - var(--ds-space-1));
   background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
 }
 
@@ -5870,7 +5870,7 @@
 }
 
 :root[data-settings-look="refined"] .settings .vc-chrome-connected-tab-sheet .vc-chrome-sheet {
-  border-radius: 0 4px 4px 4px;
+  border-radius: 0 calc(var(--ds-radius-control) - var(--ds-space-1)) calc(var(--ds-radius-control) - var(--ds-space-1)) calc(var(--ds-radius-control) - var(--ds-space-1));
   background: color-mix(in srgb, var(--polish-ink) 22%, var(--polish-base));
 }
 
