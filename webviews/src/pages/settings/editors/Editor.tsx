@@ -29,6 +29,7 @@ import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
 import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
+import { WebKitSitesEditor, WEBKIT_SITES_KEY } from "./WebKitSitesEditor";
 import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
 import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
@@ -82,6 +83,8 @@ export function Editor(props: EditorProps): ReactNode {
         <UrlEditor {...props} />
       );
     case "host_list":
+      // Sites Moved to WebKit lists the router's built-in WebKit sites above the person's own.
+      if (row.key === WEBKIT_SITES_KEY) return <WebKitSitesEditor {...props} />;
       return <HostListEditor {...props} />;
     case "folder_list":
       return row.key === "agents.chats.roots" ? <ChatRootsEditor {...props} /> : <FolderListEditor {...props} />;
