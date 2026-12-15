@@ -465,7 +465,11 @@ class PullRequestShardsTest(unittest.TestCase):
 
     def test_a_source_touches_the_tests_that_import_it_not_the_always_set(self) -> None:
         self.assertEqual(self.touched("webviews/src/leaf.ts"), ["webviews/test/leaf.test.ts"])
-        self.assertEqual(self.touched("webviews/src/hub.ts"), [])  # only through leaf.ts and other.ts
+        # hub.ts is imported only by leaf.ts and other.ts: one hop reaches no test, two hops (webviews_pr_shards.HOPS,
+        # 2 since cmux-infra#8988) reach the tests importing those two.
+        import webviews_pr_shards as ps  # noqa: PLC0415
+        two = ["webviews/test/leaf.test.ts", "webviews/test/other.test.ts"]
+        self.assertEqual(self.touched("webviews/src/hub.ts"), two if getattr(ps, "HOPS", 1) >= 2 else [])
         self.assertEqual(self.touched("webviews/test/other.test.ts"), ["webviews/test/other.test.ts"])
 
     def test_a_change_outside_webviews_touches_only_the_tests_of_what_names_it(self) -> None:
