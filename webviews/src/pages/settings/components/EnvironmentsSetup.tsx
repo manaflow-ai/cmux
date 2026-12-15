@@ -57,6 +57,7 @@ import { cmuxAccountView } from "./cmuxAccountView";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
+import { WorktreeSetupCard } from "./WorktreeSetupCard";
 
 /** The editor's client over the Settings page's host. */
 function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
@@ -227,11 +228,10 @@ function findMatchingProject(
   const norm = normalizeMatchKey(name);
   const lowerRepo = repo?.trim().toLowerCase();
   if (lowerRepo) {
-    const exactRepo = projects.find((project) => project.repo?.github?.trim().toLowerCase() === lowerRepo);
-    if (exactRepo) return exactRepo;
+    return projects.find((project) => project.repo?.github?.trim().toLowerCase() === lowerRepo);
   }
   const repoLeaf = repo?.split("/").at(-1)?.trim().toLowerCase();
-  return projects.find((project) => {
+  const matches = projects.filter((project) => {
     const pName = project.name.trim().toLowerCase();
     const repoName = project.repo?.name.trim().toLowerCase();
     return (
@@ -242,6 +242,7 @@ function findMatchingProject(
       (repoLeaf !== undefined && (pName === repoLeaf || repoName === repoLeaf))
     );
   });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function primaryDefaultEnvironment(environments: readonly CloudEnvironment[]): CloudEnvironment | undefined {
@@ -849,6 +850,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             )}
           </div>
         </div>
+        {matchedProject && (
+          <WorktreeSetupCard key={`worktree:${matchedProject.path}`} embeddedProject={matchedProject} />
+        )}
         <EnvironmentEditor
           key={shown.id}
           editor={editor}

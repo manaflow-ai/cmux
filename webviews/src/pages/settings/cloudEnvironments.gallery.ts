@@ -2,6 +2,7 @@
 import { settingsPageEntry } from "../../gallery/format";
 import type { CloudEnvironment } from "../cloud/environmentModel";
 import type { AccountsState } from "./ops";
+import type { MockWorktreeProject } from "./mockProvider";
 import { mockCmuxAccount } from "./mockProvider";
 
 /** A signed-in account's Default, set up for a web app: a setup script, variables, a network secret. */
@@ -29,9 +30,23 @@ const sampleTeam: CloudEnvironment = {
   scope: "team",
   name: "api-service",
   is_default: false,
+  repo: "manaflow-ai/api-service",
   setup_script: null,
   env_vars: [{ name: "LOG_LEVEL", value: "info" }],
   secrets: [],
+};
+const sampleLocalProject: MockWorktreeProject = {
+  path: "/Users/example/src/api-service",
+  name: "api-service",
+  repository: { setup: "bun install", run: "bun run dev", include: [".env.local"] },
+  saved: { setup: "bun install --frozen-lockfile", include: ["config/local.json"] },
+  files: [".cmux/worktree.toml"],
+  repo: {
+    root: "/Users/example/src/api-service",
+    top: "/Users/example/src/api-service",
+    name: "api-service",
+    github: "manaflow-ai/api-service",
+  },
 };
 /** Signed out: no team, no other accounts; only cmux's own row offering Sign In. */
 const signedOut: AccountsState = {
@@ -56,12 +71,14 @@ export default settingsPageEntry({
     "projects-setup": {
       section: "projects",
       environments: [sampleTeam, sampleDefault],
+      worktreeProjects: [sampleLocalProject],
       note: "Projects & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
     },
     "projects-setup-linked": {
       section: "projects",
       focus: "env_gallery_team",
       environments: [sampleTeam, sampleDefault],
+      worktreeProjects: [sampleLocalProject],
       note: "Opened from the composer's Cloud options > Environment variables > Open Projects & Setup (`projects/<environment id>`): the chat's environment is the one open, not the Default.",
     },
     "projects-setup-signed-out": {

@@ -10,7 +10,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, changeValue, click } = await import("./testing");
+const { renderPage, settle, changeValue, click, ops } = await import("./testing");
 const { mockDefaultEnvironment, mockTeamEnvironment } = await import("./mockCloudEnvironments");
 const { mockCmuxAccount } = await import("./mockProvider");
 
@@ -193,6 +193,83 @@ test("Add project… picker lists unconfigured local projects, preserves GitHub/
   expect(
     card(page.container).querySelector<HTMLImageElement>(".project-setup-hero-icon img")?.getAttribute("src"),
   ).toBe(avatarDataUrl);
+  page.unmount();
+});
+
+test("a local project detail exposes its saved worktree setup beside Cloud environment variables", async () => {
+  const page = await open((provider) => {
+    provider.worktreeProjects = [
+      {
+        path: "/Users/you/src/web",
+        name: "web",
+        repository: { setup: "bun install", run: "bun dev", include: [".env"] },
+        saved: { setup: "pnpm install", include: ["config/local.json"] },
+        files: [".cmux/worktree.toml"],
+      },
+    ];
+  });
+
+  await click(envRow(page.container, mockTeamEnvironment.id));
+  await settle();
+
+  const local = card(page.container).querySelector<HTMLElement>('[data-card="worktreeSetup"]')!;
+  expect(local).not.toBeNull();
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="setup"] textarea')!.value).toBe(
+    "pnpm install",
+  );
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="include"] textarea')!.value).toBe(
+    "config/local.json",
+  );
+  expect(card(page.container).querySelector('[data-project-setup-part="variables"]')).not.toBeNull();
+  expect(card(page.container).querySelector('[data-project-setup-key="NODE_ENV"]')).not.toBeNull();
+
+  await changeValue(
+    local.querySelector<HTMLTextAreaElement>('[data-worktree-field="run"] textarea')!,
+    "bun dev --watch",
+  );
+  await click(local.querySelector<HTMLButtonElement>('[data-worktree="save"]')!);
+  await settle();
+  expect(ops(page.provider, "cmux.settings.worktree.save")).toEqual([
+    {
+      path: "/Users/you/src/web",
+      worktree: { setup: "pnpm install", run: "bun dev --watch", include: ["config/local.json"] },
+    },
+  ]);
+
+  await click(local.querySelector<HTMLButtonElement>('[data-worktree="clear"]')!);
+  await settle();
+  expect(ops(page.provider, "cmux.settings.worktree.save")).toEqual([
+    {
+      path: "/Users/you/src/web",
+      worktree: { setup: "pnpm install", run: "bun dev --watch", include: ["config/local.json"] },
+    },
+    { path: "/Users/you/src/web", worktree: null },
+  ]);
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="setup"] textarea')!.value).toBe("");
+  expect(local.querySelector<HTMLTextAreaElement>('[data-worktree-field="include"] textarea')!.value).toBe("");
+  expect(local.querySelector('[data-worktree="clear"]')).toBeNull();
+  page.unmount();
+});
+
+test("a repo-linked environment does not attach a same-name project from another GitHub owner", async () => {
+  const page = await open((provider) => {
+    provider.cloudEnvironments.environments = [{ ...mockTeamEnvironment, repo: "acme/web" }, mockDefaultEnvironment];
+    provider.worktreeProjects = [
+      {
+        path: "/Users/you/src/web",
+        name: "web",
+        repository: { setup: "bun install" },
+        saved: { setup: "pnpm install" },
+        files: [".cmux/worktree.toml"],
+        repo: { root: "/Users/you/src/web", top: "/Users/you/src/web", name: "web", github: "other/web" },
+      },
+    ];
+  });
+
+  await click(envRow(page.container, mockTeamEnvironment.id));
+  await settle();
+  expect(card(page.container).querySelector('[data-project-setup-part="local"]')).toBeNull();
+  expect(card(page.container).querySelector('[data-card="worktreeSetup"]')).toBeNull();
   page.unmount();
 });
 
