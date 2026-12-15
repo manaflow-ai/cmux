@@ -28,14 +28,15 @@
 // lane VM, past the runner's 900 s cap a file can declare (scripts/ci/run-webviews-tests.sh). So PARTS files
 // (layout-every-case-browser-N.test.ts), each playing every PARTS-th case of layoutCases() and every
 // PARTS-th planted-jump control. On the frames' clock a busy CPU makes a part slower, not its flags
-// different, so the parts run beside other files.
+// different, so the parts run beside other files. Each part file calls requireBrowserLane itself, so the
+// runner pools it with the browser files (a quarter of a shard's jobs), not the plain ones: as plain files all
+// twelve started at once, each with its own dev server and Chrome, and ran a 96 GiB fleet runner out of memory.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright";
 import { CONTROL, layoutCases, type LayoutCaseResult } from "../../src/agent-session/acpmux/sim/layoutCases";
 import { FramesUnsupported, open120Hz, type Frames120 } from "./frames120";
-import { requireBrowserLane } from "./requireBrowserLane";
 import { warmViteServer } from "./warmDevServer";
 
 /** The parts the case space is split into; layout-every-case-browser-1..PARTS.test.ts each run one. */
@@ -104,90 +105,90 @@ async function framesClockHere(file: string): Promise<boolean> {
   }
 }
 
+/** Registers part `part`'s tests. The part file calls it inside its own requireBrowserLane: the CI runner
+ *  (scripts/ci/run-webviews-tests.sh) pools a file as a browser file by that call in the file itself. */
 export async function layoutEveryCase({ file, part }: { file: string; part: number }): Promise<void> {
-  await requireBrowserLane(file, async () => {
-    setDefaultTimeout(600_000);
-    if (!(await framesClockHere(file))) return;
-    const webviews = path.resolve(import.meta.dir, "../..");
-    const baseline = JSON.parse(readFileSync(path.join(webviews, "test/layout-every-case-baseline.json"), "utf8")) as {
-      flags: Record<string, number>;
-    };
-    let server: CaseServer | undefined;
-    let frames: Frames120 | undefined;
-    beforeAll(async () => {
-      server = await caseServer();
-      frames = await openCasePage(server.origin, "layout-every-case");
-    });
-
-    const picks = process.env.LAYOUT_CASES?.split(",").filter(Boolean);
-    // Every PARTS-th case, and every PARTS-th planted-jump control apart from them, so each part has a control.
-    const all = layoutCases();
-    const mine = (list: typeof all) => list.filter((_, index) => index % PARTS === part - 1);
-    const cases = [
-      ...mine(all.filter((spec) => spec.perturbation !== CONTROL)),
-      ...mine(all.filter((spec) => spec.perturbation === CONTROL)),
-    ].filter(
-      (spec) => !picks || picks.some((pick) => (pick.endsWith("/") ? spec.id.startsWith(pick) : spec.id === pick)),
-    );
-    const results: LayoutCaseResult[] = [];
-    const out =
-      process.env.LAYOUT_CASES_OUT ??
-      (process.env.FAST_CHECKS_OUT
-        ? path.join(process.env.FAST_CHECKS_OUT, `layout-every-case-${part}.json`)
-        : undefined);
-    afterAll(async () => {
-      await frames?.close();
-      await server?.close();
-      const control = results.filter((result) => result.id.split("/")[1] === CONTROL);
-      const real = results.filter((result) => !control.includes(result));
-      const flagged = real.filter((result) => result.flags.length);
-      const total = real.reduce((sum, result) => sum + result.flags.length, 0);
-      console.log(
-        `layout-every-case part ${part}/${PARTS}: ${real.length} cases run, ${flagged.length} flag a shift, ${total} flags in all, ` +
-          `${results.filter((result) => result.error).length} errors; control: ` +
-          `${control.filter((result) => result.flags.length).length}/${control.length} planted jumps caught`,
-      );
-      for (const result of results)
-        console.log(
-          `  ${result.id.padEnd(40)} steps ${String(result.steps).padStart(3)}  frames ${String(result.frames).padStart(5)}  flags ${String(result.flags.length).padStart(3)}  worst ${result.worst}px${result.error ? `  ERROR ${result.error}` : ""}`,
-        );
-      if (out)
-        writeFileSync(
-          out,
-          JSON.stringify(
-            {
-              cases: real.length,
-              flagged: flagged.length,
-              total,
-              control: control.map((result) => [result.id, result.flags.length]),
-              results,
-            },
-            null,
-            1,
-          ),
-        );
-    });
-
-    for (const spec of cases)
-      test(`layout case ${spec.id}: no unprovoked shift over 1px unless its baseline lists one`, async () => {
-        const result = await playCase(frames!.page, spec.id);
-        results.push(result);
-        const listed = spec.id in baseline.flags;
-        const allowed = baseline.flags[spec.id] ?? 0;
-        if (result.flags.length)
-          console.log(
-            `${spec.id}: ${result.flags.length} flags (baseline ${allowed}): ${flagLines(result).slice(0, 6).join("; ")}`,
-          );
-        if (listed && !result.flags.length)
-          console.log(`${spec.id}: no shift now (baseline lists ${allowed}); drop it from the baseline`);
-        if (process.env.LAYOUT_CASES_REPORT === "1") return;
-        expect(result.error).toBeUndefined();
-        // The control plants a jump: a detector that misses it would pass every other case blind.
-        if (spec.perturbation === CONTROL) return expect(result.flags.length).toBeGreaterThan(0);
-        // A listed case already shifts; one the baseline does not list must not.
-        if (!listed) expect(flagLines(result)).toEqual([]);
-      });
+  setDefaultTimeout(600_000);
+  if (!(await framesClockHere(file))) return;
+  const webviews = path.resolve(import.meta.dir, "../..");
+  const baseline = JSON.parse(readFileSync(path.join(webviews, "test/layout-every-case-baseline.json"), "utf8")) as {
+    flags: Record<string, number>;
+  };
+  let server: CaseServer | undefined;
+  let frames: Frames120 | undefined;
+  beforeAll(async () => {
+    server = await caseServer();
+    frames = await openCasePage(server.origin, "layout-every-case");
   });
+
+  const picks = process.env.LAYOUT_CASES?.split(",").filter(Boolean);
+  // Every PARTS-th case, and every PARTS-th planted-jump control apart from them, so each part has a control.
+  const all = layoutCases();
+  const mine = (list: typeof all) => list.filter((_, index) => index % PARTS === part - 1);
+  const cases = [
+    ...mine(all.filter((spec) => spec.perturbation !== CONTROL)),
+    ...mine(all.filter((spec) => spec.perturbation === CONTROL)),
+  ].filter(
+    (spec) => !picks || picks.some((pick) => (pick.endsWith("/") ? spec.id.startsWith(pick) : spec.id === pick)),
+  );
+  const results: LayoutCaseResult[] = [];
+  const out =
+    process.env.LAYOUT_CASES_OUT ??
+    (process.env.FAST_CHECKS_OUT
+      ? path.join(process.env.FAST_CHECKS_OUT, `layout-every-case-${part}.json`)
+      : undefined);
+  afterAll(async () => {
+    await frames?.close();
+    await server?.close();
+    const control = results.filter((result) => result.id.split("/")[1] === CONTROL);
+    const real = results.filter((result) => !control.includes(result));
+    const flagged = real.filter((result) => result.flags.length);
+    const total = real.reduce((sum, result) => sum + result.flags.length, 0);
+    console.log(
+      `layout-every-case part ${part}/${PARTS}: ${real.length} cases run, ${flagged.length} flag a shift, ${total} flags in all, ` +
+        `${results.filter((result) => result.error).length} errors; control: ` +
+        `${control.filter((result) => result.flags.length).length}/${control.length} planted jumps caught`,
+    );
+    for (const result of results)
+      console.log(
+        `  ${result.id.padEnd(40)} steps ${String(result.steps).padStart(3)}  frames ${String(result.frames).padStart(5)}  flags ${String(result.flags.length).padStart(3)}  worst ${result.worst}px${result.error ? `  ERROR ${result.error}` : ""}`,
+      );
+    if (out)
+      writeFileSync(
+        out,
+        JSON.stringify(
+          {
+            cases: real.length,
+            flagged: flagged.length,
+            total,
+            control: control.map((result) => [result.id, result.flags.length]),
+            results,
+          },
+          null,
+          1,
+        ),
+      );
+  });
+
+  for (const spec of cases)
+    test(`layout case ${spec.id}: no unprovoked shift over 1px unless its baseline lists one`, async () => {
+      const result = await playCase(frames!.page, spec.id);
+      results.push(result);
+      const listed = spec.id in baseline.flags;
+      const allowed = baseline.flags[spec.id] ?? 0;
+      if (result.flags.length)
+        console.log(
+          `${spec.id}: ${result.flags.length} flags (baseline ${allowed}): ${flagLines(result).slice(0, 6).join("; ")}`,
+        );
+      if (listed && !result.flags.length)
+        console.log(`${spec.id}: no shift now (baseline lists ${allowed}); drop it from the baseline`);
+      if (process.env.LAYOUT_CASES_REPORT === "1") return;
+      expect(result.error).toBeUndefined();
+      // The control plants a jump: a detector that misses it would pass every other case blind.
+      if (spec.perturbation === CONTROL) return expect(result.flags.length).toBeGreaterThan(0);
+      // A listed case already shifts; one the baseline does not list must not.
+      if (!listed) expect(flagLines(result)).toEqual([]);
+    });
 }
 
 /**
@@ -196,38 +197,36 @@ export async function layoutEveryCase({ file, part }: { file: string; part: numb
  * count in the baseline means something and a flag a change adds is the change's, not the frames'.
  */
 export async function layoutEveryCaseRerun({ file, ids, runs }: { file: string; ids: string[]; runs: number }) {
-  await requireBrowserLane(file, async () => {
-    setDefaultTimeout(600_000);
-    if (!(await framesClockHere(file))) return;
-    let server: CaseServer | undefined;
-    beforeAll(async () => {
-      server = await caseServer();
-    });
-    afterAll(async () => {
-      await server?.close();
-    });
-    for (const id of ids)
-      test(`layout case ${id}: ${runs} runs of the same tree flag the same`, async () => {
-        const played: { flags: string[]; frames: number }[] = [];
-        let onFramesClock = true;
-        for (let run = 0; run < runs; run += 1) {
-          const frames = await openCasePage(server!.origin, `layout-every-case rerun ${id}`);
-          try {
-            const result = await playCase(frames.page, id);
-            expect(result.error).toBeUndefined();
-            played.push({ flags: flagLines(result), frames: result.frames });
-            onFramesClock &&= await frames.page.evaluate(() => "__frameIdle" in window);
-          } finally {
-            await frames.close();
-          }
-        }
-        console.log(
-          `layout-every-case rerun ${id}: flags ${played.map((run) => run.flags.length).join(", ")}; ` +
-            `frames ${played.map((run) => run.frames).join(", ")}`,
-        );
-        // The page drew on the frames' clock (frameClock.ts), not the host's.
-        expect(onFramesClock).toBe(true);
-        for (const run of played.slice(1)) expect(run).toEqual(played[0]!);
-      });
+  setDefaultTimeout(600_000);
+  if (!(await framesClockHere(file))) return;
+  let server: CaseServer | undefined;
+  beforeAll(async () => {
+    server = await caseServer();
   });
+  afterAll(async () => {
+    await server?.close();
+  });
+  for (const id of ids)
+    test(`layout case ${id}: ${runs} runs of the same tree flag the same`, async () => {
+      const played: { flags: string[]; frames: number }[] = [];
+      let onFramesClock = true;
+      for (let run = 0; run < runs; run += 1) {
+        const frames = await openCasePage(server!.origin, `layout-every-case rerun ${id}`);
+        try {
+          const result = await playCase(frames.page, id);
+          expect(result.error).toBeUndefined();
+          played.push({ flags: flagLines(result), frames: result.frames });
+          onFramesClock &&= await frames.page.evaluate(() => "__frameIdle" in window);
+        } finally {
+          await frames.close();
+        }
+      }
+      console.log(
+        `layout-every-case rerun ${id}: flags ${played.map((run) => run.flags.length).join(", ")}; ` +
+          `frames ${played.map((run) => run.frames).join(", ")}`,
+      );
+      // The page drew on the frames' clock (frameClock.ts), not the host's.
+      expect(onFramesClock).toBe(true);
+      for (const run of played.slice(1)) expect(run).toEqual(played[0]!);
+    });
 }

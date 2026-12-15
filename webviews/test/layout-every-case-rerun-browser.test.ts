@@ -4,9 +4,9 @@
 // 41 and 44), and a wheel burst, each played three times in a fresh browser on the frames' clock.
 // Leo, 2026-12-15: "make sure you have lots of virtual clock and optimized fast meaningful ci".
 import { layoutEveryCaseRerun } from "./support/layoutEveryCase";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 
-await layoutEveryCaseRerun({
-  file: "layout-every-case-rerun-browser.test.ts",
-  ids: ["huge/zoom", "table/zoom", "code-fence/scroll-burst"],
-  runs: 3,
-});
+const file = "layout-every-case-rerun-browser.test.ts";
+await requireBrowserLane(file, () =>
+  layoutEveryCaseRerun({ file, ids: ["huge/zoom", "table/zoom", "code-fence/scroll-burst"], runs: 3 }),
+);
