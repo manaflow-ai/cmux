@@ -13,7 +13,8 @@
 #
 # Prints one `WEBVIEW-BUILD <phase> <seconds>` line per phase (and `WEBVIEW-BUILD-FAIL <phase> <exit>` for a phase
 # that failed). WBP_ONLY=xtrace runs only the agent pane and pages builders under bash -x, with the shell's time by
-# command (`xtrace.*.word.*`). Builds only: run it on the CI fleet, never on a lane host or a laptop:
+# command (`xtrace.*.word.*`). WBP_ONLY=e2e stops after the end-to-end phases (clean, no-op, leaf edit, revert),
+# the before/after of a build change; CMUX_VITE_TRANSFORM_CACHE=off passes through to them. Builds only: run it on the CI fleet, never on a lane host or a laptop:
 #
 #   cmux-ci test --not-tests --timeout 3600 --artifact /tmp/wbp -- bash scripts/measure/webview-bundle-profile.sh
 #
@@ -24,6 +25,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${FAST_CHECKS_OUT:-${TMPDIR:-/tmp}/wbp}"
 mkdir -p "$OUT/logs"
 SCR="$(mktemp -d "${TMPDIR:-/tmp}/wbp.XXXXXX")"
+# build-web-bundles.sh keeps the React Compiler's output under XDG_CACHE_HOME: a fresh one per run, so a clean
+# build starts with no compiler cache from an earlier run on this host.
+export XDG_CACHE_HOME="$SCR/xdg-cache"
 LEAF=""
 cleanup() {
   [ -n "$LEAF" ] && git -C "$ROOT" checkout -q -- "$LEAF" 2>/dev/null
@@ -150,6 +154,7 @@ edit_leaf
 phase e2e.edit_leaf "$BWB" && builder_lines e2e.edit_leaf "$OUT/logs/e2e.edit_leaf.log"
 git -C "$ROOT" checkout -q -- "$LEAF"
 phase e2e.revert_leaf "$BWB"
+[ "${WBP_ONLY:-}" = e2e ] && exit 0
 
 # 2. The stages alone.
 phase noop.key_stamp python3 "$ROOT/scripts/cmux-next/web-bundle-key.py" "$ROOT" --stamp
