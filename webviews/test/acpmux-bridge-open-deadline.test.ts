@@ -219,7 +219,7 @@ test("a stalled permission refresh probes the local daemon on the chat-open dead
   try {
     client.permissions.configure(true);
     client.permissions.select("gemini-chat");
-    void client.permissions.refresh();
+    void client.permissions.refresh().catch(() => {});
     await flush();
     expect(readAt).toBeDefined();
     // Advance past both thresholds so a regression reports the actual probe time.
