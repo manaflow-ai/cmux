@@ -250,9 +250,12 @@ public final class RemoteLayerPaneView: NSView {
         let root = root
         // The helper draws a new size in step by the vsync this frame of cmux's makes.
         let screen = window?.screen
-        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: DispatchTime.now().uptimeNanoseconds, last: screen?.lastDisplayUpdateTimestamp ?? 0,
-                                                           period: screen?.displayUpdateGranularity ?? 0)
-        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
+        let now = DispatchTime.now().uptimeNanoseconds
+        let last = screen?.lastDisplayUpdateTimestamp ?? 0, period = screen?.displayUpdateGranularity ?? 0
+        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: now, last: last, period: period, margin: session?.resizing.margin)
+        let live = inLiveResize
+        let stamp = RemoteLayerFenceStamp(asked: now, vsync: UInt64(max(last, 0) * 1e9), period: UInt64(max(period, 0) * 1e9), live: live)
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: live, stamp: stamp,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 

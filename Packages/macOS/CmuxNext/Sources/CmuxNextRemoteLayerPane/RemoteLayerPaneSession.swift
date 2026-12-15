@@ -253,11 +253,11 @@ public final class RemoteLayerPaneSession {
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
     /// `source` (the pane's window context), to draw by `deadline`: the window's frame with that size then shows
     /// together with the helper's picture of it (``RemoteLayerPaneFences``); not in a window's `liveResize`.
-    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
+    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false, stamp: RemoteLayerFenceStamp = .init(), fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
         pictures.forget()
         guard helloSent, let channel else { return sendHelloIfReady() }
         var geometry = geometry
-        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000, liveResize: liveResize) {
+        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000, liveResize: liveResize, size: (geometry.width, geometry.height), stamp: stamp) {
             geometry.fence = fence
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
         } else if sizeChanged { view.fenceReleased(nil) }
@@ -308,7 +308,7 @@ public final class RemoteLayerPaneSession {
         case .resized(let resized):
             resizing.resized(resized)
             view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence, canvasHeight: resized.canvasHeight)
-        case .fenceReleased(let released): view.fenceReleased(released.fence)
+        case .fenceReleased(let released): resizing.released(released.fence); view.fenceReleased(released.fence)
         case .cursor(let cursor): view.applyCursor(cursor)
         case .textState(let state): view.textState = state
         case .dragReply(let reply): view.dragReply(reply)

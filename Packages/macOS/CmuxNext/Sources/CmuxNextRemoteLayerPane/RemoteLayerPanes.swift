@@ -27,6 +27,9 @@ public final class RemoteLayerPanes {
     nonisolated let ownCode: RemoteLayerOwnCode
     /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``).
     public let embedded = RemoteLayerEmbeddedApp()
+    /// One fence per commit of a window for every pane in it, when a DEV comparison asks (`debug.remote_layer resize
+    /// {shared_fence: true}`).
+    let sharedFences = RemoteLayerSharedFences()
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: TabImage)] = [:]
@@ -134,7 +137,8 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing}`. The
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing, shared_fence,
+    /// margin_ms, adaptive, trace}`. The
     /// reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
@@ -168,6 +172,14 @@ public final class RemoteLayerPanes {
             if let paces = params["live_pacing"] as? Bool { session.view.sizePacer.pacesLiveResize = paces }
             // The helper's time to draw each size in step; 0: a frame of the pane's screen.
             if let budget = (params["budget_ms"] as? NSNumber)?.doubleValue { session.resizing.budget = budget > 0 ? .milliseconds(budget) : nil }
+            // true: one fence per commit of the window, shared by every pane in it (RemoteLayerSharedFences).
+            if let shared = params["shared_fence"] as? Bool { session.resizing.sharedFences = shared ? sharedFences : nil }
+            // The deadline's margin before the vsync; 0: an eighth of a frame, at least 2 ms.
+            if let margin = (params["margin_ms"] as? NSNumber)?.doubleValue { session.resizing.margin = margin > 0 ? margin / 1000 : nil }
+            // true: fences only for a helper that drew its newest sizes by their deadlines.
+            if let adaptive = params["adaptive"] as? Bool { session.resizing.adaptive = adaptive }
+            // true: remoteLayer.state carries each fence's timing (fence_trace).
+            if let trace = params["trace"] as? Bool { session.resizing.tracing = trace }
         case "sweep":
             let seconds = (params["seconds"] as? NSNumber)?.doubleValue ?? 6, period = (params["period"] as? NSNumber)?.doubleValue ?? 2
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }
