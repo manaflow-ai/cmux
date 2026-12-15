@@ -72,11 +72,7 @@ impl Window {
         if self.guests.is_empty() {
             return self.workspace_ids.clone();
         }
-        self.workspace_ids
-            .iter()
-            .filter(|id| !self.guests.contains(*id))
-            .cloned()
-            .collect()
+        self.workspace_ids.iter().filter(|id| !self.guests.contains(*id)).cloned().collect()
     }
 }
 
@@ -124,10 +120,7 @@ pub fn merged(ids: &[String], adding: &[String], rank: &HashMap<&str, usize>) ->
         Some(r) => (0, *r, 0),
         None => (1, 0, *offset),
     });
-    items
-        .into_iter()
-        .map(|(_, element)| element.clone())
-        .collect()
+    items.into_iter().map(|(_, element)| element.clone()).collect()
 }
 
 /// Whether `window` owns `workspace`: lists it, not as a guest.
@@ -146,11 +139,7 @@ fn rank_of(live: &[String]) -> HashMap<&str, usize> {
 impl Registry {
     pub fn new(windows: Vec<Window>) -> Self {
         let recency = windows.iter().map(|w| w.id.clone()).collect();
-        Registry {
-            windows,
-            recency,
-            ..Default::default()
-        }
+        Registry { windows, recency, ..Default::default() }
     }
 
     /// Owning window by workspace id: the first window that lists it as its own, never as a guest.
@@ -192,8 +181,7 @@ impl Registry {
 
     /// Whether window `id` lists `workspace` as a guest.
     pub fn is_guest(&self, workspace: &str, id: &str) -> bool {
-        self.window(id)
-            .is_some_and(|w| w.guests.contains(workspace))
+        self.window(id).is_some_and(|w| w.guests.contains(workspace))
     }
 
     pub fn open_windows(&self) -> impl Iterator<Item = &Window> {
@@ -220,24 +208,14 @@ impl Registry {
         self.recency
             .iter()
             .find(|id| open.contains(id.as_str()))
-            .or_else(|| {
-                self.windows
-                    .iter()
-                    .map(|w| &w.id)
-                    .find(|id| open.contains(id.as_str()))
-            })
+            .or_else(|| self.windows.iter().map(|w| &w.id).find(|id| open.contains(id.as_str())))
             .cloned()
     }
 
     /// The most recently active of `ids` (the first such on ties and for unknown ids), None when
     /// empty.
     pub fn most_recent(&self, ids: &[String]) -> Option<String> {
-        let place = |id: &String| {
-            self.recency
-                .iter()
-                .position(|r| r == id)
-                .unwrap_or(usize::MAX)
-        };
+        let place = |id: &String| self.recency.iter().position(|r| r == id).unwrap_or(usize::MAX);
         let (mut best, rest) = ids.split_first()?;
         for id in rest {
             if place(id) < place(best) {
@@ -256,11 +234,9 @@ impl Registry {
     pub fn crosses_incognito(&self, workspace_ids: &[String], id: &str) -> bool {
         let target = self.is_incognito(id);
         let owners = self.owners();
-        workspace_ids.iter().any(|w| {
-            owners
-                .get(w.as_str())
-                .is_some_and(|o| self.is_incognito(o) != target)
-        })
+        workspace_ids
+            .iter()
+            .any(|w| owners.get(w.as_str()).is_some_and(|o| self.is_incognito(o) != target))
     }
 
     /// Descriptions of broken invariants (empty when consistent).
@@ -277,21 +253,14 @@ impl Registry {
                 }
                 seen.insert(id, &window.id);
             }
-            if !window
-                .guests
-                .iter()
-                .all(|g| window.workspace_ids.contains(g))
-            {
+            if !window.guests.iter().all(|g| window.workspace_ids.contains(g)) {
                 problems.push(format!("{} has a guest it does not list", window.id));
             }
         }
         for window in &self.windows {
             for id in &window.guests {
                 if seen.get(id.as_str()).is_none_or(|o| *o == window.id) {
-                    problems.push(format!(
-                        "{id} is a guest of {} with no other owner",
-                        window.id
-                    ));
+                    problems.push(format!("{id} is a guest of {} with no other owner", window.id));
                 }
             }
         }
@@ -367,14 +336,10 @@ impl Registry {
     /// With `keeps_group` false a non-last window's workspaces move to the most recent other open
     /// window. An incognito window closes for good, and its workspaces are `discarded`.
     pub fn close(&mut self, id: &str, keeps_group: bool) -> Changes {
-        let Some(closing) = self.window(id) else {
-            return Changes::default();
-        };
+        let Some(closing) = self.window(id) else { return Changes::default() };
         if self.is_incognito(id) {
-            let changes = Changes {
-                discarded: closing.workspace_ids.clone(),
-                ..Changes::default()
-            };
+            let changes =
+                Changes { discarded: closing.workspace_ids.clone(), ..Changes::default() };
             self.discarding.extend(changes.discarded.iter().cloned());
             self.remove(id);
             return changes;
@@ -383,9 +348,7 @@ impl Registry {
             return self.merge(id, &heir);
         }
         let mut changes = self.hand_over_shared(id);
-        let Some(closing) = self.window_mut(id) else {
-            return changes;
-        };
+        let Some(closing) = self.window_mut(id) else { return changes };
         if closing.workspace_ids.is_empty() {
             self.remove(id);
             changes.emptied.push(id.to_string());
@@ -415,9 +378,7 @@ impl Registry {
     /// guest is owned by the first such window from now on, and `id` lists none of its guests.
     fn hand_over_shared(&mut self, id: &str) -> Changes {
         let mut changes = Changes::default();
-        let Some(closing) = self.window(id) else {
-            return changes;
-        };
+        let Some(closing) = self.window(id) else { return changes };
         let owned = closing.owned_ids();
         let mut handed = HashSet::new();
         for workspace in owned {
@@ -429,18 +390,12 @@ impl Registry {
                 continue;
             };
             heir.guests.remove(&workspace);
-            changes
-                .moved
-                .entry(heir.id.clone())
-                .or_default()
-                .push(workspace.clone());
+            changes.moved.entry(heir.id.clone()).or_default().push(workspace.clone());
             handed.insert(workspace);
         }
         if let Some(window) = self.window_mut(id) {
             let guests = std::mem::take(&mut window.guests);
-            window
-                .workspace_ids
-                .retain(|w| !handed.contains(w) && !guests.contains(w));
+            window.workspace_ids.retain(|w| !handed.contains(w) && !guests.contains(w));
         }
         changes
     }
@@ -457,9 +412,7 @@ impl Registry {
             guests
                 .iter()
                 .filter(|workspace| {
-                    let Some(owner) = owners.get(workspace.as_str()) else {
-                        return false;
-                    };
+                    let Some(owner) = owners.get(workspace.as_str()) else { return false };
                     if self.is_incognito(owner) || !self.window(owner).is_some_and(|w| w.is_open) {
                         return false;
                     }
@@ -481,9 +434,7 @@ impl Registry {
     /// owns, that no other window owns, or of a closed or unknown window are skipped. A window
     /// that owns nothing keeps the guests it has when the new set is empty.
     pub fn set_guests(&mut self, guests: &[String], id: &str) {
-        let Some(current) = self.window(id) else {
-            return;
-        };
+        let Some(current) = self.window(id) else { return };
         if !current.is_open {
             return;
         }
@@ -495,16 +446,12 @@ impl Registry {
                 .cloned()
                 .collect()
         };
-        let Some(current) = self.window(id) else {
-            return;
-        };
+        let Some(current) = self.window(id) else { return };
         if wanted == current.guests {
             return;
         }
         let mut window = current.clone();
-        window
-            .workspace_ids
-            .retain(|w| !window.guests.contains(w) || wanted.contains(w));
+        window.workspace_ids.retain(|w| !window.guests.contains(w) || wanted.contains(w));
         let mut listed: HashSet<String> = window.workspace_ids.iter().cloned().collect();
         for workspace in guests {
             if wanted.contains(workspace) && listed.insert(workspace.clone()) {
@@ -556,9 +503,7 @@ impl Registry {
 
     /// Opens closed window `id` again; false when it is not a closed window.
     pub fn reopen_id(&mut self, id: &str) -> bool {
-        let Some(window) = self.window_mut(id) else {
-            return false;
-        };
+        let Some(window) = self.window_mut(id) else { return false };
         if window.is_open {
             return false;
         }
@@ -584,9 +529,7 @@ impl Registry {
     }
 
     pub fn set_geometry(&mut self, id: &str, frame: Option<Frame>, display: Option<String>) {
-        let Some(window) = self.window_mut(id) else {
-            return;
-        };
+        let Some(window) = self.window_mut(id) else { return };
         window.frame = frame;
         if let Some(display) = display {
             window.display = Some(display);
@@ -596,8 +539,7 @@ impl Registry {
     // Membership
 
     /// Moves `workspace_ids` into window `id`, before `anchor` when it is already there (else
-    /// appended). Windows left empty close, and so does a window left owning nothing that only
-    /// lists guests. Nothing moves across incognito and normal windows.
+    /// appended). Windows left empty close. Nothing moves across incognito and normal windows.
     pub fn move_into(
         &mut self,
         workspace_ids: &[String],
@@ -611,30 +553,37 @@ impl Registry {
             return Changes::default();
         }
         let mut changes = Changes::default();
-        // The windows that own a moved workspace: one left owning nothing closes even while it
-        // still lists guests of its shared space (a view, which never owned one, stays).
+        let taken = self.detach(workspace_ids, Some(id));
+        let Some(window) = self.window_mut(id) else { return changes };
+        let ids = &mut window.workspace_ids;
+        let slot = anchor.and_then(|a| ids.iter().position(|w| w == a)).unwrap_or(ids.len());
+        ids.splice(slot..slot, taken.iter().cloned());
+        changes.moved.insert(id.to_string(), taken);
+        changes.emptied = self.close_emptied();
+        changes
+    }
+
+    /// The Move action: [`Registry::move_into`], then the windows that owned a moved workspace and
+    /// now own none close too, even while they still list guests of their shared space, as a
+    /// gather's givers do. A view, which never owned one, is no giver and stays.
+    pub fn move_workspaces(
+        &mut self,
+        workspace_ids: &[String],
+        id: &str,
+        anchor: Option<&str>,
+    ) -> Changes {
         let givers: Vec<String> = self
             .windows
             .iter()
             .filter(|w| w.id != id && workspace_ids.iter().any(|ws| owns(w, ws)))
             .map(|w| w.id.clone())
             .collect();
-        let taken = self.detach(workspace_ids, Some(id));
-        let Some(window) = self.window_mut(id) else {
+        let mut changes = self.move_into(workspace_ids, id, anchor);
+        if changes.moved.is_empty() {
             return changes;
-        };
-        let ids = &mut window.workspace_ids;
-        let slot = anchor
-            .and_then(|a| ids.iter().position(|w| w == a))
-            .unwrap_or(ids.len());
-        ids.splice(slot..slot, taken.iter().cloned());
-        changes.moved.insert(id.to_string(), taken);
-        changes.emptied = self.close_emptied();
+        }
         for giver in givers {
-            if self
-                .window(&giver)
-                .is_some_and(|w| w.owned_ids().is_empty())
-            {
+            if self.window(&giver).is_some_and(|w| w.owned_ids().is_empty()) {
                 self.remove(&giver);
                 changes.emptied.push(giver);
             }
@@ -659,20 +608,15 @@ impl Registry {
         let mut changes = Changes::default();
         let rank = rank_of(live);
         for window in &mut self.windows {
-            let kept: Vec<String> = window
-                .workspace_ids
-                .iter()
-                .filter(|w| !dead.contains(*w))
-                .cloned()
-                .collect();
+            let kept: Vec<String> =
+                window.workspace_ids.iter().filter(|w| !dead.contains(*w)).cloned().collect();
             window.workspace_ids = merged(&kept, &[], &rank);
             if !window.guests.is_empty() {
                 window.guests.retain(|g| !dead.contains(g));
             }
         }
         let live_set: HashSet<&str> = live.iter().map(String::as_str).collect();
-        self.discarding
-            .retain(|d| live_set.contains(d.as_str()) && !dead.contains(d));
+        self.discarding.retain(|d| live_set.contains(d.as_str()) && !dead.contains(d));
         let owned: HashSet<String> = self
             .owners()
             .keys()
@@ -707,12 +651,8 @@ impl Registry {
             moved.entry(heir).or_default().push(orphan.clone());
         }
         for heir in &heirs {
-            let Some(orphans) = moved.get(heir) else {
-                continue;
-            };
-            let Some(window) = self.window_mut(heir) else {
-                continue;
-            };
+            let Some(orphans) = moved.get(heir) else { continue };
+            let Some(window) = self.window_mut(heir) else { continue };
             window.workspace_ids = merged(&window.workspace_ids, orphans, &rank);
         }
         changes.moved = moved.into_iter().collect();
@@ -824,11 +764,7 @@ impl Registry {
 
 /// One transition or query, as the app asks it over the JSON channel.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
     OpenWindow {
         id: String,
@@ -954,13 +890,9 @@ impl Registry {
         use serde_json::{Value, json};
         let mut value = Value::Null;
         let changes = match action {
-            Action::OpenWindow {
-                id,
-                workspace_ids,
-                frame,
-                display,
-                behind,
-            } => self.open_window(&id, &workspace_ids, frame, display, behind),
+            Action::OpenWindow { id, workspace_ids, frame, display, behind } => {
+                self.open_window(&id, &workspace_ids, frame, display, behind)
+            }
             Action::Close { id, keeps_group } => self.close(&id, keeps_group),
             Action::ReleaseClosed { id } => self.release_closed(&id),
             Action::OpenView { id, guests } => {
@@ -995,24 +927,15 @@ impl Registry {
                 self.set_geometry(&id, frame, display);
                 Changes::default()
             }
-            Action::Move {
-                id,
-                workspace_ids,
-                anchor,
-            } => self.move_into(&workspace_ids, &id, anchor.as_deref()),
-            Action::Reconcile {
-                live,
-                dead,
-                placements,
-                held,
-                behind,
-                fallback_window,
-            } => self.reconcile(&live, &dead, &placements, &held, &behind, &fallback_window),
-            Action::Gather {
-                id,
-                workspace_ids,
-                givers,
-            } => self.gather(&workspace_ids, &id, &givers),
+            Action::Move { id, workspace_ids, anchor } => {
+                self.move_workspaces(&workspace_ids, &id, anchor.as_deref())
+            }
+            Action::Reconcile { live, dead, placements, held, behind, fallback_window } => {
+                self.reconcile(&live, &dead, &placements, &held, &behind, &fallback_window)
+            }
+            Action::Gather { id, workspace_ids, givers } => {
+                self.gather(&workspace_ids, &id, &givers)
+            }
             Action::Order { live } => {
                 self.order(&live);
                 Changes::default()
@@ -1029,10 +952,7 @@ impl Registry {
                 value = json!(self.violations());
                 Changes::default()
             }
-            Action::MostRecentOpen {
-                excluding,
-                incognito,
-            } => {
+            Action::MostRecentOpen { excluding, incognito } => {
                 value = json!(self.most_recent_open(&excluding, incognito));
                 Changes::default()
             }
