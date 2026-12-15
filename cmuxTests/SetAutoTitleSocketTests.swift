@@ -436,6 +436,36 @@ import Testing
         }
     }
 
+    /// Applies a generic native agent title without requiring auto-naming and preserves user custom titles.
+    @Test func genericNativeTitleSyncAppliesToRawPanelTitleAndPreservesCustomTitle() async throws {
+        try await withAutoNamingSettingAsync(false) {
+            try await withManagerAsync { _, workspace in
+                let pane = try #require(workspace.bonsplitController.allPaneIds.first)
+                let panelId = try #require(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
+
+                let envelope = try await callAsync(method: "surface.sync_native_title", params: [
+                    "workspace_id": workspace.id.uuidString,
+                    "panel_id": panelId.uuidString,
+                    "title": "Antigravity Session Title"
+                ])
+                let result = try #require(envelope["result"] as? [String: Any])
+                #expect(result["applied"] as? Bool == true)
+                #expect(workspace.panelTitles[panelId] == "Antigravity Session Title")
+                #expect(workspace.panelCustomTitles[panelId] == nil)
+
+                _ = workspace.setPanelCustomTitle(panelId: panelId, title: "manual tab", source: .user)
+                let afterRename = try await callAsync(method: "surface.sync_native_title", params: [
+                    "workspace_id": workspace.id.uuidString,
+                    "panel_id": panelId.uuidString,
+                    "title": "Updated Session Title"
+                ])
+                #expect(afterRename["ok"] as? Bool == true)
+                #expect(workspace.panelCustomTitles[panelId] == "manual tab")
+                #expect(workspace.panelCustomTitleSources[panelId] == .user)
+            }
+        }
+    }
+
     @Test func malformedParamsProduceCleanErrors() throws {
         try withAutoNamingSetting(true) {
             try withManager { _, workspace in

@@ -351,10 +351,13 @@ struct ControlCommandExecutionPolicyTests {
     }
 
     @Test func codexNativeTitleSyncRunsAsyncOnTheWorker() {
-        #expect(
-            ControlCommandExecutionPolicy(forMethod: "surface.sync_codex_native_title")
-                == .socketWorker(mainThreadCallable: false)
-        )
+        for method in ["surface.sync_codex_native_title", "surface.sync_native_title"] {
+            #expect(
+                ControlCommandExecutionPolicy(forMethod: method)
+                    == .socketWorker(mainThreadCallable: false),
+                "\(method)"
+            )
+        }
     }
 
     @Test func v1CommandsDefaultToTheMainActor() {
