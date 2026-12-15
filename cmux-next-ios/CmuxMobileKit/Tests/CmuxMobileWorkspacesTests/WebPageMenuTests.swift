@@ -57,7 +57,8 @@ import Testing
         let menu = source.webPageMenu(for: docs)
         let top = menu.flatMap { $0 }
         let all = top + top.flatMap { $0.children.flatMap { $0 } }
-        #expect(all.allSatisfy(\.isEnabled), "\(all.filter { !$0.isEnabled }.map(\.title))")
+        let disabled = all.filter { !$0.isEnabled }.map(\.title)
+        #expect(disabled.isEmpty, "\(disabled)")
         for item in top {
             #expect(item.title.count <= 18, "\(item.title) is long")
             #expect(!item.title.contains("MacBook"), "\(item.title)")
