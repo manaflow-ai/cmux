@@ -958,10 +958,13 @@ final class ChatScrollBench: NSObject {
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list).filter { $0.drawn && $0.frame.maxY - offset > bandTop && $0.frame.minY - offset < bandBottom }
         for row in rows { noteTallest(row) }
+        // Where a row is in the window: a row's place in the scroll view moved 47 pt on a cold open while
+        // the scroll view itself moved back by as much, and nothing moved on screen (verifier 006).
+        func screenY(_ row: VisibleRow) -> CGFloat { scrollView.convert(CGPoint(x: 0, y: row.frame.minY), to: nil).y }
         if openPhase == .opening {
             if port.isPositioned(), !rows.isEmpty {
                 stats.openMs = (now - openAskedAt) * 1000
-                openStood = Dictionary(rows.map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+                openStood = Dictionary(rows.map { ($0.id, screenY($0)) }, uniquingKeysWith: { first, _ in first })
                 openStoodHeight = scrollView.contentSize.height
                 openStoodOffset = offset
                 openPhase = .watching
@@ -973,15 +976,16 @@ final class ChatScrollBench: NSObject {
         }
         for row in rows {
             guard let y0 = openStood[row.id] else { continue }
-            let moved = Double(abs(row.frame.minY - offset - y0))
+            let y = screenY(row)
+            let moved = Double(abs(y - y0))
             if moved > stats.openShift {
                 stats.openShiftRow = row.id
                 stats.openShiftFrom = Double(y0)
-                stats.openShiftTo = Double(row.frame.minY - offset)
+                stats.openShiftTo = Double(y)
                 stats.openShiftAtMs = (now - openWatchAt) * 1000
                 stats.openShiftHeight = Double(scrollView.contentSize.height - openStoodHeight)
                 stats.openShiftOffset = Double(offset - openStoodOffset)
-                stats.openShiftRows = rows.filter { openStood[$0.id] != nil && abs($0.frame.minY - offset - openStood[$0.id]!) > 1 }.count
+                stats.openShiftRows = rows.filter { openStood[$0.id] != nil && abs(screenY($0) - openStood[$0.id]!) > 1 }.count
             }
             stats.openShift = max(stats.openShift, moved)
             if moved > 1 { stats.openShiftFrames += 1 }
