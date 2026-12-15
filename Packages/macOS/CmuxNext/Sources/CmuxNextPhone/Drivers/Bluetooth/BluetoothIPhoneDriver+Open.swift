@@ -33,7 +33,7 @@ extension BluetoothIPhoneDriver {
             // helper keeps the timing and this side waits for nothing.
             var steps = stage.steps.map { (report: $0.report, afterMS: $0.afterMS) }
             if !steps.isEmpty { steps[steps.count - 1].afterMS += stage.afterMS }
-            try await write(steps)
+            try await write(steps, to: phone)
         }
     }
 

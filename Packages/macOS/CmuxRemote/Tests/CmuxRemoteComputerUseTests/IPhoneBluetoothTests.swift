@@ -56,6 +56,7 @@ import Testing
             [:], ["op": "pair"], ["op": "start"], ["op": "start", "record": "xyz"],
             ["op": "connect", "address": "not an address"], ["op": "connect", "address": "AA:BB:CC:DD:EE"],
             ["op": "write"], ["op": "write", "steps": [["report": "q"]]],
+            ["op": "write", "address": "not an address", "steps": [["report": "a1"]]],
             ["op": "capture", "udid": "U", "device_name": "iPhone", "path": "relative.png"],
             ["op": "capture", "udid": "", "device_name": "iPhone", "path": "/tmp/x.png"],
         ]
@@ -66,6 +67,19 @@ import Testing
             }
             #expect(failure.code == "bad_request", "\(request)")
         }
+    }
+
+    /// Two phones linked to this Mac (2026-12-15): a write goes to the phone it names, one phone's link never stands in
+    /// for another's, and a write naming no phone is refused when two are linked rather than sent to either.
+    @Test func eachPhoneHasItsOwnLink() {
+        let one = ["14:35:B7:C4:C6:C0": "16 Plus"]
+        let two = ["14:35:B7:C4:C6:C0": "16 Plus", "5C:B8:B7:6D:05:ED": "Duo"]
+        #expect(ClassicHIDDevice.pick(two, for: "5C:B8:B7:6D:05:ED") == "Duo")
+        #expect(ClassicHIDDevice.pick(two, for: "14:35:b7:c4:c6:c0") == "16 Plus", "lockdown and CoreBluetooth spell it differently")
+        #expect(ClassicHIDDevice.pick(one, for: "5C:B8:B7:6D:05:ED") == nil, "the other phone's link is not this one's")
+        #expect(ClassicHIDDevice.pick(one, for: nil) == "16 Plus")
+        #expect(ClassicHIDDevice.pick(two, for: nil) == nil)
+        #expect(ClassicHIDDevice.pick([String: String](), for: nil) == nil)
     }
 
     @Test func addressesAreSixHexPairs() {

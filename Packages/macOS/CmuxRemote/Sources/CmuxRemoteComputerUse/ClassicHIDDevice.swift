@@ -10,7 +10,11 @@ private let logger = Logger(subsystem: "com.cmuxterm.remote", category: "iphone-
 /// `CBClassicManager`: it publishes the HID service record (from `cmux-phone-core`, in bluetoothd's own record form),
 /// connects to a paired iPhone and opens the HID control (PSM 0x11) and interrupt (PSM 0x13) channels at once (the
 /// phone drops an ACL link that opens no profile within about a second), and writes input reports to the interrupt
-/// channel. iOS takes it as a Bluetooth keyboard and pointer; with AssistiveTouch on, the pointer drives the touch
+/// channel. Each phone has its own link, by Bluetooth address: with two phones linked, a write reaches the phone it
+/// names, and one phone's link never counts as another's. Every paired phone is listened for from the start, so a
+/// phone that connects on its own (the person taps this Mac under the phone's Bluetooth devices) gets its channels
+/// instead of having them closed (2026-12-15: only the phone the helper dialed was known; a tap from the other phone
+/// showed "Pairing Unsuccessful"). iOS takes it as a Bluetooth keyboard and pointer; with AssistiveTouch on, the pointer drives the touch
 /// screen. `CBPeripheralManager` refuses the HID-over-GATT service (0x1812: "The specified UUID is not allowed"),
 /// which is why this uses the classic profile.
 ///
@@ -37,13 +41,27 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         var connected: Bool
     }
 
+    /// One phone's HID link: its peer and the channels open to it.
+    private final class Link {
+        let peer: NSObject
+        var control: NSObject?
+        var interrupt: NSObject?
+        var controlSource: DispatchSourceRead?
+        init(peer: NSObject) { self.peer = peer }
+
+        func close() {
+            controlSource?.cancel()
+            controlSource = nil
+            control = nil
+            interrupt = nil
+        }
+    }
+
     let queue: DispatchQueue
     private var manager: NSObject?
     private var serviceHandle: UInt32 = 0
-    private var control: NSObject?
-    private var interrupt: NSObject?
-    private var controlSource: DispatchSourceRead?
-    private(set) var peer: NSObject?
+    /// Each phone's link, by its Bluetooth address (``key(_:)``).
+    private var links: [String: Link] = [:]
     /// Called on `queue` when the interrupt channel opens or closes.
     var onChange: (@Sendable () -> Void)?
 
@@ -78,6 +96,10 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
                     }
                     serviceHandle = handle
                     ObjC.setBool(manager, "setBTConnectable:", true)
+                    // Listen for every paired phone, so one that connects on its own gets its channels.
+                    for peer in ObjC.array(manager, "retrievePairedPeersWithOptions:") {
+                        if let address = Self.address(of: peer) { attach(peer, address: address) }
+                    }
                     logger.info("HID record published, handle \(handle, privacy: .public)")
                     continuation.resume()
                 }
@@ -97,24 +119,30 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
     /// reconnection; the record says `ReconnectInitiate`).
     func connect(address: String) {
         queue.async { [self] in
-            guard let manager, let peer = ObjC.object(manager, "retrievePeerWithAddress:", address as NSString, nil) else {
+            let key = Self.key(address)
+            if links[key]?.interrupt != nil { return }
+            guard let manager, let peer = links[key]?.peer ?? ObjC.object(manager, "retrievePeerWithAddress:", address as NSString, nil)
+            else {
                 logger.error("no paired peer \(address, privacy: .public)")
                 return
             }
-            attach(peer)
+            attach(peer, address: address)
             ObjC.objectCall(manager, "connectPeer:options:", peer, NSDictionary())
         }
     }
 
+    /// Whether `address`'s interrupt channel is open; nil: whether exactly one phone's is (an app from before addressed
+    /// writes).
     // concurrency-allow: the callers are the worker's Bluetooth requests, never the main thread; `queue` only runs
     // CoreBluetooth's short callbacks.
-    var isConnected: Bool { queue.sync { interrupt != nil } }
+    func isConnected(_ address: String?) -> Bool { queue.sync { channel(for: address) != nil } }
 
-    /// Writes one report (HIDP header included) to the interrupt channel.
-    func write(_ report: [UInt8]) throws {
+    /// Writes one report (HIDP header included) to `address`'s interrupt channel (nil: the one open link, when only one
+    /// is open).
+    func write(_ report: [UInt8], to address: String?) throws {
         // concurrency-allow: see isConnected.
         try queue.sync {
-            guard let interrupt else { throw Failure.notConnected }
+            guard let interrupt = channel(for: address) else { throw Failure.notConnected }
             let fd = ObjC.int32(interrupt, "socketFD")
             let written = report.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if written != report.count { throw Failure.writeFailed(errno) }
@@ -123,15 +151,33 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
 
     func stop() {
         queue.async { [self] in
-            controlSource?.cancel()
+            for link in links.values { link.close() }
+            links = [:]
             if let manager {
                 if serviceHandle != 0 { ObjC.uint32Call(manager, "removeServiceHandle:", serviceHandle) }
                 ObjC.setBool(manager, "setBTDiscoverable:", false)
             }
             manager = nil
-            interrupt = nil
-            control = nil
         }
+    }
+
+    /// `address`'s open interrupt channel; nil `address`: the only open one (none when two are open).
+    private func channel(for address: String?) -> NSObject? {
+        Self.pick(links.compactMapValues(\.interrupt), for: address)
+    }
+
+    /// The open channel a write goes to: `address`'s (any spelling), else the only one open; nil when `address` has
+    /// none, or with no address when none or two or more are open (never a guess between two phones).
+    static func pick<Channel>(_ open: [String: Channel], for address: String?) -> Channel? {
+        if let address { return open[key(address)] }
+        return open.count == 1 ? open.first?.value : nil
+    }
+
+    /// A link's key: the address upper-cased (lockdown and CoreBluetooth spell it differently).
+    static func key(_ address: String) -> String { address.uppercased() }
+
+    private static func address(of peer: NSObject) -> String? {
+        (ObjC.object(peer, "addressString") as? NSString).map { $0 as String }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     // MARK: CoreBluetooth callbacks
@@ -140,13 +186,20 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         let connected: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] peer, error in
             guard let self, let peer, error == nil else { return }
             logger.info("phone connected \(peer.description, privacy: .private)")
-            attach(peer)
-            openChannels(peer)
+            guard let address = Self.address(of: peer) else {
+                logger.error("a phone connected with no address")
+                return
+            }
+            // A phone that connected on its own opens no channel: open them, as after our own connect.
+            if attach(peer, address: address).interrupt == nil { openChannels(peer) }
         }
-        let disconnected: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] _, _ in
+        let disconnected: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] peer, _ in
             guard let self else { return }
-            interrupt = nil
-            control = nil
+            if let peer, let address = Self.address(of: peer) {
+                links[Self.key(address)]?.close()
+            } else {
+                for link in links.values where link.peer === peer { link.close() }
+            }
             onChange?()
         }
         ObjC.objectCall(manager, "setConnectCallback:", connected as AnyObject)
@@ -161,32 +214,45 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         queue.asyncAfter(deadline: .now() + 0.2) { ObjC.uint16Call(peer, "openL2CAPChannel:", 0x13) }
     }
 
-    private func attach(_ peer: NSObject) {
-        self.peer = peer
-        let opened: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] channel, error in
-            guard let self, let channel, error == nil else { return }
+    /// `address`'s link, made for `peer` with its channel callbacks when new (or when CoreBluetooth hands a new peer
+    /// object for the same phone).
+    @discardableResult
+    private func attach(_ peer: NSObject, address: String) -> Link {
+        let key = Self.key(address)
+        if let link = links[key], link.peer === peer { return link }
+        links[key]?.close()
+        let link = Link(peer: peer)
+        links[key] = link
+        let opened: @convention(block) (NSObject?, NSError?) -> Void = { [weak self, weak link] channel, error in
+            guard let self, let link, let channel, error == nil else { return }
             let psm = ObjC.uint16(channel, "PSM")
             if psm == 0x11 {
-                control = channel
-                answerControl(channel)
+                link.control = channel
+                link.controlSource?.cancel()
+                link.controlSource = answerControl(channel)
             } else if psm == 0x13 {
-                interrupt = channel
+                link.interrupt = channel
                 onChange?()
             }
         }
-        let closed: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] channel, _ in
-            guard let self else { return }
-            if channel === interrupt { interrupt = nil }
-            if channel === control { control = nil }
+        let closed: @convention(block) (NSObject?, NSError?) -> Void = { [weak self, weak link] channel, _ in
+            guard let self, let link else { return }
+            if channel === link.interrupt { link.interrupt = nil }
+            if channel === link.control {
+                link.control = nil
+                link.controlSource?.cancel()
+                link.controlSource = nil
+            }
             onChange?()
         }
         ObjC.objectCall(peer, "setConnectL2CAPCallback:", opened as AnyObject)
         ObjC.objectCall(peer, "setDisconnectL2CAPCallback:", closed as AnyObject)
+        return link
     }
 
     /// The control channel's HIDP transactions: SET_PROTOCOL, SET_IDLE, SET_REPORT get a successful handshake,
     /// GET_REPORT an empty report of the asked id, HID_CONTROL (suspend, exit suspend, unplug) nothing.
-    private func answerControl(_ channel: NSObject) {
+    private func answerControl(_ channel: NSObject) -> DispatchSourceRead {
         let fd = ObjC.int32(channel, "socketFD")
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler {
@@ -200,7 +266,7 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
             if !reply.isEmpty { _ = reply.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } }
         }
         source.resume()
-        controlSource = source
+        return source
     }
 
     private func waitPoweredOn(_ manager: NSObject, tries: Int, _ done: @escaping (CBManagerState) -> Void) {
@@ -269,6 +335,11 @@ enum ObjC {
         guard let target, let (sel, fn) = imp(target, name) else { return nil }
         typealias Fn = @convention(c) (NSObject, Selector, AnyObject?, AnyObject?) -> Unmanaged<NSObject>?
         return unsafeBitCast(fn, to: Fn.self)(target, sel, a, b)?.takeUnretainedValue()
+    }
+
+    /// An NSArray-returning call with one nil argument (`retrievePairedPeersWithOptions:`), as its objects.
+    static func array(_ target: NSObject?, _ name: String) -> [NSObject] {
+        (object(target, name) as? NSArray)?.compactMap { $0 as? NSObject } ?? []
     }
 
     static func objectCall(_ target: NSObject?, _ name: String, _ a: AnyObject?, _ b: AnyObject? = nil) {

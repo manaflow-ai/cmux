@@ -25,6 +25,15 @@ import Testing
         #expect(requests[1]["address"] as? String == "AA:BB:CC:DD:EE:FF")
     }
 
+    /// Two phones linked to this Mac: each write names its phone, so an input never reaches the other one.
+    @Test func aWriteNamesItsPhone() async throws {
+        let host = FakeBluetoothHost(connected: true)
+        let phone = LockdownValues(bluetoothAddress: "14:35:B7:C4:C6:C0", deviceName: "iPhone", developerMode: true)
+        try await Self.driver(host).write([(report: "a1020000", afterMS: 0)], to: phone)
+        let write = try #require(host.requests.first { $0["op"] as? String == "write" })
+        #expect(write["address"] as? String == "14:35:B7:C4:C6:C0")
+    }
+
     @Test func eachMissingStepIsOneSentence() async {
         #expect(await Self.driver(FakeBluetoothHost(connected: false)).readiness("UDID") == .needsSetup(BluetoothStrings.pair))
         #expect(await Self.driver(FakeBluetoothHost(connected: true), wired: nil).readiness("UDID") == .needsSetup(BluetoothStrings.connectCable))

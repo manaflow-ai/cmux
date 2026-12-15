@@ -15,10 +15,11 @@ private let logger = Logger(subsystem: "com.cmuxterm.remote", category: "iphone-
 /// Ops:
 /// - `start {record}`: publishes the HID record (hex, bluetoothd's form) once; later starts answer at once.
 /// - `connect {address}`: opens the HID channels to a paired phone; answers `connected` after at most 4 s.
-/// - `write {steps: [{report, after_ms}]}`: writes the reports in order, waiting `after_ms` after each (the
-///   gesture's own timing, kept here so the app's round trips never stretch a press).
+/// - `write {address, steps: [{report, after_ms}]}`: writes the reports in order to `address`'s phone, waiting
+///   `after_ms` after each (the gesture's own timing, kept here so the app's round trips never stretch a press). With
+///   no `address` (an app from before addressed writes) they go to the one linked phone, refused when two are linked.
 /// - `capture {udid, device_name, path}`: a PNG of the phone's screen from its capture device.
-final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `capture` guard their own state; `started` is behind `lock`
+final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `capture` guard their own state; `started` and `waiting` are behind `lock`
     enum Failure: Error, CustomStringConvertible, Equatable {
         case unavailable
         case permission(String)
@@ -63,6 +64,8 @@ final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `c
     private let capture = IPhoneScreenCapture()
     private let lock = NSLock()
     private var started = false
+    /// Phones asked for that no link reaches yet (by address): this Mac is discoverable while there is one.
+    private var waiting: Set<String> = []
 
     func handle(_ request: [String: Any]) async -> Result<[String: Any], Failure> {
         switch request["op"] as? String {
@@ -78,8 +81,10 @@ final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `c
             return .success(["connected": await connect(address)])
         case "write":
             guard let raw = request["steps"] as? [[String: Any]] else { return .failure(.badRequest("write needs steps")) }
+            let address = request["address"] as? String
+            if let address, !Self.isAddress(address) { return .failure(.badRequest("write needs a Bluetooth address")) }
             switch Self.steps(raw) {
-            case .success(let steps): return await write(steps)
+            case .success(let steps): return await write(steps, to: address)
             case .failure(let failure): return .failure(failure)
             }
         case "capture":
@@ -144,23 +149,36 @@ final class IPhoneBluetooth: @unchecked Sendable { // crash-allow: `link` and `c
         }
     }
 
+    /// Opens `address`'s HID channels; true once open. While a phone asked for can't be reached (never paired: the
+    /// setup's Pair step), this Mac stays discoverable, so it shows under the iPhone's Bluetooth devices to tap (it never
+    /// did: `setDiscoverable` had no caller, 2026-12-15); once every phone asked for is linked it stops.
     private func connect(_ address: String) async -> Bool {
-        if link.isConnected { return true }
+        let linked = await reach(address)
+        let discoverable = lock.withLock {
+            if linked { waiting.remove(ClassicHIDDevice.key(address)) } else { waiting.insert(ClassicHIDDevice.key(address)) }
+            return !waiting.isEmpty
+        }
+        link.setDiscoverable(discoverable)
+        return linked
+    }
+
+    private func reach(_ address: String) async -> Bool {
+        if link.isConnected(address) { return true }
         link.connect(address: address)
         // wakeup-allow: a bounded wait (4 s) while one request is in flight: the phone accepts the HID channels about
         // a second after the connect; the link's state is read again every 100 ms and the wait ends either way.
         for _ in 0..<40 {
             // wakeup-allow: see above; bounded to 40 reads.
             try? await Task.sleep(for: .milliseconds(100))
-            if link.isConnected { return true }
+            if link.isConnected(address) { return true }
         }
         return false
     }
 
-    private func write(_ steps: [Step]) async -> Result<[String: Any], Failure> {
+    private func write(_ steps: [Step], to address: String?) async -> Result<[String: Any], Failure> {
         for step in steps {
             do {
-                try link.write(step.report)
+                try link.write(step.report, to: address)
             } catch ClassicHIDDevice.Failure.notConnected {
                 return .failure(.notConnected)
             } catch {

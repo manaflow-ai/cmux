@@ -131,14 +131,15 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
             throw PhoneError.unsupported(mode: .device, what: "\(input.kind) (bluetooth driver)")
         }
         // The helper writes the reports and keeps the gesture's timing (a press held, a swipe's path).
-        try await write(plan.steps.map { ($0.report, $0.afterMS) })
+        try await write(plan.steps.map { ($0.report, $0.afterMS) }, to: phone)
     }
 
-    /// Has the helper write `steps` (report hex, wait after it); a refusal is the step that fixes it.
-    func write(_ steps: [(report: String, afterMS: Int)]) async throws {
+    /// Has the helper write `steps` (report hex, wait after it) to `phone`'s HID channel (by its Bluetooth address: with
+    /// two phones linked, each input reaches the phone it is for); a refusal is the step that fixes it.
+    func write(_ steps: [(report: String, afterMS: Int)], to phone: LockdownValues) async throws {
         let steps: [[String: Any]] = steps.map { ["report": $0.report, "after_ms": $0.afterMS] }
         do {
-            _ = try await call(["op": "write", "steps": steps])
+            _ = try await call(["op": "write", "address": phone.bluetoothAddress, "steps": steps])
         } catch let error as BluetoothHostError where error.code == "bluetooth_not_connected" {
             throw PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
         } catch let error as BluetoothHostError {
