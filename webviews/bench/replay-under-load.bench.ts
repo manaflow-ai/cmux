@@ -408,14 +408,14 @@ async function run(): Promise<Reading> {
       `&scheme=cmux` +
       (PAINTER === "native" ? "&nativeTally=1" : "");
     const consoleTail: string[] = [];
-    page.on("console", (m) => consoleTail.push(`${m.type()}: ${m.text()}`.slice(0, 300)));
+    page.on("console", (m) => consoleTail.push(`${m.type()}: ${m.text()} @${m.location().url}`.slice(0, 300)));
     page.on("pageerror", (e) => consoleTail.push(`pageerror: ${e.message}`.slice(0, 300)));
     page.on("response", (r) => {
       if (r.status() >= 400) consoleTail.push(`http ${r.status()}: ${r.url()}`.slice(0, 300));
     });
     page.on("websocket", (ws) => {
       consoleTail.push(`ws open: ${ws.url()}`.slice(0, 200));
-      ws.on("close", () => consoleTail.push("ws closed"));
+      ws.on("close", () => consoleTail.push(`ws close: ${ws.url()}`.slice(0, 200)));
       ws.on("socketerror", (e) => consoleTail.push(`ws error: ${e}`.slice(0, 200)));
     });
     await page.goto(url);
@@ -430,10 +430,12 @@ async function run(): Promise<Reading> {
     const want = PAINTER === "worker" || PAINTER === "native" ? 2 : 1;
     const attachStart = Date.now();
     for (let tries = 0; sockets.size < want && tries < 600; tries++) await page.waitForTimeout(50);
-    if (sockets.size < want)
+    if (sockets.size < want) {
+      const body = (await page.evaluate(() => document.body?.innerText ?? "")).slice(0, 400);
       throw new Error(
-        `${log.name}: the pane never attached (${sockets.size}/${want} sockets after ${Date.now() - attachStart} ms); console: ${consoleTail.slice(-8).join(" | ")}`,
+        `${log.name}: the pane never attached (${sockets.size} of ${want} sockets asked _acpmux/attach after ${Date.now() - attachStart} ms); page: ${JSON.stringify(body)}; console: ${consoleTail.slice(-30).join(" | ")}`,
       );
+    }
 
     // ---------- replay: RATE records a second on the stand-in's clock, never waiting on a frame ----------
     let sent = 0;
