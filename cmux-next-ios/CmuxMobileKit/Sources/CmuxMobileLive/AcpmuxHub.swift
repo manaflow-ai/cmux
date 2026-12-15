@@ -1654,7 +1654,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// resend (it may be on the Mac already: acpmux runs a `promptId` once), for the next link.
     private func openSendStore(on: Bool, directory: URL?) {
         guard on,
-              var store = HeldSendStore(accountID: summary.accountID, macID: summary.macID, tabID: summary.id,
+              var store = HeldSendStore(accountID: summary.accountID, macID: summary.macID, sessionID: sessionID,
                                         directory: directory) else { return }
         keepsSends = true
         let instant = now()
