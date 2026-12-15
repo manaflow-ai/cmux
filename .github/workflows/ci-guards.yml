@@ -820,6 +820,10 @@ jobs:
           python3 tests/test_nightly_overlay_step_finds_its_script.py
           python3 tests/test_nightly_split_builder_lease.py
 
+      - name: The built-in uBlock fetch retries a dropped download
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash scripts/cmux-next/tests/fetch-ublock-retry.test.sh
+
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_shim_cpp_linux.py
