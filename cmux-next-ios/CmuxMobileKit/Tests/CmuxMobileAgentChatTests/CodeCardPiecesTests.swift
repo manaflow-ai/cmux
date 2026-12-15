@@ -33,9 +33,9 @@ import UIKit
             #expect(abs(below.frame.minY - (above.frame.maxY + 6)) < 0.01, "each piece sits a line gap under the last")
         }
         #expect(abs(size.height - pieces.last!.frame.maxY) < 0.01)
-        // About the height of the code laid out whole.
+        // About the height of the code laid out whole (each joint may differ by up to a line gap).
         let whole = ChatNativeLayout.measure(text, width: .greatestFiniteMagnitude).height
-        #expect(abs(size.height - whole) < 8)
+        #expect(abs(size.height - whole) <= CGFloat(pieces.count) * 7)
     }
 
     @Test func aCappedCardColoursOnlyItsFirstLines() {
