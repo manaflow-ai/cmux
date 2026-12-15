@@ -1629,9 +1629,8 @@ jobs:
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
           # Publish the physical path: a runner whose _work is a link to its
-          # volume (/Users/x/actions-runner-N/_work -> /Volumes/glaeda-work-N)
-          # fails the app-host guard "DerivedData path changed identity" on the
-          # spelling alone (run 49455556372).
+          # own volume fails the app-host guard "DerivedData path changed
+          # identity" on the spelling alone (run 49455556372).
           DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
@@ -2167,9 +2166,8 @@ jobs:
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
           # Publish the physical path: a runner whose _work is a link to its
-          # volume (/Users/x/actions-runner-N/_work -> /Volumes/glaeda-work-N)
-          # fails the app-host guard "DerivedData path changed identity" on the
-          # spelling alone (run 49455556372).
+          # own volume fails the app-host guard "DerivedData path changed
+          # identity" on the spelling alone (run 49455556372).
           DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 

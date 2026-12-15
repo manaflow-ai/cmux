@@ -321,10 +321,9 @@ def check_app_host_derived_data_is_published_physical() -> None:
 
     `cmux_validate_app_host_derived_data` fails "DerivedData path changed
     identity" when the path differs from `pwd -P` of itself. On a runner whose
-    `_work` is a link to its own volume (`/Users/x/actions-runner-N/_work` ->
-    `/Volumes/glaeda-work-N`), `$RUNNER_TEMP/...` is spelled through that link,
-    so the guard failed a job after its tests were built and before any ran
-    (run 49455556372, cmux33-glaeda-14). The guard stays strict; every
+    `_work` is a link to its own volume, `$RUNNER_TEMP/...` is spelled through
+    that link, so the guard failed a job after its tests were built and before
+    any ran (run 49455556372). The guard stays strict; every
     workflow step that publishes the path resolves it first.
     """
     sites = [
