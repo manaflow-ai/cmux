@@ -2883,7 +2883,7 @@ jobs:
         name: Clear stale git locks (self-hosted reused workspace)
         if: &prepare-here-if env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true'
         shell: bash
-        run: &clear-workspace-git-locks |
+        run: |
           # Why: 2026-12-10-self-hosted-macos-runners-reuse-the-work-l2988.md
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
