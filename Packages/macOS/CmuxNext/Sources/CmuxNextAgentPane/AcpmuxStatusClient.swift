@@ -90,6 +90,35 @@ nonisolated enum AcpmuxStatusClient {
         return forked
     }
 
+    /// Stop this home's daemon, keeping its agents unless `endAgents` (Quit Everything) asks
+    /// to end all but `keepSessions`. The daemon logs `reason` with the app's executable.
+    @concurrent static func shutdown(socketPath: String, home: URL, expectedPid: Int32? = nil, reason: String,
+                                     endAgents: Bool = false, keepSessions: [String] = [], deadline: Duration = .seconds(2)) async throws {
+        let options: [String: any Sendable] = endAgents ? ["endAgents": true, "keepSessions": keepSessions] : [:]
+        _ = try await requestShutdown(socketPath, home: home, expectedPid: expectedPid, reason: reason, options: options, deadline: deadline)
+    }
+
+    /// True if the daemon serves until the installed build takes over. Older daemons stop instead.
+    @concurrent static func swapOrStop(socketPath: String, home: URL, expectedPid: Int32, reason: String,
+                                       deadline: Duration = .seconds(2)) async throws -> Bool {
+        try await requestShutdown(socketPath, home: home, expectedPid: expectedPid, reason: reason,
+                                  options: ["swapIfReplaced": true], deadline: deadline)
+    }
+
+    private static func requestShutdown(_ socketPath: String, home: URL, expectedPid: Int32?, reason: String,
+                                        options: [String: any Sendable], deadline: Duration) async throws -> Bool {
+        let running = try await status(socketPath: socketPath, deadline: deadline)
+        guard running.serves(home: home) else { throw Failure.otherHome(running.home ?? "") }
+        var params = options
+        params["reason"] = "app: " + reason
+        if let expectedPid {
+            guard running.pid == expectedPid else { throw Failure.rpc("the daemon targeted for shutdown changed") }
+            params["expectedPid"] = expectedPid
+        }
+        let result = try await call(socketPath: socketPath, method: "_acpmux/shutdown", params: params, deadline: deadline)
+        return result["swapping"] as? Bool == true
+    }
+
     /// `_acpmux/sessions`: a page of session summaries. Callers that need the
     /// complete set use ``sessionPages`` so a large peer mirror never crosses
     /// the single-reply limit.
