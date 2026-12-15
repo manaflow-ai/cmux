@@ -49,6 +49,10 @@ jobs:
           # HEAD^1 of a pull request's merge commit is its base: the RC dry run chain's baseline, no fetch.
           fetch-depth: 2
           filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
 
       # Non-nightly workflow PRs (ci.yml, cmux-next.yml, private-names.yml, pr-checks.yml, pr-router.yml) are routed
       # here for workflow_gate.py and routing_sim.py only. When a pull_request diff stays strictly inside those
