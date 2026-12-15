@@ -222,7 +222,7 @@ export function ChatGPTDeviceForm({
   );
 }
 
-function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDeviceState, { phase: "failed" }>) {
+export function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDeviceState, { phase: "failed" }>) {
   switch (state.error) {
     case "not_installed":
       return t("signIn.notInstalled", provider === "grok" ? "Grok" : providerNames[provider]);
