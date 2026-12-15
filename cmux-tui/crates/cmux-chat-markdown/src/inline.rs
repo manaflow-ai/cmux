@@ -71,6 +71,10 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
     let mut text: Vec<char> = Vec::with_capacity(src.len().min(256));
     let mut unclosed_ticks_mask: u64 = 0;
     let mut max_remaining_tick: usize = usize::MAX;
+    // Where an escaped backtick split a run ("\\" then two or more backticks): the run the parser
+    // sees there is shorter than the raw run the unclosed-length cache counted, so the cache
+    // cannot rule out its closer and it scans.
+    let mut split_run_at: Option<usize> = None;
     let mut i = 0usize;
     let flush = |nodes: &mut Vec<Node>, text: &mut Vec<char>| {
         if !text.is_empty() {
@@ -85,6 +89,9 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
         match c {
             '\\' => {
                 if let Some(n) = next.filter(|&n| is_ascii_punct(n)) {
+                    if n == '`' {
+                        split_run_at = Some(i.saturating_add(2));
+                    }
                     text.push(n);
                     i = i.saturating_add(2);
                     continue;
@@ -101,8 +108,9 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
             '`' => {
                 let n = run(&src, i, '`');
                 let from = i.saturating_add(n);
-                let known_unclosed = n > max_remaining_tick
-                    || (n <= 64 && (unclosed_ticks_mask & (1u64 << n.saturating_sub(1))) != 0);
+                let known_unclosed = split_run_at != Some(i)
+                    && (n > max_remaining_tick
+                        || (n <= 64 && (unclosed_ticks_mask & (1u64 << n.saturating_sub(1))) != 0));
                 let found = if known_unclosed {
                     None
                 } else {
