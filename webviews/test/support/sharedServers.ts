@@ -190,7 +190,7 @@ type LaunchingType = {
 };
 
 /**
- * Under the runner: `browserType.launch` connects to the run's shared Chromium when it may (shareableLaunch,
+ * Under the runner: `browserType.launch` connects to a Chromium the run lends this file when it may (shareableLaunch,
  * sharesFromSource). Falls back to its own launch when the broker cannot be reached.
  */
 export function shareBrowserLaunches(browserType: LaunchingType, url: string, log = console.warn) {

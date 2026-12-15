@@ -186,8 +186,8 @@ if (!("Element" in scope)) {
     const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
     installPerfBudgetGate([chromium, webkit, firefox]);
   }
-  // Under scripts/ci/run-webviews-tests.sh: the run's one Chromium, and one Vite dev server per config, in
-  // place of each file's own (support/sharedServers.ts says which launches and servers, and why).
+  // Under scripts/ci/run-webviews-tests.sh: a warm Chromium and Vite dev server lent by the run, in place of
+  // each file's own (support/sharedServers.ts says which launches and servers, and why).
   if (underBunTest) {
     const { installSharedServers } = await import("./support/sharedServers");
     await installSharedServers(chromium as unknown as Parameters<typeof installSharedServers>[0]);

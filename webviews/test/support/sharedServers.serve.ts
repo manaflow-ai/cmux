@@ -139,8 +139,8 @@ function trim(pools: Iterable<Lent<unknown>[]>, max: number) {
 function giveBack(member: Lent<unknown>) {
   member.holder = null;
   member.lastUsed = Date.now();
-  if (member.lease.startsWith("chromium")) trim([browsers as Lent<unknown>[]], CHROMIUM_IDLE_MAX);
-  else trim(vitePools.values() as Iterable<Lent<unknown>[]>, VITE_IDLE_MAX);
+  if (member.lease.startsWith("chromium")) trim([browsers as unknown as Lent<unknown>[]], CHROMIUM_IDLE_MAX);
+  else trim(vitePools.values() as unknown as Iterable<Lent<unknown>[]>, VITE_IDLE_MAX);
 }
 
 function alive(pid: number) {
