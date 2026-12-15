@@ -366,7 +366,7 @@ extension LiveCoordinator {
         #if canImport(CmuxMobileLinkFFI)
         let coldOpen = Task { [weak self] in
             guard await passed.value else { return }
-            await self?.relayColdOpen(session)
+            await self?.relayColdOpen(session, link: link)
         }
         #else
         let coldOpen = Task { () }
