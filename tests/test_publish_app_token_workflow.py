@@ -25,6 +25,7 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
     "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
+    "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
     # Mints the read token before its download of the published variant (#54859).
@@ -68,10 +69,6 @@ APP_TOKEN_EXEMPT = {
         "a shadow run (#75046, RFD 0217) under the release environment: reads the nightly-next R2 keys to pick "
         "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
         "and sends no github.token"
-    ),
-    "generate-nightly-deltas": (
-        "signs the appcast with the Sparkle key on the signer; build-nightly-deltas hands it the base DMGs, so it "
-        "mints no App token and makes no GitHub call (RFD 0217)"
     ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
