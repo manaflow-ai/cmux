@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 # Each echo's latency goes into the felt-latency histogram (`felt.snapshot`).
 cmux-felt.workspace = true
+memchr.workspace = true
