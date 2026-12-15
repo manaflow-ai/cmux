@@ -372,10 +372,10 @@ import SwiftUI
         }
     }
 
-    /// The grid asks every card for `cardContentOffset` each time it draws; a terminal's answer
-    /// reads its frame, so a frame arriving in mid-zoom re-ran the whole grid and the zoom
-    /// dropped frames (2026-12-15, 27 of 1809 motion frames late against 6 of 1832). Only the
-    /// zooming tab is asked for the terminal's anchor; the grid's question reads no terminal.
+    /// The grid asks every card for `cardContentOffset` each time it draws. A terminal's answer
+    /// reads its frame, so answered there it made the whole grid depend on every terminal's
+    /// frame and draw again when one arrived, also in mid-zoom (2026-12-15). Only the zooming
+    /// tab is asked for the terminal's anchor; the grid's question reads no terminal.
     @Test func onlyTheZoomingTabIsAskedForATerminalsAnchor() throws {
         let terminal = AnchoredTerminal()
         let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory()), workspaceID: "ws-cmux",
