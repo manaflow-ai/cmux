@@ -138,7 +138,7 @@ export function SenderIcon({
         className="cv-sender-icon__badge"
         data-corner={look.corner}
         data-badge={look.lead === "family" ? look.badge : "family"}
-        style={{ width: badge, height: badge, ["--cv-sender-overhang" as string]: `${-overhang}px` }}
+        style={{ width: badge, height: badge, "--cv-sender-overhang": `${-overhang}px` } as React.CSSProperties}
       >
         {small}
       </span>
