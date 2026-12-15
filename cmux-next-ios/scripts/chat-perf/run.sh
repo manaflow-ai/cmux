@@ -67,9 +67,12 @@ rec_pid=""
 if [[ $video == 1 ]]; then
   rm -f "$out/rec.mov"
   xcrun simctl --set "$set_dir" io "$udid" recordVideo --codec h264 --force "$out/rec.mov" >"$out/rec.log" 2>&1 &
+  xcrun_pid=$!
   sleep 1
-  # simctl itself (xcrun runs it as a child): the interrupt that closes the file goes to it.
-  rec_pid=$(pgrep -f "recordVideo --codec h264 --force $out/rec.mov" | tail -1)
+  # simctl itself (xcrun runs it as a child): the interrupt that closes the file goes to it. Found by
+  # its parent, the xcrun just started, never by a pattern (the fleet's pkill rule).
+  rec_pid=$(pgrep -P "$xcrun_pid" | tail -1)
+  [[ -n "$rec_pid" ]] || rec_pid=$xcrun_pid
 fi
 t0=$(date +%s)
 launched=$(env "${envs[@]}" xcrun simctl --set "$set_dir" launch "$udid" "$bundle" -cmux-mobile-no-restore -cmuxMobile.setupComplete YES \
