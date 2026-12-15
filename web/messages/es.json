@@ -5686,6 +5686,7 @@
     "done": "Listo"
   },
   "ios": {
+    "ctaAppStore": "Descargar en el App Store",
     "chiefAlt": "Chat con Chief sobre los proyectos del Mac",
     "workspacesAlt": "Lista de espacios de trabajo del Mac en cmux para iPhone",
     "galleryTitle": "Así es cmux para iPhone",

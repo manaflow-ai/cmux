@@ -5757,6 +5757,7 @@
     "done": "Готово"
   },
   "ios": {
+    "ctaAppStore": "Завантажити в App Store",
     "chiefAlt": "Чат із Chief про проєкти на Mac",
     "workspacesAlt": "Список робочих просторів Mac у cmux на iPhone",
     "galleryTitle": "Як виглядає cmux на iPhone",

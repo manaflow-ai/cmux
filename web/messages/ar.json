@@ -5684,6 +5684,7 @@
     "done": "تم"
   },
   "ios": {
+    "ctaAppStore": "تنزيل من App Store",
     "chiefAlt": "محادثة مع Chief حول المشاريع على جهاز Mac",
     "workspacesAlt": "قائمة مساحات العمل على جهاز Mac في تطبيق cmux على iPhone",
     "galleryTitle": "نظرة على cmux على iPhone",

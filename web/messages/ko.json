@@ -5684,6 +5684,7 @@
     "done": "완료"
   },
   "ios": {
+    "ctaAppStore": "App Store에서 다운로드",
     "chiefAlt": "Mac의 프로젝트에 대해 Chief와 나누는 대화",
     "workspacesAlt": "iPhone용 cmux에 표시된 Mac 작업 공간 목록",
     "galleryTitle": "iPhone용 cmux 둘러보기",
