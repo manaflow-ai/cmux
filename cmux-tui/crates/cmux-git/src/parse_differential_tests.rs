@@ -74,7 +74,7 @@ fn header_name(prefix: &[u8], path: &[u8]) -> Vec<u8> {
 
 fn status_code() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
-        4 => proptest::sample::select(&[&b"M"[..], b"A", b"D", b"T", b"U", b"X"][..])
+        4 => proptest::sample::select(vec![&b"M"[..], b"A", b"D", b"T", b"U", b"X"])
             .prop_map(<[u8]>::to_vec),
         2 => (0u16..=100).prop_map(|s| format!("R{s:03}").into_bytes()),
         2 => (0u16..=100).prop_map(|s| format!("C{s:03}").into_bytes()),
@@ -188,7 +188,7 @@ fn body_line() -> impl Strategy<Value = Vec<u8>> {
         1 => Just(b"@@ -1 +1 @@".to_vec()),
         1 => Just(Vec::new()),
     ];
-    (proptest::sample::select(&[&b" "[..], b"+", b"-", b"++", b"--", b" +"][..]), content)
+    (proptest::sample::select(vec![&b" "[..], b"+", b"-", b"++", b"--", b" +"]), content)
         .prop_map(|(lead, c)| [lead, &c[..]].concat())
 }
 
@@ -329,8 +329,7 @@ fn hostile_bytes() -> impl Strategy<Value = Vec<u8>> {
         4 => any::<u8>().prop_map(|b| vec![b]),
         2 => proptest::sample::select(&b"\0\n\t\r \"\\/abAMDRC0123456789-+\x0b\xff"[..])
             .prop_map(|b| vec![b]),
-        1 => proptest::sample::select(
-            &[
+        1 => proptest::sample::select(vec![
                 &b"diff --git "[..],
                 b"diff --cc ",
                 b"index ",
@@ -358,7 +357,7 @@ fn hostile_bytes() -> impl Strategy<Value = Vec<u8>> {
                 b"\xe2\x80",
                 b"\xc2\x85",
                 b"\xc2\xa0",
-            ][..],
+            ],
         )
         .prop_map(<[u8]>::to_vec),
     ];
