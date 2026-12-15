@@ -104,13 +104,16 @@ export function unrestricted(modeId: string): boolean {
 export const RETURN_GLYPH_PATH = "M13.1 3.45v4.1a1.2 1.2 0 0 1-1.2 1.2H2.9M6.7 4.95 2.9 8.75l3.8 3.8";
 export const LEVEL_KEYS: Record<string, StringKey> = {
   off: "effort.level.off",
+  false: "effort.level.off",
   none: "effort.level.none",
   thinking: "effort.level.thinking",
+  true: "effort.level.thinking",
   minimal: "effort.level.minimal",
   low: "effort.level.low",
   medium: "effort.level.medium",
   high: "effort.level.high",
   xhigh: "effort.level.xhigh",
+  "extra-high": "effort.level.xhigh",
   max: "effort.level.max",
   ultra: "effort.level.ultra",
   // A new chat that starts on Ultracode (its saved pick); never a level row (reasoningChoices).

@@ -80,40 +80,44 @@ const RunStep = memo(
 
 type RunEntry = { key: string; thoughtId: string };
 
+/// Encodes a run's step shape as a value string so streaming output updates keep the same memoized
+/// entries array without reading or mutating a ref during render.
+function runShapeSignature(items: readonly AcpmuxActivity[]): string {
+  let out = "";
+  for (let at = 0; at < items.length; at += 1) {
+    const item = items[at]!;
+    if (at > 0) out += "\0";
+    out += item.tool ? `T:${item.tool.id}` : `K:${item.kind}`;
+  }
+  return out;
+}
+
+function buildRunEntriesFromShape(shape: string, rowId: string, thoughtsBefore: number): RunEntry[] {
+  if (!shape) return [];
+  const parts = shape.split("\0");
+  let thoughts = thoughtsBefore;
+  const seen = new Set<string>();
+  const entries: RunEntry[] = [];
+  for (let at = 0; at < parts.length; at += 1) {
+    const part = parts[at]!;
+    const isTool = part.startsWith("T:");
+    const toolId = isTool ? part.slice(2) : "";
+    const kind = isTool ? "" : part.slice(2);
+    const thoughtId = isTool || kind === "note" ? "" : `${rowId}:thought:${thoughts++}`;
+    const id = toolId || thoughtId;
+    const key = seen.has(id) ? `${id}:${at}` : id;
+    seen.add(id);
+    entries.push({ key, thoughtId });
+  }
+  return entries;
+}
+
 /// The run's step keys and thought ids, rebuilt only when its shape changes (a step joins or one
 /// takes another's place), never when a listed call streams output: the transcript replaces only that
 /// call's activity, so the entries stay as they were and the window keeps its heights.
 function useRunEntries(items: readonly AcpmuxActivity[], rowId: string, thoughtsBefore: number): RunEntry[] {
-  const last = useRef<{ items: readonly AcpmuxActivity[]; rowId: string; thoughtsBefore: number; entries: RunEntry[] }>(
-    undefined,
-  );
-  const prior = last.current;
-  if (
-    prior &&
-    prior.rowId === rowId &&
-    prior.thoughtsBefore === thoughtsBefore &&
-    prior.items.length === items.length &&
-    items.every((item, at) => {
-      const before = prior.items[at]!;
-      return (
-        item === before || (item.tool ? item.tool.id === before.tool?.id : !before.tool && item.kind === before.kind)
-      );
-    })
-  ) {
-    last.current = { ...prior, items };
-    return prior.entries;
-  }
-  let thoughts = thoughtsBefore;
-  const seen = new Set<string>();
-  const entries = items.map((item, at) => {
-    const thoughtId = item.tool || item.kind === "note" ? "" : `${rowId}:thought:${thoughts++}`;
-    const id = item.tool?.id || thoughtId;
-    const key = seen.has(id) ? `${id}:${at}` : id;
-    seen.add(id);
-    return { key, thoughtId };
-  });
-  last.current = { items, rowId, thoughtsBefore, entries };
-  return entries;
+  const shape = runShapeSignature(items);
+  return useMemo(() => buildRunEntriesFromShape(shape, rowId, thoughtsBefore), [shape, rowId, thoughtsBefore]);
 }
 
 /// A mixed run's steps, windowed as an opened group's are (stepWindow.ts, ToolGroupRow.tsx StepList):
@@ -131,13 +135,11 @@ export const ToolRunSteps = memo(function ToolRunSteps({
   const entries = useRunEntries(items, rowId, thoughtsBefore);
   const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
   const list = useRef<HTMLDivElement>(null);
-  const latest = useRef(items);
-  latest.current = items;
   const pieces = useStepWindow({
     list,
     keys,
     quiet: (at) => {
-      const item = latest.current[at];
+      const item = items[at];
       return Boolean(item && !item.tool && item.kind !== "note" && isQuietThought(item));
     },
     pinned: useRevealPins(items),
