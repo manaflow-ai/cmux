@@ -147,3 +147,29 @@ fn numstat_counts_parse_like_str_parse() {
     assert_eq!(counts.get("b"), Some(&None));
     assert_eq!(counts.get("c"), Some(&None));
 }
+
+#[test]
+fn a_header_line_that_names_no_path_does_not_stop_the_path_search() {
+    // The first `+++` line has no `b/` prefix; the path is the next `+++` line's, as the
+    // per-line parsers found it before the single-pass rewrite.
+    let patch = concat!(
+        "diff --git a/src/mod.rs b/src/mod.rs\n",
+        "index 1111111..2222222 100644\n",
+        "+++ --- a/src/mod.rs\n",
+        "+++ b/src/mod.rs\n",
+        "@@ -1 +1 @@\n",
+        "-a\n",
+        "+b\n",
+        "diff --git a/bin.png b/bin.png\n",
+        "index 3333333..4444444 100644\n",
+        "Binary files a/bin.png and c/bin.png differ\n",
+        "Binary files a/bin.png and b/bin.png differ\n",
+    );
+    let parsed = patches_and_fingerprints(patch.as_bytes());
+    let patch_paths: Vec<&str> = parsed.patches.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(patch_paths, vec!["src/mod.rs"]);
+    let fp_paths: Vec<&str> = parsed.fingerprints.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(fp_paths, vec!["src/mod.rs", "bin.png"]);
+    assert_eq!(parsed.patches, patches(patch.as_bytes()));
+    assert_eq!(parsed.fingerprints, blob_fingerprints(patch.as_bytes()));
+}

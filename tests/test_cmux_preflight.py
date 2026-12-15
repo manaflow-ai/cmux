@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/preflight.py"
@@ -61,6 +62,37 @@ def checks_by_id(report: dict) -> dict[str, dict]:
 
 
 class PreflightTests(unittest.TestCase):
+    def test_scanners_share_one_diff_and_refresh_it_between_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = make_repo(Path(td))
+            files = {f"cmux-tui/crates/demo/src/x{i}.rs": "fn f() {}\n" for i in range(5)}
+            write_and_commit(repo, files)
+            with mock.patch.object(preflight, "run_git", wraps=preflight.run_git) as calls:
+                report = preflight.run_preflight(repo, base=base, files=list(files), run_subprocesses=False)
+            self.assertTrue(report["ok"])
+            self.assertEqual(sum(c.args[1][0] == "diff" for c in calls.call_args_list), 1)
+            path = next(iter(files))
+            (repo / path).write_text("fn f() { x.unwrap(); }\n", encoding="utf-8")
+            report = preflight.run_preflight(repo, base=base, files=list(files), run_subprocesses=False)
+            finding = checks_by_id(report)["rust:panic-ratchet"]["findings"][0]
+            self.assertEqual((finding["file"], finding["line"]), (path, 1))
+
+    def test_batch_matches_individual_diffs_and_falls_back_on_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = make_repo(Path(td))
+            base = write_and_commit(repo, {"a.ts": "a\nb\nc\n", "old.ts": "moved\n", "space here.ts": "x\n"})
+            git(repo, "mv", "old.ts", "new.ts")
+            (repo / "a.ts").write_text("first\nb\nlast\n")
+            (repo / "space here.ts").write_text("change\n")
+            (repo / "untracked.ts").write_text("new\n")
+            files = ["a.ts", "new.ts", "old.ts", "space here.ts", "untracked.ts", "README.md"]
+            expected = [preflight.added_lines_for_file(repo, base, p) for p in files]
+            read = preflight.batch_added_lines(repo, base, files)
+            self.assertEqual([read(repo, base, p) for p in files], expected)
+            with mock.patch.object(preflight, "run_git", side_effect=subprocess.TimeoutExpired("git", 10)):
+                fallback = preflight.batch_added_lines(repo, base, files)
+            self.assertEqual([fallback(repo, base, p) for p in files], expected)
+
     def test_catches_design_tokens_duration_in_test_file_84287(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
