@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49440592161",
+  "recorded_at": "2026-12-15T02:04:22Z",
+  "reason": "cmux-tui 55f3d9f4a1ad changes the image's cmux-tui (pinned 7923284d963a)",
+  "dry_run": false,
+  "cmux_tui": "55f3d9f4a1adefc180977d8ba442503abd71a948",
+  "fixes": [
+    {
+      "sha": "edcff7c5a94e3f4cd64589c938b55465a9b6c089",
+      "mergedAt": "2026-12-15T00:36:17+00:00",
+      "subject": "Computer Use: discard obsolete preview frames before base64 conversion (#83554)"
+    },
+    {
+      "sha": "6d0a1bf117a17f5f41fee582dcd4242d8173adf2",
+      "mergedAt": "2026-12-15T00:34:41+00:00",
+      "subject": "Require complete comparison evidence before reporting no effect (#83573)"
+    },
+    {
+      "sha": "6912307ebf49a24bdee44ea8520ec8e3c189ee80",
+      "mergedAt": "2026-12-15T00:22:13+00:00",
+      "subject": "Require valid timing evidence for screen-share recovery gates (#83466)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T02:04:22Z",
+    "snapshot_id": "sh-8b990918251547a09c4dfa70d31ee365",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49440592161): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3358ff53a639e2e8b2be76296b88f12511302fda",
+    "image": "cloud-native-auto-55f3d9f4-49440592161-1",
+    "revision": "ci-49440592161-1",
+    "at": "2026-12-15T02:04:22Z"
+  },
+  "rolled_back": false
+}
