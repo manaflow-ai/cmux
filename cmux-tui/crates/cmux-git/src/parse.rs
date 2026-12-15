@@ -295,7 +295,9 @@ fn git_path_token(input: &str) -> Option<(String, &str)> {
 #[inline]
 fn trim_ascii_end(mut bytes: &[u8]) -> &[u8] {
     while let Some(&last) = bytes.last() {
-        if last.is_ascii_whitespace() {
+        // `str::trim_end`'s ASCII whitespace (the parser this replaced trimmed with it), which,
+        // unlike `u8::is_ascii_whitespace`, includes the vertical tab.
+        if matches!(last, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ') {
             bytes = bytes.get(..bytes.len().saturating_sub(1)).unwrap_or_default();
         } else {
             break;
