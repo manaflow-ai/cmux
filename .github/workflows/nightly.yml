@@ -5760,6 +5760,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
       - name: Upload the prebuilt deltas (retry)
@@ -5770,6 +5771,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
@@ -5820,9 +5822,6 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *gh-app-token-read
-      - *gh-app-install-tooling
-      - *wait-through-github-api-rate-l
       - name: Download published variant
         uses: *a-download
         with:
@@ -5838,8 +5837,8 @@ jobs:
           path: nightly-delta/prebuilt
       - name: Generate deltas and revised appcast
         env:
-          GH_TOKEN: ${{ github.token }}
           SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/prebuilt
+          SPARKLE_PREBUILT_BASES_DIR: nightly-delta/prebuilt/bases  # Why: 2026-12-15-signer-deltas-no-github-calls.md
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
@@ -7596,12 +7595,10 @@ jobs:
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
-      - &nd-xcode
-        name: Select Xcode for nightly-next deltas
+      - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      - &nd-sdk
-        name: Select the SDK of the selected Xcode
+      - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
       - name: Isolate the downloaded artifact
@@ -7646,8 +7643,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - &nd-remove
-        name: Remove this job's checkout, DMG and deltas
+      - name: Remove this job's checkout, DMG and deltas
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
   nightly-next-deltas:
@@ -7670,8 +7666,6 @@ jobs:
       - *nd-tooling
       - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *nd-xcode
-      - *nd-sdk
       - name: Download the prebuilt deltas
         uses: *a-download-v4
         with:
@@ -7700,11 +7694,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - name: Wipe this job's credentials and temp files
+      - name: Wipe this job's credentials, temp files and checkout
         if: always()
         working-directory: .nightly-next-deltas
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
-      - *nd-remove
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe || s=$?; cd / && rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"; exit "${s:-0}"
   nightly-next-deltas-publish:
     needs: [decide, nightly-next-one, nightly-next-deltas]
     if: "!cancelled() && needs.nightly-next-deltas.outputs.signed == 'true'"
@@ -7852,7 +7845,7 @@ jobs:
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
-    timeout-minutes: ${{ 60 }}
+    timeout-minutes: ${{ 80 }}
     permissions:
       contents: read
       actions: read # the overlay's artifact ZIP, over parallel range requests
@@ -7905,7 +7898,7 @@ jobs:
           overwrite: true
       - name: Yield to primary Nightly signing
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 23
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/live-code/yield-signer.py

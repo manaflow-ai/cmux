@@ -95,7 +95,7 @@ async function discover() {
   // The first load compiles the pane: give it time once, here, not in every cell.
   await page.goto(`${base}/agent-pane/?mock`, { waitUntil: "load", timeout: 300_000 });
   const harnesses = await page.evaluate(async () => {
-    const catalog = await import("/src/agent-session/acpmux/modelCatalogData.ts");
+    const catalog = await import("/src/agent-session/acpmux/bundledModelCatalog.ts");
     const fixture = await import("/src/agent-session/acpmux/journeyFixture.ts");
     const ids = catalog.BUNDLED_MODEL_CATALOG.harnesses.map((harness) => harness.id);
     for (const id of fixture.JOURNEY_HARNESSES) if (!ids.includes(id)) ids.push(id);
@@ -572,7 +572,7 @@ async function harnessCell(walk, cell) {
 
 async function harnessName(page, harness) {
   return page.evaluate(async (harness) => {
-    const catalog = await import("/src/agent-session/acpmux/modelCatalogData.ts");
+    const catalog = await import("/src/agent-session/acpmux/bundledModelCatalog.ts");
     const brands = await import("/src/agent-session/shared/agentBrands.generated.ts").catch(() => ({}));
     const fromCatalog = catalog.BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === harness)?.name;
     const fromBrands = (brands.SUPPORTED_AGENTS ?? []).find?.((entry) => entry.id === harness)?.name;
