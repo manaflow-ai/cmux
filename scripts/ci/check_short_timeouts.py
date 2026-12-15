@@ -156,8 +156,21 @@ def _rust_test_file(rel: str) -> bool:
     return rel.endswith("_tests.rs") or any(f == "tests" or f.endswith("_tests") for f in folders)
 
 
+# Past the line above, a reason may sit higher in the comment or attribute block right above the hit: one that
+# wraps onto a second line, or sits above `#[cfg(...)]` or a Swift `@attribute`, still belongs to the timeout.
+_COMMENT_OR_ATTRIBUTE = re.compile(r"^\s*(?://|/\*|\*|#\[|#!\[|@\w)")
+
+
 def _commented(lines: list[str], line: int) -> bool:
-    return any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines))
+    # The hit's own line, and the line above whatever it holds (a call's first line can carry the reason).
+    if any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines)):
+        return True
+    above = line - 1
+    while 0 <= above < len(lines) and _COMMENT_OR_ATTRIBUTE.match(lines[above]):
+        if TIMEOUT_COMMENT.search(lines[above]):
+            return True
+        above -= 1
+    return False
 
 
 def _hit(hits: list[dict], pattern: str, line: int, source: str, lines: list[str]) -> None:

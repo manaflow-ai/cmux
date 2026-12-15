@@ -123,6 +123,44 @@ struct AgentTurnRingTests {
         #expect(service.attentionMarks(for: workspace).count == 1, "the ring did not come back when the turn stopped")
     }
 
+    /// https://github.com/manaflow-ai/cmux/issues/74457: acpmux says `working` for a chat whose turn ended while a
+    /// background command it started still runs, and the daemon posts its "finished" all the same. That chat is
+    /// finished and unread, not thinking: its pane rings with the default settings, as its dot shows. A turn that
+    /// runs (a start time) still rings nothing, background command or not.
+    @Test func aFinishedChatWithABackgroundCommandStillRings() throws {
+        _ = NSApplication.shared
+        let host = "install:background", session = "background-s1", turns = AgentTurnStateStore.shared
+        var chat = TabSnapshot(surface: SurfaceID(rawValue: 1), kind: .conversation, cwd: nil)
+        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: host, session: session, harness: "claude"))
+        chat.notification = TabNotification(notification: NotificationID(rawValue: 9), unread: true, level: .info, source: "agent")
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [chat])])
+        let store = DaemonStore()
+        store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])]))
+        let workspace = try #require(store.workspaces.first)
+        let design = DesignSettings.shared
+        let before = design.attention
+        turns.mirroredHosts.insert(host)
+        defer {
+            design.attention = before
+            turns.apply(session: session, state: nil, lastMessage: nil, muted: false, title: nil, detail: nil, recordsTimeline: false)
+            turns.mirroredHosts.remove(host)
+        }
+        design.attention = AttentionSettings()
+        let service = NotificationCenterService()
+        let background = AgentChatDetail(commandsRunning: 1)
+        turns.apply(session: session, state: .working, lastMessage: nil, muted: false, title: nil, detail: background, recordsTimeline: false)
+        #expect(service.attentionMarks(for: workspace).count == 1,
+                "a finished chat whose background command still runs drew no ring (acpmux reads it as working)")
+        var running = background
+        running.turnStartedAtMs = 1
+        turns.apply(session: session, state: .working, lastMessage: nil, muted: false, title: nil, detail: running, recordsTimeline: false)
+        #expect(service.attentionMarks(for: workspace).isEmpty, "a chat whose turn runs drew a ring")
+        turns.apply(session: session, state: .working, lastMessage: nil, muted: false, title: nil, detail: nil, recordsTimeline: false)
+        #expect(service.attentionMarks(for: workspace).isEmpty, "a working chat with no detail drew a ring")
+        #expect(!AgentTurnState.thinks(.working, detail: AgentChatDetail(subagentsRunning: 2)), "only subagents running is no turn")
+        #expect(!AgentTurnState.thinks(nil, detail: nil) && !AgentTurnState.thinks(.needsInput, detail: nil))
+    }
+
     /// One agent chat whose turn ended, with the opt-in agent chat ring on (the turn-end ring
     /// exists only then); `restore` puts the attention settings back.
     private static func chatTab() throws -> (NotificationCenterService, WorkspaceModel, TabModel, restore: @MainActor () -> Void) {

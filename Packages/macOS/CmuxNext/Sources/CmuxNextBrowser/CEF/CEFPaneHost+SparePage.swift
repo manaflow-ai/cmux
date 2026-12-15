@@ -53,6 +53,9 @@ extension CEFPaneHost {
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
         hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
         lastActivated = browser
+        // Defer synchronous `CEFTab.load` calls while `thawDevToolsFreeze` is in flight so a load
+        // never runs inside the still-frozen placeholder browser (including empty-URL `PageWebView.attachChromium`).
+        tab.placeholderThaw = (true, nil)
         runtime.register(tab, browser: browser)
         runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).
@@ -68,10 +71,23 @@ extension CEFPaneHost {
         // in child-window mode drew nothing (`document.visibilityState` "hidden", no animation frames) until a tab
         // switch, an app hide or a resize (Debug Settings, 2026-12-02).
         runtime.thawDevToolsFreeze(browser) { [weak self, weak tab] _ in
+            guard let tab else { return }
+            let deferredURL = tab.placeholderThaw.url
+            tab.placeholderThaw = (false, nil)
             // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
-            guard let self, let tab, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
-                  !url.isEmpty, tab.navigation == navigation else { return }
-            self.runtime.shim?.loadURL(browser, url)
+            guard let self, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed else { return }
+            let targetURL: String
+            if let deferredURL, !deferredURL.isEmpty {
+                targetURL = deferredURL
+            } else if !url.isEmpty, tab.navigation == navigation {
+                targetURL = url
+            } else {
+                return
+            }
+            self.runtime.shim?.loadURL(browser, targetURL)
+            // A user navigation deferred while the placeholder was frozen is already the user's
+            // own load. Do not let the generic safety net replay it after thaw.
+            if let deferredURL, !deferredURL.isEmpty { return }
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
@@ -82,9 +98,9 @@ extension CEFPaneHost {
                 guard let self, let tab, tab.adoptedCommitCheck === check else { return }
                 tab.adoptedCommitCheck = nil
                 guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
-                      Self.isSameAddress(tab.state.url, url) else { return }
+                      Self.isSameAddress(tab.state.url, targetURL) else { return }
                 CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
-                self.runtime.shim?.loadURL(browser, url)
+                self.runtime.shim?.loadURL(browser, targetURL)
             }
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
@@ -108,6 +124,10 @@ extension CEFPaneHost {
     /// could not move (it closes; the caller makes the tab's browser with `tab_add`).
     func joinSparePage(_ tab: CEFTab, anchor: Int32, activates: Bool) -> Int32? {
         guard let shim = runtime.shim, let page = runtime.spareWindow.takePage(for: tab, in: self) else { return nil }
+        // A move can expose the spare browser immediately. Configure its first
+        // frame for this pane before changing windows, so the old spare frame
+        // can never appear as a white or stale opaque placeholder.
+        tab.applyPageBackground(to: page.browser)
         if page.host !== self {
             let move = { shim.tabMoveToWindow(page.browser, anchor, -1) }
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -130,7 +150,7 @@ extension CEFPaneHost {
         }
         runtime.register(tab, browser: page.browser)
         runtime.spareWindow.pageJoined(runtime: runtime)
-        if !url.isEmpty { shim.loadURL(page.browser, url) }
+        if page.ahead != nil { tab.replayEarlyEvents() }; if !url.isEmpty, url != page.ahead { shim.loadURL(page.browser, url) } // not again when the page began it before the tab took it (`CEFSpareWindow.loadAhead`): the tab replays that load's events
         return page.browser
     }
 }

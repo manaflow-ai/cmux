@@ -29,10 +29,10 @@ nonisolated extension SidebarLayout {
 
     /// The session-tree depth `ws` draws at when it is `group`'s one live row, or nil when the group keeps its header
     /// because the member would not draw as a live row of its own: folded behind the group's "Done (N)" row
-    /// (`foldingDone`), or hidden in a collapsed group (only a kept member, `shown(inCollapsed:)`, draws there).
-    static func liveDepth(of ws: SidebarWorkspace, _ members: [SidebarGroupMember], in group: SidebarGroup, collapsed: Bool,
+    /// (`foldingDone`), or hidden in a collapsed group (which draws its header alone, the active member too).
+    static func liveDepth(of ws: SidebarWorkspace, _ members: [SidebarGroupMember], collapsed: Bool,
                           fold: SidebarDoneFoldID, options o: SidebarLayoutOptions) -> Int? {
-        if collapsed { return o.shown(inCollapsed: group.id).contains(ws.id) ? 0 : nil }
+        if collapsed { return nil }
         let drawn = foldingDone(treeOrder(workspaceIDs(members), parents: o.sessionTree?.parents), workspace: { _ in ws }, fold: fold, options: o)
         guard drawn.count == 1, drawn[0].index == 0 else { return nil }
         return drawn[0].depth

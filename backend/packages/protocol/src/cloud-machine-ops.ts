@@ -289,7 +289,7 @@ const Deleted = Schema.Struct({ deleted: Schema.Literal(true) })
 const MachineParams = Schema.Struct({ machine: MachineId })
 
 /** The Worker's own gates answer these for every op, before the owner sees it. */
-const GATES = ["auth.sso_required", "client.too_old", "owner.unreachable"]
+const GATES = ["auth.sso_required", "client.too_old", "owner.timed_out", "owner.unreachable"]
 const READ = ["auth.forbidden", "auth.unauthenticated", "selector.not_found", "validation.invalid", ...GATES]
 const MUTATION = [...mutationErrors, ...GATES]
 /** A provider call can fail for now or be cut off; the caller retries the same key after mutation.indeterminate. */
@@ -371,29 +371,6 @@ export const CloudMachineCreate = cloudMutation(
   ["cloud.machine.not_found", "cloud.no_snapshot_configured", "cloud.plan.required", "cloud.quota.exceeded", "cloud.size.locked", "cloud.snapshot.not_found", ...SPEND_CAP, ...VM_LIMIT, ...PROVIDER, ...LIMITED, ...APPROVAL],
   "Create a machine (status provisioning; a cloud.machine.upsert follows when it is bound). The plan is checked before any provider call: cloud.plan.required, cloud.quota.exceeded {limit, used, resource, free_up} (at the machines cap, free_up names the oldest machine a person can delete to make room: {machine, name, reason: test|failed_create|never_used|requested}, or null), cloud.size.locked. A same-key retry never makes a second machine; cloud.machine.not_found {machine} when the machine it made or claimed is gone before it answers (deleted in between): retry with a new key. origin {kind?, label, url?, run?, workflow?, lane?} says who started it and ttl_seconds (300 to 604800) when the platform deletes it (expires_at on the machine)." + KEY + APPROVAL_DOC,
   "cloud machine create",
-  true
-)
-/**
- * cloud.machine.place: server-owned placement for a Cloud chat, Move to Cloud or session start (cmux-platform
- * ChatPlacement.ts). The client says what it wants (create's params, plus why and the folder); the server decides
- * whether to claim a warm spare, create a fresh machine or reuse one, so placement policy changes need only a deploy.
- * The answer has create's shape. An older server answers it as unknown: the client then asks cloud.machine.create.
- */
-export const CloudMachinePlace = cloudMutation(
-  "cloud.machine.place",
-  "money",
-  Schema.Struct({
-    ...CloudMachineCreate.params.fields,
-    provider: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
-    /** Why the client asks: a new chat, a Move to Cloud, or a session start. */
-    purpose: Schema.optionalKey(Schema.Literals(["chat", "move", "session"])),
-    /** The folder the chat opens, for placement that keeps a folder's machine. */
-    folder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096)))
-  }),
-  MachineResult,
-  ["cloud.machine.not_found", "cloud.no_snapshot_configured", "cloud.plan.required", "cloud.quota.exceeded", "cloud.size.locked", "cloud.snapshot.not_found", "cloud.environment.not_found", ...SPEND_CAP, ...VM_LIMIT, ...PROVIDER, ...LIMITED, ...APPROVAL],
-  "Place a Cloud machine for a chat, a move or a session: the server decides (today: a fresh machine on the current image, from a warm spare when one is ready). Takes cloud.machine.create's params plus purpose (chat|move|session) and folder, and answers as create does." + KEY + APPROVAL_DOC,
-  "cloud machine place",
   true
 )
 export const CloudMachineRename = cloudMutation("cloud.machine.rename", "mutate-shared", Schema.Struct({ machine: MachineId, name: MachineName }), MachineResult, ["cloud.machine.not_found"], "Rename a machine.", "cloud machine rename")
@@ -877,7 +854,6 @@ export const cloudMachineOps = [
   CloudMachineBoard,
   CloudMachineGet,
   CloudMachineCreate,
-  CloudMachinePlace,
   CloudMachineRename,
   CloudMachineStart,
   CloudMachinePause,

@@ -118,12 +118,10 @@ Leo and every agent:
   a BLOCK at the head and merge freezes hold it. Follow
   [dogfood, re-dogfood and merge receipts](../../skills/cmux-review/SKILL.md#dogfood-and-merge).
   Notify with `cmux notify` when a socket is available.
-- To skip `update_branch` re-tests, add the `merge-train` label to a ready `feat-cmux-next` PR. next-autoland
-  stacks up to 12 labelled PRs onto the base and pushes the combined tip to `lane/merge-train`. That branch's
-  standing PR ("merge-train: combined tip (never merged)") runs CI once for all of them. On green, each member
-  lands pinned to its head. On red, the train bisects, the culprit gets a `merge-train` failure status and the
-  rest land. A PR that changes `.github/workflows/` can't board.
-  Source: `tools/fleet-reconcilers/merge_train.py` in cmuxterm-hq. `MERGE_TRAIN=0` turns it off.
+- A `merge-train` label is not a receipt that a PR has boarded a live train. The original scheduled
+  next-autoland workflow was disabled on 2026-12-02. Use the maintainer's pinned landing path below;
+  when the active lander elects to batch a PR, read its train receipt for the head and combined tip.
+  Do not add or cycle train labels merely to retry a stalled land.
 - A red base (it doesn't compile, or CI is red on every PR) is priority zero: fix it directly in
   its own PR, which lands at once; don't note it and leave it for an owner. Two fixes that are
   each red on the other's red get combined into one PR. A base lint red also skips the tests
@@ -185,18 +183,27 @@ Where things are:
   skips a pinned docs-only PR in any repo (`docs_only`); for any other stuck or irrelevant check, merge
   past it with `LAND_JUDGE_OVERRIDE="<reason>" gh pr merge N --squash --match-head-commit <full head sha>`.
   The override is logged and stays pinned; never `--admin`. `MERGE_HOLD_OVERRIDE` is the same switch
-  under its old name.
-- **Into `feat-cmux-next`, merge it yourself** with a squash pinned to the head
-  (`gh pr merge N --squash --match-head-commit <full head sha>`). The `ready-to-land` label is only a
-  fallback hand-off for a PR its owner can't land: a label older than the head's last push doesn't count.
+  under its old name. Never use it to merge past the merged compile gate below: no verdict there is no merge.
+- **Into `feat-cmux-next`, label it `ready-to-land`: the label is the land request.** The maintainers' land
+  path files each labelled, non-draft PR pinned to the head it reads, and merges it once its checks pass and nothing
+  holds it (a hold label, a `HOLD:` line, a BLOCK at the head, a freeze, the risk tier below). No comment, handoff
+  text or mention of a maintainer lane is needed, and none speeds it up; a long request is not a stronger request. A
+  push gives a new head, which is filed again by itself: do not remove and re-add the label. The outcome is on the PR:
+  the merge, or one named refusal. A green status or review approval alone is not a merge receipt; record the actual
+  merge or refusal. A maintainer who can run the pinned merge may still do it directly:
+  `gh pr merge N --squash --match-head-commit <full head sha>`.
   `ci.yml`'s `ci-status` does not run here; a red `risk evidence` or `merge freeze` keeps the PR out. A
   freeze can open after that check ran, so right before you merge, run
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only
   on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Then compile the merge commit with the
   current tip: `python3 scripts/ci/merged_compile_gate.py --repo manaflow-ai/cmux --pr N --head <full head sha>
-  --base feat-cmux-next` (the build fleet, up to about 13 min; it skips a PR with no Swift or Rust compile input).
+  --base feat-cmux-next` (the build fleet, about 13 min, up to about 80 min with its own retries: run it in
+  the background; it skips a PR with no Swift or Rust compile input).
   Merge on exit 0; 1 is a merge commit that does not compile, 3 is stale (the tip changed compile inputs, or
-  this PR's files during the compile: run it again), 75 is no verdict (say so on the PR). #73209 and #73303
+  this PR's files during the compile: run it again), 75 is no verdict after the gate's own retries (it runs
+  a fleet job with no verdict, or a merge commit it could not make or push, again, 3 tries in all): don't
+  merge, run it again later and report the fault with `cmux-ci-feedback`; never override it (#76452, #76597
+  and #76603 did, 2026-12-07). #73209 and #73303
   were each green on their own base and together broke the build (2026-12-03). Don't wait for, rerun or fix
   base reds in
   your PR; a red it causes keeps it out until you fix it. Don't merge with `gh-merge-green` here

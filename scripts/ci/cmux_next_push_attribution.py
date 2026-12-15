@@ -48,6 +48,12 @@ from pathlib import Path
 
 import pr_status
 
+# Git reads here never fetch: in a partial (blob:none) clone, git log of a commit the clone lacks (one GitHub has,
+# or a test's fake SHA) asks the promisor remote, one call at a time, and waited out its 60 s bound
+# (tests/test_cmux_next_route.py PushAttribution took 180 s, 2026-12-13). A commit git lacks means
+# git cannot prove the range (None), and the callers then ask the API, as documented.
+GIT_ENV = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+
 MARKER = "<!-- cmux-next-push-attribution:{run_id} -->"
 # Jobs that report rather than check.
 IGNORED_JOBS = ("cmux-next push attribution", "cmux-next generated autofix")
@@ -159,7 +165,7 @@ def first_parent_chain(base: str, head: str) -> list[tuple[str, str]] | None:
     try:
         lines = subprocess.run(["git", "log", "--first-parent", f"--max-count={MAX_GIT_RANGE + 1}",
                                 "--format=%H %s", head, "--"], check=True, capture_output=True,
-                               text=True, timeout=60).stdout.splitlines()
+                               text=True, timeout=60, env=GIT_ENV).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         return None
     chain: list[tuple[str, str]] = []
@@ -368,7 +374,7 @@ def pull_requests_for_commit(repo: str, sha: str, branch: str) -> list[int]:
     if SHA.fullmatch(sha or ""):
         try:
             subject = subprocess.run(["git", "log", "-1", "--format=%s", sha, "--"], check=True,
-                                     capture_output=True, text=True, timeout=20).stdout.strip()
+                                     capture_output=True, text=True, timeout=20, env=GIT_ENV).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             subject = ""
     number = subject_pr(subject)
@@ -422,6 +428,11 @@ def main(argv: list[str]) -> int:
     """
     try:
         return attribute(argv)
+    except pr_status.QuotaSpent as error:
+        print(f"Attribution skipped: GitHub's API rate limit refused a read ({error}); "
+              "the next push run attributes this red.")
+        git_only_suspects(argv)
+        return 0
     except subprocess.CalledProcessError as error:
         if not rate_limited(error):
             raise

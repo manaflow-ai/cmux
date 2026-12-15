@@ -47,6 +47,9 @@ ALLOW = re.compile(r"//\s*crash-allow:\s*\S")
 
 
 def hits_in_source(text: str, rel: str) -> list[str]:
+    # Blanking comments and strings cannot introduce a method name.
+    if not any(name in text for name in NIL_FROM_APPKIT):
+        return []
     code = traps.strip_comments_and_strings(text)
     lines = text.split("\n")
     hits = []

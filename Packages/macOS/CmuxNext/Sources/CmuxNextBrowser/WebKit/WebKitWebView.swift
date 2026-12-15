@@ -17,6 +17,13 @@ final class WebKitWebView: WKWebView {
     /// enter pane fullscreen only shortly after one (transient activation).
     private(set) var lastUserInput: ContinuousClock.Instant?
 
+    /// Shown again in its window (a tab switch back): WebKit has noted it; the page hears it in this turn
+    /// (`WebKitTab+ShownInTurn`).
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        owner?.pageViewDidUnhide()
+    }
+
     override func mouseDown(with event: NSEvent) {
         // A Control-click opens a menu too: only automation's own press suppresses it.
         suppressesNextMenu = false

@@ -53,6 +53,8 @@ export interface AgentRow {
   auth: AgentAuth;
   /** Sign In shows for every agent not known to be signed in. */
   offersSignIn: boolean;
+  /** Why acpmux could not check it (a failed `--version` probe, a launcher error): its status; absent when none. */
+  problem?: string | null;
   icon: HostImage | null;
   install?: AgentInstall;
 }
@@ -140,6 +142,8 @@ export interface ImportSummaryState {
   passwordsConflicts: number;
   /** A batch could not read its passwords. */
   passwordsNotRead: boolean;
+  /** A batch could not read its sign-ins. Optional for apps with an older import bridge. */
+  cookiesNotRead?: boolean;
   /** Some profiles failed (the rest imported). */
   someFailed: boolean;
 }

@@ -481,6 +481,37 @@ import Testing
         #expect(journal.events.count == 1 && event.seq == 8 && event.line.contains("only its kind and seq"))
     }
 
+    /// A record is kept without being written out as JSON (it was encoded on the main actor as
+    /// each one came in: a 91 ms stall on an iPhone 16 Plus while a chat caught up, 2026-12-07).
+    /// Its size for the byte budget is counted from the value and is never under its line's
+    /// bytes; the line a reader's filter or Export gets is the one the encoder writes.
+    @Test func aRecordIsSizedWithoutBeingEncoded() throws {
+        let journal = journal()
+        let bodies = ["plain", "quote \" backslash \\ slash / tab \t newline \n bell \u{07}", "dash \u{2014} emoji \u{1F600}",
+                      String(repeating: "\u{201C}long\u{201D} ", count: 2000), ""]
+        for (n, body) in bodies.enumerated() {
+            var record = Self.record(n, body: body)
+            if case .object(var fields) = record {
+                fields["numbers"] = .array([.number(0), .number(-12), .number(1_796_600_000_123), .number(0.1), .number(-2.5e-7), .number(1e21)])
+                fields["flags"] = .array([.bool(true), .bool(false), .null, .object([:]), .array([])])
+                record = .object(fields)
+            }
+            journal.record(record)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var total = 0
+        for event in journal.events {
+            let line = try #require(String(data: try encoder.encode(event.record), encoding: .utf8))
+            #expect(event.line == line)
+            #expect(event.size >= line.utf8.count, "sized \(event.size) for a line of \(line.utf8.count) bytes")
+            #expect(event.size <= line.utf8.count + 160, "sized \(event.size) for a line of \(line.utf8.count) bytes")
+            total += event.size
+        }
+        #expect(journal.keptBytes == total && journal.events.count == bodies.count)
+        #expect(journal.jsonLines(journal.events).split(separator: "\n").count == bodies.count)
+    }
+
     // MARK: Held while the reader is away from the top (cmux#13742)
 
     /// Away from the top the rows hold still: new records are counted, not shown, and rows the

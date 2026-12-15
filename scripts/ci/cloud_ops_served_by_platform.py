@@ -33,6 +33,12 @@ import sys
 from pathlib import Path
 
 AHEAD_WITH_FALLBACK: dict[str, str] = {
+    "cloud.machine.place": (
+        "cmux-platform#3568 retired the op with Cloud v1 chat placement (a deliberate removal), so the client "
+        "still sends it first; cmux-cloud-start-core create_flow.rs fallback_op treats an unknown-op answer "
+        "(all its wordings) as a cue to send cloud.machine.create with the same args and a key of its own, "
+        "cmux#72273"
+    ),
     "cloud.agent.record.read": (
         "acpmux hub/earned_events.rs: a contract ahead of the platform (its doc says so); CloudRecords is "
         "built only in tests, so no shipped path sends it yet"

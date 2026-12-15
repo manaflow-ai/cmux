@@ -126,10 +126,11 @@ extension SidebarViewComponents {
         // The selection is not content: `showActiveTopItem` marks its item active (its glyph, accessibility).
         var selectedInfos = model.resolvedItemInfo
         for transient in model.transientTopItems { selectedInfos[transient.item.id] = transient.info }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
         func content(_ sections: [LayoutSection], metrics shown: SidebarRegionMetrics? = nil) -> SidebarRegionView.Content {
             SidebarRegionView.Content(sections: sections.map(titled), infos: selectedInfos, collapsed: model.collapsedLayoutSections,
                                       look: look, metrics: shown ?? metrics, drawsLines: Borders.drawsLines, appHeights: appHeights(sections, width: width),
-                                      fontSize: SidebarStyle.titleFont.pointSize)
+                                      fontSize: SidebarStyle.titleFont.pointSize, busyUnreadMark: busyUnread)
         }
         if model.docDrag != nil {
             // The sidebar document (one renderer): its sections draw in the list, in document order; the band
@@ -143,10 +144,12 @@ extension SidebarViewComponents {
             // row's pill is inset `horizontalInset` in its frame, as the region metrics' inset is.
             var listMetrics = metrics
             listMetrics.trailingTrim = SidebarStyle.rowTrailingTrim
-            let blocks = SidebarListBlocks(sections: Dictionary(docSections.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }),
+            // A band whose groups sit between its items draws one block per run, each under its group's rows.
+            let cut = SidebarBandRuns.cut(docSections, orders: model.bandOrders, groups: model.bandGroups)
+            let blocks = SidebarListBlocks(sections: cut.sections, bands: cut.bands,
                                            infos: selectedInfos.filter { shownIDs.contains($0.key) }, collapsed: model.collapsedLayoutSections, look: look,
                                            metrics: listMetrics,
-                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width))
+                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width), busyUnreadMark: busyUnread)
             let loose = model.placingTransientItems(in: []).map { section in
                 var section = section
                 section.items.removeAll { shownIDs.contains($0.id) }
@@ -154,14 +157,14 @@ extension SidebarViewComponents {
             }
             aboveRegion.update(content(loose.filter { !$0.items.isEmpty }), width: width)
             // Only the items' looks changed (a pinned workspace's status or progress, a badge): drawn in place.
-            if list.blocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
+            if list.givenBlocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
                 list.blocks = blocks
                 // The document changed under the list (an item added, a section an agent filled): calm, not under the pointer.
                 if reloadsList { list.showModelChange(animates: true) }
             }
         } else {
             aboveRegion.update(content(shownAbove), width: width)
-            if list.blocks != nil {
+            if list.givenBlocks != nil {
                 list.blocks = nil
                 list.reload(animated: false)
             }

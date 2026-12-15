@@ -5,8 +5,10 @@ import CmuxNextDesign
 import Testing
 
 /// The test double of `PaneLayoutCommitTests` rides its pane's move, as a terminal's host does: its content has its
-/// final size in the frame that shows a change. It writes down the move's begin and end it hears (``rideLog``).
+/// final size in the frame that shows a change. It writes down the move's begin and end it hears, and the word that
+/// the move is a zoom (``rideLog``).
 extension PaneLayoutCommitTests.Content: PaneCommitMotionRiding {
+    func paneCommitMotionWillZoom() { rideLog.append("zoom") }
     func paneCommitMotionDidBegin() { rideLog.append("begin") }
     func paneCommitMotionDidEnd() { rideLog.append("end") }
 

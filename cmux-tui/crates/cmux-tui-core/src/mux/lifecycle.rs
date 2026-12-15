@@ -220,7 +220,7 @@ impl Mux {
         let surfaces =
             unique_surface_runtimes(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let terminal_reader_deadline = Instant::now() + TERMINAL_READER_SHUTDOWN_TIMEOUT;
-        let for_successor = crate::server::listener_handed(self);
+        let for_successor = crate::server::listener_handed::listener_handed(self);
         let mut terminal_gaps = surfaces
             .iter()
             .filter_map(|surface| {
@@ -296,6 +296,19 @@ impl Mux {
             self.capture_shutdown_checkpoint();
         }
         lap("shutdown.screen_checkpoint");
+        // An older daemon that opens this registry next reads only a window
+        // record's head row (`state/window_record_parts.rs`).
+        // A registry whose lock is held (a commit that does not end) or that
+        // a panic poisoned is left as it is: a shutdown waits for nothing
+        // here, and this runs in a drop, where a second panic would end the
+        // process.
+        if let Some(Ok(registry)) = self.workspace_registry.try_lock_free()
+            && let Some(Err(error)) =
+                registry.try_read_state(crate::state::window_record_parts::write_whole_copies)
+        {
+            eprintln!("cmux-tui: write whole window records during {context}: {error:#}");
+        }
+        lap("shutdown.window_records");
         if let Err(error) = self.journal_ingress.close_and_join() {
             eprintln!("cmux-tui: stop session journal writer during {context}: {error:#}");
         }
@@ -386,6 +399,7 @@ impl Mux {
     /// called with the workspace registry locked.
     pub fn cancel_daemon_handoff(&self, requesting_client: u64) {
         if self.clients.cancel_daemon_handoff(requesting_client) {
+            crate::server::listener_handed::listener_handover_cancelled(self);
             self.settle_idle_stop_fence();
         }
     }

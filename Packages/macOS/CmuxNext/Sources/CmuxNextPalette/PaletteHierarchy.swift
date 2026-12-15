@@ -9,8 +9,8 @@ import AppKit
 /// start of the query, Backspace on an empty query or Cmd-Up goes up. A
 /// query the page reads as a place (the picker's typed path) shows that
 /// place's page. Each returns the page to show instead of the current one,
-/// or nil when there is nowhere to go (Tab then opens the Actions menu,
-/// Backspace pops the page as on any other page).
+/// or nil when there is nowhere to go (Tab then does nothing, Backspace
+/// pops the page as on any other page).
 public struct PaletteHierarchy {
     public var enter: @MainActor (PaletteItem) -> PalettePageSpec?
     public var up: @MainActor () -> PalettePageSpec?

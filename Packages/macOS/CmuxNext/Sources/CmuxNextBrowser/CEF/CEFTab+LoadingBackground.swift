@@ -87,12 +87,14 @@ extension CEFTab {
             self.documentDidSettle()
         }
         Task { [weak self] in
-            let value = try? await self?.evaluate(Self.pageBackdropScript, world: .page, gesture: .cmux)
+            let value = try? await self?.evaluate(Self.pageAppearanceScript, world: .page, gesture: .cmux)
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
             self.settleTimer.cancel()
             if let value {
-                let argb = Self.backdropARGB(from: value)
-                let canvasDark = PageBackground.canvasDark(from: value) ?? false
+                let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.chromiumDarkCanvasARGB)
+                let argb = parsed.backdrop
+                let canvasDark = parsed.canvasDark ?? false
+                self.applySampledPageChrome(parsed.chrome, hasViewport: parsed.hasViewport)
                 if (argb != nil && argb != self.pageBackdropARGB) || canvasDark != self.pageCanvasDark {
                     if let argb { self.pageBackdropARGB = argb }
                     self.pageCanvasDark = canvasDark
@@ -117,6 +119,7 @@ extension CEFTab {
     func documentDidFinishLoad() {
         if documentSettled { samplePageBackdrop() }
         documentDidPaint()
+        PageChromeSamplingState.schedule(for: self)
     }
 
     /// The committed document painted content (`documentDidPaint`), or its
@@ -128,20 +131,19 @@ extension CEFTab {
         applyPageBackground()
     }
 
-    /// A real page committed, or a page opened this tab (a popup,
-    /// target=_blank): Chromium's white default from now on, kept across tab
-    /// moves and popups (fork API 12).
-    ///
-    /// - Parameter settled: the tab already holds a painted document, so no
-    ///   event of ours will settle it. A tab adopted after Chromium created
-    ///   and loaded it (a popup, a `target=_blank` window) has no
-    ///   `OnLoadStart`/`OnLoadEnd` of its own.
-    func reachedFirstRealPage(settled: Bool = false) {
+    func reachedFirstRealPage() {
         guard !pastFirstRealPage else { return }
         pastFirstRealPage = true
-        if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
+    }
+
+    /// A browser Chromium created for a page-opened tab may already have a document, while its
+    /// adoption has not delivered any load events to cmux. Keep its first frame on the pane ground
+    /// until the document background read answers, just as a normal navigation does.
+    func adoptPageBackground() {
+        reachedFirstRealPage()
+        documentDidPaint()
     }
 
     /// The tab's view moved or its theme scope changed: a page still on
@@ -158,18 +160,22 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
-    func applyPageBackground() {
+    func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
-        guard let browser = browserID, let shim = runtime.shim else { return }
-        // The color stays the page's color whenever it is not see-through (and on a fork without API 17).
-        if let pageThemeSurface {
-            _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-        } else {
-            _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+        guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }
+        let clear = showsPaneGround, sameBrowser = sentBackgroundBrowser == browser, sentClear = sameBrowser && seeThroughSent
+        // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
+        // already see-through gets no color on a theme or window background change. (The old color that
+        // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
+        if targetBrowser != nil || !clear || !sentClear {
+            let argb = pageBackgroundARGB(base: pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB)
+            if targetBrowser != nil || !sameBrowser || sentBackgroundARGB != argb {
+                _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
+            }
         }
-        let clear = showsPaneGround
-        if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
-        seeThroughSent = clear
+        if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
+            _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
+        }
     }
 
     /// The shared host view under the page window takes this tab's page

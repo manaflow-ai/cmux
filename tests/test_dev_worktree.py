@@ -189,7 +189,9 @@ class AddTests(unittest.TestCase):
         result = tool(self.f.repo, self.f.seed, "add", "--json", "-b", "plain", str(dest), self.f.c,
                       env={"CMUX_WORKTREE_NO_CLONE": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["method"], "checkout")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["method"], "checkout")
+        self.assertEqual(report["clone_fallback"], "disabled by CMUX_WORKTREE_NO_CLONE=1")
         self.assert_clean_fresh(dest)
         self.assertEqual((dest / "src" / "edit.txt").read_text(), "two\n")
 

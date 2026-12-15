@@ -236,7 +236,7 @@
     },
     {
       "query": "term",
-      "expect": ["action:newSurface", "action:terminal.setTheme"],
+      "expect": ["action:newSurface"],
       "group": "partial"
     },
     {
@@ -361,7 +361,6 @@
       "query": "theme",
       "expect": [
         "setting:appearance.theme",
-        "action:terminal.setTheme",
         "action:workspace.setTheme",
         "setting:appearance.appTheme"
       ],

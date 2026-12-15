@@ -298,7 +298,7 @@ public final class StreamedBrowserDirectory {
     public func linkChanged(macID: String? = nil) {
         for (key, model) in models where model.isShown {
             let owner = Self.parts(key).macID
-            if macID == nil || owner == nil || owner == macID { model.reconnect() }
+            if macID == nil || owner == nil || owner == macID { model.linkCameUp() }
         }
         lastWarm = nil
         if !models.isEmpty { warmMedia() }

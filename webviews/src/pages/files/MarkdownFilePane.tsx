@@ -4,7 +4,9 @@ import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "
 import type { MarkdownEditor, EditorLabel } from "../markdown/editor";
 import type { HeadingTarget } from "../markdown/links";
 import "../markdown/styles.css";
+import { Button } from "../../ui/Button";
 import type { ActiveFileState } from "./store";
+import { motionMode } from "../../ui/motion/motionMode";
 
 export interface ReadingPrefs {
   font: "sans" | "serif" | "mono";
@@ -143,9 +145,9 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
         data-open={open ?? undefined}
         onPointerLeave={() => setOpen((cur) => (cur === "hover" ? null : cur))}
       >
-        <button
+        <Button
+          bare
           ref={railRef}
-          type="button"
           className="fv-outline-rail"
           aria-label="Show outline"
           aria-expanded={open !== null}
@@ -168,7 +170,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
               />
             );
           })}
-        </button>
+        </Button>
 
         <div
           className="fv-outline-panel"
@@ -192,8 +194,8 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
               const depth = Math.min(2, Math.max(0, heading.level - minLevel));
               return (
                 <li key={`${heading.pos}:${heading.slug}`}>
-                  <button
-                    type="button"
+                  <Button
+                    bare
                     className="fv-outline-item"
                     data-depth={depth}
                     aria-current={idx === activeHeading ? "location" : undefined}
@@ -203,7 +205,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
                     }}
                   >
                     {heading.text}
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -349,7 +351,9 @@ export function MarkdownFilePane({
     const target = nodes?.[index] as HTMLElement | undefined;
     if (target && scrollEl) {
       const delta = target.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
-      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior: "smooth" });
+      // Reduce Motion or motion off: the jump lands at once.
+      const behavior = motionMode(scrollEl.ownerDocument, scrollEl) === "full" ? "smooth" : "auto";
+      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior });
     }
   }, []);
 

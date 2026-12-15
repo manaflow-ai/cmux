@@ -105,6 +105,7 @@ below are for slots, pull requests and built bundles. Agents in cmux learn all o
 | The web UI of every merge, no checkout | Settings > Updates > Web UI Updates > **Every Merge** |
 | Stop your dev server | `cmux live stop`, or **Stop Editing cmux Live** (an installed overlay, if any, still serves) |
 | The shipped pages back | `scripts/cmux-next/web-overlay.sh off` (ignores the file; run `server off` first to stop the server) |
+| Your edits live in a tagged DEV build (Swift and web together) | `./scripts/reload.sh --tag T --launch`: on by default it starts this checkout's dev server while the app builds and launches the app on it, so later web saves need no reload (`--no-live-web` for the bundled pages; `scripts/cmux-next/dev-live-web.sh status`). Only that app loads it: `web-dev.json` is not written |
 | Your Rust edits to the daemon live, terminals kept | `cmux live start --rust [--build-host HOST]` ([below](#the-daemons-rust-live)) |
 | What the app loads its web UI from, and why | `cmux live status` |
 | Your Swift live too, in a tagged build | `cmux live start --swift` restarts it into the live code build of its commit, sessions kept, and patches your edits in and every save; `cmux live stop --swift` restarts into the optimized build of your edits ([live-code.md](live-code.md#live-mode-restart-into-the-live-code-build-and-back)) |
@@ -398,7 +399,7 @@ terminal, its scrollback and its shell process, and every agent session kept:
 ```sh
 cmux live start --rust --build-host HOST     # or no --build-host to build on this machine
 cmux live status                             # the last swap: when, which save, each step's time
-cmux live stop --rust                        # stop watching; the daemon keeps the last build
+cmux live stop --rust                        # stop watching and restore an app-owned daemon
 ```
 
 On each saved `.rs`, `Cargo.toml` or `Cargo.lock` under `cmux-tui/`, or a file outside it the build
@@ -418,9 +419,14 @@ reads (a design token, a schema, a skill page the daemon embeds), the loop
      stays, so both names are one build), and the owner gets SIGTERM. The app's reconnect then runs
      its own `server ensure` from the file, with its own install key, so the app keeps its launch
      identity and pid. A new owner that doesn't answer in 35 s puts the file back.
-     `cmux live stop --rust` puts the app's own build back and hands the daemon back to it.
+     `cmux live stop --rust` puts the app's own build back and hands its terminal daemon back to it.
    - **Any other daemon:** `server restart` when the build has it, else `server stop` and
-     `server ensure`. acpmux uses `daemon restart`.
+     `server ensure`. acpmux uses `daemon restart`. These daemons keep their last swapped build
+     when the watcher stops.
+
+Plain `cmux live stop` stops the web dev server only. Use `--rust` to stop the Rust watcher.
+If it is finishing a build, stop can return before that build settles; check `cmux live status --rust`
+for watcher state. If restoring the app's terminal daemon fails, retry `cmux live stop --rust`.
 
 The build host builds for the daemon's platform: a Mac build box for the app's daemon on a Mac, any
 Linux box for a daemon on Linux. Pass `--session NAME` for a daemon other than the default session
@@ -815,16 +821,26 @@ Built bundles carry none of this. The code is `webviews/src/devkit/perfBudgets.t
 
 The design and its edge cases are in [web-live-reload.md](../../plans/cmux-next/web-live-reload.md).
 
-## Planned
+## Shipped and measured
 
-None of this has shipped yet. Each step will be its own small PR:
+The hot-reload paths described above are shipped in cmux NEXT. `cmux app try .` creates an isolated
+copy of the installed NIGHTLY, `cmux live start` serves the checkout's React pages with Fast Refresh,
+and `scripts/cmux-next/hot-apply.py` handles incremental daemon and web overlays. The copy keeps its
+own socket, data and daemon, so the running app remains available while the change is exercised.
 
-1. **Under a second, every time.** Each edit would be measured end to end, from saving the file to
-   the new frame in the app, and a check would fail when it goes over one second. A
-   [recording](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/22664/live-reload-settings.mp4)
-   on a cmux NEXT nightly measured 0.7–0.85 s for a Settings edit.
-2. **Show what's live.** A small chip in Debug and NIGHTLY builds would name what each page is
-   loaded from: the dev server, an overlay at a commit, a web update, or the bundle.
-3. **Reload what Swift can.** A change that only touches what a page reads from its host (strings,
-   the settings schema, theme tokens) would reload the pages that use it. Native code still needs
-   a build, which would come through the per-user update channel in the plan.
+The web loop has a measured 0.7–0.85 s save-to-frame result for a Settings edit
+([recording](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/22664/live-reload-settings.mp4)).
+The live-code benchmark applied its first Swift change in 10.87 s, including a 4.1 s compile, a 0.24 s
+link and a 135 ms load into the running copy. Rust daemon swaps kept three shells and their processes,
+with measured handoff times of 1.38 s, 1.34 s and 1.16 s on a loaded Mac.
+
+The release path has two explicit choices. **Every Merge** applies signed web updates after each
+`feat-cmux-next` merge. **With Nightly** applies them when the nightly app updates. `hot-apply.py plan`
+reports whether a commit can be applied incrementally or needs a build, and `hot-apply.py apply` and
+`rollback` record the active and previous layers.
+
+The nightly canary and train retain a durable verdict for every candidate in
+[`docs/ci/nightly-next-canary.md`](../ci/nightly-next-canary.md) and
+[`docs/ci/nightly-next-train.md`](../ci/nightly-next-train.md). Candidate runtime smoke for a window,
+New Tab and agent answer remains the next train step. The existing static canary, signed publication,
+feed watch and rollback records are the source of truth for promotion until that smoke stage lands.

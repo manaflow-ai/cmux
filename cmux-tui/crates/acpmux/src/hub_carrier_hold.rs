@@ -323,6 +323,10 @@ impl HubCarrier {
                 mux::spawn_reopening(async move {
                     let mut wait = Duration::ZERO;
                     loop {
+                        if crate::pause_quiet::quiet() {
+                            tokio::time::sleep(mux::REOPEN_BACKOFF_MIN).await;
+                            continue;
+                        }
                         let permit = match &opening {
                             Some(opening) => opening.clone().acquire_owned().await.ok(),
                             None => None,

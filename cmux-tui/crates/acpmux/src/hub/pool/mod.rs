@@ -478,7 +478,7 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // the draft `subagents` field above at initialize. Without it, Codex
             // reports subagents only as "Start subagent" tool calls and their
             // own turns never arrive. Remove once codex-acp keeps `subagents`.
-            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}}
+            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}, "parameterizedModelPicker": true}
         },
         "clientInfo": {"name": "acpmux", "version": VERSION}
     })
@@ -687,6 +687,8 @@ impl Hub {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
             session: None,
+            by: None,
+            via: None,
         });
         self.pool_spec_for(&draft, &r.profile, &r.defaults.env, shape.credential.as_ref()).await
     }

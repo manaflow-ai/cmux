@@ -2,8 +2,15 @@
 //! `codex app-server` speaks them (no `jsonrpc` field). Requests the bridge sends are answered at
 //! once; `turn/start` plays a [`turn`] on its own thread; an approval's answer goes back to the
 //! turn that asked it; `turn/interrupt` stops a turn between steps.
+//!
+//! On stdio there is one client and it gets every line. A shared server ([`Server::shared`], what
+//! `--listen unix://PATH` runs, `listen.rs`) has one connection per chat, as Codex's has for
+//! acpmux's pool: a request is answered on its own connection, a thread's turns, items and
+//! approvals go to the connections subscribed to it (the one that started or resumed it), and
+//! every connection is told when any thread starts, changes status or closes. A thread no
+//! connection subscribes to is unloaded, and `thread/loaded/list` names the ones that are left.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,11 +36,25 @@ struct Thread {
     ephemeral: bool,
     turns: u64,
     cancel: Option<Arc<AtomicBool>>,
+    /// The connections of a shared server that get this thread's lines.
+    subs: BTreeSet<u64>,
 }
+
+impl Thread {
+    fn new(cwd: String, ephemeral: bool) -> Self {
+        Self { cwd, ephemeral, turns: 0, cancel: None, subs: BTreeSet::new() }
+    }
+}
+
+/// The one client of a stdio server.
+const STDIO: u64 = 0;
 
 /// Everything shared between the reader and the turn threads.
 pub struct Server<W: Write + Send + 'static> {
-    out: Arc<Mutex<W>>,
+    /// Where each connection's lines go: [`STDIO`] alone, or a shared server's clients.
+    outs: Mutex<HashMap<u64, Arc<Mutex<W>>>>,
+    /// One server for many connections (`--listen`), not one client on stdio.
+    shared: bool,
     cfg: Config,
     threads: Mutex<HashMap<String, Thread>>,
     asks: Arc<Mutex<HashMap<String, Sender<Value>>>>,
@@ -63,8 +84,20 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl<W: Write + Send + 'static> Server<W> {
     pub fn new(out: W, cfg: Config) -> Arc<Self> {
+        let server = Self::with(cfg, false);
+        lock(&server.outs).insert(STDIO, Arc::new(Mutex::new(out)));
+        server
+    }
+
+    /// A server with no client yet: each connection is [`Self::attach`]ed.
+    pub fn shared(cfg: Config) -> Arc<Self> {
+        Self::with(cfg, true)
+    }
+
+    fn with(cfg: Config, shared: bool) -> Arc<Self> {
         Arc::new(Self {
-            out: Arc::new(Mutex::new(out)),
+            outs: Mutex::new(HashMap::new()),
+            shared,
             cfg,
             threads: Mutex::new(HashMap::new()),
             asks: Arc::new(Mutex::new(HashMap::new())),
@@ -73,19 +106,102 @@ impl<W: Write + Send + 'static> Server<W> {
         })
     }
 
-    fn write(&self, msg: &Value) {
-        let mut out = lock(&self.out);
+    /// A new connection of a shared server, writing to `out`: its number.
+    pub fn attach(&self, out: Arc<Mutex<W>>) -> u64 {
+        let conn = self.next.fetch_add(1, Ordering::SeqCst);
+        lock(&self.outs).insert(conn, out);
+        conn
+    }
+
+    /// The connection `conn` went: it is subscribed to nothing from here on.
+    pub fn detach(&self, conn: u64) {
+        lock(&self.outs).remove(&conn);
+        let closed = {
+            let mut threads = lock(&self.threads);
+            let ids: Vec<String> = threads
+                .iter()
+                .filter(|(_, t)| t.subs.contains(&conn))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter(|tid| Self::unsubscribe(&mut threads, tid, conn))
+                .collect::<Vec<_>>()
+        };
+        for tid in closed {
+            self.closed(&tid);
+        }
+    }
+
+    /// Takes `conn` off `tid`. A thread left with no connection is unloaded, as Codex unloads
+    /// one: at once when it is idle (true: tell the connections), or when its turn, stopped
+    /// here, has ended ([`Self::complete`]).
+    fn unsubscribe(threads: &mut HashMap<String, Thread>, tid: &str, conn: u64) -> bool {
+        let Some(thread) = threads.get_mut(tid) else { return false };
+        if !thread.subs.remove(&conn) || !thread.subs.is_empty() {
+            return false;
+        }
+        match &thread.cancel {
+            Some(cancel) => {
+                cancel.store(true, Ordering::SeqCst);
+                false
+            }
+            None => {
+                threads.remove(tid);
+                true
+            }
+        }
+    }
+
+    fn closed(&self, tid: &str) {
+        self.broadcast(&json!({"method": "thread/closed", "params": {"threadId": tid}}));
+    }
+
+    fn write(&self, conn: u64, msg: &Value) {
+        let Some(out) = lock(&self.outs).get(&conn).cloned() else { return };
+        let mut out = lock(&out);
         // A closed stdout means the bridge went away; the reader sees EOF and ends the process.
         let _ = writeln!(out, "{msg}");
         let _ = out.flush();
     }
 
-    fn ok(&self, id: &Value, result: Value) {
-        self.write(&json!({"id": id, "result": result}));
+    /// A line about the thread `tid`: to the stdio client, or to the thread's subscribers.
+    fn emit(&self, tid: &str, msg: &Value) {
+        if !self.shared {
+            return self.write(STDIO, msg);
+        }
+        let subs: Vec<u64> = lock(&self.threads)
+            .get(tid)
+            .map(|t| t.subs.iter().copied().collect())
+            .unwrap_or_default();
+        for conn in subs {
+            self.write(conn, msg);
+        }
     }
 
-    fn fail(&self, id: &Value, code: i64, message: &str) {
-        self.write(&json!({"id": id, "error": {"code": code, "message": message}}));
+    /// A line every connection of a shared server gets; a stdio server says none of these.
+    fn broadcast(&self, msg: &Value) {
+        if !self.shared {
+            return;
+        }
+        let mut conns: Vec<u64> = lock(&self.outs).keys().copied().collect();
+        conns.sort_unstable();
+        for conn in conns {
+            self.write(conn, msg);
+        }
+    }
+
+    fn status(&self, tid: &str, status: Value) {
+        self.broadcast(
+            &json!({"method": "thread/status/changed", "params": {"threadId": tid, "status": status}}),
+        );
+    }
+
+    fn ok(&self, conn: u64, id: &Value, result: Value) {
+        self.write(conn, &json!({"id": id, "result": result}));
+    }
+
+    fn fail(&self, conn: u64, id: &Value, code: i64, message: &str) {
+        self.write(conn, &json!({"id": id, "error": {"code": code, "message": message}}));
     }
 
     /// Reads lines until EOF, then stops every turn still playing and joins its thread.
@@ -112,7 +228,13 @@ impl<W: Write + Send + 'static> Server<W> {
         }
     }
 
+    /// A line from the stdio client.
     pub fn handle(self: &Arc<Self>, msg: &Value) {
+        self.handle_from(STDIO, msg);
+    }
+
+    /// A line from the connection `conn`.
+    pub fn handle_from(self: &Arc<Self>, conn: u64, msg: &Value) {
         let method = msg.get("method").and_then(Value::as_str);
         let Some(id) = msg.get("id") else { return };
         let Some(method) = method else {
@@ -129,65 +251,77 @@ impl<W: Write + Send + 'static> Server<W> {
         };
         let p = msg.get("params").cloned().unwrap_or(Value::Null);
         match method {
-            "initialize" => self.ok(id, json!({"userAgent": format!("codex_cli_rs/{CLI_VERSION}")})),
-            "model/list" => self.ok(id, json!({"data": [{
+            "initialize" => self.ok(conn, id, json!({"userAgent": format!("codex_cli_rs/{CLI_VERSION}")})),
+            "model/list" => self.ok(conn, id, json!({"data": [{
                 "id": MODEL, "model": MODEL, "displayName": MODEL, "isDefault": true,
                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "high"}],
                 "defaultReasoningEffort": "medium", "inputModalities": ["text"],
             }], "nextCursor": null})),
-            "thread/start" | "thread/fork" => self.thread_start(id, &p),
+            "thread/start" | "thread/fork" => self.thread_start(conn, id, &p),
             "thread/resume" => {
                 let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let cwd = p.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
-                lock(&self.threads).entry(tid.clone()).or_insert(Thread { cwd: cwd.clone(), ephemeral: false, turns: 0, cancel: None });
-                self.ok(id, json!({"thread": {"id": tid, "cwd": cwd, "turns": []}, "model": MODEL, "reasoningEffort": "medium"}));
+                lock(&self.threads).entry(tid.clone()).or_insert_with(|| Thread::new(cwd.clone(), false)).subs.insert(conn);
+                self.ok(conn, id, json!({"thread": {"id": tid, "cwd": cwd, "turns": []}, "model": MODEL, "reasoningEffort": "medium"}));
             }
-            "turn/start" => self.turn_start(id, &p),
+            "turn/start" => self.turn_start(conn, id, &p),
             "turn/interrupt" => {
                 let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default();
                 if let Some(c) = lock(&self.threads).get(tid).and_then(|t| t.cancel.clone()) {
                     c.store(true, Ordering::SeqCst);
                 }
-                self.ok(id, json!({}));
+                self.ok(conn, id, json!({}));
             }
             "turn/steer" => {
                 let turn = p.get("expectedTurnId").cloned().unwrap_or(Value::Null);
-                self.ok(id, json!({"turnId": turn}));
+                self.ok(conn, id, json!({"turnId": turn}));
             }
-            "thread/list" => self.ok(id, json!({"data": [], "nextCursor": null})),
-            "thread/goal/get" => self.ok(id, json!({"goal": null})),
-            "skills/list" => self.ok(id, json!({"data": []})),
-            "config/read" => self.ok(id, json!({"config": {}, "origins": {}})),
-            "account/rateLimits/read" => self.ok(id, json!({"rateLimits": {
+            "thread/list" => self.ok(conn, id, json!({"data": [], "nextCursor": null})),
+            "thread/goal/get" => self.ok(conn, id, json!({"goal": null})),
+            "skills/list" => self.ok(conn, id, json!({"data": []})),
+            "config/read" => self.ok(conn, id, json!({"config": {}, "origins": {}})),
+            "account/rateLimits/read" => self.ok(conn, id, json!({"rateLimits": {
                 "limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": null},
                 "secondary": null, "credits": null, "planType": null,
             }, "rateLimitsByLimitId": null})),
-            "thread/name/set" | "thread/settings/update" | "thread/unsubscribe" | "account/login/start"
-            | "thread/backgroundTerminals/terminate" => self.ok(id, json!({})),
+            "thread/unsubscribe" => {
+                let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default();
+                let closed = self.shared && Self::unsubscribe(&mut lock(&self.threads), tid, conn);
+                self.ok(conn, id, json!({}));
+                if closed {
+                    self.closed(tid);
+                }
+            }
+            "thread/loaded/list" if self.shared => {
+                let mut loaded: Vec<String> = lock(&self.threads).keys().cloned().collect();
+                loaded.sort();
+                self.ok(conn, id, json!({"data": loaded, "nextCursor": null}));
+            }
+            "thread/name/set" | "thread/settings/update" | "account/login/start"
+            | "thread/backgroundTerminals/terminate" => self.ok(conn, id, json!({})),
             _ => {
                 eprintln!("cmux-mock-codex: {method} is not implemented");
-                self.fail(id, -32601, "Method not found");
+                self.fail(conn, id, -32601, "Method not found");
             }
         }
     }
 
-    fn thread_start(&self, id: &Value, p: &Value) {
+    fn thread_start(&self, conn: u64, id: &Value, p: &Value) {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let tid = thread_id(std::process::id(), n);
         let cwd = p.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
         let ephemeral = p.get("ephemeral").and_then(Value::as_bool).unwrap_or(false);
-        lock(&self.threads)
-            .insert(tid.clone(), Thread { cwd: cwd.clone(), ephemeral, turns: 0, cancel: None });
-        self.ok(
-            id,
-            json!({
-                "thread": {"id": tid, "cwd": cwd, "turns": [], "path": null, "cliVersion": CLI_VERSION},
-                "model": MODEL, "reasoningEffort": "medium",
-            }),
-        );
+        let mut thread = Thread::new(cwd.clone(), ephemeral);
+        thread.subs.insert(conn);
+        lock(&self.threads).insert(tid.clone(), thread);
+        let thread =
+            json!({"id": tid, "cwd": cwd, "turns": [], "path": null, "cliVersion": CLI_VERSION});
+        self.ok(conn, id, json!({"thread": thread, "model": MODEL, "reasoningEffort": "medium"}));
+        self.broadcast(&json!({"method": "thread/started", "params": {"thread": thread}}));
+        self.status(&tid, json!({"type": "idle"}));
     }
 
-    fn turn_start(self: &Arc<Self>, id: &Value, p: &Value) {
+    fn turn_start(self: &Arc<Self>, conn: u64, id: &Value, p: &Value) {
         let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
         let text: String = p
             .get("input")
@@ -200,18 +334,15 @@ impl<W: Write + Send + 'static> Server<W> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (n, cwd, ephemeral) = {
             let mut threads = lock(&self.threads);
-            let t = threads.entry(tid.clone()).or_insert(Thread {
-                cwd: String::new(),
-                ephemeral: false,
-                turns: 0,
-                cancel: None,
-            });
+            let t = threads.entry(tid.clone()).or_insert_with(|| Thread::new(String::new(), false));
+            t.subs.insert(conn);
             t.turns += 1;
             t.cancel = Some(cancel.clone());
             (t.turns, t.cwd.clone(), t.ephemeral)
         };
         let turn_id = format!("{tid}-turn-{n}");
-        self.ok(id, json!({"turn": {"id": turn_id, "status": "inProgress", "items": []}}));
+        self.ok(conn, id, json!({"turn": {"id": turn_id, "status": "inProgress", "items": []}}));
+        self.status(&tid, json!({"type": "active", "activeFlags": []}));
         let me = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name(format!("mock-turn-{n}"))
@@ -242,13 +373,13 @@ impl<W: Write + Send + 'static> Server<W> {
     ) {
         let started = Instant::now();
         let mut rng = Rng::from_text(&format!("{}:{tid}:{turn_id}", self.cfg.seed));
-        self.write(&json!({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "inProgress", "items": []}}}));
+        self.emit(tid, &json!({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "inProgress", "items": []}}}));
         if ephemeral {
             // The bridge's title thread: one short message is the title.
             let title = rng.pick(&content::TITLES);
             let item =
                 json!({"type": "agentMessage", "id": format!("{turn_id}-title"), "text": title});
-            self.write(&json!({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": item}}));
+            self.emit(tid, &json!({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": item}}));
             return self.complete(tid, turn_id, "completed", None, started);
         }
         let shape = Shape::pick(&mut rng, text);
@@ -262,7 +393,7 @@ impl<W: Write + Send + 'static> Server<W> {
         let scratch = scratch.to_string_lossy();
         let mut b = Builder::new(tid, turn_id, cwd, &scratch, rng.clone());
         let (steps, fails) = b.build(&shape);
-        let outcome = self.run(&steps, cancel);
+        let outcome = self.run(tid, &steps, cancel);
         let status = match outcome {
             Run::Interrupted => "interrupted",
             Run::Done if fails => "failed",
@@ -287,16 +418,32 @@ impl<W: Write + Send + 'static> Server<W> {
         if let (Some(e), Some(fields)) = (error, turn.as_object_mut()) {
             fields.insert("error".to_owned(), e);
         }
-        self.write(&json!({"method": "turn/completed", "params": {"threadId": tid, "turn": turn}}));
+        self.emit(
+            tid,
+            &json!({"method": "turn/completed", "params": {"threadId": tid, "turn": turn}}),
+        );
+        if !self.shared {
+            return;
+        }
+        self.status(tid, json!({"type": "idle"}));
+        // Every connection left during the turn: the thread is unloaded now that it has ended.
+        let unloaded = {
+            let mut threads = lock(&self.threads);
+            let left = threads.get(tid).is_some_and(|t| t.subs.is_empty() && t.cancel.is_none());
+            left && threads.remove(tid).is_some()
+        };
+        if unloaded {
+            self.closed(tid);
+        }
     }
 
-    fn run(&self, steps: &[Step], cancel: &AtomicBool) -> Run {
+    fn run(&self, tid: &str, steps: &[Step], cancel: &AtomicBool) -> Run {
         for step in steps {
             if cancel.load(Ordering::SeqCst) {
                 return Run::Interrupted;
             }
             match step {
-                Step::Emit(v) => self.write(v),
+                Step::Emit(v) => self.emit(tid, v),
                 Step::Wait(ms) => {
                     if self.sleep(*ms, cancel) {
                         return Run::Interrupted;
@@ -309,15 +456,18 @@ impl<W: Write + Send + 'static> Server<W> {
                     let ask = n.to_string();
                     let (tx, rx) = channel();
                     lock(&self.asks).insert(ask.clone(), tx);
-                    self.write(&json!({"id": n, "method": method, "params": params}));
+                    self.emit(tid, &json!({"id": n, "method": method, "params": params}));
                     let Some(answer) = self.wait_answer(&ask, &rx, cancel) else {
                         // Withdrawn unanswered (an interrupt or the approval timeout): say so, as
                         // Codex does, or the client keeps the approval open and the chat waits on
                         // it after its turn ended.
-                        self.write(&json!({"method": "serverRequest/resolved", "params": {
-                            "threadId": params.get("threadId").cloned().unwrap_or(Value::Null),
-                            "requestId": n,
-                        }}));
+                        self.emit(
+                            tid,
+                            &json!({"method": "serverRequest/resolved", "params": {
+                                "threadId": params.get("threadId").cloned().unwrap_or(Value::Null),
+                                "requestId": n,
+                            }}),
+                        );
                         return Run::Interrupted;
                     };
                     let decision =
@@ -327,7 +477,7 @@ impl<W: Write + Send + 'static> Server<W> {
                     } else {
                         on_decline
                     };
-                    if let Run::Interrupted = self.run(then, cancel) {
+                    if let Run::Interrupted = self.run(tid, then, cancel) {
                         return Run::Interrupted;
                     }
                 }

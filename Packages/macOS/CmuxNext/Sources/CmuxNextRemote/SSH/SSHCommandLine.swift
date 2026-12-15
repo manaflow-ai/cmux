@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 public import Foundation
 
 /// Argument vectors for every process cmux starts to reach an SSH machine.
@@ -48,9 +50,29 @@ public struct SSHCommandLine: Sendable {
         script(host.destination)
     }
 
+    /// Returns the ControlMaster socket created by interactive `cmux ssh` in the user's terminal
+    /// when it exists and is owned by the current user, so BatchMode links reuse password/2FA auth.
+    public static func existingControlPath(for destination: SSHDestination) -> String? {
+        let uid = geteuid()
+        let canonical = destination.description.lowercased()
+        let hash = SHA256.hash(data: Data(canonical.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("sshctl-\(uid)")
+        let path = (dir as NSString).appendingPathComponent("\(hash).sock")
+        var dirStat = stat()
+        guard lstat(dir, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFDIR, dirStat.st_uid == uid else { return nil }
+        var sockStat = stat()
+        guard lstat(path, &sockStat) == 0, (sockStat.st_mode & S_IFMT) == S_IFSOCK, sockStat.st_uid == uid else { return nil }
+        return path
+    }
+
+    private static func options(for destination: SSHDestination) -> [String] {
+        guard let controlPath = existingControlPath(for: destination) else { return enforcedOptions }
+        return enforcedOptions + ["-oControlPath=\(controlPath)", "-oControlMaster=auto"]
+    }
+
     /// ``script(_:)`` for a destination with no saved machine (an acpmux peer's).
     public func script(_ destination: SSHDestination) -> [String] {
-        var argv = [sshBinary, "-T"] + Self.enforcedOptions
+        var argv = [sshBinary, "-T"] + Self.options(for: destination)
         if let port = destination.port { argv += ["-p", String(port)] }
         argv += ["--", destination.sshArgument, "sh -s"]
         return argv
@@ -59,7 +81,7 @@ public struct SSHCommandLine: Sendable {
     /// `ssh -tt … host <command>`: the command on a pty of its own, which only the caller's
     /// process reads and types into (`cmux cloud deliver-secrets`'s receiver, SSHMachineSecrets).
     public func pty(_ destination: SSHDestination, _ command: String) -> [String] {
-        var argv = [sshBinary, "-tt"] + Self.enforcedOptions
+        var argv = [sshBinary, "-tt"] + Self.options(for: destination)
         if let port = destination.port { argv += ["-p", String(port)] }
         argv += ["--", destination.sshArgument, command]
         return argv
@@ -68,7 +90,7 @@ public struct SSHCommandLine: Sendable {
     /// `ssh … host <command>` for a remote command line that every login
     /// shell reads the same (plain words, redirection, `&&`).
     public func command(_ host: SSHHost, _ command: String) -> [String] {
-        var argv = [sshBinary, "-T"] + Self.enforcedOptions
+        var argv = [sshBinary, "-T"] + Self.options(for: host.destination)
         if let port = host.destination.port { argv += ["-p", String(port)] }
         argv += ["--", host.destination.sshArgument, command]
         return argv
@@ -92,7 +114,7 @@ public struct SSHCommandLine: Sendable {
         ]
         if let stateDir = host.remoteStateDir { args += ["--remote-state-dir", stateDir] }
         if let socket = host.remoteMuxSocket { args += ["--remote-mux-socket", socket] }
-        for option in Self.enforcedOptions { args += ["--ssh-arg", option] }
+        for option in Self.options(for: host.destination) { args += ["--ssh-arg", option] }
         return args
     }
 }

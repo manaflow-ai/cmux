@@ -24,6 +24,8 @@
 #                   Downloads with installed cmux-ci, verifies the job and archive, then applies app= validation.
 #                   For a host-bound display: cmux-ci run --class light --display --target-worker WORKER
 #                   --pin-strict --script scripts/measure/tab-switch.sh --ref SHA --arg=artifact-job=ID --arg=build=SHA.
+#    CMUX_CI_TAB_SWITCH_APP a worker-staged verified app ZIP, used before artifact-job= so one pinned --ref harness
+#                   can measure an app built at a different build=SHA. Its extracted CMUXCommit must still match.
 #    dmg=https://   one DMG instead of the feed
 #    rounds=N       switches per scenario and load (1 to 20, default 5)
 #    load=LIST      idle,cpu,agents (default), or the instant-at-any-load modes L0 (idle), L1 (the focused chat
@@ -346,11 +348,38 @@ PY_APP
   fi
 }
 
-# Fetch only a finished managed build. TMP belongs to frames_main and its EXIT cleanup.
-# One status snapshot, no waiting or local build fallback. ARTIFACT_APP is validated by app_under_test.
+# Unpack an app archive and require one bundle. TMP belongs to frames_main and its EXIT cleanup.
+# The managed artifact and worker-staged paths both use this so the worker cannot bypass bundle discovery.
+tsw_extract_app_archive() {
+  local archive="$1" destination="$2" prefix="${3:-TSW app archive}" extracted
+  extracted="$(python3 - "$archive" "$destination" "$prefix" <<'PY_EXTRACT'
+import pathlib, subprocess, sys
+archive, destination, prefix = sys.argv[1:]
+archive_path = pathlib.Path(archive)
+root = pathlib.Path(destination)
+try:
+    if not archive_path.is_file():
+        raise ValueError(f"app archive does not exist: {archive}")
+    root.mkdir()
+    subprocess.run(["ditto", "-x", "-k", str(archive_path), str(root)], check=True, timeout=180,
+                   stdout=sys.stderr)
+    apps = [p for pattern in ("*.app", "*/*.app") for p in root.glob(pattern) if p.is_dir()]
+    if len(apps) != 1:
+        raise ValueError("app archive must contain exactly one app bundle")
+    print(apps[0])
+except (OSError, ValueError, subprocess.SubprocessError) as error:
+    sys.exit(f"{prefix}: {error}")
+PY_EXTRACT
+  )" || return 3
+  ARTIFACT_APP="$extracted"
+}
+
+# Fetch only a finished managed build. One status snapshot, no waiting or local build fallback.
+# ARTIFACT_APP is validated by app_under_test after extraction.
 tsw_artifact_app() {
   local job="$1" expected="$2" tmp="$3"
-  ARTIFACT_APP="$(python3 - "$job" "$expected" "$tmp" <<'PY_ARTIFACT'
+  local archive
+  archive="$(python3 - "$job" "$expected" "$tmp" <<'PY_ARTIFACT'
 import hashlib, json, pathlib, re, subprocess, sys
 job, expected, folder = sys.argv[1:]
 root = pathlib.Path(folder)
@@ -370,24 +399,18 @@ try:
             actual.update(chunk)
     if "sha256:" + actual.hexdigest() != digest:
         raise ValueError("managed app archive does not match the build receipt")
-    destination = root / "managed-app"
-    destination.mkdir()
-    subprocess.run(["ditto", "-x", "-k", str(archive), str(destination)], check=True, timeout=180,
-                   stdout=sys.stderr)
-    apps = [p for pattern in ("*.app", "*/*.app") for p in destination.glob(pattern) if p.is_dir()]
-    if len(apps) != 1:
-        raise ValueError("managed artifact must contain exactly one app bundle")
     print(f"TSW managed artifact job={job} build={expected} artifact={digest}", file=sys.stderr)
-    print(apps[0])
+    print(archive)
 except (OSError, ValueError, subprocess.SubprocessError) as error:
     sys.exit(f"TSW managed artifact: {error}")
 PY_ARTIFACT
 )" || return 3
+  tsw_extract_app_archive "$archive" "$tmp/managed-app" "TSW managed artifact" || return 3
 }
 
 frames_main() {
   local build=nightly rounds=5 load=idle,cpu,agents scenarios="" gate=1 turns=200 agents=4 dmg="" config=release arg
-  local record="" rows="" scale=none launch_record="" chat_perf=0 app="" artifact_job=""
+  local record="" rows="" scale=none launch_record="" chat_perf=0 app="" artifact_job="" staged_app="${CMUX_CI_TAB_SWITCH_APP:-}"
   for arg in "$@"; do
     case "$arg" in
       build=*) build="${arg#build=}" ;;
@@ -417,7 +440,16 @@ frames_main() {
   [[ -z "$launch_record" || "$launch_record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: launch_record= takes seconds" >&2; exit 2; }
   [[ "$load" =~ ^[A-Za-z0-9+,-]+$ && "$scenarios" =~ ^[a-z0-9,-]*$ ]] || { echo "tab-switch: load= and scenarios= take names" >&2; exit 2; }
   [[ "$build" == nightly || "$build" == head || "$build" =~ ^[0-9a-f]{40}$ ]] || { echo "tab-switch: build= is nightly, head or a 40-hex commit" >&2; exit 2; }
-  if [[ -n "$artifact_job" ]]; then
+  if [[ -n "$staged_app" ]]; then
+    [[ "$build" =~ ^[0-9a-f]{40}$ ]] || {
+      echo "tab-switch: CMUX_CI_TAB_SWITCH_APP requires build=<full SHA>" >&2
+      exit 2
+    }
+    [[ -z "$app" && -z "$dmg" ]] || {
+      echo "tab-switch: CMUX_CI_TAB_SWITCH_APP excludes app=/dmg=" >&2
+      exit 2
+    }
+  elif [[ -n "$artifact_job" ]]; then
     [[ "$build" =~ ^[0-9a-f]{40}$ && -z "$app" && -z "$dmg" ]] || {
       echo "tab-switch: artifact-job= requires build=<full SHA> and excludes app=/dmg=" >&2; exit 2;
     }
@@ -435,7 +467,11 @@ frames_main() {
   trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; measure_remove_scratch "$TSW_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if [[ -n "$artifact_job" ]]; then
+  if [[ -n "$staged_app" ]]; then
+    tsw_extract_app_archive "$staged_app" "$tmp/staged-app" "TSW staged app" || exit 3
+    app="$ARTIFACT_APP"
+    app_under_test "$build" "$config" "" "$tmp" "$root" tabswitch TSW "$app" || exit 3
+  elif [[ -n "$artifact_job" ]]; then
     tsw_artifact_app "$artifact_job" "$build" "$tmp" || exit 3
     app="$ARTIFACT_APP"
     app_under_test "$build" "$config" "" "$tmp" "$root" tabswitch TSW "$app" || exit 3

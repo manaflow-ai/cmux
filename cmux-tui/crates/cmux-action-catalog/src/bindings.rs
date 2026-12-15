@@ -7,6 +7,8 @@ use crate::model::*;
 
 #[rustfmt::skip]
 pub static TAB_CYCLE_ALIASES: &[Binding] = &[
+    Binding { keys: &[Shortcut { key: "]", modifiers: CMD }], command: "nextSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
+    Binding { keys: &[Shortcut { key: "[", modifiers: CMD }], command: "prevSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
     Binding { keys: &[Shortcut { key: "]", modifiers: SHIFT | CMD }], command: "nextSurface", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "[", modifiers: SHIFT | CMD }], command: "prevSurface", argument: None, arguments: &[], when: None, source: "default" },
 ];
@@ -43,6 +45,8 @@ pub static SCOPED_DEFAULTS: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "-", modifiers: CMD }], command: "home.zoomOut", argument: None, arguments: &[], when: Some("topPage == home || surfaceKind == home || surfaceKind == home-dock"), source: "default" },
     Binding { keys: &[Shortcut { key: "0", modifiers: CMD }], command: "home.zoomReset", argument: None, arguments: &[], when: Some("topPage == home || surfaceKind == home || surfaceKind == home-dock"), source: "default" },
     Binding { keys: &[Shortcut { key: "w", modifiers: CMD }], command: "closeWorkspace", argument: None, arguments: &[], when: Some("sidebar.multiSelection"), source: "default" },
+    // Shift-Cmd-L does what Cmd-T does: the New Tab page, with its omnibar on top (Lawrence 2026-11-23).
+    Binding { keys: &[Shortcut { key: "l", modifiers: SHIFT | CMD }], command: "newTab.default", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]
@@ -51,6 +55,7 @@ pub static PANE_RESIZE_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "\u{f703}", modifiers: CTRL | CMD }], command: "resizePaneRight", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f700}", modifiers: CTRL | CMD }], command: "resizePaneUp", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f701}", modifiers: CTRL | CMD }], command: "resizePaneDown", argument: None, arguments: &[], when: None, source: "default" },
+    Binding { keys: &[Shortcut { key: "=", modifiers: CTRL | CMD }], command: "equalizeSplits", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]

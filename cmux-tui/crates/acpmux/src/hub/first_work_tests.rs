@@ -12,7 +12,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// A hub on the stand-in agent, its store in `dir` (one a restart reads again), else in memory.
 fn hub_in(dir: Option<&std::path::Path>) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = if dir.is_some() { StoreMode::Local } else { StoreMode::Memory };

@@ -118,6 +118,7 @@ if grep -nF 'git -C "$ROOT" ls-remote' "$notices"; then fail "notices reads orig
 # fetch of the whole tree); a shallow checkout takes the lone fetch.
 # shellcheck source=scripts/cmux-next/lib/rbh-source.sh
 source "$ROOT/scripts/cmux-next/lib/rbh-source.sh"
+export GLAEDA_GIT_MIRROR_DIR="$TMP/no-mirror" CMUX_GIT_MIRROR_LINUX="$TMP/no-linux-mirror"
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c advice.detachedHead=false "$@"; }
 r="$TMP/rbh"; mkdir -p "$r"
 g init -q "$r/remote" && g -C "$r/remote" config uploadpack.allowAnySHA1InWant true
@@ -182,12 +183,60 @@ key=$(rbh_commit_ids "$r/e.git" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host)
 [[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) == "$key" ]] || fail "kept extract: ids differ from its commit"
 printf 'changed\n' >>"$r/e.out/cmux-tui/crates/host/lib.rs"
 [[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) != "$key" ]] || fail "kept extract: a changed file still verified"
+# A shallow checkout that holds REV (here through alternates, as CI's warm checkouts do) still reads the cache: it
+# could not lend REV, so skipping the cache meant a silent lone fetch.
+g clone -q --depth 1 "file://$r/remote" "$r/shallow-has"
+printf '%s\n' "$(git -C "$r/remote" rev-parse --path-format=absolute --git-path objects)" >"$(git -C "$r/shallow-has" rev-parse --path-format=absolute --git-path objects/info/alternates)"
+git -C "$r/shallow-has" cat-file -e "$third^{commit}" || fail "shallow-has: setup"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow-has" "$r/e2.git" "$third" "file://$r/gone" 2>&1) || fail "shallow with REV: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "shallow with REV skipped the cache: $out"
+# The lone fetch says so too.
+out=$(rbh_fetch_source "$r/shallow" "$r/e3.git" "$third" "file://$r/remote" 2>&1) || fail "lone fetch: $out"
+grep -q "source $third: fetched alone from" < <(printf '%s\n' "$out") || fail "lone fetch printed no line: $out"
 cache_put "$third" corrupt
 out=$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_fetch_source "$r/shallow" "$r/f.git" "$third" "file://$r/remote" 2>&1) || fail "damaged pack falls through: $out"
 grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damaged pack named: $out"
 [[ $(git -C "$r/f.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "damaged pack: fetched instead"
 out=$(rbh_fetch_source "$r/shallow" "$r/g.git" "$third" "file://$r/remote" 2>&1) || fail "unset: $out"
 if grep -q "source cache" < <(printf '%s\n' "$out"); then fail "unset URL read the cache: $out"; fi
+
+# A non-shallow partial clone (promisor, like nightly-source.sh unpack) must never trigger a lazy
+# promisor fetch inside cat-file -e: it skips straight to CMUX_SOURCE_CACHE_URL even when its origin is dead.
+g clone -q "file://$r/remote" "$r/partial"
+g -C "$r/partial" config core.repositoryformatversion 1
+g -C "$r/partial" config extensions.partialClone origin
+g -C "$r/partial" config remote.origin.promisor true
+g -C "$r/partial" config remote.origin.partialclonefilter blob:none
+g -C "$r/partial" remote set-url origin "file://$r/gone"
+cache_put "$third"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial" "$r/h0.git" "$third" "file://$r/gone" 2>&1) || fail "partial-has cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-has skipped cache: $out"
+# Drop third from partial's objects by cloning from $old instead, then making it a promisor pointing at gone:
+g init -q "$r/partial-miss"
+g -C "$r/partial-miss" remote add origin "file://$r/gone"
+g -C "$r/partial-miss" config core.repositoryformatversion 1
+g -C "$r/partial-miss" config extensions.partialClone origin
+g -C "$r/partial-miss" config remote.origin.promisor true
+g -C "$r/partial-miss" config remote.origin.partialclonefilter blob:none
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/h.git" "$third" "file://$r/gone" 2>&1) || fail "partial-miss cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-miss skipped cache: $out"
+mkdir -p "$r/h.out" && rbh_extract "$r/h.git" "$r/h.out" || fail "partial-miss extract"
+[[ -f "$r/h.out/cmux-tui/crates/host/lib.rs" ]] || fail "partial-miss extracted file"
+
+# A ready, non-partial local host mirror serves REV with zero network reads before the source cache or remote.
+mkdir -p "$r/mirror-root"
+g clone -q --bare "file://$r/remote" "$r/mirror-root/cmux.git"
+touch "$r/mirror-root/cmux.git/glaeda-verified"
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/i.git" "$third" "file://$r/gone" 2>&1) || fail "host mirror hit: $out"
+grep -q "read from host git mirror" < <(printf '%s\n' "$out") || fail "host mirror not used: $out"
+mkdir -p "$r/i.out" && rbh_extract "$r/i.git" "$r/i.out" || fail "host mirror extract"
+[[ -f "$r/i.out/cmux-tui/crates/host/lib.rs" ]] || fail "host mirror extracted file"
+
+# A partial-clone host mirror is skipped safely (falls through to source cache).
+g -C "$r/mirror-root/cmux.git" config core.repositoryformatversion 1
+g -C "$r/mirror-root/cmux.git" config extensions.partialClone origin
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/j.git" "$third" "file://$r/gone" 2>&1) || fail "partial mirror fallback: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial mirror was not skipped: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"

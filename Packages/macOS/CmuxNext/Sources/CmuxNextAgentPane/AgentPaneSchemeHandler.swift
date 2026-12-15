@@ -32,8 +32,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         WebProjection.shared.served(webView, isDocument: task.request.mainDocumentURL == task.request.url) // a projection window's pane loads from its server
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true,
            let url = task.request.url, AgentPaneRenderFrame.isFrame(url) {
-            let data = AgentPaneRenderFrame.document
-            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: AgentPaneRenderFrame.isArtifact(url))
+            let artifact = AgentPaneRenderFrame.isArtifact(url)
+            let data = AgentPaneRenderFrame.body(artifact: artifact)
+            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: artifact)
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             task.didReceive(response ?? URLResponse(url: url, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
             task.didReceive(data)

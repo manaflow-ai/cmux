@@ -73,9 +73,19 @@ impl Model {
     fn send(&self, body: &Value) -> Result<Value, (String, bool)> {
         let mut body = body.clone();
         body["stream"] = json!(false);
-        match self
-            .agent
-            .post(&self.url)
+        let mut req = self.agent.post(&self.url);
+        // `CHIEF_EVAL_PRIORITY=interactive` asks the gateway for a person's priority, so a
+        // hand-run before/after does not wait behind the background budget.
+        match std::env::var("CHIEF_EVAL_PRIORITY")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("") => {}
+            Some(p @ ("interactive" | "background")) => req = req.set("X-Subrouter-Priority", p),
+            Some(p) => panic!("CHIEF_EVAL_PRIORITY must be interactive or background, not {p:?}"),
+        }
+        match req
             .set("x-api-key", &self.key)
             .set("anthropic-version", "2023-06-01")
             .set("user-agent", "claude-cli/2.1.300 (external, cli)")
@@ -1678,7 +1688,7 @@ fn main() {
     let opts = Opts {
         model: flag("--model").unwrap_or_else(|| "claude-opus-5-5".into()),
         effort: flag("--effort").unwrap_or_else(|| "medium".into()),
-        judge_model: flag("--judge-model").unwrap_or_else(|| "claude-sonnet-5".into()),
+        judge_model: flag("--judge-model").unwrap_or_else(|| "claude-sonnet-5-5".into()),
         compactor: flag("--compactor").unwrap_or_else(|| "api".into()),
         base_url: config.base_url.clone(),
         key: config.api_key.clone(),

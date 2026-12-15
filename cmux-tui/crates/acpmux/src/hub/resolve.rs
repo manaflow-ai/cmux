@@ -97,7 +97,7 @@ impl Hub {
         // (`admit_remote_profile`): what the session's start records (`Resolved::launch_digest`).
         let launch_digest = profile.launch_digest();
         if remote {
-            admit_remote_profile(cfg, &resolved, &mut profile, &d.env)?;
+            admit_remote_profile(cfg, &resolved, &mut profile, &d.env, cwd)?;
         }
         Ok(Resolved {
             agent: resolved,
@@ -171,10 +171,25 @@ pub(super) fn remote_executable(program: &str) -> Result<String, RpcError> {
 pub(super) fn refuse_remote_cwd_executable(program: &str, cwd: &Path) -> Result<(), RpcError> {
     let program = Path::new(program);
     let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    if program.starts_with(cwd) {
-        return Err(remote_executable_refused(&program.to_string_lossy()));
+    if program.starts_with(&cwd) {
+        return Err(remote_cwd_executable_refused(&program.to_string_lossy(), &cwd));
     }
     Ok(())
+}
+
+/// A remote start whose program lies in the chat's folder: the same refusal and reason as
+/// [`remote_executable_refused`], naming the folder and the way out. 2026-12-09: a lane in a home
+/// folder whose Codex wrapper lives under it was admitted, then refused at every start, and read
+/// as an agent that "died" twice after its restart.
+fn remote_cwd_executable_refused(program: &str, cwd: &Path) -> RpcError {
+    RpcError::invalid_params(format!(
+        "this harness's program {program:?} cannot start for a remote connection: it lies in the chat's folder {cwd:?}; start the chat in a project folder that does not hold its program (not the home folder)"
+    ))
+    .with_data(json!({
+        "reason": "remote.executable_refused",
+        "program": program,
+        "cwd": cwd.to_string_lossy(),
+    }))
 }
 
 /// A remote start whose program cannot be fixed to one canonical executable outside the chat's
@@ -229,6 +244,7 @@ pub(super) fn admit_remote_profile(
     name: &str,
     profile: &mut HarnessProfile,
     defaults_env: &std::collections::BTreeMap<String, String>,
+    cwd: Option<&Path>,
 ) -> Result<(), RpcError> {
     refuse_remote_launch_shape(
         profile.argv.iter().chain(profile.env.values()).chain(defaults_env.values()),
@@ -239,10 +255,17 @@ pub(super) fn admit_remote_profile(
     .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
     .flatten()
     .filter(|program| !program.is_empty());
-    if let Some(program) = effective_codex {
-        remote_executable(program)?;
+    // The spawn's own check (`spawn.rs`, `refuse_remote_cwd_executable`) runs here too, with the
+    // chat's folder, so a start the spawn would refuse every time is refused when the chat is
+    // asked for, not admitted and then failing at each start.
+    let program = if let Some(program) = effective_codex {
+        remote_executable(program)?
     } else {
         fix_remote_executable(profile)?;
+        profile.argv.first().cloned().ok_or_else(|| remote_executable_refused(""))?
+    };
+    if let Some(cwd) = cwd {
+        refuse_remote_cwd_executable(&program, cwd)?;
     }
     crate::web_modes::remote_start_for_config(cfg, name, profile).map(|_| ()).map_err(|_| {
         RpcError::invalid_params(
@@ -489,11 +512,47 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         turn_cap_noticed: None,
         delegator: None,
         cold: None,
-        auto_session: None,
         fork_of_subagent: None,
         // A new chat starts on Auto; a pick is the chat's own and never a default.
         place_mode: None,
         manifest: None,
+    }
+}
+
+impl Hub {
+    /// `acpmux session restart --cwd PATH`: moves chat `id` to the folder `cwd` before its restart.
+    /// The folder must exist here. A remote-origin chat's folder passes the remote-start checks
+    /// first (`admit_remote_profile` with the new folder, the spawn's own `remote.executable_refused`
+    /// refusal): a folder that holds its program is refused and the chat keeps its folder. Every
+    /// later spawn checks again (`spawn.rs`), so this check adds a refusal and never replaces one.
+    /// 2026-12-09: a lane started in its home folder was refused at every start, and a restart
+    /// could not move it out.
+    pub(crate) async fn set_restart_cwd(&self, id: &str, cwd: &str) -> Result<PathBuf, RpcError> {
+        let session = self.session_by_id(id).ok_or_else(|| {
+            RpcError::invalid_params(format!("no session {id:?} on this machine"))
+        })?;
+        let folder = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir()).ok_or_else(|| {
+            RpcError::invalid_params(format!("--cwd {cwd:?} is not a folder on this machine"))
+                .with_data(json!({"reason": "restart.cwd_missing", "cwd": cwd}))
+        })?;
+        let (harness, remote) = session.read_meta(|m| (m.harness.clone(), m.remote_origin));
+        if remote {
+            let cfg = self.config.read().await;
+            let mut profile = session_profile_checked(&cfg, &harness, &folder, false)?;
+            let defaults_env = cfg.defaults_for(&harness).env;
+            admit_remote_profile(&cfg, &harness, &mut profile, &defaults_env, Some(&folder))?;
+        }
+        // The folder the caller named stays the chat's folder (lexically absolute): a name that is a
+        // symlink (`~/Projects/app` -> a versioned folder elsewhere) must not become its target. The
+        // checks above ran on the resolved folder. A restart that named the link used to store the
+        // target, which could be a folder holding the agent's program, and every prompt bounced.
+        let kept = std::path::absolute(cwd)
+            .ok()
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| folder.clone());
+        session.meta.lock_or_recover().cwd = kept.clone();
+        self.save_meta_answered(&session)?;
+        Ok(kept)
     }
 }
 
@@ -528,11 +587,24 @@ mod tests {
     #[test]
     fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
         let dir = tempfile::tempdir().unwrap();
-        let sr2 = dir.path().join("sr2");
-        std::fs::write(&sr2, "").unwrap();
+        // A launcher is known by its program name (`codex_app_server::is_launcher`): a file named
+        // anything else is no launcher, so its start would be refused `remote.mode_not_asking`.
+        // The fixture takes the first name `is_launcher` matches from its own source, so the test
+        // names none itself and follows the list when it changes.
+        let source = include_str!("../codex_app_server.rs");
+        let launcher = source
+            .split("pub fn is_launcher(")
+            .nth(1)
+            .and_then(|body| body.split("matches!(name, \"").nth(1))
+            .and_then(|names| names.split('"').next())
+            .expect(
+                "codex_app_server::is_launcher matches a program name: `matches!(name, \"..\"`",
+            );
+        let gateway = dir.path().join(launcher);
+        std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
-            argv: vec![sr2.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
+            argv: vec![gateway.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
             env: [("CODEX_PATH".to_owned(), "/no/such/codex".to_owned())].into(),
             description: None,
             fallback: None,
@@ -543,7 +615,148 @@ mod tests {
             policy: None,
         };
         let cfg = crate::config::Config::default();
-        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default()).unwrap();
-        assert_eq!(profile.argv[0], std::fs::canonicalize(&sr2).unwrap().to_string_lossy());
+        admit_remote_profile(&cfg, "remote-profile", &mut profile, &Default::default(), None)
+            .unwrap();
+        assert_eq!(profile.argv[0], std::fs::canonicalize(&gateway).unwrap().to_string_lossy());
+    }
+
+    fn acp_profile(program: &Path) -> HarnessProfile {
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![program.to_string_lossy().into_owned(), "app-server".into()],
+            env: Default::default(),
+            description: None,
+            fallback: None,
+            family: None,
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        }
+    }
+
+    /// Admission and spawn agree: a program in the chat's folder (2026-12-09: a lane in the home
+    /// folder whose wrapper lives under it) is refused when the chat is asked for, with
+    /// the spawn's reason and the way out, and one outside the folder passes both.
+    #[test]
+    fn admission_refuses_what_the_spawn_refuses() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join(".local/bin/agent-wrapper");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        let cfg = crate::config::Config::default();
+        let at_spawn = |program: &str, cwd: &Path| {
+            let program = remote_executable(program)?;
+            refuse_remote_cwd_executable(&program, cwd)
+        };
+        let spawn = at_spawn(program.to_str().unwrap(), home.path()).unwrap_err();
+        let mut profile = acp_profile(&program);
+        let admit = admit_remote_profile(
+            &cfg,
+            "codex",
+            &mut profile,
+            &Default::default(),
+            Some(home.path()),
+        )
+        .unwrap_err();
+        assert_eq!(admit.message, spawn.message);
+        assert_eq!(admit.data.as_ref().unwrap()["reason"], "remote.executable_refused");
+        let message = &admit.message;
+        assert!(message.contains("cannot start for a remote connection"), "{message}");
+        assert!(message.contains("project folder"), "{message}");
+
+        // The same refusal through CODEX_PATH, which a Codex app-server launch runs instead.
+        let mut codex = acp_profile(&program);
+        codex.env.insert("CODEX_PATH".into(), program.to_string_lossy().into_owned());
+        let refused =
+            admit_remote_profile(&cfg, "codex", &mut codex, &Default::default(), Some(home.path()));
+        if crate::codex_app_server::is_profile_launch(&codex.argv) {
+            assert_eq!(refused.unwrap_err().message, spawn.message);
+        }
+
+        // A project folder that does not hold the program: neither point refuses.
+        let project = home.path().join("Projects/repo");
+        std::fs::create_dir_all(&project).unwrap();
+        at_spawn(program.to_str().unwrap(), &project).unwrap();
+        let mut ok = acp_profile(&program);
+        let _ = admit_remote_profile(&cfg, "codex", &mut ok, &Default::default(), Some(&project))
+            .map_err(|e| assert!(!e.message.contains("chat's folder"), "{}", e.message));
+    }
+
+    /// `session restart --cwd`: a remote chat is never moved into a folder that holds its program
+    /// (the spawn's refusal, word for word, and its folder unchanged), and is moved to a project
+    /// folder that does not.
+    #[tokio::test]
+    async fn restart_cwd_refuses_what_the_spawn_refuses() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join(".local/bin/agent-wrapper");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        let project = home.path().join("Projects/repo");
+        std::fs::create_dir_all(&project).unwrap();
+        let first = home.path().join("Projects/first");
+        std::fs::create_dir_all(&first).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        cfg.harnesses.insert("codex".into(), acp_profile(&program));
+        let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "lane", "name": "lane", "harness": "codex",
+            "cwd": first, "status": "closed", "createdAt": 1, "updatedAt": 2,
+            "remoteOrigin": true,
+        }))
+        .unwrap();
+        hub.store.save(&meta).unwrap();
+        let session = hub.insert_test_session(meta);
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+
+        let spawn = refuse_remote_cwd_executable(
+            &remote_executable(program.to_str().unwrap()).unwrap(),
+            home.path(),
+        )
+        .unwrap_err();
+        let refused = hub.set_restart_cwd("lane", home.path().to_str().unwrap()).await.unwrap_err();
+        assert_eq!(refused.message, spawn.message);
+        assert_eq!(refused.data.as_ref().unwrap()["reason"], "remote.executable_refused");
+        assert_eq!(session.read_meta(|m| m.cwd.clone()), first, "a refused folder is never kept");
+
+        let missing = hub.set_restart_cwd("lane", "/no/such/folder").await.unwrap_err();
+        assert_eq!(missing.data.as_ref().unwrap()["reason"], "restart.cwd_missing");
+
+        // A project folder that does not hold the program: moved there, unless this machine's
+        // config has no reviewed asking mode for the harness (a refusal that names no folder).
+        match hub.set_restart_cwd("lane", project.to_str().unwrap()).await {
+            Ok(moved) => {
+                assert_eq!(moved, canonical(&project));
+                assert_eq!(session.read_meta(|m| m.cwd.clone()), canonical(&project));
+            }
+            Err(e) => assert!(!e.message.contains("chat's folder"), "{}", e.message),
+        }
+    }
+
+    /// `session restart --cwd LINK`: the chat keeps LINK, not the folder it points at.
+    #[tokio::test]
+    async fn restart_cwd_keeps_the_folder_a_symlink_was_named_by() {
+        let home = tempfile::tempdir().unwrap();
+        let release = home.path().join("versions/abc");
+        std::fs::create_dir_all(&release).unwrap();
+        let link = home.path().join("Projects/app");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&release, &link).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "lane", "name": "lane", "harness": "codex",
+            "cwd": home.path(), "status": "closed", "createdAt": 1, "updatedAt": 2,
+        }))
+        .unwrap();
+        hub.store.save(&meta).unwrap();
+        let session = hub.insert_test_session(meta);
+        let kept = hub.set_restart_cwd("lane", link.to_str().unwrap()).await.unwrap();
+        assert_eq!(kept, link);
+        assert_eq!(session.read_meta(|m| m.cwd.clone()), link);
     }
 }

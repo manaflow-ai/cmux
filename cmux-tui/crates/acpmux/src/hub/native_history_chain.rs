@@ -24,12 +24,18 @@
 //! compaction (its `isCompactSummary` line) shows as a "compacted" divider before the turn
 //! after it.
 //!
+//! A forked transcript (`fork_lineage.rs`) goes on into the sessions it was forked from and
+//! their earlier forks, each from its own work back to what it copied: copied messages show
+//! once, in the transcript they came from. An earlier fork is included even when the chat
+//! already recorded its parent. A watched transcript pages into its lineage the same way.
+//!
 //! Memory stays one page's: a hop reads only file metadata and the mark's 4 KiB, never the
 //! older transcript; its pages come one request at a time as the pane asks.
 
 use crate::store::SessionMeta;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// The prefix of a mark naming an earlier transcript of the chat.
 const CHAIN_PREFIX: &str = "c1:";
@@ -114,6 +120,75 @@ pub(super) fn identity(mark: &str) -> Option<(u64, u64)> {
     Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
 }
 
+/// One earlier transcript of a chat's chain, newest first: a recorded Claude id (found in the
+/// chat's store) or a transcript of its fork lineage (its file known), and where its own work
+/// starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Older {
+    pub id: String,
+    pub file: Option<PathBuf>,
+    pub floor: u64,
+}
+
+impl Older {
+    pub fn id(id: String) -> Self {
+        Self { id, file: None, floor: 0 }
+    }
+}
+
+impl From<super::fork_lineage::Link> for Older {
+    fn from(link: super::fork_lineage::Link) -> Self {
+        Self { id: link.id, file: Some(link.file), floor: link.floor }
+    }
+}
+
+/// The chat's whole chain, newest first. Insert verified forks ahead of their recorded parent
+/// so a resume that remembers the parent still finds the other forks and skips copies.
+pub(super) fn full_chain(
+    meta: &SessionMeta,
+    home: Option<&Path>,
+    current: Option<&Path>,
+) -> (u64, Vec<Older>) {
+    let max = MAX_DEPTH as usize;
+    let recorded = older_ids(meta, meta.agent_session_id.as_deref());
+    let (seed_floor, mut lineage) =
+        current.map(|file| super::fork_lineage::lineage(file, max)).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for id in recorded.into_iter().take(max) {
+        if seen.contains(&id) {
+            continue;
+        }
+        if let Some(parent) = lineage.iter().position(|link| link.id == id) {
+            out.extend(
+                lineage
+                    .drain(..=parent)
+                    .filter(|link| seen.insert(link.id.clone()))
+                    .map(Older::from),
+            );
+        } else {
+            seen.insert(id.clone());
+            out.push(Older::id(id));
+        }
+        if out.len() >= max {
+            break;
+        }
+    }
+
+    // A recorded predecessor may be a separate resume with its own fork lineage.
+    if out.len() < max
+        && let Some(last) = out.last_mut().filter(|last| last.file.is_none())
+        && let Some(anchor) = home.and_then(|home| crate::adopt::find_claude(home, &last.id))
+    {
+        let (floor, older) = super::fork_lineage::lineage(&anchor, max);
+        last.floor = floor;
+        lineage.extend(older);
+    }
+    out.extend(lineage.into_iter().filter(|link| seen.insert(link.id.clone())).map(Older::from));
+    out.truncate(max);
+    (seed_floor, out)
+}
+
 /// The cursor the reply gives when it goes on into an older transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Next {
@@ -155,14 +230,18 @@ impl Hop {
 /// Where paging goes on from the transcript `depth` back, given the ids before it (newest first,
 /// [`older_ids`]): the first whose file is in `home`; the ones before it that are not are
 /// missing. Reads directory entries and one 4 KiB mark, nothing more.
-pub(super) fn hop(home: Option<&Path>, older: &[String], depth: u32) -> Hop {
+pub(super) fn hop(home: Option<&Path>, older: &[Older], depth: u32) -> Hop {
     let mut hop = Hop::default();
-    for (n, id) in older.iter().enumerate() {
+    for (n, older) in older.iter().enumerate() {
+        let id = &older.id;
         let depth = depth + 1 + n as u32;
         if depth > MAX_DEPTH || !super::subagent_transcript::plain_id(id) {
             break;
         }
-        let found = home.and_then(|home| crate::adopt::find_claude(home, id));
+        let found = older
+            .file
+            .clone()
+            .or_else(|| home.and_then(|home| crate::adopt::find_claude(home, id)));
         let next = found.and_then(|file| {
             let mut input = std::fs::File::open(&file).ok()?;
             let before = input.metadata().ok()?.len();

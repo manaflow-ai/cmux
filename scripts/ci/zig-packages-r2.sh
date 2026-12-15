@@ -5,7 +5,7 @@
 # zig-packages GitHub release), also kept in the CI cache bucket (r2-cache.sh), so a build whose
 # release downloads GitHub refuses still gets every package without leaving hosts we control.
 #
-# Why: nightly run 45776501690 (job 139764481921, Mac cmux15 with a cold ~/.cache/zig) failed at
+# Why: nightly run 45776501690 (job 139764481921, the signer Mac with a cold ~/.cache/zig) failed at
 # "Build the cmux-next source archive": every one of the 40 mirror downloads failed while the run's
 # GitHub token had 0 of its 5000 REST calls left and setup-bun's github.com download got a 403, and
 # mirror-only Zig then refused each package (no ship without the Ghostty license tree).
@@ -44,7 +44,16 @@ sha256_of() {
 key="zig-packages-v1-$(sha256_of "$lock" | cut -c1-16)"
 r2() { CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE=any GITHUB_OUTPUT='' bash "$r2_cache" "$@"; }
 # One "hash sha256" line per locked package.
-packages() { awk '$1 != "mirror" && $1 !~ /^#/ && NF >= 2 { print $1, $2 }' "$lock"; }
+packages() {
+  # A scoped restore still reads the whole-lock archive key and validates every
+  # selected member against the original lock. Seed always includes all members.
+  local wanted=""
+  if [[ "$mode" == restore ]]; then wanted="${ZIG_PACKAGES_R2_RESTORE_HASHES:-}"; fi
+  ZIG_R2_WANTED="$wanted" awk '
+    BEGIN { n = split(ENVIRON["ZIG_R2_WANTED"], hashes, "\n"); for (i=1; i<=n; i++) selected[hashes[i]]=1 }
+    $1 != "mirror" && $1 !~ /^#/ && NF >= 2 && (ENVIRON["ZIG_R2_WANTED"] == "" || $1 in selected) { print $1, $2 }
+  ' "$lock"
+}
 
 if [[ "$mode" == restore ]]; then
   mkdir -p "$dir/p" 2>/dev/null || { echo "zig-packages-r2: cannot write $dir/p; a miss"; exit 0; }

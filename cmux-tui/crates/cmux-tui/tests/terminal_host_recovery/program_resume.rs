@@ -234,8 +234,8 @@ fn the_report_helper_reproduces_the_specification_vectors() {
 }
 
 /// 1. Each pane gets its own token from the protocol's alphabet, never the
-/// daemon's inherited one, and the token is in no socket reply and no state
-/// file other than the registry.
+///    daemon's inherited one, and the token is in no socket reply and no state
+///    file other than the registry.
 #[test]
 fn each_pane_gets_its_own_private_token() {
     let _exclusive = exclusive_process_test();
@@ -316,9 +316,9 @@ fn valid_reports_become_records_and_clear_removes_them() {
 }
 
 /// 3. Ignored reports (bad or missing mac, mac not last, stale or missing
-/// time, a time earlier than the last accepted one) leave the record alone;
-/// rejected ones (relative argv[0], argv with clear, relative cwd, an unknown
-/// `need`) remove the owner's record.
+///    time, a time earlier than the last accepted one) leave the record alone;
+///    rejected ones (relative argv[0], argv with clear, relative cwd, an unknown
+///    `need`) remove the owner's record.
 #[test]
 fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
     let _exclusive = exclusive_process_test();
@@ -335,7 +335,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
     for (mode, body) in [
         ("badmac", other.clone()),
         ("nomac", other.clone()),
-        ("macfirst", other.clone()),
+        ("macfirst", other),
         ("ok", format!("pid=$$:time=1000000000:argv={}", b64("other"))),
         ("ok", format!("pid=$$:argv={}", b64("other"))),
         ("ok", format!("pid=$$:time=$(($(date +%s) - 5)):argv={}", b64("other"))),
@@ -356,7 +356,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
         format!("pid=$$:time=$(date +%s):argv={}:need=later", b64("nvim")),
         format!("pid=$$:time=$(date +%s):argv={}:argv={}", b64("nvim"), b64("vim")),
         format!("pid=$$:time=$(date +%s):argv={}", b64("-rf")),
-        format!("pid=$$:time=$(date +%s):argv=bnZpbQ="),
+        "pid=$$:time=$(date +%s):argv=bnZpbQ=".to_string(),
     ] {
         keep();
         report(&harness, &pane, "ok", &body);
@@ -375,7 +375,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
 }
 
 /// 4. A report for a process outside the pane (not its first process or a
-/// descendant) is rejected.
+///    descendant) is rejected.
 #[test]
 fn a_report_for_a_process_outside_the_pane_is_rejected() {
     let _exclusive = exclusive_process_test();
@@ -391,7 +391,7 @@ fn a_report_for_a_process_outside_the_pane_is_rejected() {
 }
 
 /// 5. Records survive a daemon kill; the restarted daemon still verifies the
-/// living pane's reports.
+///    living pane's reports.
 #[test]
 fn records_survive_a_daemon_kill_and_the_pane_keeps_reporting() {
     let _exclusive = exclusive_process_test();
@@ -530,8 +530,8 @@ fn respawn_prefills(harness: &RecoveryHarness, terminal_id: &str) -> Vec<String>
 }
 
 /// 6. A program that reported resumes after its shell and host die: as the
-/// new shell's foreground job, each argument unchanged (`$(reboot)` and
-/// `a; b` stay text, an empty one stays), in its reported directory.
+///    new shell's foreground job, each argument unchanged (`$(reboot)` and
+///    `a; b` stay text, an empty one stays), in its reported directory.
 #[test]
 fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     let _exclusive = exclusive_process_test();
@@ -621,7 +621,7 @@ fn wait_ledger(
 }
 
 /// 7. A record whose reported directory is gone is not resumed, and a resume
-/// that failed is not tried at the next restart.
+///    that failed is not tried at the next restart.
 #[test]
 fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
     let _exclusive = exclusive_process_test();
@@ -648,7 +648,7 @@ fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
 }
 
 /// 8. An owner that exits on its own, and a pane the person closes, leave no
-/// record.
+///    record.
 #[test]
 fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
     let _exclusive = exclusive_process_test();
@@ -683,7 +683,7 @@ fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
 }
 
 /// 9. With `sessions.resumeAgents` off nothing runs; the marker line names
-/// the command.
+///    the command.
 #[test]
 fn with_program_resume_off_nothing_runs() {
     let _exclusive = exclusive_process_test();
@@ -734,9 +734,9 @@ fn layout(harness: &RecoveryHarness) -> Vec<serde_json::Value> {
 }
 
 /// 10. Crash and reboot recovery resumes a session in its ORIGINAL tab: the
-/// daemon and every host die (a crash, then a reboot), and after the next
-/// start the same tab (id, name, pane, position) runs its own resume
-/// command; no tab or workspace is added beside it.
+///     daemon and every host die (a crash, then a reboot), and after the next
+///     start the same tab (id, name, pane, position) runs its own resume
+///     command; no tab or workspace is added beside it.
 #[test]
 fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
     let _exclusive = exclusive_process_test();

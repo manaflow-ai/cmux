@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-08",
+ "row": "app_lines",
+ "allow": 13,
+ "why": "12 of the 13 lines are the required `import CmuxNextCompat` plus `let _ = LiveCodeTick.observe()` in six SwiftUI views that already live in CmuxNextApp; the 13th wires liveCode.afterRedraw in AppServices, the composition root the ratchet prefers.",
+ "author": "cosmic-gray/ui-hot-reload (Claude)",
+ "owner": "cosmic-gray/ui-hot-reload",
+ "receipt": "Review (an independent reviewer agent, not this PR's author): SHIP at 1b7fe25114ca0616a05414cec48aa4f612b62750",
+ "expiry": "2027-03-08"
+}

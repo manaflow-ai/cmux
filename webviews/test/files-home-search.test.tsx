@@ -81,6 +81,7 @@ async function render(picked: string[], query: string, searchIndex: number, hits
         onPickHit={(hit) => void picked.push(hit.path)}
         onBrowseFiles={() => {}}
         onNewFile={() => {}}
+        onChooseFolder={() => {}}
         onOpenRecent={() => {}}
       />,
     ),

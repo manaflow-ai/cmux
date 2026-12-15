@@ -251,6 +251,15 @@ public final class TaskDraftStore {
         place(entry)
     }
 
+    /// Takes `picks` off the saved draft `id` (their agents started its task), changing nothing
+    /// else of it.
+    public func removePicks(_ picks: [TaskAgentPick], from id: UUID, now: Date = Date()) {
+        guard !picks.isEmpty, var entry = self.entry(id), entry.picks.contains(where: { picks.contains($0) }) else { return }
+        entry.picks.removeAll { picks.contains($0) }
+        entry.updatedAt = now
+        place(entry)
+    }
+
     /// Puts `entry` in its place (newest first), to be written, and tells an open list.
     private func place(_ saved: SavedTaskDraft) {
         let isNew = self.entry(saved.id) == nil

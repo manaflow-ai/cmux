@@ -3,6 +3,7 @@
 // shows inline with a Reset that clears that level, and the app theme is the host's `app` level.
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { installDom } from "./testDom";
+import type { ThemeLevel } from "./ops";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
@@ -44,6 +45,49 @@ test("an override in a narrower scope shows inline, and Reset clears that level"
   await click(note.querySelector("button")!);
   expect(ops(page.provider, "cmux.settings.theme.set")).toEqual([{ level: "workspace", spec: null }]);
   expect(theme(page).querySelector('[data-override="workspace"]')).toBeNull();
+});
+
+test("a light/dark pair override names the scheme of the side in effect, not the raw pair", async () => {
+  for (const [scheme, want] of [
+    ["light", "Rose Pine Dawn"],
+    ["dark", "Dracula"],
+  ] as const) {
+    page = await renderCard(<ThemeStudio />, {
+      setup: (provider) =>
+        provider.setHost({
+          ...provider.host,
+          theme: {
+            ...provider.host.theme!,
+            system_scheme: scheme,
+            current: { room: null, workspace: "light:Rose Pine Dawn,dark:Dracula" } as Record<
+              ThemeLevel,
+              string | null
+            >,
+          },
+        }),
+    });
+    const note = theme(page).querySelector<HTMLElement>('[data-override="workspace"]')!;
+    expect(note.textContent).toContain(`Overridden in this workspace by ${want}`);
+    expect(note.textContent).not.toContain("light:");
+    page.unmount();
+    page = null;
+  }
+});
+
+test("only the space and workspace levels show an override; a stale terminal level shows none", async () => {
+  page = await renderCard(<ThemeStudio />, {
+    setup: (provider) =>
+      provider.setHost({
+        ...provider.host,
+        theme: {
+          // An older host still listed a per-terminal level; the page has no note or Reset for it.
+          levels: ["room", "workspace", "terminal"] as unknown as ThemeLevel[],
+          current: { room: "Nord", workspace: "Dracula", terminal: "Gruvbox Dark" } as Record<ThemeLevel, string>,
+        },
+      }),
+  });
+  const levels = [...theme(page).querySelectorAll<HTMLElement>("[data-override]")].map((row) => row.dataset.override);
+  expect(levels).toEqual(["room", "workspace"]);
 });
 
 test("picking a theme writes appearance.theme; Match System Appearance writes a pair", async () => {

@@ -1,6 +1,6 @@
 title: Cloud chats start in Auto
 category: improved
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: agent-pane.composer-pickers/new-chat-cloud
 before: agent-pane.composer-pickers/new-chat-cloud-manual
 

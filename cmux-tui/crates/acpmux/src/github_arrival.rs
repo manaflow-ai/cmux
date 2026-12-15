@@ -50,11 +50,6 @@ fn part_of(text: String) -> Option<ContextPart> {
 #[cfg(unix)]
 pub(crate) fn note_in(home: &Path) -> Option<String> {
     use cmux_host::github_machine_state::{note, read};
-    // The person's own GitHub login carried from their Mac (the Cloud start's carry): git here
-    // uses it first, so "not connected" would be wrong.
-    if matches!(cmux_host::github_own_login::token(home), Ok(Some(_))) {
-        return None;
-    }
     read(home).as_ref().and_then(note)
 }
 

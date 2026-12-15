@@ -68,6 +68,10 @@ extension UpdaterService {
     /// or when the download finishes. `willRelaunch` records keep sessions.
     public func installClicked() {
         if relaunchIntoInstalledBuild() { return }
+        if case .ready = debugIndicatorPhase, controller?.stagedUpdate == nil, stagedBuild()?.isEmpty ?? true {
+            simulateUpdateRelaunch()
+            return
+        }
         syncFlowPhase()
         updateClicks += 1
         log.append("restart to update clicked (\(flow.phase))")
@@ -93,6 +97,13 @@ extension UpdaterService {
     /// Sparkle installs (or the cancel below removes) the staged copy they run from as the app exits.
     @discardableResult
     public func prepareForQuit() -> UpdateQuitAction {
+        // Close the release push as soon as the quit is decided. This lifecycle boundary stays
+        // in Swift because the updater owns the AppKit quit coordinator and release-push handle.
+        // AppKit calls
+        // `applicationWillTerminate` later, after the quit steps and any bounded
+        // rollback keep, so waiting for that callback leaves the socket and its
+        // reconnect timer alive during the rest of the shutdown.
+        stopReleasePush()
         stopPrewarm(" for the quit")
         syncFlowPhase()
         if case .downloading(let transfer) = flow.phase,

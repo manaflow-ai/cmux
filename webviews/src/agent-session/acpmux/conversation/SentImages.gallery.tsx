@@ -642,7 +642,7 @@ export default componentEntry<Props>({
       play: placedInOrderNoShift,
     },
     "placed-mixed-top": {
-      note: 'The same prompt in Attachments at Top (agentPane.attachmentView strip, the default since #55723): its screenshot and log in one row over the words. A sent prompt\'s right-click switches it to Attachments Inline (Leo, 2026-11-27: "it should be toggleable one or the other").',
+      note: 'The same prompt in Attachments at Top (agentPane.attachmentView strip): its screenshot and log in one row over the words. A sent prompt\'s right-click switches it to Attachments Inline (Leo, 2026-11-27: "it should be toggleable one or the other").',
       height: 360,
       props: {
         images: [

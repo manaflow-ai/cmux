@@ -599,17 +599,53 @@ if [[ "$mode" == land-gates ]]; then
   # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
   # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
   tree="$lg_dir/merge"
-  git -C "$root" worktree add --quiet --detach "$tree" "$tip" || exit 3
   lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
   trap lg_cleanup EXIT
-  if ! git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head"; then
+  # The ci-stable overlay the checkout got (ci_infra_overlay.sh on Actions, the worker's overlayStepInfra on the
+  # pool) changed $root's scripts/ci, not the merge worktree's: cmux#79347's land gates (2026-12-10) ran the TIP
+  # tree's own scripts/ci, without command_lines or apt-retry.sh, and 63 test files failed that ci-stable passes
+  # (RFD 0284). Lay every scripts/ci file the checkout has changed or added over $tree's.
+  lg_overlay() {
+    local f n=0
+    while IFS= read -r f; do
+      [[ -n "$f" && -f "$root/$f" ]] || continue
+      mkdir -p "$tree/$(dirname "$f")" && cp -p "$root/$f" "$tree/$f" || exit 3
+      n=$((n + 1))
+    done < <(git -C "$root" ls-files -m -o --exclude-standard -- scripts/ci)
+    (( n == 0 )) || echo "land-gate checkout: $n scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
+  }
+  lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
+    git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
+    git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
+    git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+      return 1
+    lg_overlay
+    git -C "$tree" show --no-notes --no-show-signature --no-patch \
+      --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
+      echo "land-gate checkout: unavailable" >&2
+    steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
+    echo "routed land_gate steps: ${steps:-none}"
+  }
+  # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
+  lg_newer_tip() {
+    local remote now
+    remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+    if [[ -z "$remote" ]]; then
+      remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
+      [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
+    fi
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" ||
+      return 0
+    now="$(git -C "$root" rev-parse FETCH_HEAD)" || return 0
+    [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
+    return 0
+  }
+  if ! lg_merge "$tip"; then
     echo "error: $head does not merge cleanly into $tip; update the branch" >&2
     step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
     first_rc=1
     finish
   fi
-  steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
-  echo "routed land_gate steps: ${steps:-none}"
   if [[ -z "$steps" ]]; then
     step_rows+=("land gates"$'\t'"pass (none routed)"$'\t'"0")
     finish
@@ -622,6 +658,27 @@ if [[ "$mode" == land-gates ]]; then
     return "$rc"
   }
   step "land gates ($steps)" lg_run
+  # A red merged into the recorded base is judged again at the base's tip when the branch moved on since: the land
+  # merges into the tip, and a fix that landed there in between is the land's too. cmux#78774 at 31106a1c
+  # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
+  # listed five workflows #76734 deleted; #78666 fixed the list on feat-cmux-next at 22:25Z, and the PR read red for
+  # it. Only a red at the tip is the PR's. Detector: tests/test_feat_parity_land_gates_base_tip.py.
+  if [[ "$last_rc" -eq 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
+    echo "land gates: red merged into the recorded base ${tip:0:12}; $requiredChecksBranch moved to ${now:0:12} since, and the land merges into that: judged there"
+    if lg_merge "$now"; then
+      unset 'step_rows[${#step_rows[@]}-1]'
+      step_rows+=("land gates at ${tip:0:12}"$'\t'"red (re-read at tip)"$'\t'"0")
+      first_rc=0
+      tip="$now"
+      if [[ -z "$steps" ]]; then
+        step_rows+=("land gates at ${now:0:12}"$'\t'"pass (none routed)"$'\t'"0")
+      else
+        step "land gates at ${now:0:12} ($steps)" lg_run
+      fi
+    else
+      echo "land gates: $head does not merge cleanly into ${now:0:12}; the red at ${tip:0:12} stands" >&2
+    fi
+  fi
   finish
 fi
 if [[ "$mode" == compile-rust ]]; then

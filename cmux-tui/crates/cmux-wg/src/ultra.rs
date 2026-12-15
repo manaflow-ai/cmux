@@ -72,6 +72,7 @@ use tokio::time::Instant;
 
 use crate::pacing::Priority;
 use crate::ultra_auto::{LossMeter, LossSample};
+use crate::ultra_loss::InboundLoss;
 use crate::underlay::{DueProbes, Origin, Received, Underlay};
 
 /// First byte of a parity datagram. WireGuard messages start with 1 to 4 and
@@ -184,7 +185,7 @@ pub const MEDIA_REPAIR_ENV: &str = "CMUX_WG_ULTRA_MEDIA_REPAIR";
 
 /// Whether media follows its class's repair rule ([`MEDIA_REPAIR_ENV`]). Read
 /// once per process.
-fn media_follows_class() -> bool {
+pub(crate) fn media_follows_class() -> bool {
     static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CLASS.get_or_init(|| media_follows_class_from(std::env::var(MEDIA_REPAIR_ENV).ok().as_deref()))
 }
@@ -437,6 +438,8 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
+    /// The repair data's turns, on or off, numbered and kept ([`RepairState`]).
+    pub repair: tokio::sync::watch::Sender<pass::RepairTurns>,
 }
 
 /// A snapshot of [`UltraCounters`].
@@ -488,33 +491,6 @@ pub(crate) fn data_id(datagram: &[u8]) -> Option<([u8; 4], u64)> {
 /// handshake, and the responder cannot send until it arrives.
 fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
-}
-
-/// Datagrams the loss window spans before it halves.
-const LOSS_WINDOW: u64 = 2000;
-
-/// Loss on the way in over a recent window of datagrams: `lost` of `total`,
-/// both halved when `total` passes [`LOSS_WINDOW`].
-#[derive(Debug, Default, Clone, Copy)]
-struct LossWindow {
-    lost: u64,
-    total: u64,
-}
-
-impl LossWindow {
-    fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
-        if self.total > LOSS_WINDOW {
-            self.lost /= 2;
-            self.total /= 2;
-        }
-    }
-
-    /// Measured loss is above 1 %.
-    fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
-    }
 }
 
 /// The data datagrams of the group being sent.
@@ -835,10 +811,13 @@ pub(crate) struct UltraUnderlay {
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
-    window: LossWindow,
+    /// It also holds the loss reports each way (RFD 0164 B6).
+    window: InboundLoss,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
+    /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
+    holding: bool,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
     /// While off, only datagrams Auto's floor protects are kept.
@@ -880,9 +859,10 @@ impl UltraUnderlay {
             metered: false,
             floor: false,
             meter: LossMeter::on_carrier(reorders),
-            window: LossWindow::default(),
+            window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
+            holding: false,
             received: Kept::default(),
             pending: VecDeque::new(),
             trusted: Vec::new(),
@@ -893,12 +873,6 @@ impl UltraUnderlay {
             counters,
             tapped_parity: Vec::new(),
         }
-    }
-
-    /// Measurement only: the parity datagrams `poll_recv` consumed since the
-    /// last call, by wire size (empty unless a receive tap is set).
-    pub(crate) fn take_tapped_parity(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.tapped_parity)
     }
 
     /// Carry on over a new carrier after a network change; the mode stays.
@@ -948,11 +922,24 @@ impl UltraUnderlay {
             // (49.5 on-time fps) against 2 (59.4) for 1.8x to 2x parity bytes.
             None => true,
             Some(Priority::Media) if !media_follows_class() => true,
-            Some(priority) => priority.braid_class().repairs_at(|| {
-                self.fold_loss();
-                self.window.above_one_percent()
-            }),
+            Some(priority) => priority.braid_class().repairs_at(|| self.class_loss(priority)),
         }
+    }
+
+    /// The loss a class's repair rule reads: above 1 % on the way in, and
+    /// for media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report.
+    fn class_loss(&mut self, priority: Priority) -> bool {
+        self.fold_loss();
+        self.window.lossy_for(priority == Priority::Media)
+    }
+
+    /// Take the peer's latest report of its loss on the way in, and return
+    /// whether to tell the peer this side loses media on the way in (media's line)
+    /// ([`InboundLoss::report`]).
+    pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
+        self.fold_loss();
+        self.window.set_peer(peer_lossy);
+        self.window.report()
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
@@ -1080,7 +1067,7 @@ impl UltraUnderlay {
     /// True when this turned repair on (the mode was off): the tunnel's TCP
     /// then stops counting losses of what was already in flight as
     /// congestion ([`crate::tcp_stack::TcpStack::link_repairs_losses`]).
-    pub(crate) fn set_mode(&mut self, mode: UltraMode) -> bool {
+    pub(super) fn switch_mode(&mut self, mode: UltraMode) -> bool {
         let mode = mode.normalized();
         if mode == self.mode {
             return false;
@@ -1121,11 +1108,6 @@ impl UltraUnderlay {
         if let Some((index, _)) = self.staged {
             self.meter.off_path(index, counters);
         }
-    }
-
-    /// Auto turned the repair data on.
-    pub(crate) fn count_auto_on(&self) {
-        UltraCounters::add(&self.counters.auto_on, 1);
     }
 
     fn on_parity(&mut self, datagram: &[u8], origin: Origin) {
@@ -1297,7 +1279,7 @@ impl Underlay for UltraUnderlay {
     /// The driver flushes at the end of every pass: a pass's datagrams are
     /// one group, so its parity leaves right behind them.
     fn flush(&mut self) {
-        self.close_group();
+        self.end_pass();
         self.inner.flush();
     }
 
@@ -1398,6 +1380,10 @@ impl Underlay for UltraUnderlay {
         self.inner.peer_hint()
     }
 }
+
+#[path = "ultra_pass.rs"]
+mod pass;
+pub use pass::{RepairState, RepairWatch, RepairWhy};
 
 #[cfg(test)]
 #[path = "ultra_tests.rs"]

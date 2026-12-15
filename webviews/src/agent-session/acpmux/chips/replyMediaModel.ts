@@ -5,7 +5,9 @@ import type { ReplyPolicy } from "./linkStore";
 
 export { mediaKind } from "./mediaKind";
 
-const ATTACHMENT = /^\/user-attachments\/assets\/[\w-]+$/;
+// A GitHub user attachment exactly as the Swift rule reads it (CmuxEgress WebMedia.isAttachment,
+// schemas/web-media/policy.json): an 8 to 64 character id, no query or fragment.
+const ATTACHMENT = /^\/user-attachments\/assets\/[A-Za-z0-9-]{8,64}$/;
 
 export function webURL(src: string): URL | undefined {
   try {
@@ -20,7 +22,8 @@ export function webURL(src: string): URL | undefined {
 export function isRemoteMedia(src: string): boolean {
   const url = webURL(src);
   if (!url) return false;
-  return (url.hostname === "github.com" && ATTACHMENT.test(url.pathname)) || mediaKind(url.pathname) !== undefined;
+  const attachment = url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
+  return attachment || mediaKind(url.pathname) !== undefined;
 }
 
 /// Whether web media at `src` loads without a click under `click`: it starts with one of the
@@ -29,7 +32,7 @@ export function isRemoteMedia(src: string): boolean {
 /// the page then shows as Load, never as a failure.
 export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
   const sources = policy.clickFreeMediaSources;
-  if (policy.remoteImages !== "click" || !Array.isArray(sources)) return false;
+  if (policy.remoteImages !== "click" || !Array.isArray(sources) || !isRemoteMedia(src)) return false;
   return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
 }
 

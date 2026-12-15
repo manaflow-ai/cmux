@@ -119,7 +119,9 @@ fn disk_fixture() -> (Arc<Hub>, Arc<Peer>, cmux_unix_socket::TestDir) {
         &peer.name,
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId":"live", "name":"renamed", "status":"ready"}),
+            session: std::sync::Arc::new(
+                json!({"sessionId":"live", "name":"renamed", "status":"ready"}),
+            ),
             kind: "status".into(),
             seq: 1,
         },
@@ -171,7 +173,11 @@ async fn a_retry_that_refreshes_a_row_then_fails_starts_a_new_outage() {
         .send((
             peer.name.clone(),
             peer.generation,
-            PeerNotice::SessionChanged { session: refreshed, kind: "status".into(), seq: 2 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(refreshed),
+                kind: "status".into(),
+                seq: 2,
+            },
         ))
         .await
         .unwrap();

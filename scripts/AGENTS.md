@@ -4,6 +4,17 @@ Where CI tooling and its tests live, and how to check one change in minutes. Wor
 register them: [.github/AGENTS.md](../.github/AGENTS.md). Rules for every session stay in the
 [root CLAUDE.md](../CLAUDE.md).
 
+## Check CI source ownership before editing
+
+CI uses the published [`ci-infra/stable`](https://github.com/manaflow-ai/cmux/tree/ci-infra/stable)
+copy of owned CI scripts and guards. Before changing `scripts/ci/` or a guard
+under `tests/`, check whether that path is published there. A product PR can
+otherwise run new tests against the old script. Maintainers make owned changes
+and matching regression tests in the owning CI repository first; contributors
+without access should flag the required owner-side change in their PR.
+Check the overlay revision in the job log when diagnosing such a failure.
+Keep the normal review and test gates.
+
 ## Where things live
 
 | Path | What |
@@ -17,7 +28,7 @@ register them: [.github/AGENTS.md](../.github/AGENTS.md). Rules for every sessio
 | `tests/` (about 980 `test_*` files plus helpers) | Python and shell guards for scripts, workflows and repo rules. Most run on Linux with no app. |
 | `tests/test-execution.d/<area>.toml` | The lane registry for Python tests: one fragment per first word of the test name, else `other.toml`. |
 | `scripts/tests/` | Seven more Python tests (PR-scoped lint gates); `test-ios.yml` and `ci-web.yml` run them. |
-| `tests_v2/` | 29 tests that drive a running cmux over the v2 socket (`tests_v2/cmux.py`). They need a tagged build (`CMUX_SOCKET_PATH`); CI runs two, in `test-feed-reply-providers.yml`. |
+| `tests_v2/` | 29 tests that drive a running cmux over the v2 socket (`tests_v2/cmux.py`). They need a tagged build (`CMUX_SOCKET_PATH`); `test-feed-reply-providers.yml`, which ran two of them, was deleted (unrun since 2026-09). |
 
 ## Test one script in five minutes
 

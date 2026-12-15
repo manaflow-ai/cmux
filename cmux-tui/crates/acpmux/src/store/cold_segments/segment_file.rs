@@ -107,6 +107,7 @@ pub(crate) struct ColdFile {
     /// chunks decodes each once.
     held: [Option<(usize, Vec<u8>)>; 2],
     next: usize,
+    decoder: ChunkDecoder,
 }
 
 impl ColdFile {
@@ -116,28 +117,43 @@ impl ColdFile {
         let index = read_index(session, index)?;
         let file = crate::config::private_state_file(path)
             .with_context(|| format!("open cold segment {}", path.display()))?;
-        Ok(Self { file, path: path.to_owned(), index, pos: 0, held: [None, None], next: 0 })
+        let decoder = ChunkDecoder::new(&file)
+            .with_context(|| format!("open cold segment {}", path.display()))?;
+        Ok(Self {
+            file,
+            path: path.to_owned(),
+            index,
+            pos: 0,
+            held: [None, None],
+            next: 0,
+            decoder,
+        })
     }
 
     /// `log_line::offset_of_seq` from the index: the chunks' first seqs name the one chunk the
     /// offset is in, and only that one is decoded.
     pub(crate) fn offset_of_seq(&mut self, before: u64) -> Result<u64> {
-        let chunks = self.index.chunks.clone();
-        if chunks.iter().any(|c| c[4] == 0) {
+        if self.index.chunks.iter().any(|c| c[4] == 0) {
             return log_line::offset_of_seq(self, before);
         }
         // The first chunk that starts at or past `before`: the offset is in the one before it.
-        let next = chunks.partition_point(|c| c[4] < before);
+        let next = self.index.chunks.partition_point(|c| c[4] < before);
         let Some(i) = next.checked_sub(1) else { return Ok(0) };
-        let Some(&[start, ..]) = chunks.get(i) else { return Ok(0) };
-        let fallback = chunks.get(next).map_or(self.index.raw_len, |c| c[0]);
+        let Some(&[start, ..]) = self.index.chunks.get(i) else { return Ok(0) };
+        let fallback = self.index.chunks.get(next).map_or(self.index.raw_len, |c| c[0]);
         let bytes = self.chunk(i)?;
         let mut off = 0usize;
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if record_seq(line).is_some_and(|seq| seq >= before) {
+        for nl in memchr::memchr_iter(b'\n', bytes) {
+            let end = nl + 1;
+            if bytes.get(off..end).and_then(record_seq).is_some_and(|seq| seq >= before) {
                 return Ok(start + off as u64);
             }
-            off += line.len();
+            off = end;
+        }
+        if off < bytes.len()
+            && bytes.get(off..).and_then(record_seq).is_some_and(|seq| seq >= before)
+        {
+            return Ok(start + off as u64);
         }
         Ok(fallback)
     }
@@ -166,8 +182,15 @@ impl ColdFile {
                     )
                 };
                 let chunk = *self.index.chunks.get(i).ok_or_else(|| damaged(&"no such chunk"))?;
-                let raw = decode_chunk(&mut self.file, &chunk).map_err(|e| damaged(&e))?;
                 let slot = self.next;
+                let mut raw = self
+                    .held
+                    .get_mut(slot)
+                    .and_then(Option::take)
+                    .map_or_else(Vec::new, |(_, b)| b);
+                self.decoder
+                    .decode_into(&mut self.file, &chunk, &mut raw)
+                    .map_err(|e| damaged(&e))?;
                 self.next = (self.next + 1) % 2;
                 if let Some(held) = self.held.get_mut(slot) {
                     *held = Some((i, raw));
@@ -180,42 +203,74 @@ impl ColdFile {
     }
 }
 
-/// The most bytes one chunk's frame may name: a chunk holds about [`CHUNK_RAW`] raw bytes cut at a
-/// line end, and zstd never grows data by more than a small fraction.
-pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + 1024 * 1024;
+/// The longest log line a cold segment takes. A line is never cut across chunks, so a chunk holds
+/// at most [`CHUNK_RAW`] raw bytes or one line longer than that, on its own (`write_archive`).
+/// Prompts with images inline run to megabytes, and a long-lived chat holds many such lines.
+pub(super) const LINE_MAX: u64 = 64 << 20;
 
-/// One chunk's raw bytes, its frame's checksum and length checked. A length the index names past
-/// [`CHUNK_MAX`] or past the archive's end is damage, never an allocation (#43562 review F4).
-pub(super) fn decode_chunk(file: &mut File, chunk: &[u64; 5]) -> std::io::Result<Vec<u8>> {
-    let [_, raw_len, comp_off, comp_len, _] = *chunk;
-    let file_len = file.metadata()?.len();
-    if comp_len > CHUNK_MAX
-        || raw_len > CHUNK_MAX
-        || comp_off.checked_add(comp_len).is_none_or(|end| end > file_len)
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "the index names {comp_len} bytes at {comp_off} ({raw_len} raw) in a {file_len}-byte archive"
-            ),
-        ));
+/// The most bytes one chunk's frame may name: a chunk holds about [`CHUNK_RAW`] raw bytes cut at a
+/// line end, or one line of at most [`LINE_MAX`], and zstd never grows data by more than a small
+/// fraction. It was `4 * CHUNK_RAW + 1 MiB` (1.5 MiB): a segment with one longer line wrote an
+/// archive that failed its own read-back, so the segment never went cold, and the budget pass,
+/// which moves a chat's oldest segments first, stopped at it on every pass: a long-lived chat
+/// kept growing past its budget with nearly all of its segments plain.
+pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + LINE_MAX + (1 << 20);
+
+/// Reusable zstd chunk decoder: keeps one `DCtx`, one compressed scratch buffer, and the
+/// archive's length across sequential reads (eliminating per-chunk `fstat`, `ZSTD_createDCtx`,
+/// and repeated buffer allocations).
+pub(super) struct ChunkDecoder {
+    decompressor: zstd::bulk::Decompressor<'static>,
+    comp: Vec<u8>,
+    file_len: u64,
+}
+
+impl ChunkDecoder {
+    pub(super) fn new(file: &File) -> std::io::Result<Self> {
+        let file_len = file.metadata()?.len();
+        Ok(Self { decompressor: zstd::bulk::Decompressor::new()?, comp: Vec::new(), file_len })
     }
-    #[cfg(test)]
-    DECODED.with(|n| n.set(n.get() + raw_len));
-    let mut comp = vec![0u8; comp_len as usize];
-    file.seek(SeekFrom::Start(comp_off))?;
-    file.read_exact(&mut comp)?;
-    // Decoded no further than the index's length and one byte, so a frame that expands past it
-    // is an error, never a buffer of its size (#43562 review F5).
-    let mut raw = Vec::with_capacity(raw_len as usize);
-    zstd::stream::Decoder::new(comp.as_slice())?.take(raw_len + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 != raw_len {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{} bytes where the index says {raw_len}", raw.len()),
-        ));
+
+    /// Decodes one chunk into `raw`, checking its frame checksum and exact length. A length the
+    /// index names past [`CHUNK_MAX`] or past the archive's end is damage, never an allocation
+    /// (#43562 review F4), and a frame that expands past `raw_len` fails without allocating past
+    /// `raw_len + 1` (#43562 review F5).
+    pub(super) fn decode_into(
+        &mut self,
+        file: &mut File,
+        chunk: &[u64; 5],
+        raw: &mut Vec<u8>,
+    ) -> std::io::Result<()> {
+        let [_, raw_len, comp_off, comp_len, _] = *chunk;
+        if comp_len > CHUNK_MAX
+            || raw_len > CHUNK_MAX
+            || comp_off.checked_add(comp_len).is_none_or(|end| end > self.file_len)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "the index names {comp_len} bytes at {comp_off} ({raw_len} raw) in a {}-byte archive",
+                    self.file_len
+                ),
+            ));
+        }
+        #[cfg(test)]
+        DECODED.with(|n| n.set(n.get() + raw_len));
+        self.comp.resize(comp_len as usize, 0);
+        file.seek(SeekFrom::Start(comp_off))?;
+        file.read_exact(&mut self.comp)?;
+        let cap = (raw_len as usize).saturating_add(1);
+        raw.resize(cap, 0);
+        let n = self.decompressor.decompress_to_buffer(&self.comp, raw)?;
+        if n as u64 != raw_len {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{n} bytes where the index says {raw_len}"),
+            ));
+        }
+        raw.truncate(n);
+        Ok(())
     }
-    Ok(raw)
 }
 
 impl Read for ColdFile {
@@ -249,5 +304,32 @@ impl Seek for ColdFile {
         }
         self.pos = u64::try_from(to).unwrap_or(u64::MAX);
         Ok(self.pos)
+    }
+}
+
+/// Reusable zstd chunk encoder: keeps one `CCtx` and one compressed scratch buffer across all
+/// chunks of a segment, avoiding per-chunk `ZSTD_createCCtx`/`ZSTD_freeCCtx` and buffer churn.
+pub(super) struct ChunkEncoder {
+    compressor: zstd::bulk::Compressor<'static>,
+    comp: Vec<u8>,
+}
+
+impl ChunkEncoder {
+    pub(super) fn new(level: i32) -> std::io::Result<Self> {
+        let mut compressor = zstd::bulk::Compressor::new(level)?;
+        compressor.include_checksum(true)?;
+        Ok(Self {
+            compressor,
+            comp: Vec::with_capacity(zstd::zstd_safe::compress_bound(CHUNK_RAW + 64 * 1024)),
+        })
+    }
+
+    pub(super) fn encode(&mut self, raw: &[u8]) -> std::io::Result<&[u8]> {
+        let bound = zstd::zstd_safe::compress_bound(raw.len());
+        if self.comp.len() < bound {
+            self.comp.resize(bound, 0);
+        }
+        let n = self.compressor.compress_to_buffer(raw, &mut self.comp)?;
+        Ok(&self.comp[..n])
     }
 }

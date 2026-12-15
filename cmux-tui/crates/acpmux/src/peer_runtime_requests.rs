@@ -123,7 +123,13 @@ impl Peer {
         // The link of `tag` carries it; bound to the link's connection, it is sent again on the
         // next link if this one switches paths before it answers, never raced on two
         // (`Peer::resend_switched`). Its entry goes with `forget`.
-        self.carried.lock_or_recover().sent(key.clone(), tag, retry.then(|| line.clone()));
+        {
+            let mut carried = self.carried.lock_or_recover();
+            carried.sent(key.clone(), tag, retry.then(|| line.clone()));
+            if retry && dual::rerun_on_restart(m) {
+                carried.rerun_on_restart(&key);
+            }
+        }
         // Its client may cancel it from here: every link that still carries it hears
         // `$/cancel_request`, when the peer says it takes one (an older peer ignores the
         // notification), and each late answer is dropped and logged either way.
@@ -262,6 +268,9 @@ impl Peer {
         // A link that switched paths keeps the requests bound to its connection: the next link
         // sends them again (`resend_switched`).
         let switched = self.switched.swap(false, Ordering::SeqCst);
+        // A link whose daemon restarted (Close 1012) keeps its reads that may run again: the
+        // next daemon answers them, so its caller sees no failure (RFD 0082 path 5).
+        let restarted = self.restarted.swap(false, Ordering::SeqCst);
         let mut survivors = HashMap::new();
         for (key, tx) in pending.drain() {
             // An accepted prompt is recovered on the next link; a request sent on both paths
@@ -270,7 +279,8 @@ impl Peer {
                 && !tx.is_closed()
                 && (self.prompts.lock_or_recover().get(&key).is_some_and(|p| p.accepted)
                     || self.dual_carried(&key)
-                    || (switched && self.carried.lock_or_recover().is_bound(&key)))
+                    || (switched && self.carried.lock_or_recover().is_bound(&key))
+                    || (restarted && self.carried.lock_or_recover().reruns_on_restart(&key)))
             {
                 survivors.insert(key, tx);
                 continue;
@@ -287,7 +297,7 @@ impl Peer {
         }
         *pending = survivors;
         // What no live link carries leaves the record, but for what a switch sends again.
-        self.carried.lock_or_recover().link_ended(self.link_epoch(), switched);
+        self.carried.lock_or_recover().link_ended(self.link_epoch(), switched, restarted);
     }
 
     /// Rebind the original caller to the ledger's result, never resend its prompt.

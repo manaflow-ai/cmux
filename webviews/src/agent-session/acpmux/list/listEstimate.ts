@@ -19,6 +19,7 @@ import { type NativeRegistry } from "../rows/rowProps";
 import { gridScale } from "../transcriptGrid";
 import { keptLayouts } from "../transcriptKeptLayouts";
 import { rowKind } from "../virtualTranscriptModel";
+import type { TranscriptView } from "../conversation/transcriptView";
 
 /// What an estimate is made with besides the rows and their width: another one starts over.
 export type EstimateSource = {
@@ -26,11 +27,65 @@ export type EstimateSource = {
   sessionId: string | undefined;
   look: unknown;
   attachments: unknown;
+  /// The transcript view the rows open by (transcriptView.ts): model.ts estimates what each view opens.
+  view?: TranscriptView;
 };
 
-/// The look a height in the page's height cache was measured with.
-export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">) =>
-  `${String(source.look)}:${String(source.attachments)}`;
+/// Serializes `ResolvedTranscriptLook` (`{ look, tokens }`) deterministically with sorted token keys
+/// and a safe fallback for any other value.
+function serializeTranscriptLook(tl: unknown): string {
+  if (!tl || typeof tl !== "object") return String(tl ?? "");
+  const obj = tl as { look?: unknown; tokens?: unknown };
+  if (typeof obj.look === "string") {
+    const tokens = obj.tokens && typeof obj.tokens === "object" ? (obj.tokens as Record<string, unknown>) : undefined;
+    const tokenPairs = tokens
+      ? Object.keys(tokens)
+          .sort()
+          .map((k) => `${k}=${String(tokens[k] ?? "")}`)
+          .join(",")
+      : "";
+    return `${obj.look}{${tokenPairs}}`;
+  }
+  try {
+    return JSON.stringify(tl) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/// The look a height in the page's height cache was measured with: serializes layout-affecting
+/// `ChatDisplay` fields instead of `String(look)` (`"[object Object]"`) so custom font/scale/look
+/// settings never read stale row heights from another look.
+export const heightLook = (source: Pick<EstimateSource, "look" | "attachments" | "view">) => {
+  const look = source.look;
+  let lookKey: string;
+  if (look && typeof look === "object") {
+    const d = look as Record<string, unknown>;
+    lookKey = [
+      d.font,
+      d.uiFont,
+      d.uiFamily,
+      d.proseFamily,
+      d.fontSize,
+      d.lineHeight,
+      d.codeFamily,
+      d.codeScale,
+      d.minimal,
+      d.replyFont,
+      d.replyFontSize,
+      d.promptFont,
+      d.promptFontSize,
+      serializeTranscriptLook(d.transcriptLook),
+    ]
+      .map((v) => String(v ?? ""))
+      .join("|");
+  } else {
+    lookKey = String(look ?? "");
+  }
+  // Normal keeps the key it had; a row's height in Thinking or Verbose is another height.
+  const view = source.view && source.view !== "normal" ? `:${source.view}` : "";
+  return `${lookKey}:${String(source.attachments)}${view}`;
+};
 
 export class ListEstimator {
   /// Prepared text by row (model.ts keeps the most recently measured).
@@ -51,7 +106,8 @@ export class ListEstimator {
       before.registry !== source.registry ||
       before.sessionId !== source.sessionId ||
       before.look !== source.look ||
-      before.attachments !== source.attachments
+      before.attachments !== source.attachments ||
+      before.view !== source.view
     ) {
       // Row ids and versions are local to a session, and a look or registry measures every row anew.
       this.prepared = new Map();

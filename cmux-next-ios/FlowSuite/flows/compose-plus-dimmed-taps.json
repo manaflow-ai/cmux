@@ -1,0 +1,13 @@
+{
+  "id": "compose-plus-dimmed-taps",
+  "title": "New Workspace's + at the bottom right of Workspaces takes its own tap in every state: while no Mac can take a workspace (the list dimmed and Updating, the link connecting, a Mac offline) it stays dimmed, a tap on it never opens the workspace row under it, and the app's toast says why in the Mac's name; linked, a tap opens its panel",
+  "source": ["regression:compose-plus-dimmed-taps", "aziz:2026-12-09"],
+  "kit": ["CmuxMobileWorkspacesTests/NewWorkspaceUnavailableTests"],
+  "ui": ["WorkspaceComposeDimmedTapUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList+NewWorkspaceUnavailable.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+UpdatingToast.swift",
+    "cmux-next-ios/UITests/WorkspaceComposeDimmedTapUITests.swift"
+  ]
+}

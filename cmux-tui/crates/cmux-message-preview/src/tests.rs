@@ -54,6 +54,27 @@ fn every_shared_case_reads_as_the_swift_preview_does() {
 }
 
 #[test]
+fn single_word_piece_matches_the_join_and_fold_formatter() {
+    let words = Words::english();
+    for markdown in [
+        "  Plain \t text \n with spaces  ",
+        "**Bold** and [label](https://example.com)",
+        "a\u{00a0}b\u{2003}c 😀",
+        "Text ![image](/a.png) after",
+    ] {
+        let preview = MessagePreview::new(markdown);
+        let [Piece::Words(text)] = preview.pieces.as_slice() else {
+            panic!("expected one word piece: {markdown:?}");
+        };
+        assert!(!text.is_empty());
+        assert_eq!(preview.text(&words), folded(text), "{markdown:?}");
+    }
+    // A text piece remains the preview even if it also carries an image.
+    assert_eq!(MessagePreview::new("Text ![image](/a.png)").text(&words), "Text");
+    assert_eq!(MessagePreview::new("![image](/a.png)").text(&words), words.image);
+}
+
+#[test]
 fn a_table_is_named_by_its_titled_columns_and_counts_its_rows() {
     let preview = MessagePreview::new(
         "| | Before | After |\n|---|---|---|\n| Light | ![b](/b.png) | ![a](/a.png) |\n| Dark | x | y |",
@@ -88,6 +109,34 @@ fn lines_say_each_lines_words_and_a_table_once() {
     for text in ["", "\n\n", "```", "|", "|\n|-|", "![", "``"] {
         let _ = lines(text, &Words::english());
     }
+}
+
+#[test]
+fn block_markers_and_line_endings_keep_preview_words() {
+    let words = Words::english();
+    for newline in ["\n", "\r\n", "\r"] {
+        let md = ["> # Heading ##", "- [x] **Done**", "- - -", "= = =", "é 😀"]
+            .join(newline);
+        assert_eq!(MessagePreview::new(&md).text(&words), "Heading Done é 😀");
+    }
+    assert_eq!(
+        MessagePreview::new("a\n- - -\n\t* * *\n= = =\n_ _ _\nb").text(&words),
+        "a b"
+    );
+    assert_eq!(
+        MessagePreview::new("a\n> > ## Heading ###\n+ [X] Task\nb").text(&words),
+        "a Heading Task b"
+    );
+}
+
+#[test]
+fn preview_lines_keep_the_existing_fence_marker_rules() {
+    let words = Words::english();
+    let md = "before\n```sh\n| cell |\n~~~\n**literal**\n```\nafter\n~~~\n# literal\n~~~";
+    assert_eq!(
+        lines(md, &words),
+        ["before", "| cell |", "**literal**", "after", "# literal"]
+    );
 }
 
 #[test]
