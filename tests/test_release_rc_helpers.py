@@ -53,7 +53,7 @@ class ReleaseRcHelpers(unittest.TestCase):
         }
         self.assertTrue(evaluate(picker["if"], context))
         label = picker["runs-on"]
-        self.assertEqual(evaluate(label, context), "cmux-need-secret-nightly")
+        self.assertEqual(evaluate(label, context), "cmux-need-secret-deploy")
         self.assertEqual(evaluate(label, {**context, "github.run_attempt": 2}), "cmux-linux")
         fork = {**context, "github.repository_owner": "fork", "github.repository": "fork/cmux"}
         self.assertEqual(evaluate(label, fork), "ubuntu-24.04")
