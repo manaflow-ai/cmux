@@ -17,6 +17,7 @@ import React, {
 } from "react";
 import { flushSync } from "react-dom";
 import { pageScrollQuiet } from "./scrollQuiet";
+import { selectionBounds } from "./transcript/selectionBounds";
 import { rowPresence, type RowPresenceHints } from "./conversation/rowPresence";
 import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
@@ -4862,10 +4863,7 @@ function TranscriptView({
   const effectiveTranscriptRange = sessionChanged ? undefined : transcriptRange;
   const selectedBounds = useMemo(() => {
     if (!effectiveTranscriptRange) return undefined;
-    const anchor = rows.findIndex((row) => row.id === effectiveTranscriptRange.anchorId);
-    const focus = rows.findIndex((row) => row.id === effectiveTranscriptRange.focusId);
-    if (anchor < 0 || focus < 0) return undefined;
-    return { first: Math.min(anchor, focus), last: Math.max(anchor, focus) };
+    return selectionBounds(rows, effectiveTranscriptRange.anchorId, effectiveTranscriptRange.focusId);
   }, [rows, effectiveTranscriptRange]);
   const selectedRows = useMemo(() => transcriptSelection(selectedBounds), [selectedBounds]);
   const focusRow = useCallback(
