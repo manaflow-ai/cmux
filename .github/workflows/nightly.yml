@@ -6273,6 +6273,8 @@ jobs:
       published_sha: ${{ steps.notes.outputs.published_sha }}
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
+      shadow_step: ${{ steps.shadow-live.outputs.step }}
+      shadow_live: ${{ steps.shadow-live.outputs.manifest }}
       deltas: ${{ steps.deltas-inputs.outcome == 'success' }}
       pkg: ${{ steps.one-pkg.outputs.uploaded }}
       deltas_build: ${{ steps.deltas-inputs.outputs.build }}
@@ -6791,16 +6793,15 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
-      # Compare the restored app while the mounted DMG verifies. Keep the matrix handoff first.
-      - name: Compare the signer shadow with the live signed app
+      # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
+      - name: Record the live signed app for the signer shadow compare
+        id: shadow-live
         if: *same-if-40
         continue-on-error: true
         timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          mode: compare
-          deadline: 5s
+          mode: record
           app: ${{ env.CHANNEL_APP_PATH }}
       - name: Finish verifying the final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -7082,6 +7083,36 @@ jobs:
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
+
+  # Why: jobs/signer-shadow-compare.md
+  signer-shadow-compare:
+    needs: [decide, nightly-next-one]
+    if: always() && !cancelled() && vars.NIGHTLY_SIGNER_SHADOW == 'on' && needs.nightly-next-one.outputs.shadow_step != '' && needs.nightly-next-one.outputs.shadow_live != ''
+    runs-on: *nightly-own-linux-runner
+    timeout-minutes: 25
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/timeout.sh
+            /scripts/signed-app-manifest.py
+      - name: Wait for the signer shadow and compare it with the live signed app
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          mode: compare
+          step: ${{ needs.nightly-next-one.outputs.shadow_step }}
+          live: ${{ needs.nightly-next-one.outputs.shadow_live }}
+          deadline: 20m
 
   # Why: jobs/nightly-next-prebuild.md
   nightly-next-prebuild:

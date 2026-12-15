@@ -10,13 +10,15 @@ the signer, and the nightly compares it with the app its live step signed. Every
   `codesign --sign` call (one per helper, framework and app, with the same per-helper entitlements) is made by the
   signer. It then notarizes, staples and runs spctl, and ends its log with a per-Mach-O manifest line
   (`scripts/signed-app-manifest.py manifest --encode`).
-- "Compare the signer shadow with the live signed app" (`mode: compare`, after the signed app is restored) waits up
-  to five seconds for the shadow job. A queued or running job gets a “not finished” entry. Run 49144872492
-  spent ten minutes waiting for a queued shadow. A two-minute step limit also bounds client setup, log retrieval
-  and comparison. For a completed job it compares the manifest with the live app's and writes match or MISMATCH to the job
-  summary. The fields compared, for each Mach-O, are the identifier, the Team ID, the entitlements and the designated
-  requirement. CDHashes and timestamps differ between two signings by design.
-- The step is continue-on-error, so a mismatch shows in the summary and as a warning but does not fail the nightly.
+- "Record the live signed app for the signer shadow compare" (`mode: record`, after the signed app is restored)
+  waits for nothing: it writes the submitted shadow step's id and the live app's manifest
+  (`signed-app-manifest.py manifest --encode`, about 2 KB) to the job's outputs `shadow_step` and `shadow_live`.
+- The job `signer-shadow-compare` (`mode: compare`, on the nightly's own Linux runner, not the signer) waits up to
+  20 minutes for the shadow step, then compares its manifest with the live one and writes match or MISMATCH to its
+  job summary. The fields compared, for each Mach-O, are the identifier, the Team ID, the entitlements and the
+  designated requirement. CDHashes and timestamps differ between two signings by design. A step still queued or
+  running at the deadline gets a "not finished" entry.
+- The record step and the compare job are continue-on-error, so a mismatch shows in the summary and as a warning but does not fail the nightly.
 - Two known input differences are handled:
   - The shadow signs the app as packaged before the channel identity step, so its main bundle id is read as live's.
     Only the whole identifier is renamed, not helpers' own identifiers.
@@ -24,3 +26,8 @@ the signer, and the nightly compares it with the app its live step signed. Every
     are counted, not compared.
 
 2026-12-13: the compare step runs after "Restore signed app". Before it, `signed/` is empty, so run 49126218544 read "Signer shadow parity: not run (no live signed app at signed/cmux NIGHTLY.app)" and compared nothing.
+
+2026-12-15: the compare moved off the signer into `signer-shadow-compare`. The shadow notarizes too, so it ends
+minutes after the live job reaches the compare: run 49545050424's 5 s wait read "not finished" while the shadow
+signed, notarized and matched (34 Mach-Os, 0 differences, compared by hand). A longer wait in the live job would
+hold the signing Mac and delay publish; the separate job holds neither.
