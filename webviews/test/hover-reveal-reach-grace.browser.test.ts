@@ -137,191 +137,259 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
   ] as [string, BrowserType][])
     if (await probeEngineOrSkip(FILE, engine[0], engine[1])) engines.push(engine);
 
-  for (const [engineName, engine] of engines)
-    test(`${engineName}: every hover-revealed control is reachable, kept through a short slip, and clickable`, async () => {
-      const browser = await engine.launch({ headless: true });
+  /// HOVER_REVEAL_DEMO=1 (with PAPERCUT_VIDEO_DIR): the before/after clip instead of the checks, in
+  /// real time in Chromium, a dot drawn where the pointer is: for a prompt and a turn footer, the
+  /// pointer comes down from the message, slips a little past the row's end, comes back to Copy
+  /// GRACE_PROBE_MS later and clicks.
+  const DEMO = process.env.HOVER_REVEAL_DEMO === "1";
+  if (DEMO)
+    test("demo: a slip past the row and back, in real time", async () => {
+      const browser = await chromium.launch({ headless: true });
       const pane = await papercutPane(() => browser, {
         turns: 1,
         running: false,
         extra,
         ready: "text=and nothing else.",
       });
-      const report: Record<string, { instances: number; failures: string[] }> = {};
       try {
         const page = await pane.open({ width: 1100, height: 1000 }, async (page) => {
           await page.addInitScript(() => {
-            const w = window as unknown as { __clicks: string[] };
-            w.__clicks = [];
-            document.addEventListener(
-              "click",
-              (event) => {
-                const el = event.target as Element | null;
-                const control = el?.closest("button, [role='button']");
-                w.__clicks.push(control?.getAttribute("data-hover-probe") ?? "");
-                // Keep the probe's clicks from doing what the controls do (copy, fork, menus).
-                event.preventDefault();
-                event.stopPropagation();
-              },
-              true,
-            );
-            Object.defineProperty(navigator, "clipboard", {
-              value: { write: async () => {}, writeText: async () => {} },
-              configurable: true,
+            addEventListener("DOMContentLoaded", () => {
+              const dot = document.createElement("div");
+              dot.style.cssText =
+                "position:fixed;z-index:2147483647;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:rgba(255,64,64,.85);pointer-events:none;left:-20px;top:-20px";
+              document.body.append(dot);
+              addEventListener(
+                "mousemove",
+                (e) => Object.assign(dot.style, { left: `${e.clientX}px`, top: `${e.clientY}px` }),
+                true,
+              );
+              addEventListener("mousedown", () => (dot.style.transform = "scale(.6)"), true);
+              addEventListener("mouseup", () => (dot.style.transform = ""), true);
             });
+            document.addEventListener("click", (event) => event.preventDefault(), true);
           });
         });
-        // The virtual clock from here on: the chat is drawn, its timers now run only as `advance` says.
-        await page.clock.install();
+        for (const surface of SURFACES.filter((s) => s.name === "prompt row" || s.name === "turn footer")) {
+          const owner = page
+            .locator(surface.owner)
+            .filter({ has: page.locator(surface.row) })
+            .first();
+          await owner.scrollIntoViewIfNeeded();
+          const row = owner.locator(surface.row).first();
+          const copy = row.locator(surface.controls).filter({ visible: true }).first();
+          const content = (await contentBox(page, owner, surface))!;
+          await page.mouse.move(2, 2, { steps: 10 });
+          await page.waitForTimeout(500);
+          await page.mouse.move(content.x + content.width - 30, content.y + content.height / 2, { steps: 25 });
+          await page.waitForTimeout(600);
+          const rowBox = (await row.boundingBox())!;
+          const ownerBox = (await owner.boundingBox())!;
+          const slip = {
+            x: Math.max(rowBox.x + rowBox.width, ownerBox.x + ownerBox.width) + 14,
+            y: rowBox.y + rowBox.height / 2,
+          };
+          await page.mouse.move(slip.x, slip.y, { steps: 20 });
+          await page.waitForTimeout(GRACE_PROBE_MS);
+          const box = (await copy.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 30 });
+          await page.waitForTimeout(250);
+          await page.mouse.down();
+          await page.mouse.up();
+          await page.waitForTimeout(900);
+        }
+      } finally {
+        await pane.close();
+        await browser.close();
+      }
+    }, 300_000);
 
-        for (const surface of SURFACES) {
-          const failures: string[] = [];
-          const owners = page.locator(surface.owner).filter({ has: page.locator(surface.row) });
-          const instances = await owners.count();
-          report[surface.name] = { instances, failures };
-          for (let index = 0; index < instances; index++) {
-            const owner = owners.nth(index);
-            await owner.scrollIntoViewIfNeeded();
-            const row = owner.locator(surface.row).first();
-            const controls = row.locator(surface.controls).filter({ visible: true });
-            const count = await controls.count();
-            if (count === 0) continue;
-            const where = `${surface.name} #${index}`;
-            // Every control named before any move, so a failure says which one the pointer is on instead.
-            await controls.evaluateAll(
-              (els, where) => els.forEach((el, i) => el.setAttribute("data-hover-probe", `${where}/${i}`)),
-              where,
-            );
-            const content = await contentBox(page, owner, surface);
-            if (!content) {
-              failures.push(`${where}: no content box above its row`);
-              continue;
-            }
+  if (!DEMO)
+    for (const [engineName, engine] of engines)
+      test(`${engineName}: every hover-revealed control is reachable, kept through a short slip, and clickable`, async () => {
+        const browser = await engine.launch({ headless: true });
+        const pane = await papercutPane(() => browser, {
+          turns: 1,
+          running: false,
+          extra,
+          ready: "text=and nothing else.",
+        });
+        const report: Record<string, { instances: number; failures: string[] }> = {};
+        try {
+          const page = await pane.open({ width: 1100, height: 1000 }, async (page) => {
+            await page.addInitScript(() => {
+              const w = window as unknown as { __clicks: string[] };
+              w.__clicks = [];
+              document.addEventListener(
+                "click",
+                (event) => {
+                  const el = event.target as Element | null;
+                  const control = el?.closest("button, [role='button']");
+                  w.__clicks.push(control?.getAttribute("data-hover-probe") ?? "");
+                  // Keep the probe's clicks from doing what the controls do (copy, fork, menus).
+                  event.preventDefault();
+                  event.stopPropagation();
+                },
+                true,
+              );
+              Object.defineProperty(navigator, "clipboard", {
+                value: { write: async () => {}, writeText: async () => {} },
+                configurable: true,
+              });
+            });
+          });
+          // The virtual clock from here on: the chat is drawn, its timers now run only as `advance` says.
+          await page.clock.install();
 
-            // Path: content -> gap -> each control.
-            for (let at = 0; at < count; at++) {
-              const control = controls.nth(at);
-              for (const from of [
-                { x: content.x + content.width - 12, y: content.y + content.height / 2 },
-                { x: content.x + 12, y: content.y + content.height / 2 },
-              ]) {
-                await park(page);
-                await page.mouse.move(from.x, from.y);
-                const box = (await control.boundingBox())!;
-                const to = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-                const steps = Math.max(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 3));
-                for (let step = 1; step <= steps; step++) {
-                  const x = from.x + ((to.x - from.x) * step) / steps;
-                  const y = from.y + ((to.y - from.y) * step) / steps;
-                  await page.mouse.move(x, y);
-                  if (inside(content, x, y, -1)) continue;
-                  await settle(page);
-                  const seen = await probe(page, row, x, y);
-                  const onControl = inside(box, x, y, 0);
-                  if (!seen.shown || (onControl && !seen.under.includes(`${where}/${at}`))) {
-                    const now = (await control.boundingBox())!;
-                    failures.push(
-                      `${where} control ${at}: path from (${from.x.toFixed(0)}, ${from.y.toFixed(0)}) at (${x.toFixed(1)}, ${y.toFixed(1)}): shown ${seen.shown}, under ${seen.under || "-"}; aimed at ${box.x.toFixed(0)}+${box.width.toFixed(0)}, now ${now.x.toFixed(0)}+${now.width.toFixed(0)}; ${seen.stack.join(" > ")}`,
-                    );
-                    break;
-                  }
-                }
+          for (const surface of SURFACES) {
+            const failures: string[] = [];
+            const owners = page.locator(surface.owner).filter({ has: page.locator(surface.row) });
+            const instances = await owners.count();
+            report[surface.name] = { instances, failures };
+            for (let index = 0; index < instances; index++) {
+              const owner = owners.nth(index);
+              await owner.scrollIntoViewIfNeeded();
+              const row = owner.locator(surface.row).first();
+              const controls = row.locator(surface.controls).filter({ visible: true });
+              const count = await controls.count();
+              if (count === 0) continue;
+              const where = `${surface.name} #${index}`;
+              // Every control named before any move, so a failure says which one the pointer is on instead.
+              await controls.evaluateAll(
+                (els, where) => els.forEach((el, i) => el.setAttribute("data-hover-probe", `${where}/${i}`)),
+                where,
+              );
+              const content = await contentBox(page, owner, surface);
+              if (!content) {
+                failures.push(`${where}: no content box above its row`);
+                continue;
               }
-            }
 
-            // Grace: shown, a slip just off the region, back within the grace, the click lands.
-            const first = controls.first();
-            const firstId = `${where}/0`;
-            await park(page);
-            await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2);
-            await settle(page);
-            const slip = await slipPoint(page, owner, surface);
-            if (!slip) failures.push(`${where}: no point just off its hover region to slip to`);
-            else {
-              await page.mouse.move(slip.x, slip.y);
-              await advance(page, GRACE_PROBE_MS);
-              const kept = await probe(page, row, slip.x, slip.y);
-              if (!kept.shown)
-                failures.push(
-                  `${where}: hidden ${GRACE_PROBE_MS} ms after a slip to (${slip.x.toFixed(0)}, ${slip.y.toFixed(0)}); ${await row.evaluate(
-                    (row) => {
-                      const s = getComputedStyle(row);
-                      return `transition ${s.transitionProperty} ${s.transitionDuration} ${s.transitionDelay}, opacity ${s.opacity}, transitions ${row.getAnimations().length}, under ${document.elementsFromPoint(0, 0).length}`;
-                    },
-                  )}; ${kept.stack.join(" > ")}`,
-                );
-              const box = (await first.boundingBox())!;
-              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
-              await settle(page);
-              await page.evaluate(() => ((window as unknown as { __clicks: string[] }).__clicks = []));
-              await page.mouse.down();
-              await page.mouse.up();
-              const clicks = await page.evaluate(() => (window as unknown as { __clicks: string[] }).__clicks);
-              if (!clicks.includes(firstId))
-                failures.push(`${where}: the click after the slip landed on ${clicks.join(",") || "nothing"}`);
-              // Away for good: hidden again.
-              await page.mouse.move(slip.x, slip.y);
-              await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-              await advance(page, HIDE_BY_MS);
-              const gone = await probe(page, row, slip.x, slip.y);
-              if (gone.shown && !(await alwaysShown(page, row)))
-                failures.push(`${where}: still shown ${HIDE_BY_MS} ms after the pointer left`);
-            }
-
-            // Focus: a key on a control keeps its row with the pointer away.
-            await park(page);
-            await first.evaluate((el) => (el as HTMLElement).focus({ focusVisible: true } as FocusOptions));
-            await page.keyboard.press("Shift");
-            await advance(page, HIDE_BY_MS);
-            if (!(await probe(page, row, 2, 2)).shown)
-              failures.push(`${where}: hidden while a control holds keyboard focus`);
-            await first.evaluate((el) => (el as HTMLElement).blur());
-
-            // Target: tall enough through each control's middle, no dead gap between neighbours.
-            await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2);
-            await settle(page);
-            for (let at = 0; at < count; at++) {
-              const id = `${where}/${at}`;
-              const box = (await controls.nth(at).boundingBox())!;
-              const tall = await reach(page, box.x + box.width / 2, box.y + box.height / 2, 0, 1, id);
-              if (tall < MIN_TARGET_PX)
-                failures.push(`${id}: hit box ${tall} px tall through its middle, under ${MIN_TARGET_PX}`);
-              if (at + 1 < count) {
-                const next = (await controls.nth(at + 1).boundingBox())!;
-                if (next.y === box.y && next.x > box.x) {
-                  const y = box.y + box.height / 2;
-                  for (let x = Math.ceil(box.x + box.width / 2); x < next.x + next.width / 2; x++) {
-                    const hit = await page.evaluate(
-                      ([x, y]) =>
-                        document
-                          .elementFromPoint(x, y)
-                          ?.closest("[data-hover-probe]")
-                          ?.getAttribute("data-hover-probe") ?? "",
-                      [x, y] as const,
-                    );
-                    if (!hit) {
-                      failures.push(`${id}: dead gap at x ${x} before the next control`);
+              // Path: content -> gap -> each control.
+              for (let at = 0; at < count; at++) {
+                const control = controls.nth(at);
+                for (const from of [
+                  { x: content.x + content.width - 12, y: content.y + content.height / 2 },
+                  { x: content.x + 12, y: content.y + content.height / 2 },
+                ]) {
+                  await park(page);
+                  await page.mouse.move(from.x, from.y);
+                  const box = (await control.boundingBox())!;
+                  const to = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+                  const steps = Math.max(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 3));
+                  for (let step = 1; step <= steps; step++) {
+                    const x = from.x + ((to.x - from.x) * step) / steps;
+                    const y = from.y + ((to.y - from.y) * step) / steps;
+                    await page.mouse.move(x, y);
+                    if (inside(content, x, y, -1)) continue;
+                    await settle(page);
+                    const seen = await probe(page, row, x, y);
+                    const onControl = inside(box, x, y, 0);
+                    if (!seen.shown || (onControl && !seen.under.includes(`${where}/${at}`))) {
+                      const now = (await control.boundingBox())!;
+                      failures.push(
+                        `${where} control ${at}: path from (${from.x.toFixed(0)}, ${from.y.toFixed(0)}) at (${x.toFixed(1)}, ${y.toFixed(1)}): shown ${seen.shown}, under ${seen.under || "-"}; aimed at ${box.x.toFixed(0)}+${box.width.toFixed(0)}, now ${now.x.toFixed(0)}+${now.width.toFixed(0)}; ${seen.stack.join(" > ")}`,
+                      );
                       break;
                     }
                   }
                 }
               }
+
+              // Grace: shown, a slip just off the region, back within the grace, the click lands.
+              const first = controls.first();
+              const firstId = `${where}/0`;
+              await park(page);
+              await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2);
+              await settle(page);
+              const slip = await slipPoint(page, owner, surface);
+              if (!slip) failures.push(`${where}: no point just off its hover region to slip to`);
+              else {
+                await page.mouse.move(slip.x, slip.y);
+                await advance(page, GRACE_PROBE_MS);
+                const kept = await probe(page, row, slip.x, slip.y);
+                if (!kept.shown)
+                  failures.push(
+                    `${where}: hidden ${GRACE_PROBE_MS} ms after a slip to (${slip.x.toFixed(0)}, ${slip.y.toFixed(0)}); ${await row.evaluate(
+                      (row) => {
+                        const s = getComputedStyle(row);
+                        return `transition ${s.transitionProperty} ${s.transitionDuration} ${s.transitionDelay}, opacity ${s.opacity}, transitions ${row.getAnimations().length}, under ${document.elementsFromPoint(0, 0).length}`;
+                      },
+                    )}; ${kept.stack.join(" > ")}`,
+                  );
+                const box = (await first.boundingBox())!;
+                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+                await settle(page);
+                await page.evaluate(() => ((window as unknown as { __clicks: string[] }).__clicks = []));
+                await page.mouse.down();
+                await page.mouse.up();
+                const clicks = await page.evaluate(() => (window as unknown as { __clicks: string[] }).__clicks);
+                if (!clicks.includes(firstId))
+                  failures.push(`${where}: the click after the slip landed on ${clicks.join(",") || "nothing"}`);
+                // Away for good: hidden again.
+                await page.mouse.move(slip.x, slip.y);
+                await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+                await advance(page, HIDE_BY_MS);
+                const gone = await probe(page, row, slip.x, slip.y);
+                if (gone.shown && !(await alwaysShown(page, row)))
+                  failures.push(`${where}: still shown ${HIDE_BY_MS} ms after the pointer left`);
+              }
+
+              // Focus: a key on a control keeps its row with the pointer away.
+              await park(page);
+              await first.evaluate((el) => (el as HTMLElement).focus({ focusVisible: true } as FocusOptions));
+              await page.keyboard.press("Shift");
+              await advance(page, HIDE_BY_MS);
+              if (!(await probe(page, row, 2, 2)).shown)
+                failures.push(`${where}: hidden while a control holds keyboard focus`);
+              await first.evaluate((el) => (el as HTMLElement).blur());
+
+              // Target: tall enough through each control's middle, no dead gap between neighbours.
+              await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2);
+              await settle(page);
+              for (let at = 0; at < count; at++) {
+                const id = `${where}/${at}`;
+                const box = (await controls.nth(at).boundingBox())!;
+                const tall = await reach(page, box.x + box.width / 2, box.y + box.height / 2, 0, 1, id);
+                if (tall < MIN_TARGET_PX)
+                  failures.push(`${id}: hit box ${tall} px tall through its middle, under ${MIN_TARGET_PX}`);
+                if (at + 1 < count) {
+                  const next = (await controls.nth(at + 1).boundingBox())!;
+                  if (next.y === box.y && next.x > box.x) {
+                    const y = box.y + box.height / 2;
+                    for (let x = Math.ceil(box.x + box.width / 2); x < next.x + next.width / 2; x++) {
+                      const hit = await page.evaluate(
+                        ([x, y]) =>
+                          document
+                            .elementFromPoint(x, y)
+                            ?.closest("[data-hover-probe]")
+                            ?.getAttribute("data-hover-probe") ?? "",
+                        [x, y] as const,
+                      );
+                      if (!hit) {
+                        failures.push(`${id}: dead gap at x ${x} before the next control`);
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
             }
+            console.log(
+              "HOVER_REVEAL_REACH",
+              JSON.stringify({ engine: engineName, surface: surface.name, ...report[surface.name] }),
+            );
           }
-          console.log(
-            "HOVER_REVEAL_REACH",
-            JSON.stringify({ engine: engineName, surface: surface.name, ...report[surface.name] }),
-          );
+          expect(report["prompt row"]!.instances).toBeGreaterThan(0);
+          expect(report["turn footer"]!.instances + report["reply row"]!.instances).toBeGreaterThan(0);
+          expect(
+            Object.entries(report).flatMap(([name, { failures }]) => failures.map((f) => `${name}: ${f}`)),
+          ).toEqual([]);
+        } finally {
+          await pane.close();
+          await browser.close();
         }
-        expect(report["prompt row"]!.instances).toBeGreaterThan(0);
-        expect(report["turn footer"]!.instances + report["reply row"]!.instances).toBeGreaterThan(0);
-        expect(Object.entries(report).flatMap(([name, { failures }]) => failures.map((f) => `${name}: ${f}`))).toEqual(
-          [],
-        );
-      } finally {
-        await pane.close();
-        await browser.close();
-      }
-    }, 500_000);
+      }, 500_000);
 });
 
 type Box = { x: number; y: number; width: number; height: number };
