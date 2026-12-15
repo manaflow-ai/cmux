@@ -360,11 +360,11 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         contentView.showEmpty(shows ? emptyView : nil)
     }
 
-    /// A first tab from an empty page: New (the chat page), New Terminal, or the empty Dock page's Open Chief.
     private func newFromEmptyState(_ choice: DockEmptyView.Choice = .chat) {
         guard let key = workspace.key else { return services.windows.newWorkspace(in: state) }
-        let chief = choice == .chief ? TopHomePageView.chief(services.home) : nil, daemon = self.daemon, open: (@MainActor (WorkspaceKey) async throws -> SurfaceID?)? = chief.map { chief in { dock in try await DockChiefTab.open(conversation: chief, in: dock, on: daemon) } }
-        emptyWorkspaceRepair.createFirstTab(key, terminal: choice == .terminal, using: open) { [weak self] surface in
+        let chief = choice == .chief ? TopHomePageView.chief(services.home) : nil, daemon = self.daemon
+        if choice == .chief, chief == nil { return services.registry.refuse(RefusalStrings.homeNotReady) } // the Chief went since the page drew: say so, never New Chat
+        emptyWorkspaceRepair.createFirstTab(key, terminal: choice == .terminal, using: chief.map { DockChiefTab.opener(conversation: $0, on: daemon) }) { [weak self] surface in
             guard let self else { return }
             expectFocus(on: surface)
             applyCurrent()

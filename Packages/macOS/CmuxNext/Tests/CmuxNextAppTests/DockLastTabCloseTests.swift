@@ -69,8 +69,8 @@ struct DockLastTabCloseTests {
         page.hideShortcut = "⌥⌘B"
         page.layoutSubtreeIfNeeded()
 
-        let buttons = Self.all(NSButton.self, in: page)
-        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices only: no docs or dock.json button")
+        let buttons = Self.all(NSButton.self, in: page).filter { !$0.isHiddenOrHasHiddenAncestor }
+        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices without a Chief: no docs or dock.json button")
         #expect(buttons.allSatisfy { $0.keyEquivalent.isEmpty }, "no default button: nothing is drawn in the accent color")
         let chat = try #require(buttons.first), terminal = try #require(buttons.last)
         chat.performClick(nil)

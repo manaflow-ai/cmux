@@ -26,4 +26,9 @@ public enum DockChiefTab {
                                                 mutationID: UUID().uuidString)
         return try await connection.newFirstTab(request, until: .now + budget).surface
     }
+
+    /// `open` bound to `conversation` and `daemon`: the first-tab creator `EmptyWorkspaceRepair.createFirstTab` takes.
+    @MainActor public static func opener(conversation: String, on daemon: DaemonService) -> @MainActor (WorkspaceKey) async throws -> SurfaceID? {
+        { key in try await open(conversation: conversation, in: key, on: daemon) }
+    }
 }
