@@ -5312,12 +5312,67 @@ fail) echo "::error title=fleet pool::iOS simulator tests failed on the fleet po
 mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
-rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# What a red or killed simulator run leaves (pr-pipeline.yml's ios job uploads it when the job fails or is cancelled):
+# xcodebuild.log, its whole output with each line's second since the start, and ios-sim.xcresult.zip. Run
+# 49538421995 (2026-12-15) showed some 25 Workspaces tests "crashed with signal term" twice: -quiet had dropped the
+# started lines and nothing kept the bundle, so no one could say which test was running when the kill came.
+evidence="${RUNNER_TEMP:-$CI_TOOLS}/ios-kit-evidence"
+rm -rf "$bundle" "$evidence"
+mkdir -p "$evidence"
+xcb_log="$evidence/xcodebuild.log"
+# Names the tests that started and had not finished at the first kill or crash line in the log (else at its end),
+# oldest first: the oldest is the one most likely holding the run.
+in_flight() {
+  python3 -I - "$xcb_log" <<'PY' || true
+import re, sys
+started = re.compile(r"Test [Cc]ase '([^']+)' started")
+ended = re.compile(r"Test [Cc]ase '([^']+)' (?:passed|failed|skipped)")
+broke = re.compile(r"signal (?:term|kill|int|abrt|segv)|unexpected exit|exceeded execution time allowance|Restarting after", re.I)
+running, at, last = {}, None, 0
+for raw in open(sys.argv[1], errors="replace"):
+    stamp, tab, line = raw.rstrip("\n").partition("\t")
+    if not tab or not stamp.isdigit():
+        continue
+    last = int(stamp)
+    if broke.search(line):
+        at = (int(stamp), line.strip()[:200])
+        break
+    if m := started.search(line):
+        running[m.group(1)] = int(stamp)
+    elif m := ended.search(line):
+        running.pop(m.group(1), None)
+when = f"at {at[0]} s ({at[1]})" if at else "when its output ended"
+end = at[0] if at else last
+if not running:
+    print(f"ios-kit: no simulator test was in flight {when}")
+for name, start in sorted(running.items(), key=lambda kv: kv[1]):
+    print(f"::error title=ios-kit test in flight::{name} started at {start} s, still running {when} ({end - start} s in)")
+PY
+}
+# Not -quiet: xcodebuild's own "Test case '...' started" lines go to the log (NSUnbufferedIO: each line when it
+# happens), and the step's log gets only the errors and the in-flight names. A TERM or INT to the step names them too.
+trap 'in_flight; exit 143' TERM INT
+(cd cmux-next-ios/CmuxMobileKit && NSUnbufferedIO=YES xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
-  CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
+  CODE_SIGNING_ALLOWED=NO -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") 2>&1 |
+  python3 -I -c 'import os, sys, time
+t0, rest, out = time.monotonic(), b"", sys.stdout.buffer
+while chunk := os.read(0, 65536):
+    *lines, rest = (rest + chunk).split(b"\n")
+    stamp = b"%d\t" % int(time.monotonic() - t0)
+    out.write(b"".join(stamp + line + b"\n" for line in lines))
+    out.flush()
+out.write(b"%d\t" % int(time.monotonic() - t0) + rest + b"\n" if rest else b"")' > "$xcb_log" &
+wait $! || sim=$?
+trap - TERM INT
 mac_seconds=$(( $(date +%s) - mac_start ))
-# -quiet drops Swift Testing's output: report from the result bundle (counts, suites that did not pass, and every failure).
+echo "xcodebuild test (iOS simulator): exit $sim in $mac_seconds s; its whole output: $xcb_log ($(wc -l < "$xcb_log" | tr -d ' ') lines)"
+if (( sim )); then
+  grep -E ': (fatal )?error: |\*\* [A-Z -]+ \*\*' "$xcb_log" | cut -f2- | head -200 || true
+  in_flight
+  [[ -d "$bundle" ]] && (cd "$(dirname "$bundle")" && ditto -c -k --keepParent "$(basename "$bundle")" "$evidence/ios-sim.xcresult.zip") || true
+fi
+# Report from the result bundle (counts, suites that did not pass, and every failure).
 xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | python3 -c '
 import json, sys
 counts = {}
