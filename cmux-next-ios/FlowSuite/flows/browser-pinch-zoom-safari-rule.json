@@ -1,0 +1,19 @@
+{
+  "id": "browser-pinch-zoom-safari-rule",
+  "title": "A pinch on a web page on this iPhone follows Safari's rule, decided when the fingers come down: a page that can still zoom out keeps the whole pinch (it zooms out to its smallest zoom and stays, even when the fingers close past it), only a new pinch at its smallest zoom opens the tab grid, a spread zooms the page, and a terminal's pinch still opens the grid",
+  "source": ["regression:browser-pinch-zoom-safari-rule"],
+  "kit": ["CmuxMobileWorkspacesTests/BrowserPinchZoomTests"],
+  "ui": ["BrowserPinchZoomUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxTabsKit", "filter": "PagePinchTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/PagePinch.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ZoomPinch.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/UITests/BrowserPinchZoomUITests.swift"
+  ]
+}
