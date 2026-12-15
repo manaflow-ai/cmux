@@ -679,6 +679,7 @@ pub(crate) use seen::{Look, reader_of};
 pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
+pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
 pub(crate) use transfer_out::TOOL_IN_FLIGHT;
