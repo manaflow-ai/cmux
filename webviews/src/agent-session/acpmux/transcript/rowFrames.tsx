@@ -163,7 +163,7 @@ type RowFramesView = {
   onLoadFaded: (id: string) => void;
   onOlderShown: (id: string) => void;
   activeRowId: string | undefined;
-  selectedRows: ReadonlySet<number>;
+  selectedRows: Pick<ReadonlySet<number>, "has">;
   tabStopId: string | undefined;
   finalFooter: string | undefined;
   onFocus: (id: string) => void;

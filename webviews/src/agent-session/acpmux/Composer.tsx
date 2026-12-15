@@ -546,10 +546,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];

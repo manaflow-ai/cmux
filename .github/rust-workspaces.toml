@@ -119,6 +119,10 @@ root = "cmux-tui/crates/acpmux-hot/guest"
 skip = "wasm32-wasip2 guest of the dev-only acpmux-hot prototype; built and run by hand on the fleet (crates/acpmux-hot/bench.sh), not linked into any app"
 
 [[workspace]]
+root = "cmux-tui/crates/cmux-terminal-projection/fuzz"
+skip = "cargo-fuzz target (nightly libFuzzer) for the row-at-a-time feed; the same differential property runs as proptests in cmux-terminal-projection, which cmux-tui CI tests, and the scheduled fleet fuzz job runs this target"
+
+[[workspace]]
 root = "cmux-tui/crates/cmux-codecs"
 skip = "VP9 and AV1 screen-share adapters and codec-bench, run by hand on the fleet (`cmux-ci test`); builds libvpx from source, not linked into the app"
 
