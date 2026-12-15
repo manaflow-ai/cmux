@@ -67,8 +67,8 @@ import Testing
             ]),
         ])
         let summary = PaneTabRowTool(id: "summary", symbol: "list.bullet", label: "Summary", toggled: true)
-        // Room for one button: the chat's menu, in the trailing slot.
-        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + Metrics.tabBarControlSide + 2, height: 30))
+        // Room for one button: the chat's menu, in the trailing slot (a chat tool's square, the web's `--grid-pill`).
+        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + PaneToolbarHeaderGlyph.side + 2, height: 30))
         view.show(nativeItems: [summary, chatMenu])
         var invoked: [String] = []
         view.onNativeTool = { id, _ in invoked.append(id) }
@@ -218,8 +218,8 @@ import Testing
                 PaneTabRowTool(id: "first", symbol: "checkmark", label: "First"),
                 PaneTabRowTool(id: "second", symbol: "square", label: "Second"),
             ]
-            // One whole slot and half of the next, at any button side.
-            let side = Metrics.tabBarControlSide
+            // One whole slot and half of the next, at any button side (a page tool's square, the web's `--grid-pill`).
+            let side = PaneToolbarHeaderGlyph.side
             let width = PaneToolbarView.trailingGap + side + Metrics.space1 / 2 + side / 2
             let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
             view.show(nativeItems: tools)
@@ -246,7 +246,7 @@ import Testing
         let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 400, height: 30))
         view.show(nativeItems: [icon, text])
         view.layoutSubtreeIfNeeded()
-        #expect(view.nativeButtons[0].frame.width == Metrics.tabBarControlSide)
+        #expect(view.nativeButtons[0].frame.width == PaneToolbarHeaderGlyph.side)
         #expect(view.nativeButtons[1].frame.width > view.nativeButtons[0].frame.width)
         #expect(view.nativeOverflowItems().isEmpty)
     }
