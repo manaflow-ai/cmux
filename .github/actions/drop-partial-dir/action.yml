@@ -1,0 +1,62 @@
+name: Drop a partly restored directory
+description: >-
+  Stop whatever still writes into a directory a timed-out restore left behind, then move it aside and delete it.
+  Never fails: when the directory cannot be cleared, env-name (if given) points later steps at a new empty one.
+
+inputs:
+  path:
+    description: The directory to drop (a leading ~ is the runner's home).
+    required: true
+  env-name:
+    description: >-
+      An environment variable later steps read for this directory (BUN_INSTALL_CACHE_DIR, CARGO_TARGET_DIR). When the
+      directory cannot be cleared it is set to a new empty directory, so the job continues with no cache.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # A step stopped at its timeout-minutes loses only its own process. Its extractor (actions/cache's `tar -P`, or a
+    # script's tar) is orphaned and keeps writing into the directory, so a plain `rm -rf` raced it and failed the job
+    # with "rm: cannot remove '/home/runner/.bun/install/cache': Directory not empty" (cmux run 49419413786, job
+    # 152115724579, 2026-12-14; the orphaned tar was only reaped at job end). Stop those writers first, then rename the
+    # directory aside, so a writer that slips through fills the set-aside copy and never the path later steps use.
+    - name: Stop writers, then move the directory aside and delete it
+      shell: bash
+      env:
+        DROP_PATH: ${{ inputs.path }}
+        DROP_ENV_NAME: ${{ inputs.env-name }}
+      run: |
+        set -u
+        d="${DROP_PATH/#\~/$HOME}"
+        d="${d%/}"
+        if [[ -z "$d" || "$d" == "/" || "$d" == "$HOME" ]]; then
+          echo "drop-partial-dir: refusing to drop '$d'"
+          exit 0
+        fi
+        python3 -I "$GITHUB_ACTION_PATH/stop_writers.py" "$d" || echo "drop-partial-dir: could not stop writers; continuing"
+        # An earlier drop's set-aside copy that its own delete could not finish.
+        for old in "$d".dropped.*; do
+          if [[ -e "$old" ]]; then rm -rf -- "$old" 2>/dev/null || true; fi
+        done
+        if [[ -e "$d" || -L "$d" ]]; then
+          aside="$d.dropped.$$"
+          if mv -- "$d" "$aside" 2>/dev/null; then
+            rm -rf -- "$aside" 2>/dev/null || echo "drop-partial-dir: left $aside behind; the next drop removes it"
+          else
+            rm -rf -- "$d" 2>/dev/null || true
+          fi
+        fi
+        if [[ -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+          if [[ -n "$DROP_ENV_NAME" ]]; then
+            fresh="$(mktemp -d "${RUNNER_TEMP:-/tmp}/drop-partial-dir.XXXXXX")"
+            echo "$DROP_ENV_NAME=$fresh" >> "$GITHUB_ENV"
+            echo "drop-partial-dir: $d is still not empty; $DROP_ENV_NAME=$fresh (empty) for the rest of the job"
+          else
+            echo "::warning::drop-partial-dir: $d is still not empty after the drop"
+          fi
+        else
+          echo "drop-partial-dir: dropped $d; the job continues with no cache there"
+        fi
+        exit 0
