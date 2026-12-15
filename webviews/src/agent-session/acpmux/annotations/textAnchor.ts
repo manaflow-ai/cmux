@@ -48,24 +48,91 @@ export type SelectionCandidate = {
   rect: DOMRect;
 };
 
+function textSliceInRange(node: Text, range: Range): { start: number; end: number } | undefined {
+  const len = node.length;
+  if (len === 0) return undefined;
+  const startCmp = range.comparePoint(node, 0);
+  const endCmp = range.comparePoint(node, len);
+  if (endCmp < 0 || startCmp > 0) return undefined;
+  let start: number;
+  if (node === range.startContainer) start = Math.min(range.startOffset, len);
+  else if (startCmp < 0) return undefined;
+  else start = 0;
+  let end: number;
+  if (node === range.endContainer) end = Math.min(range.endOffset, len);
+  else if (endCmp > 0) return undefined;
+  else end = len;
+  return end > start ? { start, end } : undefined;
+}
+
+/** Resolves a selection whose endpoints slightly overshoot a reply (for instance, triple-clicking its
+ *  last paragraph lands on offset 0 of the next row, or a drag begins in the thread margin) to the
+ *  single reply row that owns all non-whitespace selected text, clamping the range to it. */
+function singleReplySelection(doc: Document, range: Range): { row: HTMLElement; range: Range } | undefined {
+  const ancestor = range.commonAncestorContainer;
+  const textNodes: Text[] = [];
+  if (ancestor.nodeType === 3) {
+    textNodes.push(ancestor as Text);
+  } else {
+    const walker = doc.createTreeWalker(ancestor, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
+  }
+  let targetRow: HTMLElement | null = null;
+  let first: { node: Text; offset: number } | undefined;
+  let last: { node: Text; offset: number } | undefined;
+  for (const node of textNodes) {
+    const slice = textSliceInRange(node, range);
+    if (!slice) continue;
+    if (!node.data.slice(slice.start, slice.end).trim()) continue;
+    const parent = node.parentElement;
+    if (parent?.closest(EXCLUDED)) return undefined;
+    const row = annotatableRow(node);
+    if (!row) {
+      if (parent?.closest(SKIPPED)) continue;
+      return undefined;
+    }
+    const skipped = parent && parent !== row ? parent.closest(SKIPPED) : null;
+    if (skipped && row.contains(skipped)) continue;
+    if (targetRow && targetRow !== row) return undefined;
+    targetRow = row;
+    first ??= { node, offset: slice.start };
+    last = { node, offset: slice.end };
+  }
+  if (!targetRow || !first || !last) return undefined;
+  const clamped = doc.createRange();
+  clamped.setStart(first.node, first.offset);
+  clamped.setEnd(last.node, last.offset);
+  return { row: targetRow, range: clamped };
+}
+
 /** The current selection as an annotation could take it: inside one reply, not blank. */
 export function selectionCandidate(doc: Document): SelectionCandidate | undefined {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-  const anchorRow = annotatableRow(selection.anchorNode);
-  const focusRow = annotatableRow(selection.focusNode);
-  if (!anchorRow || anchorRow !== focusRow) return undefined;
   for (const node of [selection.anchorNode, selection.focusNode])
     if (elementOf(node)?.closest(EXCLUDED)) return undefined;
+  const rawRange = selection.getRangeAt(0);
+  const anchorRow = annotatableRow(selection.anchorNode);
+  const focusRow = annotatableRow(selection.focusNode);
+  let targetRow: HTMLElement;
+  let range: Range;
+  if (anchorRow && anchorRow === focusRow) {
+    targetRow = anchorRow;
+    range = rawRange;
+  } else {
+    const resolved = singleReplySelection(doc, rawRange);
+    if (!resolved) return undefined;
+    targetRow = resolved.row;
+    range = resolved.range;
+  }
   const text = selectionText(selection).trim();
   if (!text) return undefined;
-  const range = selection.getRangeAt(0);
-  const startOffset = annotationOffset(anchorRow, SKIPPED, range.startContainer, range.startOffset);
-  const endOffset = annotationOffset(anchorRow, SKIPPED, range.endContainer, range.endOffset);
+  const startOffset = annotationOffset(targetRow, SKIPPED, range.startContainer, range.startOffset);
+  const endOffset = annotationOffset(targetRow, SKIPPED, range.endContainer, range.endOffset);
   if (endOffset <= startOffset) return undefined;
   const rects = visibleRects(range);
   if (!rects.length) return undefined;
-  return { text, source: { messageId: rowIdOf(anchorRow), startOffset, endOffset }, rect: unionOf(rects) };
+  return { text, source: { messageId: rowIdOf(targetRow), startOffset, endOffset }, rect: unionOf(rects) };
 }
 
 /** The mounted row an annotation's text is in, or null while the transcript has not drawn it. */
