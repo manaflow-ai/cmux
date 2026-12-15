@@ -18642,6 +18642,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
             "ios-launch-tti-hosted.yml", "pause-ab.yml",
+            # The Computer Use eval (cmux#84824: cueval on the newest NEXT Nightly in a GUI-session VM) runs only
+            # when dispatched; on its own pull requests its job is skipped.
+            "cu-driver-eval.yml",
             # Replays base-red webviews files once per feat-cmux-next commit (cmux#78472); on PRs it triggers
             # only when this workflow changes so the PR can judge its own merge parent.
             "webviews-base-verdict.yml"),
@@ -18700,6 +18703,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         # cmux#84423 introduces .github/workflows/pr-format-autofix.yml; allow absent before merge and
         # classified once present so neither feat-cmux-next nor #84423 goes red across the landing.
         "pr-format-autofix.yml": "cmux#84423 adds it",
+        # cmux#84824 introduces .github/workflows/cu-driver-eval.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84824 goes red across the landing.
+        "cu-driver-eval.yml": "cmux#84824 adds it",
     }
 
     @classmethod
