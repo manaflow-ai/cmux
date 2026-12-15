@@ -3687,6 +3687,44 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(judge("mux", (124, err), (2, err))[0], "fail")
         self.assertEqual(judge("mux", (2, err), (127, ""))[0], "fail")
 
+    # webviews' `bun run typecheck` (vp check) as cmux#81231 run 49503642417 printed it on the merge: one miette
+    # diagnostic, coloured, and a summary line whose time and file count change from run to run.
+    VP_RED = (
+        "error: Type errors found\n"
+        "\x1b[38;2;225;80;80;1m×\x1b[0m \x1b[38;2;225;80;80;1mtypescript(TS2322): Type '{ tour: X; }' is not "
+        "assignable to type 'IntrinsicAttributes'.\x1b[0m\n"
+        "     ╭─[\x1b[38;2;92;157;255;1msrc/agent-session/acpmux/newChatEntrance.test.tsx\x1b[0m:125:28]\n"
+        " \x1b[2m125\x1b[0m │       {hero && <EmptyState tour={tour} />}\n"
+        "     ╰────\n"
+        "\n"
+        "Found 1 error and 0 warnings in {files} files ({secs}s, 4 threads)\n"
+        "error: script \"typecheck\" exited with code 1\n"
+    )
+
+    def test_ts_judge_calls_the_base_s_own_vp_error_base_debt(self):
+        judge = self.module.ts_judge
+        merge = self.VP_RED.replace("{files}", "9961").replace("{secs}", "16.4")
+        base = self.VP_RED.replace("{files}", "9960").replace("{secs}", "15.2")
+        # The same diagnostic on the base, in a run that took another time over another file count: base debt.
+        self.assertEqual(judge("webviews", (1, merge), (1, base)), ("base-red", judge("w", (1, base), (1, base))[1]))
+        # The diagnostic moved to another line: still the base's.
+        self.assertEqual(judge("webviews", (1, merge.replace(":125:28]", ":131:9]")), (1, base))[0], "base-red")
+
+    def test_ts_judge_fails_a_vp_error_the_base_does_not_have(self):
+        judge = self.module.ts_judge
+        base = self.VP_RED.replace("{files}", "9960").replace("{secs}", "15.2")
+        other_file = base.replace("newChatEntrance.test.tsx", "emptyState.tsx")
+        verdict, why = judge("webviews", (1, other_file), (1, base))
+        self.assertEqual((verdict, why), ("fail", "1 error line(s) the base does not have"))
+        other_code = base.replace("TS2322", "TS2304")
+        self.assertEqual(judge("webviews", (1, other_code), (1, base))[0], "fail")
+        added = base.replace("error: Type errors found\n", "error: Type errors found\n"
+                             "× typescript(TS2304): Cannot find name 'x'.\n   ╭─[src/b.ts:1:1]\n")
+        self.assertEqual(judge("webviews", (1, added), (1, base))[0], "fail")
+        # The new error is what the job prints, keyed by its file, not the run's summary line.
+        self.assertEqual(self.module.ts_errors(added) - self.module.ts_errors(base),
+                         {"src/b.ts: typescript(TS2304): Cannot find name 'x'."})
+
     def test_ts_check_reports_a_new_type_error_and_passes_base_debt(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
