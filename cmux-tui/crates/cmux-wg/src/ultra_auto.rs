@@ -452,6 +452,11 @@ impl AutoUltra {
         self.holds_after_reordering = reorders;
     }
 
+    /// `count` data datagrams left since the last call.
+    pub(crate) fn sent(&mut self, count: u64) {
+        let _ = count;
+    }
+
     /// The mode this side asks for now, and whether its network is metered.
     pub(crate) fn wanted(&self) -> (UltraMode, bool) {
         let mode = if self.is_on() { UltraMode::SETTING } else { UltraMode::Off };

@@ -432,3 +432,73 @@ fn a_loss_beside_a_resend_that_was_not_one_keeps_auto_on() {
     assert!(!auto.spurious(start + Duration::from_millis(40), 1));
     assert_eq!(auto.wanted().0, UltraMode::SETTING);
 }
+
+/// Pair, 1.5 Mbit/s and 150 ms (2026-12-15): repair turned on before an upload stayed on for
+/// its whole 80 s with nothing lost. The link counted as clean only by what arrived, and a slow
+/// one-way upload hears a dozen ACKs a second: 1000 of them take longer than the upload, which
+/// the repair itself kept slow. What leaves and is not sent again is as clean as what arrives.
+#[test]
+fn a_slow_one_way_upload_with_nothing_lost_turns_auto_off_after_the_hold() {
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let start = Instant::now();
+    assert!(auto.observe(start, sample(0, 0, 0, 0), 1), "on at a resend");
+    let mut off_at = None;
+    for second in 1..=60 {
+        let now = start + Duration::from_secs(second);
+        // 30 KB/s: 25 datagrams out and 12 ACKs back each second.
+        auto.sent(25);
+        if auto.observe(now, sample(0, 0, 0, 12), 0) {
+            off_at.get_or_insert(second);
+        }
+    }
+    assert_eq!(auto.wanted().0, UltraMode::Off, "still on after 60 clean seconds");
+    assert!(off_at.is_some_and(|second| (30..=35).contains(&second)), "turned off at {off_at:?}");
+}
+
+/// What leaves counts only with time: a burst of sends right after a loss does not end the
+/// hold, and a link that sends nothing and hears nothing keeps its repair.
+#[test]
+fn sending_alone_does_not_end_the_hold_early_and_a_silent_link_keeps_its_repair() {
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let start = Instant::now();
+    assert!(auto.observe(start, sample(1, 0, 1, 10), 0), "on at a loss");
+    auto.sent(50_000);
+    assert!(!auto.observe(start + HOLD / 2, sample(0, 0, 0, 10), 0), "held");
+    assert_eq!(auto.wanted().0, UltraMode::SETTING, "keys typed now are still covered");
+    let mut quiet = UltraChoice::AUTO.auto().unwrap();
+    assert!(quiet.observe(start, sample(1, 0, 1, 10), 0));
+    assert!(!quiet.observe(start + HOLD * 4, sample(0, 0, 0, 0), 0));
+    assert_eq!(quiet.wanted().0, UltraMode::SETTING);
+}
+
+/// A resend the acknowledgement disproves was not a loss: it does not start the hold again.
+/// Repair that a real loss turned on 25 s ago still ends 30 s after that loss, not 30 s after
+/// a resend that was taken back. On a path whose delay grows (a queue filling under the
+/// repair's own bytes) such resends kept coming and the hold never ended.
+#[test]
+fn a_resend_taken_back_does_not_start_the_hold_again() {
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let start = Instant::now();
+    assert!(auto.observe(start, sample(1, 0, 1, 10), 0), "on at a loss");
+    for second in 1..=24 {
+        auto.observe(start + Duration::from_secs(second), sample(0, 0, 0, 100), 0);
+    }
+    let late = start + Duration::from_secs(25);
+    assert!(!auto.observe(late, sample(0, 0, 0, 100), 1), "a resend: stays on");
+    assert!(
+        !auto.spurious(late + Duration::from_millis(300), 1),
+        "taken back: the loss still holds"
+    );
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+    let after = start + HOLD + Duration::from_secs(1);
+    assert!(auto.observe(after, sample(0, 0, 0, 100), 0), "off 30 s after the real loss");
+    // A resend not taken back is a loss: the hold starts again.
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    assert!(auto.observe(start, sample(1, 0, 1, 10), 0));
+    for second in 1..=24 {
+        auto.observe(start + Duration::from_secs(second), sample(0, 0, 0, 100), 0);
+    }
+    assert!(!auto.observe(late, sample(0, 0, 0, 100), 1));
+    assert!(!auto.observe(after, sample(0, 0, 0, 100), 0), "held from the resend");
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+}
