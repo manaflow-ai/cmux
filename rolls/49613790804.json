@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49613790804",
+  "recorded_at": "2026-12-15T18:35:18Z",
+  "reason": "cmux-tui 9a41e2e0b6ca changes the image's cmux-tui (pinned b8836fb1b227)",
+  "dry_run": false,
+  "cmux_tui": "9a41e2e0b6cab906d9bbfd19bc1616b27604c0da",
+  "fixes": [
+    {
+      "sha": "f8023fab6e79534a80fd05295f4ead8159235ab5",
+      "mergedAt": "2026-12-15T17:51:06Z",
+      "subject": "Picture in Picture: pipPage decodes its own decision tag, so the card's and the palette's runs reach the page (swift test base red) (#84740)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T18:35:18Z",
+    "snapshot_id": "sh-42b44ded1757418096697c9049c15997",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49613790804): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "424325b477e0cc94629bf545559ced0f16224096",
+    "image": "cloud-native-auto-9a41e2e0-49613790804-1",
+    "revision": "ci-49613790804-1",
+    "at": "2026-12-15T18:35:18Z"
+  },
+  "rolled_back": false
+}
