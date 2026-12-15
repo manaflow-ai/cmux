@@ -43,8 +43,16 @@ impl Detached {
         is_attached: impl Fn(&str) -> bool,
     ) -> Vec<(String, u64)> {
         self.pending.remove(session);
-        self.last.insert(session.to_string(), now);
-        self.sweep(Some(session), now, is_attached)
+        if is_attached(session) {
+            // A presence connection owns this session's lifetime; avoid
+            // allocating an entry that the sweep would immediately remove.
+            self.last.remove(session);
+        } else if let Some(at) = self.last.get_mut(session) {
+            *at = now;
+        } else {
+            self.last.insert(session.to_string(), now);
+        }
+        self.sweep(Some(session), now, |s| s != session && is_attached(s))
     }
 
     /// The sessions idle past [`DETACHED_IDLE`] at `now`, with no call coming
@@ -65,19 +73,18 @@ impl Detached {
         now: Instant,
         is_attached: impl Fn(&str) -> bool,
     ) -> Vec<(String, u64)> {
-        // One that attached since its last call is its attach's to end.
-        self.last.retain(|s, _| !is_attached(s));
-        let mut ended: Vec<String> = self
-            .last
-            .iter()
-            .filter(|(s, at)| {
-                Some(s.as_str()) != keep && now.saturating_duration_since(**at) >= DETACHED_IDLE
-            })
-            .map(|(s, _)| s.clone())
-            .collect();
-        for s in &ended {
-            self.last.remove(s);
-        }
+        let mut ended = Vec::new();
+        self.last.retain(|s, at| {
+            // One that attached since its last call is its attach's to end.
+            if is_attached(s) {
+                return false;
+            }
+            if Some(s.as_str()) != keep && now.saturating_duration_since(*at) >= DETACHED_IDLE {
+                ended.push(s.clone());
+                return false;
+            }
+            true
+        });
         if self.last.len() > DETACHED_MAX {
             let mut by_age: Vec<(String, Instant)> =
                 self.last.iter().map(|(s, at)| (s.clone(), *at)).collect();

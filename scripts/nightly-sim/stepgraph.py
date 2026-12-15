@@ -159,7 +159,7 @@ def script_text(root: Path, run: str, depth: int = 0) -> str:
     # $PUBLISH_TOOLING and .publish-tooling/scripts are this tree's scripts/ (the publish tooling is checked out at
     # the workflow commit).
     run = re.sub(r"\"?\$\{?PUBLISH_TOOLING\}?/", "scripts/", run).replace(".publish-tooling/scripts/", "scripts/")
-    for rel, arg in dict.fromkeys(re.findall(r"(scripts/ci/nightly-steps/[\w.-]+\.sh)\"?(?:\s+\"?([\w-]+))?", run)):
+    for rel, _arg in dict.fromkeys(re.findall(r"((?:scripts/ci/nightly-steps/[\w.-]+\.sh|scripts/cmux-next/start-nightly-helpers\.sh))\"?(?:\s+\"?([\w-]+))?", run)):
         path = root / rel
         if not path.is_file():
             continue

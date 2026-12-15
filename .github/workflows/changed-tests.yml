@@ -101,6 +101,7 @@ jobs:
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -123,20 +124,24 @@ jobs:
           # pull request's own head is a merge made by a base update.
           git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
+          import fnmatch
           import sys
           from pathlib import Path
 
           sys.path.insert(0, "scripts/ci")
           from changed_test_files import kind_of
 
-          paths = Path(sys.argv[1]).read_text().splitlines()
-          print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
+          paths = [path.strip() for path in Path(sys.argv[1]).read_text().splitlines()]
+          nightly = any(fnmatch.fnmatchcase(path, ".github/workflows/nightly*.yml") for path in paths)
+          print("full=true" if nightly or any(kind_of(path) for path in paths) else "full=false")
+          print(f"nightly={'true' if nightly else 'false'}")
           PY
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
         if: steps.candidates.outputs.full == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -149,8 +154,8 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
-        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router's
+        # _tree_is_complete read this tree as narrow, narrowed it to
         # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
         # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
         # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
@@ -230,3 +235,34 @@ jobs:
           # test is the base's, warned and not counted. Base pushes never run this workflow, so no base run exists to
           # compare with later (cmux#81615).
           PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run "${files[@]}"
+
+      # A change to .github/workflows/nightly*.yml runs the nightly-layout tests here, in the first minutes. They ran
+      # only in the land gates, which a cheap-tier head starts at the land ask, so a step edit's red showed 30 to 40
+      # minutes after the push or only at land (RFD 0217 step pull requests). A file that fails is run again at the
+      # merge parent: a red the base shares is warned, not counted. None of these reads the ghostty-next submodule,
+      # which CI checkouts lack; a test listed here that changed already ran in the step above.
+      - name: Run the nightly-layout tests for a nightly workflow change
+        if: ${{ !cancelled() && steps.candidates.outputs.nightly == 'true' }}
+        env:
+          CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+          PYTHONPATH: ${{ github.workspace }}/cmux-tui/bindings/python
+        run: |
+          set -euo pipefail
+          read -ra changed <<< "${CHANGED_TESTS:-}"
+          files=()
+          for f in \
+            tests/test_nightly_universal_build.sh \
+            tests/test_nightly_step_coverage.py \
+            tests/test_nightly_guard_steps.py \
+            tests/test_nightly_notices_submodule.py \
+            tests/test_nightly_trusted_routing.py \
+            tests/test_nightly_next_signer_admission.py \
+            tests/test_nightly_build_state.py \
+            tests/test_nightly_never_blacksmith.py \
+            tests/test_nightly_light_jobs_not_xl.py \
+            tests/test_nightly_background_steps.py; do
+            [[ " ${changed[*]:-} " == *" $f "* ]] || files+=("$f")
+          done
+          [ "${#files[@]}" -gt 0 ] || { echo "every nightly-layout test already ran as a changed test"; exit 0; }
+          pinned="$(bash scripts/ci/car-guard-python.sh)"
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run ${files[@]+"${files[@]}"}

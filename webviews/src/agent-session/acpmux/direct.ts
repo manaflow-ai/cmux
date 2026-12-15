@@ -15,6 +15,7 @@ import {
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
+import { ScrollStormGate } from "./direct/scrollStormGate";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
@@ -7806,6 +7807,7 @@ export class AcpmuxDirectClient {
     }
     // While any renderer chat scrolls (scrollQuiet.ts), other chats' changes wait for rest and draw in
     // one snapshot, so wheel frames stay the scrolled chat's. A New Tab page too.
+    if (!rebuilt && !this.following && this.scrollStorm.holdIfScrolling(false, "session changed", false)) return;
     if (!rebuilt && session.sessionId !== this.selectedSessionId && this.holdForScroll()) return;
     // A shown chat draws others' changes at most every OTHER_CHATS_DRAW_MS, never mid-scroll
     // (`drawOtherChats`). Chats it started or offers (App.tsx `spawnedSessions`), the one to reopen, a
@@ -7852,6 +7854,9 @@ export class AcpmuxDirectClient {
 
   /// The pending hold of other chats' changes during a scroll; one at a time.
   private scrollHold?: () => void;
+  private readonly scrollStorm = new ScrollStormGate(pageScrollQuiet, (reason) => {
+    if (!this.closed) this.emitInFrame(reason);
+  });
   private holdForScroll(): boolean {
     if (this.scrollHold) return true;
     const quiet = pageScrollQuiet();
@@ -8083,6 +8088,7 @@ export class AcpmuxDirectClient {
   /// The pane's transcript follows its latest row, or the reader scrolled away (VirtualTranscript `following`).
   setFollowing(following: boolean): void {
     this.following = following;
+    if (following) this.scrollStorm.flushNow();
     // Scrolled up in a chat with drawn rows: records after the last followed one are new
     // (`placeScrolledSince`). A chat still opening has no place.
     const sessionId = this.selectedSessionId;
@@ -8824,6 +8830,12 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
   }
 
+  /// The record row `id` of the shown chat was made by: a kept place carries it, so a reopen reads the
+  /// page around it (`loadThrough`) instead of drawing the newest page and paging up to it.
+  rowSeq(id: string): number | undefined {
+    return this.rows.madeAt(id);
+  }
+
   /// Transcript's end is not the chat's.
   hasNewerLeft(): boolean {
     return this.newerLeft !== undefined;
@@ -8951,9 +8963,67 @@ export class AcpmuxDirectClient {
     return true;
   }
 
+  /// Holds the record `seq` a reopened chat's kept place was made by, before the chat draws
+  /// (TanStackTranscript `openAround`): far above the held records, the pages either side of it
+  /// become the window (`jumpAround`), one round trip each way at once; near, the older pages come in
+  /// as a rail jump's do (`loadThrough`). True once held.
+  async openAround(seq: number): Promise<boolean> {
+    const generation = this.selectionGeneration;
+    if (this.firstSeq !== undefined && this.firstSeq <= seq) return true;
+    if (await this.jumpAround(seq))
+      return generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
+    return generation === this.selectionGeneration && this.loadThrough(seq);
+  }
+
+  /// A place far above the held records (a reopened chat's kept place):
+  /// the page from `seq` on and the page before it, read in parallel, become the window from the first
+  /// whole turn above `seq`, newer left (`newerLeft`), so `loadNewer`/`returnToLatest` bring the rest.
+  /// False when near (the walk is a page or two), unwindowable, or the read missed `seq`.
+  private async jumpAround(seq: number): Promise<boolean> {
+    const sessionId = this.selectedSessionId;
+    const first = this.firstSeq;
+    if (!sessionId || first === undefined || first - seq <= HELD_RECORDS) return false;
+    if (this.replayThrough !== undefined || this.chatRows.holds(sessionId) || (this.events[0]?.seq ?? 1) < 1)
+      return false;
+    const generation = this.selectionGeneration;
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+    // A failed prior page only costs room above.
+    const before = this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: seq,
+      limit: OLDER_REST_PAGE_RECORDS,
+      maxBytes: OLDER_REST_PAGE_BYTES,
+      kinds,
+    }).catch(() => undefined);
+    let result: any;
+    try {
+      result = await this.typed("_acpmux/events", {
+        sessionId,
+        afterSeq: seq - 1,
+        limit: OLDER_REST_PAGE_RECORDS,
+        maxBytes: OLDER_REST_PAGE_BYTES,
+        kinds,
+      });
+    } catch {
+      return false;
+    }
+    const prior = await before;
+    if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+    // Only what lies before the held records: a page reaching them is near, and the walk folds onto them.
+    const held = this.firstSeq ?? first;
+    const page = [...records(prior?.events), ...records(result?.events)]
+      .filter((event) => event.seq > 0 && event.seq < held)
+      .sort((a, b) => a.seq - b.seq);
+    // The row's own record, else the first one after it the read kept (a kind it leaves out).
+    const target = page.find((event) => event.seq >= seq)?.seq;
+    return target !== undefined && this.jumpWindow(page, target, true);
+  }
+
   /// Rail jump over a window above (`loadThrough`): the prompt's page becomes the window, newer left
   /// (`newerLeft`). False if near, or unwindowable (replay, native history, store): merge instead.
-  private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
+  /// `above`: keep the page's whole turns above the target's too (a reopened place, `jumpAround`), so the
+  /// rows over the reader's are there on the first frame instead of paging in under it.
+  private jumpWindow(page: readonly EventRecord[], seq: number, above = false): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
     if (first === undefined || !sessionId || first - seq <= HELD_RECORDS) return false;
@@ -8962,8 +9032,10 @@ export class AcpmuxDirectClient {
     const sorted = [...page].sort((a, b) => a.seq - b.seq);
     const targetIdx = sorted.findIndex((event) => event.seq === seq);
     if (targetIdx < 0) return false;
-    let startIdx = targetIdx;
-    if (!startsTurn(sorted[targetIdx]!)) {
+    let startIdx = above ? sorted.findIndex((event, at) => at <= targetIdx && startsTurn(event)) : targetIdx;
+    if (above) {
+      if (startIdx < 0) return false;
+    } else if (!startsTurn(sorted[targetIdx]!)) {
       startIdx = -1;
       for (let i = targetIdx - 1; i >= 0; i -= 1) {
         if (startsTurn(sorted[i]!)) {
@@ -9215,6 +9287,7 @@ export class AcpmuxDirectClient {
 
   /// Snapshots once per display frame.
   private emitInFrame(connection: string, streamGrew = false): void {
+    if (this.scrollStorm.holdIfScrolling(this.following, connection, streamGrew)) return;
     const schedule = AcpmuxDirectClient.scheduleFrame;
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
@@ -12316,6 +12389,7 @@ export class AcpmuxDirectClient {
       if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
       if (this.drewKeptTail) drawn.tail = true;
     }
+    this.scrollStorm.release();
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
   }
@@ -14365,7 +14439,9 @@ export class AcpmuxDirectClient {
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
   /// Recover the full prompt when its record predates the attached transcript page. A live record
   /// wins. For guest approvals, the read must also carry the current revision.
-  private queueTextReads = new Set<string>();
+  // In-flight requests coalesce. A failed read can retry on a later listing without
+  // asking on every streamed change when the daemon is unavailable.
+  private queueTextReads = new Map<string, number>();
   private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
@@ -14377,15 +14453,23 @@ export class AcpmuxDirectClient {
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
       const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
-      if (this.queueTextReads.has(key)) continue;
-      this.queueTextReads.add(key);
+      if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
+      this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
           if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
           else this.installQueueText(entry, record);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!current()) return;
+          const incomplete = this.queue.some(
+            (row) => row.id === entry.id && row.prompt === entry.prompt && (row.previewOnly || row.updating),
+          );
+          if (incomplete) this.queueTextReads.set(key, Date.now() + 1000);
+          else this.queueTextReads.delete(key);
+        });
     }
   }
   private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
@@ -14985,10 +15069,15 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
-  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
-  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
-  /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account or
+  /// Antigravity's Google sign-in on this Mac (`name`: a new Claude/ChatGPT account's typed name;
+  /// the daemon lists it only once signed in). Returns the page and any one-time code, shown on
+  /// its card only.
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
@@ -19536,6 +19625,7 @@ export class AcpmuxDirectClient {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
     this.scrollHold?.();
     this.scrollHold = undefined;
+    this.scrollStorm.release();
     this.stopAttention?.();
     this.stopAttention = undefined;
     if (typeof window !== "undefined") {

@@ -39,6 +39,7 @@ pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;
+mod close_outcome;
 mod events;
 mod fallback_socket;
 mod group_create;
@@ -50,6 +51,7 @@ mod live;
 mod mac_screen_replay;
 mod machine_ports;
 mod move_wait;
+mod navigate_load;
 mod nightly;
 mod open;
 mod open_link;
@@ -1308,6 +1310,11 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 super::mac_screen_view::with_opened(&mut value, row);
             }
             warn_unstable_handles(method, &value, global.output);
+            if navigate_load::navigates(method) {
+                let tab = params.get("tab").or_else(|| value.get("tab")).and_then(Value::as_str);
+                let tab = tab.map(str::to_owned);
+                navigate_load::settle(global, stream, tab.as_deref(), &mut value);
+            }
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
                 && let Some(line) = super::share_cli::human_line(&params, &value)
@@ -1338,12 +1345,29 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 skew::annotate(stream, method, &mut error);
             }
             settings::explain_refusal(method, &params, &mut error);
+            // A close with no outcome: whether the tab is gone is the outcome (close_outcome.rs).
+            let after = if !refused_before_running(&error)
+                && error_code(&error) != Some("not_found")
+                && close_outcome::closes_a_tab(method, &params)
+            {
+                close_outcome::read(global, &params)
+            } else {
+                close_outcome::AfterClose::Unknown
+            };
+            if after == close_outcome::AfterClose::Closed {
+                report.succeeded();
+                let answer = close_outcome::closed_answer(&params);
+                return Ran::Done(super::wire::print_local_success(&answer, global.output));
+            }
             if refused_before_running(&error) {
                 report.succeeded();
             } else {
                 report.annotate(&mut error, global.output);
             }
             let code = super::wire::print_local_error(&error, global.output, 1);
+            if after == close_outcome::AfterClose::Open && output_shows_notes(global.output) {
+                eprintln!("{}", close_outcome::still_open_note(&params));
+            }
             report.finish(global.output);
             Ran::Done(code)
         }

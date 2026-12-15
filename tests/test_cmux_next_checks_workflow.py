@@ -61,6 +61,14 @@ _process_gone_spec = _git_fixture_importlib.spec_from_file_location("process_gon
 process_gone = _git_fixture_importlib.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
+# The push's DEV landing compile, split out of WORKFLOW for its size.
+LANDING_WORKFLOW = WORKFLOW.with_name("cmux-next-dev-landing.yml")
+
+
+def next_jobs() -> dict:
+    """cmux-next.yml's jobs and the landing jobs split out of it."""
+    return {**load_yaml(inline_steps(LANDING_WORKFLOW.read_text(encoding="utf-8")))["jobs"],
+            **load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]}
 
 
 def runs_on_text(job: dict) -> str | None:
@@ -1850,7 +1858,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         return condition == self.CHECKOUT_FAILED or condition.startswith("${{ " + self.CHECKOUT_FAILED + " && ")
 
     def test_every_submodule_free_checkout_on_an_owned_runner_resets_submodules(self):
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        jobs = next_jobs()
         checked = []
         for job_id, job in jobs.items():
             if not can_run_on_owned_runner(job):
@@ -1915,7 +1923,7 @@ class SupersededCommitIsNotRed(unittest.TestCase):
     """
 
     def jobs(self) -> dict:
-        return load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        return next_jobs()
 
     def test_every_tree_fetching_job_runs_only_on_a_ready_tree(self):
         fetching = {
@@ -3357,16 +3365,18 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
-                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
-                # It takes the owned pool's light slice (#78407), a literal label.
+                # path_route runs GitHub-hosted ubuntu-24.04 on pull_request (like pr-router.yml in #80333) so PRs
+                # never queue behind the shared cmux-linux pool, and keeps cmux-linux on non-PR events; it reads no
+                # vendor overflow variable.
                 own = "cmux-linux"
+                pr_own = "ubuntu-24.04" if name == "path_route" else own
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = own if name == "path_route" else "overflow-linux"
+                want = pr_own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), pr_own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")

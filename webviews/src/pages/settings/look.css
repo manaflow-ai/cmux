@@ -4134,7 +4134,6 @@
   color: var(--polish-muted);
   font: inherit;
   font-size: var(--text-detail);
-  cursor: pointer;
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
@@ -4256,7 +4255,6 @@
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
   text-align: start;
-  cursor: pointer;
   min-width: 0;
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
@@ -4363,7 +4361,6 @@
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
   text-align: start;
-  cursor: pointer;
   min-width: 0;
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),

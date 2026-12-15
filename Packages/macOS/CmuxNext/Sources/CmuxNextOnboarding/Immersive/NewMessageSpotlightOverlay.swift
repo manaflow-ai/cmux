@@ -106,11 +106,11 @@ public struct NewMessageSpotlightCircle: Equatable, Sendable {
 
 /// GPU-evaluated soft radial spotlight overlay for Beat 4's `"1 new message"` divider.
 ///
-/// Choreography (Emil Kowalski principles):
+/// Choreography:
 /// 1. Veil in (240ms, `cubic-bezier(0.32, 0.72, 0, 1)`): whole window smoothly dims into a uniform
-///    black overlay (`rgba(0, 0, 0, 0.66)`).
+///    dark overlay (`rgba(0, 0, 0, 0.66)`).
 /// 2. Spotlight bloom (380ms, `cubic-bezier(0.22, 1, 0.36, 1)`): soft-feathered radial aperture
-///    smoothly illuminates `"1 new message"` with eased cubic falloff (zero hard stencil edge).
+///    smoothly illuminates `"1 new message"` with eased cubic falloff and triggers `onBloom`.
 /// 3. Calm hold (1350ms): zero pulsing or jumping.
 /// 4. Release out (260ms, `cubic-bezier(0.32, 0.72, 0, 1)`): aperture widens gently outward while
 ///    fading out; interruptible at any frame from live `presentation()` state.
@@ -170,9 +170,10 @@ final class NewMessageSpotlightOverlay {
     func presentAndWait(
         circle: NewMessageSpotlightCircle,
         in bounds: CGRect,
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        onBloom: (@MainActor () -> Void)? = nil
     ) async {
-        present(circle: circle, in: bounds, reduceMotion: reduceMotion, autoDismiss: true)
+        present(circle: circle, in: bounds, reduceMotion: reduceMotion, autoDismiss: true, onBloom: onBloom)
         for _ in 0..<4 {
             guard !Task.isCancelled, !rootLayer.isHidden, let task = lifecycleTask else { break }
             await task.value
@@ -183,7 +184,8 @@ final class NewMessageSpotlightOverlay {
         circle: NewMessageSpotlightCircle,
         in bounds: CGRect,
         reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-        autoDismiss: Bool = true
+        autoDismiss: Bool = true,
+        onBloom: (@MainActor () -> Void)? = nil
     ) {
         guard bounds.width > 8, bounds.height > 8, !isActive else { return }
 
@@ -210,6 +212,7 @@ final class NewMessageSpotlightOverlay {
             gradientLayer.opacity = 1
             addAnim(keyPath: "opacity", from: Float(0), to: Float(1), duration: Self.reducedEnterDuration, curve: enterCurve)
             CATransaction.commit()
+            onBloom?()
 
             guard autoDismiss else { return }
             // task-owner: NewMessageSpotlightOverlay.lifecycleTask; cancelled on dismiss or next present.
@@ -250,6 +253,7 @@ final class NewMessageSpotlightOverlay {
             self.gradientLayer.locations = targetLocations
             self.gradientLayer.colors = targetColors
             CATransaction.commit()
+            onBloom?()
 
             guard autoDismiss else { return }
             await OnboardingClock.pause(milliseconds: Int(round(Self.bloomDuration * 1000)) + Self.holdDurationMs, reason: "beat4-spotlight-hold")
