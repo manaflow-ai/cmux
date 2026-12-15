@@ -403,9 +403,11 @@ mark {
 
 .row-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ds-space-4);
+  row-gap: var(--ds-space-2);
+  column-gap: var(--ds-space-4);
 }
 
 /* A device row's Full access switch, under the device's own line (Settings > Devices). */
@@ -430,7 +432,7 @@ mark {
 }
 
 .row-label {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 
@@ -476,7 +478,8 @@ mark {
   align-items: center;
   justify-content: flex-end;
   gap: var(--ds-space-2);
-  max-width: 60%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* The row menu's host around the control (SettingRow): the control's own flex items stay in place. */
@@ -618,6 +621,7 @@ mark {
 .text,
 .hex {
   width: var(--page-size-220);
+  max-width: 100%;
 }
 
 .hex {
@@ -681,6 +685,7 @@ mark {
 
 .slider {
   width: var(--page-size-160);
+  max-width: 100%;
   accent-color: var(--accent, var(--text));
 }
 
@@ -755,6 +760,7 @@ mark {
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 0;
   padding: var(--ds-space-1);
   border: 1px solid var(--border);
@@ -762,6 +768,7 @@ mark {
   border-radius: calc(var(--ds-radius-control) + var(--ds-space-1));
   margin: 0;
   min-width: 0;
+  max-width: 100%;
 }
 
 /* A segment's label stays on one line (a row with longer labels is a menu, Editor fitsSegments). */
