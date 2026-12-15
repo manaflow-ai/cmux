@@ -18580,6 +18580,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
             "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
+            # The mainline bench's self-test (#84412): path-gated on its driver, it runs the driver's and the
+            # change-point detector's unit tests on the pull request's own tree; its measuring jobs never run on one.
+            "cmux-next-mainline-bench.yml",
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
