@@ -14,6 +14,9 @@
     "ci-compile-attribution.yml": {
       "analyze": "main_compile_attribution.py reads git objects (rev-list, diff-tree, show), never the worktree"
     },
+    "ci-web.yml": {
+      "web-subarea-scope": "routes web subareas and webview shards from git diff, webviews/, scripts/ and schemas/; never reads cmux-next-ios/verify/"
+    },
     "ci.yml": {
       "changes": "routing opens the worktree only under scripts/, tests/, .github/, config/, schemas/, webviews/, release-notes/, Resources/, clients/ts/cloud, examples/gallery, the Xcode project, every Package.swift and web/data/model-catalog (own_patterns drops the rest; Package.swift and the catalog are re-included); names, trees and the base's files come from git objects (ls-tree, diff, show, archive; build_input_fingerprint.py hashes `git ls-tree -r`); the change-area walk's `git grep` (ci_helper_areas) widens the checkout to `sparse_checkout` above before it searches, so it sees the same tree as the full lean checkout, verify/ files excepted as before. Measured 2026-11-23: checkout 78-80 s cold, 0-2 s warm"
     },
