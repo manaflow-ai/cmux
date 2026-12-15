@@ -27,8 +27,9 @@
 // Why parts: all 256 runs (240 cases and 16 planted-jump controls) took 1397 s in one Chromium on an 8-core
 // lane VM, past the runner's 900 s cap a file can declare (scripts/ci/run-webviews-tests.sh). So PARTS files
 // (layout-every-case-browser-N.test.ts), each playing every PARTS-th case of layoutCases() and every
-// PARTS-th planted-jump control. On the frames' clock a busy CPU makes a part slower, not its flags
-// different, so the parts run beside other files. Each part file calls requireBrowserLane itself, so the
+// PARTS-th planted-jump control. On the frames' clock a busy CPU mostly makes a part slower, not its flags
+// different; what still runs on wall time (a lazily loaded module, a font) can land a few frames apart
+// under load, which moved mermaid/zoom from 3 flags to 4 with four parts at once. Each part file calls requireBrowserLane itself, so the
 // runner pools it with the browser files (a quarter of a shard's jobs), not the plain ones: as plain files all
 // twelve started at once, each with its own dev server and Chrome, and ran a 96 GiB fleet runner out of memory.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
