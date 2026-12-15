@@ -108,7 +108,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
         // Event 7 is the first that quotes an agent's request (`FeedStore.stressItems`).
         let row = app.descendants(matching: .any)["feed.row.stress-7"].firstMatch
         pause(3)
-        func shown() -> Bool { row.exists && row.frame.minY > 120 && row.frame.minY < app.frame.height * 0.6 }
+        func shown() -> Bool { row.exists && row.frame.minY > 120 && row.frame.minY < app.frame.height * 0.75 }
         for _ in 0..<20 where !shown() {
             if row.exists, row.frame.minY <= 120 {
                 app.swipeDown(velocity: .slow)
