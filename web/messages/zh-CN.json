@@ -5686,6 +5686,16 @@
     "successBodyAny": "cmux 在你的平台上就绪后，我们会给你发邮件。",
     "done": "完成"
   },
+  "ios": {
+    "chiefAlt": "与 Chief 聊聊 Mac 上的项目",
+    "workspacesAlt": "iPhone 版 cmux 中的 Mac 工作区列表",
+    "galleryTitle": "浏览 iPhone 版 cmux",
+    "terminalLabel": "终端中的 {name}",
+    "chatLabel": "与 {name} 聊天",
+    "browserLabel": "浏览器",
+    "tabsLabel": "标签页概览",
+    "galleryItemAlt": "iPhone 版 cmux 中的{name}"
+  },
   "browserDownloads": {
     "eyebrow": "cmux 浏览器",
     "title": "适用于 {platform} 的 cmux",

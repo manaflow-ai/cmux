@@ -5684,6 +5684,16 @@
     "successBodyAny": "cmux senin platformun için hazır olduğunda sana e-posta göndereceğiz.",
     "done": "Tamam"
   },
+  "ios": {
+    "chiefAlt": "Mac’teki projeler hakkında Chief ile sohbet",
+    "workspacesAlt": "iPhone’da cmux içinde Mac’teki çalışma alanlarının listesi",
+    "galleryTitle": "iPhone için cmux’a göz atın",
+    "terminalLabel": "Terminalde {name}",
+    "chatLabel": "{name} ile sohbet",
+    "browserLabel": "Tarayıcı",
+    "tabsLabel": "Sekmelere genel bakış",
+    "galleryItemAlt": "iPhone’da cmux içinde {name}"
+  },
   "browserDownloads": {
     "eyebrow": "cmux tarayıcısı",
     "title": "{platform} için cmux",

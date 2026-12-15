@@ -5683,6 +5683,16 @@
     "successBodyAny": "cmux가 회원님의 플랫폼에서 준비되면 이메일로 알려드릴게요.",
     "done": "완료"
   },
+  "ios": {
+    "chiefAlt": "Mac의 프로젝트에 대해 Chief와 나누는 대화",
+    "workspacesAlt": "iPhone용 cmux에 표시된 Mac 작업 공간 목록",
+    "galleryTitle": "iPhone용 cmux 둘러보기",
+    "terminalLabel": "터미널에서 실행 중인 {name}",
+    "chatLabel": "{name} 채팅",
+    "browserLabel": "브라우저",
+    "tabsLabel": "탭 개요",
+    "galleryItemAlt": "iPhone용 cmux의 {name} 화면"
+  },
   "browserDownloads": {
     "eyebrow": "cmux 브라우저",
     "title": "{platform}용 cmux",

@@ -5686,6 +5686,16 @@
     "successBodyAny": "Wyślemy Ci e-mail, gdy cmux będzie gotowy na Twoją platformę.",
     "done": "Gotowe"
   },
+  "ios": {
+    "chiefAlt": "Rozmowa z Chiefem o projektach na Macu",
+    "workspacesAlt": "Lista obszarów roboczych z Maca w cmux na iPhonie",
+    "galleryTitle": "Zobacz cmux na iPhonie",
+    "terminalLabel": "{name} w terminalu",
+    "chatLabel": "Czat z agentem {name}",
+    "browserLabel": "Przeglądarka",
+    "tabsLabel": "Przegląd kart",
+    "galleryItemAlt": "{name} w cmux na iPhonie"
+  },
   "browserDownloads": {
     "eyebrow": "Przeglądarka cmux",
     "title": "cmux dla {platform}",
