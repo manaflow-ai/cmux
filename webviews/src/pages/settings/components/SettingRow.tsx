@@ -24,6 +24,8 @@ import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
+import { foldedChildrenCount, foldedParentSummary } from "../conditionalFold";
+import "../conditionalFold.css";
 
 /**
  * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it. The
@@ -82,7 +84,10 @@ const SettingRowBody = memo(function SettingRowBody({
   const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
+  const conditionInactive = Boolean(condition && !condition.active(parentState.value));
+  const isInactive = inactive || conditionInactive;
+  const folded = conditionInactive && !searching && !focused;
+  const hiddenChildren = !searching ? foldedChildrenCount(row.key, state.value) : 0;
   const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
@@ -107,6 +112,7 @@ const SettingRowBody = memo(function SettingRowBody({
       kind={row.kind}
       state={state}
       filtered={filtered}
+      folded={folded}
       data-inactive={isInactive ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
@@ -120,6 +126,11 @@ const SettingRowBody = memo(function SettingRowBody({
           {summaryText && (
             <div className="row-help">
               <Highlight text={summaryText} />
+            </div>
+          )}
+          {hiddenChildren > 0 && (
+            <div className="row-folded-summary" data-folded-summary="">
+              {foldedParentSummary(hiddenChildren)}
             </div>
           )}
           {searching && (
@@ -194,6 +205,7 @@ export function RowFrame({
   kind,
   state,
   filtered = false,
+  folded = false,
   rowRef,
   wakeOn,
   children,
@@ -205,6 +217,8 @@ export function RowFrame({
   state?: RowState;
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
+  /** Inactive conditional child row collapsed while its parent setting is off. */
+  folded?: boolean;
   rowRef?: Ref<HTMLDivElement>;
   /** A lazy editor's wake (editors/useFaceWake.ts): the row's events that draw its editor. */
   wakeOn?: WakeHandlers;
@@ -219,8 +233,9 @@ export function RowFrame({
       data-kind={kind}
       data-managed={state?.managed ? "" : undefined}
       data-filtered={filtered ? "" : undefined}
-      inert={filtered}
-      aria-hidden={filtered ? true : undefined}
+      data-folded={folded ? "" : undefined}
+      inert={filtered || folded}
+      aria-hidden={filtered || folded ? true : undefined}
       tabIndex={-1}
       ref={rowRef}
       {...wakeOn}
