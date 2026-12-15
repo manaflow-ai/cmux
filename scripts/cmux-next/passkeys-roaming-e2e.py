@@ -405,7 +405,7 @@ def typing(tab):
 def launch_check():
     """Force CEF to answer a page evaluation and sample the app, not the renderer."""
     sample = os.path.join(opts.out, "launch.sample")
-    sampler = subprocess.Popen(["/usr/bin/sample", str(opts.pid), "10", "5", "-file", sample])
+    sampler = subprocess.Popen(["/usr/bin/sample", str(opts.pid), "35", "5", "-file", sample])
     def elapsed():
         return round(time.time() - opts.launch_start_ms / 1000, 3)
 
@@ -430,7 +430,7 @@ def launch_check():
 
     quiet = chromium and wait(idle, max(0, 35 - elapsed()), 1)
     finished = elapsed()
-    sampled = sampler.wait(timeout=20) == 0
+    sampled = sampler.wait(timeout=45) == 0
     main = []
     if sampled:
         with open(sample, errors="replace") as stream:

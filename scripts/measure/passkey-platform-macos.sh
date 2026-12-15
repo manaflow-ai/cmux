@@ -7,9 +7,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
-out="$root/.build/passkey-platform"
-[[ ! -e "$out" ]] || mine-trash "$out"
-mkdir -p "$out"
+reports="$root/.build/passkey-platform"
+mkdir -p "$reports" || exit 3
+out="$(mktemp -d "$reports/run.XXXXXX")" || exit 3
 source_arg=""
 launch=0
 for arg in "$@"; do
@@ -20,14 +20,15 @@ for arg in "$@"; do
   esac
 done
 [[ -n "$source_arg" ]] || { echo "passkey-platform: build=JOB or build=here is required" >&2; exit 2; }
-work="$(mktemp -d "${TMPDIR:-/tmp}/passkey-platform.XXXXXX")"
-mkdir -p "$work/side" && export CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"
+# Keep the unpacked app in the disposable step checkout, outside the report.
+work="$(mktemp -d "$reports/work.XXXXXX")" || exit 3
+mkdir -p "$work/side" "$work/app" || exit 3
+export CMUX_SIDE_ROOT="$work/side"
 side="$root/scripts/cmux-next/side-instance.sh"
 name="passkey-platform"
 app=""
-cleanup() { "$side" remove "$name" >/dev/null 2>&1 || true; [[ ! -e "$work" ]] || mine-trash "$work"; }
+cleanup() { "$side" remove "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-mkdir -p "$work/app"
 if [[ "$source_arg" == here ]]; then
   tag="passkey-platform-$(git rev-parse --short=10 HEAD)"
   for sub in ghostty ghostty-next; do
@@ -40,19 +41,13 @@ if [[ "$source_arg" == here ]]; then
   app="$work/app/$(basename "$built")"
   ditto "$built" "$app" || exit 3
 else
-  ci="$(command -v cmux-ci || true)"; ci="${ci:-$HOME/.local/bin/cmux-ci}"
-  # The build worker's HOME contains the step id, which can make lane-gh's
-  # broker socket exceed macOS's AF_UNIX path limit. Keep this helper's cache
-  # under the already-short per-step temp directory while retaining the
-  # worker's controller environment. The worker mounts the real broker at the
-  # long HOME path, so expose it through a short symlink before invoking ci.
-  export XDG_CACHE_HOME="$work/ci-cache"
-  mkdir -p "$XDG_CACHE_HOME"
-  broker="${LANE_GH_SOCKET:-$HOME/.cache/lane-gh/broker.sock}"
-  mkdir -p "$work/lane-gh"
-  ln -s "$broker" "$work/lane-gh/broker.sock"
-  export LANE_GH_SOCKET="$work/lane-gh/broker.sock"
-  "$ci" artifact "$source_arg" "$work/app.zip" || exit 3
+  # Display sessions have no per-user client or broker. Use the same
+  # manifest-verified fleet client as fleet-scheme-app.sh.
+  [[ "$source_arg" =~ ^[A-Za-z0-9._:-]+$ ]] || exit 2
+  controller="$(python3 -I scripts/ci/fleet_config.py)" || exit 3
+  mkdir -p "$work/client" || exit 3
+  python3 -I scripts/ci/fleet_client_fetch.py fetch "$work/client" "$controller" || exit 3
+  CMUX_CI_CONTROLLER="$controller" python3 "$work/client/ci-client.py" artifact "$source_arg" "$work/app.zip" || exit 3
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 fi
@@ -76,21 +71,26 @@ if [[ "$launch" == 1 ]]; then
     printf '{"pid":%s,"start_epoch_ms":%s}\n' "$pid" "$start" | \
       python3 scripts/measure/launch-ready-cef.py | tee "$out/$arm-cef.json" || rc=1
   done
-  tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
+  tar -czf "$reports/report.tgz" -C "$out" . || exit 3
   exit "$rc"
 fi
-xcrun swift -e '
+device="$(xcrun swift -e '
 import LocalAuthentication
 let context = LAContext()
 _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
 print("PASSKEY_PLATFORM touchID=\(context.biometryType == .touchID)")
-' || exit 3
+')" || exit 3
+echo "$device"
+[[ "$device" == 'PASSKEY_PLATFORM touchID=false' ]] || {
+  echo "passkey-platform: requires a Mac without Touch ID" >&2
+  exit 4
+}
 "$side" make "$name" --from "$app" --label "passkey platform" >&2 || exit 3
-"$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
+"$side" launch "$name" --front --env CMUX_NEXT_REAL_KEYCHAIN=1 -- --skip-onboarding >&2 || exit 3
 sock="$("$side" socket "$name")"
 python3 scripts/cmux-next/passkeys-roaming-e2e.py --socket "$sock" --site https://webauthn.io \
   --platform --platform-seconds 90 --transports '' --no-dialogs --out "$out" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
-tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
+tar -czf "$reports/report.tgz" -C "$out" . || exit 3
 echo "PASSKEY_PLATFORM exit=$rc"
 exit "$rc"

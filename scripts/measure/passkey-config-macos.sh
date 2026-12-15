@@ -10,14 +10,14 @@
 set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 4
-out="$root/.build/passkey-config"
-[[ ! -e "$out" ]] || mine-trash "$out"
-mkdir -p "$out"
+reports="$root/.build/passkey-config"
+mkdir -p "$reports" || exit 3
+out="$(mktemp -d "$reports/run.XXXXXX")" || exit 3
 exec > >(tee "$out/run.log") 2>&1
 sw_vers
 rc=0
 bash scripts/cmux-next/test-passkey-config-cache-cpp.sh || rc=$?
 PASSKEY_CONFIG_REAL_RAW=1 bash scripts/cmux-next/test-passkey-config-mac.sh || rc=$?
 echo "PKC exit $rc"
-tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
+tar -czf "$reports/report.tgz" -C "$out" . || exit 3
 exit "$rc"
