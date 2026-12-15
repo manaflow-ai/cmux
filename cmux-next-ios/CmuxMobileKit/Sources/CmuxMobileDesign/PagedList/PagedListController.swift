@@ -1067,6 +1067,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
         let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
+        // What the last apply showed (the rows of `items`, the edges it showed), read before the new
+        // state replaces it: cheaper than reading the data source's snapshot back into a set.
+        let edgeShown = loaded && showsEdge
+        let newerEdgeShown = loaded && showsNewerEdge
         items = next
         order = newOrder
         shape = newShape
@@ -1086,10 +1090,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             snapshot.appendSections([key])
             snapshot.appendItems(ids, toSection: key)
         }
-        let present = Set(dataSource.snapshot().itemIdentifiers)
-        var reconfigure = changed.filter { present.contains($0) }
-        if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
-        if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
+        // A changed row was in the old `items`, so the last apply showed it.
+        var reconfigure = changed
+        if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
+        if newerEdgeChanged, newerEdgeShown, newShowsNewerEdge { reconfigure.append(.newerEdge) }
         snapshot.reconfigureItems(reconfigure)
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
