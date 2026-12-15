@@ -1406,6 +1406,19 @@ function Columns({
     setTuneHl(0);
     setModelHl(-1);
   };
+  /// A row whose action leads to another route (`logInTab`) shows that route in its tab, keeping the
+  /// menu open; else runs its `logIn`, closing unless it keeps the menu open.
+  const runLogIn = (family: QuickFamily | undefined) => {
+    const route = family?.logInTab;
+    const index = route ? tabs.findIndex((entry) => entry.routes.some((each) => each.id === route)) : -1;
+    if (route && index >= 0) {
+      showTab(index);
+      setTab(route);
+      return;
+    }
+    if (!family?.logInKeepsOpen) close();
+    family?.logIn?.();
+  };
   /// Arrows only show a tab: a launch-only one starts on click, never on a pass.
   const moveTab = (index: number) => {
     const entry = tabs[index];
@@ -2035,9 +2048,11 @@ function Columns({
                 openAdd("accounts");
                 return;
               }
-              if (!owner?.logInKeepsOpen) close();
-              if (owner?.logIn) owner.logIn();
-              else auth?.onLogin?.();
+              if (owner?.logIn) runLogIn(owner);
+              else {
+                close();
+                auth?.onLogin?.();
+              }
             }}
           >
             {!offerSettingsSignIn && owner?.logInLabel ? owner.logInLabel : `Add ${emptyBrand} account`}
@@ -2081,9 +2096,11 @@ function Columns({
                     openAdd("accounts");
                     return;
                   }
-                  if (!owner?.logInKeepsOpen) close();
-                  if (owner?.logIn) owner.logIn();
-                  else auth?.onLogin?.();
+                  if (owner?.logIn) runLogIn(owner);
+                  else {
+                    close();
+                    auth?.onLogin?.();
+                  }
                 }}
               >
                 {!offerSettingsSignIn && owner?.logInLabel
@@ -2712,10 +2729,7 @@ function Columns({
                         kind="button"
                         className="acpmux-cols-row acpmux-cols-unlock"
                         data-cloud-connect=""
-                        onPick={() => {
-                          if (!shown.logInKeepsOpen) close();
-                          shown.logIn?.();
-                        }}
+                        onPick={() => runLogIn(shown)}
                       >
                         <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
                         {shown.cloudSoon ? (
@@ -2775,8 +2789,7 @@ function Columns({
                             openAdd("models");
                             return;
                           }
-                          if (!shown.logInKeepsOpen) close();
-                          shown.logIn?.();
+                          runLogIn(shown);
                         }}
                       >
                         <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>

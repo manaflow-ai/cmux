@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "picker.copilotPlanNoModels" : {
+      "comment" : "Model picker: GitHub Copilot through OpenCode is signed in, but the account's Copilot plan offers OpenCode no models.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تقدم خطة Copilot الخاصة بك أي نماذج في OpenCode"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš Copilot plan ne nudi modele u OpenCodeu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din Copilot-plan tilbyder ingen modeller i OpenCode"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Copilot-Tarif bietet in OpenCode keine Modelle an"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Copilot plan offers no models in OpenCode"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu plan de Copilot no ofrece modelos en OpenCode"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre forfait Copilot ne propose aucun modèle dans OpenCode"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo piano Copilot non offre modelli in OpenCode"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お使いの Copilot プランでは OpenCode で使えるモデルがありません"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គម្រោង Copilot របស់អ្នកមិនផ្តល់ម៉ូដែលណាមួយនៅក្នុង OpenCode ទេ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copilot 요금제에서 OpenCode에 제공하는 모델이 없습니다"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copilot-abonnementet ditt tilbyr ingen modeller i OpenCode"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twój plan Copilot nie oferuje żadnych modeli w OpenCode"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu plano do Copilot não oferece modelos no OpenCode"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш тариф Copilot не предоставляет моделей в OpenCode"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แผน Copilot ของคุณไม่มีโมเดลให้ใช้ใน OpenCode"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copilot planınız OpenCode'da model sunmuyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш тариф Copilot не надає моделей в OpenCode"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gói Copilot của bạn không cung cấp mô hình nào trong OpenCode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Copilot 套餐在 OpenCode 中不提供任何模型"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Copilot 方案在 OpenCode 中不提供任何模型"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

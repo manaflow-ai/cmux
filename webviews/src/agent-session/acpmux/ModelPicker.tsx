@@ -307,6 +307,8 @@ function quickRow(family: string, model: ModelChoice): QuickModel {
 
 /// The rail's Starred tab (never a harness id).
 const STARRED = "\u0000starred";
+/// The native GitHub Copilot CLI harness (modelCatalogData.ts), offered when Copilot through OpenCode has no model.
+const COPILOT_CLI = "github-copilot-cli";
 
 /// Global launch configurations are distinct harness entries, never a Profile submenu. One whose
 /// own catalog entry lists models shows them; one with none launches from its tab. Never borrow
@@ -773,6 +775,22 @@ export function ModelPicker(given: ModelPickerProps) {
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
     [pickerState],
   );
+  /// Shows a harness's tab by id (`showTab`, set each render): a row action that leads to another tab.
+  const showHarnessRef = useRef<(id: string) => void>(undefined);
+  /// GitHub Copilot through OpenCode signed in (health reads OpenCode's `github-copilot` login) with no
+  /// Copilot model: the account's plan offers OpenCode none (the person, 2026-12-14: on Copilot Free,
+  /// Copilot's /models marks no model `model_picker_enabled`, so OpenCode drops the provider and a
+  /// Log In there only loops). Its tab says so and offers the native GitHub Copilot CLI.
+  const copilotPlanEmpty = useCallback(
+    (entry: Pick<HarnessChoice, "id" | "acpmuxHarness" | "models" | "unavailable" | "folder">) =>
+      (entry.acpmuxHarness ?? entry.id) === "github-copilot" &&
+      !entry.folder &&
+      !entry.models.length &&
+      !entry.unavailable &&
+      signInCtx?.harnessAuth?.["github-copilot"] === "signedIn" &&
+      !signedOut?.["github-copilot"],
+    [signInCtx?.harnessAuth, signedOut],
+  );
   /// The local login command; Cloud readiness replaces local install and sign-in when known.
   const loginFor = useCallback(
     (entry: HarnessChoice) => {
@@ -780,9 +798,10 @@ export function ModelPicker(given: ModelPickerProps) {
       const id = entry.acpmuxHarness ?? entry.id;
       if (signedOut?.[id]) return signedOut[id];
       // OpenCode can start without a Copilot account. Its unrelated free
-      // models are not evidence of a connected Copilot provider.
+      // models are not evidence of a connected Copilot provider. A Copilot login OpenCode holds that
+      // still lists none is the plan's limit (`copilotPlanEmpty`), never a login owed.
       if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
-        return entry.login ?? terminalLoginFor([], catalog, id);
+        return copilotPlanEmpty(entry) ? undefined : (entry.login ?? terminalLoginFor([], catalog, id));
       const started = props.harnessFixed && entry.ids.includes(harness ?? "");
       // A harness with a login whose finished probe lists no model, not known signed in, owes that login
       // (the person, 2026-12-14: "it says checking for models but the problem is that the user
@@ -824,6 +843,7 @@ export function ModelPicker(given: ModelPickerProps) {
       harness,
       signInCtx?.harnessAuth,
       signInCtx?.activeFamilyRoutes,
+      copilotPlanEmpty,
     ],
   );
   const needsSetup = useCallback(
@@ -919,14 +939,25 @@ export function ModelPicker(given: ModelPickerProps) {
         ? t(cloudPickerReason(cloudServed, entry.id))
         : connectProvider(entry) || loginFor(entry) !== undefined
           ? t("harnesses.signedOut")
-          : undefined,
-    [cloudNeedsConnection, cloudServed, loginFor, t, connectProvider],
+          : copilotPlanEmpty(entry)
+            ? t("picker.copilotPlanNoModels")
+            : undefined,
+    [cloudNeedsConnection, cloudServed, loginFor, t, connectProvider, copilotPlanEmpty],
   );
   const signInActionFor = useCallback(
     (entry: HarnessChoice) => {
       const id = entry.acpmuxHarness ?? entry.id;
       if (connectProvider(entry) && addAgent) {
         return { label: t("picker.cloud.connectFamily", { name: entry.name }), run: addAgent };
+      }
+      // A Copilot plan with no OpenCode model: the native CLI's tab, not a login.
+      if (copilotPlanEmpty(entry) && catalog.some((other) => other.id === COPILOT_CLI)) {
+        return {
+          label: t("picker.useCopilotCli"),
+          run: () => showHarnessRef.current?.(COPILOT_CLI),
+          tab: COPILOT_CLI,
+          keepsOpen: true as const,
+        };
       }
       if (!cloudNeedsConnection(entry) && !offersLinkedClaudeConnect(entry)) {
         const login = loginFor(entry);
@@ -949,6 +980,8 @@ export function ModelPicker(given: ModelPickerProps) {
       t,
       addAgent,
       connectProvider,
+      copilotPlanEmpty,
+      catalog,
     ],
   );
   const modelRowId = (id: string) => `${menuId}-model-${encodeURIComponent(id)}`;
@@ -1720,6 +1753,7 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
         ...(signInAction ? { logIn: signInAction.run, logInLabel: signInAction.label } : {}),
+        ...(signInAction?.tab ? { logInTab: signInAction.tab, logInKeepsOpen: true as const } : {}),
         ...(!cloudServed && claudeConnect && claudeConnectHere(claudeConnect, entry)
           ? {
               connect: {
@@ -1968,6 +2002,10 @@ export function ModelPicker(given: ModelPickerProps) {
     setSelectedHarness(id);
     setOlderOpen(false);
     setActive(0);
+  };
+  showHarnessRef.current = (id) => {
+    const index = railHarnesses.findIndex((entry) => entry.id === id);
+    if (index >= 0) showTab(id, index, true);
   };
   // Add is an action after the pickable harnesses, not a harness selection.
   const addRailIndex = railHarnesses.length;
@@ -2807,7 +2845,9 @@ export function ModelPicker(given: ModelPickerProps) {
                   <>
                     {pickerState(selected) !== "unsupported" && (
                       <div className={emptyNote}>
-                        {cloudNeedsConnection(selected) ? signInNote : t("harness.signedOut", { agent: selected.name })}
+                        {cloudNeedsConnection(selected) || copilotPlanEmpty(selected)
+                          ? signInNote
+                          : t("harness.signedOut", { agent: selected.name })}
                       </div>
                     )}
                     {signInAction && pickerState(selected) === "unsupported" ? (
@@ -2839,7 +2879,7 @@ export function ModelPicker(given: ModelPickerProps) {
                           type="button"
                           className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
                           onClick={() => {
-                            close();
+                            if (!signInAction.keepsOpen) close();
                             signInAction.run();
                           }}
                         >

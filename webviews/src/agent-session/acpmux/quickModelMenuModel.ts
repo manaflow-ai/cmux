@@ -204,6 +204,9 @@ export type QuickFamily = {
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;
+  /// The row shows this route's tab instead (Use GitHub Copilot CLI, for a Copilot plan OpenCode lists
+  /// no model on): the column picker shows it itself, as `logIn` does in the full picker.
+  logInTab?: string;
   /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
   /// menu stays open and shows its progress (`setup`).
   setUp?(): void;

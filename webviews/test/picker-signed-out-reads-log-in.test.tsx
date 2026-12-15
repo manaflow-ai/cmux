@@ -281,7 +281,7 @@ test("a signed-in harness whose probe timed out stays Unavailable with Refresh m
 // Their Copilot Free plan marks none of its models for OpenCode's picker (Copilot's /models
 // `model_picker_enabled`), so OpenCode drops the provider. Signed in with no Copilot model reads
 // as the plan's limit, and offers the native GitHub Copilot CLI instead of a login: its own tab in
-// the full picker, its route of the Copilot tab in the column picker (here not installed: Install).
+// the full picker, its route of the Copilot tab in the column picker (here not installed).
 for (const [form, full] of [
   ["column", false],
   ["full", true],
@@ -314,5 +314,6 @@ for (const [form, full] of [
     expect(logins).toEqual([]);
     const after = dom.window.document.querySelector<HTMLElement>(".acpmux-cols, .acpmux-mp");
     expect(after?.textContent ?? "").not.toContain("Your Copilot plan offers no models in OpenCode");
-    expect(after?.textContent ?? "").toContain("GitHub Copilot CLI not installed");
+    // The CLI's route now shows: not installed here, so it reads so (with Install where the composer can).
+    expect(after?.textContent ?? "").toMatch(/not installed/i);
   });
