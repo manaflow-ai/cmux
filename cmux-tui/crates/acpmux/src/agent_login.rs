@@ -1164,9 +1164,12 @@ async fn claude_cli_refused(cli: &Cli, output: &std::process::Output) -> LoginEr
 }
 
 async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::Output, LoginError> {
+    let mut cmd = cli.command(args, &std::env::temp_dir());
+    // Bypass any `sr2` claude wrapper on PATH so `claude auth status` / `--version` runs the real CLI.
+    cmd.env("SR2_CLAUDE_WRAPPED", "1");
     tokio::time::timeout(
         Duration::from_secs(5),
-        cli.command(args, &std::env::temp_dir()).stdin(Stdio::null()).kill_on_drop(true).output(),
+        cmd.stdin(Stdio::null()).kill_on_drop(true).output(),
     )
     .await
     .map_err(|_| LoginError::new(reason::FAILED, "Claude Code did not answer"))?
@@ -1331,7 +1334,8 @@ pub async fn start_in_flow(
         let shim = folder.browser_shim().map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
         })?;
-        cmd.env("BROWSER", shim);
+        // Bypass any `sr2` claude wrapper on PATH: `sr2 claude` refuses non-terminal auth subcommands.
+        cmd.env("BROWSER", shim).env("SR2_CLAUDE_WRAPPED", "1");
     }
     if agent == Agent::Gemini {
         cmd.env("NO_BROWSER", "true").env("GEMINI_CLI_AUTH_OVERRIDE", "oauth-personal");
@@ -1704,7 +1708,11 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
     if let Some(id) = running {
         end(&id);
     }
-    let cmd = cli.command(args, &std::env::temp_dir());
+    let mut cmd = cli.command(args, &std::env::temp_dir());
+    if agent == Agent::Claude {
+        // Bypass any `sr2` claude wrapper on PATH so `claude auth logout` runs the real CLI.
+        cmd.env("SR2_CLAUDE_WRAPPED", "1");
+    }
     match crate::complete::run::run(cmd, None, LOGOUT_WAIT).await {
         Ok(out) if out.success => Ok(()),
         Ok(_) => Err(LoginError::new(reason::FAILED, format!("{} logout failed", agent.name()))),

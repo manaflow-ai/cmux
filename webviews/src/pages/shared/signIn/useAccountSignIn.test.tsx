@@ -175,3 +175,43 @@ test("a host that ran the terminal sign-in itself gets no second one from the pa
   expect(terminals).toBe(1);
   expect(fallback).toEqual([]);
 });
+
+test("Retry after a failed new-account or Antigravity sign-in omits the daemon's temporary account id", async () => {
+  const calls: AccountRunParams[] = [];
+  const transport: AccountSignInTransport = {
+    run: async (params) => {
+      calls.push(params);
+      if (params.action === "signInStart") {
+        return {
+          ok: true,
+          value: {
+            signIn: {
+              account: "antigravity",
+              loginId: `login-${calls.length}`,
+              url: "https://accounts.google.com/o/oauth2/auth",
+              needsCode: true,
+              expiresAtMs: Date.now() + 60_000,
+              added: false,
+            },
+          },
+        };
+      }
+      if (params.action === "signInFinish") return { ok: false, error: { reason: "bad_code" } };
+      return { ok: true, value: {} };
+    },
+  };
+  const seen = await mount(transport);
+  await act(async () => seen.now!.start("antigravity", null));
+  await settle();
+  expect(seen.now!.running?.view.state).toBe("waiting");
+  await act(async () => seen.now!.card.onSubmitCode?.("wrong-code"));
+  await settle();
+  expect(seen.now!.running?.view.state).toBe("failed");
+
+  await act(async () => seen.now!.card.onRetry?.());
+  await settle();
+  const starts = calls.filter((c) => c.action === "signInStart");
+  expect(starts).toHaveLength(2);
+  expect(starts[0]?.account).toBeUndefined();
+  expect(starts[1]?.account).toBeUndefined();
+});

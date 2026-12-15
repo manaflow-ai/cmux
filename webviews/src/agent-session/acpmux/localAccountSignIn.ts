@@ -21,15 +21,22 @@ import { autoSignIn } from "./cloudAgentLogin";
 /// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
 export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
 export type InPlaceFamily = (typeof IN_PLACE_FAMILIES)[number];
+/// Families the model picker's Add account signs in in place on this Mac: multi-account Claude and
+/// ChatGPT, plus Antigravity's own Google sign-in (`agy acp --login`, one login with no account home).
+export type LocalSignInFamily = InPlaceFamily | "antigravity";
 
 export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+function acceptsLocalSignIn(family: string): family is LocalSignInFamily {
+  return signsInInPlace(family) || family === "antigravity";
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(family: LocalSignInFamily, sessionId?: string, name?: string): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -72,7 +79,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
+          if (!family || !acceptsLocalSignIn(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
           const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
           if (step.ok === false) return step;

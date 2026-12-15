@@ -1600,3 +1600,54 @@ async fn cancel_unsubmitted_claude_allows_starting_a_new_attempt() {
     assert!(cancel(&second.login_id));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A `claude` shim that wraps `sr2 claude` (like `~/.local/bin/claude`) refuses non-terminal
+/// auth subcommands unless `SR2_CLAUDE_WRAPPED=1` bypasses the wrapper. Auth login, status and
+/// logout must set `SR2_CLAUDE_WRAPPED=1`.
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_auth_commands_bypass_sr2_wrapper() {
+    let root = dir("claude-sr2-bypass");
+    let home = root.join("home");
+    let store = home.join(".claude");
+    std::fs::create_dir_all(&store).unwrap();
+    let program = stub(
+        &root,
+        "claude",
+        r#"if [ "${SR2_CLAUDE_WRAPPED:-}" != "1" ]; then
+  echo "subrouter: sr2 claude2 runs the Claude TUI only in a cmux terminal" >&2
+  exit 1
+fi
+case "$1 $2" in
+  "auth login")
+    echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s2 '
+    read code
+    exit 0
+    ;;
+  "auth status")
+    echo '{"loggedIn":true,"authMethod":"claude.ai"}'
+    exit 0
+    ;;
+  "auth logout")
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#,
+    );
+    let m = Machine { root: root.clone(), home: home.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("CLAUDE_CONFIG_DIR".into(), store.display().to_string());
+
+    let started = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("started");
+    assert!(cancel(&started.login_id));
+
+    let status = claude_status(&m, &cli).await.expect("status");
+    assert_eq!(status["signedIn"], true);
+
+    sign_out_in(&cli, Agent::Claude, Some(&store)).await.expect("signed out");
+    let _ = std::fs::remove_dir_all(&root);
+}
