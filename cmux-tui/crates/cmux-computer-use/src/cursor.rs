@@ -16,6 +16,8 @@
 //! event for [`crate::cursor_draw::LINGER`] hides too, so a lost turn end
 //! never leaves it on screen.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::Point;
@@ -25,7 +27,7 @@ pub const CMUX_BLUE: [u8; 3] = [0x0A, 0x84, 0xFF];
 /// The outline, for contrast on blue and dark content.
 pub const OUTLINE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CursorEvent {
     /// Glide to a point (global desktop points) before acting there.
@@ -75,6 +77,27 @@ pub enum CursorEvent {
     /// The session's Computer Use ended (turn, session, process, revoke):
     /// hide its cursor now.
     Hide { session: String },
+}
+
+// Cursor events also carry display captions and other desktop-derived data.
+// Keep Debug suitable for diagnostic logs, independently of the event's
+// explicitly consumed overlay representation.
+impl fmt::Debug for CursorEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self {
+            Self::Move { .. } => "Move",
+            Self::Click { .. } => "Click",
+            Self::Typing { .. } => "Typing",
+            Self::Keys { .. } => "Keys",
+            Self::Scroll { .. } => "Scroll",
+            Self::Drag { .. } => "Drag",
+            Self::Look { .. } => "Look",
+            Self::Paused { .. } => "Paused",
+            Self::Refused { .. } => "Refused",
+            Self::Hide { .. } => "Hide",
+        };
+        f.debug_struct(kind).field("session", &self.session()).finish_non_exhaustive()
+    }
 }
 
 fn one() -> u8 {
@@ -200,3 +223,7 @@ pub fn caption(text: &str) -> String {
         s
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_privacy_tests.rs"]
+mod privacy_tests;

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "prepare-live-code-variant",
-  "step": "Install create-dmg",
-  "plumbing": true
-}

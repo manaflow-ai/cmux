@@ -565,7 +565,8 @@ class DecideTests(unittest.TestCase):
         state["part_stored"] = {"web-ui-god": {"at": stored_at, "incomplete": "transcript-replay-god: timed out"},
                                 "web-ui": {"at": stored_at}, "diff-viewer": {"at": stored_at}}
         state["part_rows"] = {"webui.god_ratio.chat_open.compact.latest@h": {"p95": 1, "at": stored_at},
-                              "webui.god_ratio.transcript_replay.long.token_ms@h": {"p95": 1.5, "at": cron.iso(T0)}}
+                              "webui.god_ratio.transcript_replay.long.token_ms@h": {"p95": 1.5, "at": cron.iso(T0)},
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": {"p95": 0, "at": stored_at}}
         todo = ["diff-viewer", "web-ui", "web-ui-god"]
         self.assertEqual(cron.part_order(state, todo, t), ["web-ui-god", "diff-viewer", "web-ui"])
         # Once a run stores the goal's rows the part is fresh again and keeps its place.
@@ -574,8 +575,25 @@ class DecideTests(unittest.TestCase):
 
     def test_a_part_without_goal_rows_is_never_due_for_them(self):
         state = cron.empty_state(T0)
-        self.assertFalse(cron.goal_rows_missing(state, "web-ui", {"at": cron.iso(T0)}))
+        self.assertFalse(cron.goal_rows_missing(state, "diff-viewer", {"at": cron.iso(T0)}))
         self.assertFalse(cron.goal_rows_missing(state, "chat-anim", {"at": cron.iso(T0)}))
+
+    def test_a_web_ui_store_without_its_idle_wakeup_rows_stays_due_and_is_side_asked(self):
+        # 2026-12-14: tip 53f79be8's web-ui run (13:16Z) lost its headless shell mid-job and stored 22 rows, none of
+        # webui.chat_switch.*.idle_wakeups (NOW's idle_cpu_wakeups_per_s, goal idle-cpu-wakeups); its date moved, the
+        # part was not a goal part, so no side ask at a newer tip either, and the row read 31 h old.
+        self.assertEqual(cron.side_goal("web-ui"), "idle-cpu-wakeups")
+        self.assertTrue(cron.side_servable("web-ui"))
+        state = cron.empty_state(T0)
+        stored_at = cron.iso(at(1))
+        stored = {"at": stored_at, "rows": 22, "incomplete": "chat-switch: exit 1"}
+        state["part_stored"] = {"web-ui": stored, "diff-viewer": {"at": stored_at}}
+        state["part_rows"] = {"webui.ui.composer.idle_wakeups@h": {"p95": 0, "at": stored_at},
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": {"p95": 0, "at": cron.iso(T0)}}
+        self.assertTrue(cron.goal_rows_missing(state, "web-ui", stored))
+        self.assertEqual(cron.part_order(state, ["diff-viewer", "web-ui"], at(2)), ["web-ui", "diff-viewer"])
+        state["part_rows"]["webui.chat_switch.read_ahead.idle_wakeups@h"]["at"] = stored_at
+        self.assertFalse(cron.goal_rows_missing(state, "web-ui", stored))
 
     def test_the_sim_parts_that_failed_last_time_still_go_first_for_their_goal(self):
         # Tip c2b1760e0a63 (2026-11-26): both sim parts failed at b4a3f5019f7f and stored no row, so they sat behind the
@@ -5987,7 +6005,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
                               "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
-                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"]),
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": dict(state["part_stored"]["web-ui"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):
@@ -7465,7 +7484,7 @@ class SideLinuxRequestTests(unittest.TestCase):
         # daemon-restart and coord-sim, tagged later that day) go after every stored one.
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
                     "infinite-items", "web-ui-ladder-500", "chat-search", "terminal-scroll", "daemon-restart",
-                    "coord-sim"}
+                    "coord-sim", "web-ui"}
         self.assertEqual(set(asked[4:]), unstored)
         # The shortest job first on a tie: web-ui-ladder's 55 minutes, web-ui-flat-grown's 65, then web-ui-flat's 90
         # (its paired streaming windows since cmux#67792 run past the 55 it had).
@@ -7514,7 +7533,9 @@ class SideLinuxRequestTests(unittest.TestCase):
                            # 11-28 22:11Z with 26 Mac parts yielded, so its 11-28 row (54.7 ms) held the goal after
                            # cmux#65323 (18.0 ms p95 at feat-cmux-next 1254d28) merged at 06:19Z.
                            ("chat-search", "chat-history-search"), ("terminal-scroll", "terminal-scroll-integrity"),
-                           ("daemon-restart", "restart-to-chat"), ("coord-sim", "sessions-2000-attached")):
+                           ("daemon-restart", "restart-to-chat"), ("coord-sim", "sessions-2000-attached"),
+                           # 2026-12-14: web-ui's chat_switch idle wakeups are NOW's idle_cpu_wakeups_per_s.
+                           ("web-ui", "idle-cpu-wakeups")):
             self.assertEqual(cron.side_goal(part), goal, part)
         state = self.state()
         state["part_stored"]["web-ui-orchestrator"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 5}
@@ -7525,7 +7546,7 @@ class SideLinuxRequestTests(unittest.TestCase):
     # reads but untagged is never side-asked at a newer tip, and its row waits on the Mac pass of the measurement in
     # flight (four such parts until 2026-11-29; see the test above).
     LINUX_NO_GOAL = frozenset({
-        "diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-million", "web-ui-scroll-up",
+        "diff-viewer", "web-ui-scale", "web-ui-growth", "web-ui-million", "web-ui-scroll-up",
         "web-ui-typing", "web-ui-scroll", "web-ui-power-user", "chat-disk",
         "cloud-claim"})
 

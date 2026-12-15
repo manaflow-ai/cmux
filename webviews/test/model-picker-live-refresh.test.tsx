@@ -315,3 +315,105 @@ test("opening the picker re-reads a fresh incomplete Grok catalog without forcin
   expect(host.textContent).toBe("grok-4.7");
   expect(reads).toBe(1);
 });
+
+// Kiro and OpenRouter sat on "Checking…" with only Refresh (2026-12-13): a catalog read or a
+// Refresh models that never answers must end, so the picker shows the harness's own state and
+// Refresh can be pressed again.
+test("a catalog read that never answers stops reading Checking after its bound", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const stale: HarnessCatalog = [
+    { id: "kiro", name: "Kiro", models: [], unavailable: "Authentication required", probeFailed: true },
+  ];
+  const client = { harnesses: () => new Promise<HarnessCatalog>(() => undefined) };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1, "/project"), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project", 20);
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.textContent).toBe("checking");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(host.textContent).toBe("Authentication required");
+});
+
+test("Refresh models that never answers ends as failed and can be pressed again", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  let asked = 0;
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <ModelPicker
+        catalog={[{ id: "openrouter", name: "OpenRouter", models: [] }]}
+        harness="openrouter"
+        label="OpenRouter"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        catalogRefresh={{
+          status: "idle",
+          boundMs: 20,
+          refresh: () => {
+            asked++;
+            return new Promise(() => undefined);
+          },
+        }}
+      />,
+    );
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  const refresh = () => dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh models"]')!;
+  await act(async () => refresh().click());
+  expect(refresh().disabled).toBe(true);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(refresh().disabled).toBe(false);
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+  await act(async () => refresh().click());
+  expect(asked).toBe(2);
+});
+
+// Cursor signed out on the person's Nightly (2026-12-14): its tab read "Refreshing models" and
+// never ended. The composer's own refresh state (ComposerChips) waited on a daemon answer with no
+// bound, and each catalog update during it cleared the picker's bounded failure, so the host's
+// "fetching" stood again. A refresh that outlasts its bound reads failed, whoever started it.
+test("a host refresh that never ends reads failed after its bound, through later catalog updates", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  root = createRoot(host);
+  const render = (date: string) =>
+    root!.render(
+      <ModelPicker
+        catalog={[{ id: "openrouter", name: "OpenRouter", models: [] }]}
+        harness="openrouter"
+        label="OpenRouter"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        catalogRefresh={{ status: "fetching", date, boundMs: 20, refresh: () => new Promise(() => undefined) }}
+      />,
+    );
+  await act(async () => render("2026-12-14T10:00:00Z"));
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  const refresh = () => dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh models"]')!;
+  expect(refresh().getAttribute("data-refresh-status")).toBe("fetching");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+  expect(refresh().disabled).toBe(false);
+  // A catalog update arrives while the host still says fetching: the failure stands.
+  await act(async () => render("2026-12-14T10:00:05Z"));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+});
