@@ -248,13 +248,16 @@ struct ChatNativeLayout: @unchecked Sendable {
         let codeSize = styles.scaled(13, relativeTo: .footnote)
         let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         let lang = language?.lowercased() ?? ""
-        let body = codeText(code, language: lang, font: font, lineSpacing: codeSize * 0.46)
         let lineCount = code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
         let maxHeight: CGFloat = 480
         let capped = !expanded && CGFloat(lineCount) * codeSize * 1.46 + 20 > maxHeight
+        // Capped, only the lines its first piece can show are coloured and laid out: a streaming
+        // 1,200-line block was highlighted whole with each token (the chat bench's giantstream).
+        let shownCode = capped ? Self.prefix(code, lines: pieceLines) : code
+        let body = codeText(shownCode, language: lang, font: font, lineSpacing: codeSize * 0.46)
         let codeWidth = wrapCode ? max(width - 32, 20) : CGFloat.greatestFiniteMagnitude
         // Capped, the pieces past the cap are never laid out or drawn.
-        let (pieces, bodySize) = codePieces(body, lineCount: lineCount, width: codeWidth, gap: codeSize * 0.46,
+        let (pieces, bodySize) = codePieces(body, lineCount: capped ? min(lineCount, pieceLines) : lineCount, width: codeWidth, gap: codeSize * 0.46,
                                             through: capped ? maxHeight : .greatestFiniteMagnitude)
         let scrollHeight = capped ? maxHeight - 40 : 4 + bodySize.height + 16
         let isShell = ["bash", "sh", "shell", "zsh", "console"].contains(lang)
@@ -266,6 +269,20 @@ struct ChatNativeLayout: @unchecked Sendable {
         let card = Code(code: code, language: language, symbol: symbol, title: title, body: body, bodySize: bodySize, lineCount: lineCount,
                         capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll, pieces: pieces)
         return ChatNativeLayout(content: .code(card), height: card.cardHeight)
+    }
+
+    /// The first `lines` lines of `text`.
+    static func prefix(_ text: String, lines: Int) -> String {
+        var count = 0
+        var index = text.utf8.startIndex
+        while index != text.utf8.endIndex {
+            if text.utf8[index] == 0x0A {
+                count += 1
+                if count == lines { return String(text[..<index]) }
+            }
+            index = text.utf8.index(after: index)
+        }
+        return text
     }
 
     /// `body` cut into pieces of `pieceLines` lines, each measured at `width` and placed under the last

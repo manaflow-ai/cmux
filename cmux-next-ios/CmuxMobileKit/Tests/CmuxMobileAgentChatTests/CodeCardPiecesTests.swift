@@ -38,6 +38,14 @@ import UIKit
         #expect(abs(size.height - whole) < 8)
     }
 
+    @Test func aCappedCardColoursOnlyItsFirstLines() {
+        let code = (0..<1_200).map { "line \($0)" }.joined(separator: "\n")
+        let prefix = ChatNativeLayout.prefix(code, lines: ChatNativeLayout.pieceLines)
+        #expect(prefix.split(separator: "\n").count == ChatNativeLayout.pieceLines)
+        #expect(code.hasPrefix(prefix))
+        #expect(ChatNativeLayout.prefix("a\nb", lines: 60) == "a\nb")
+    }
+
     @Test func aCappedCardLaysOutOnlyThePiecesInsideItsCap() {
         let text = body(lines: 420)
         let (pieces, _) = ChatNativeLayout.codePieces(text, lineCount: 420, width: .greatestFiniteMagnitude, gap: 6, through: 480)
