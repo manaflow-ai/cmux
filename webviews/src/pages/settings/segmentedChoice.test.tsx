@@ -36,4 +36,20 @@ describe("SegmentedChoiceEditor", () => {
     const quit = rowElement(page.container, "app.quitBehavior");
     expect(quit.querySelector("select")).not.toBeNull();
   });
+
+  test("keeps all Chat page choice controls as dropdown menus", async () => {
+    page = await renderPage({ path: "/settings/chat" });
+    expect(page.container.querySelector("[data-segmented-choice]")).toBeNull();
+    for (const key of [
+      "agentPane.display.streaming",
+      "agentPane.display.layout.header",
+      "agentPane.display.minimap",
+      "agentPane.composerLook",
+      "agentPane.attachmentView",
+      "agentPane.display.unreadBanner",
+      "agentPane.editedFiles.show",
+    ]) {
+      expect(rowElement(page.container, key).querySelector("select")).not.toBeNull();
+    }
+  });
 });

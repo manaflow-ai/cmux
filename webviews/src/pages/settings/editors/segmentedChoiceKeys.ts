@@ -1,5 +1,6 @@
 // Crisp 2-3 option choice keys rendered as inline segmented controls (`SegmentedChoiceEditor.tsx`)
 // matching Appearance > Density's `.crafted-seg` pill rather than a 2-click dropdown menu.
+// Chat page choice controls intentionally stay dropdowns (Lucas preference).
 // Kept in a separate `.ts` module so `Editor.tsx` and `SegmentedChoiceEditor.tsx` preserve Fast Refresh.
 export const SEGMENTED_CHOICE_KEYS: ReadonlySet<string> = new Set([
   "notifications.delivery.permissionRequest",
@@ -17,13 +18,6 @@ export const SEGMENTED_CHOICE_KEYS: ReadonlySet<string> = new Set([
   "tabs.overflow",
   "layout.newPanePlacement",
   "appearance.borders",
-  "agentPane.display.streaming",
-  "agentPane.display.layout.header",
-  "agentPane.display.minimap",
-  "agentPane.composerLook",
-  "agentPane.attachmentView",
-  "agentPane.display.unreadBanner",
-  "agentPane.editedFiles.show",
   "browser.defaultEngine",
   "app.keyStyle",
   "tabs.commandDigits",
@@ -43,20 +37,6 @@ export const SEGMENTED_SHORT_LABELS: Readonly<Record<string, Readonly<Record<str
   "layout.newPanePlacement": {
     tab: "Tab",
     split: "Split",
-  },
-  "agentPane.display.streaming": {
-    words: "Words",
-    lines: "Lines",
-    instant: "Instant",
-  },
-  "agentPane.composerLook": {
-    auto: "Auto",
-    studio: "Studio",
-  },
-  "agentPane.attachmentView": {
-    inline: "Inline",
-    strip: "Strip",
-    both: "Both",
   },
   "sidebar.cmd9": {
     last: "Last",
