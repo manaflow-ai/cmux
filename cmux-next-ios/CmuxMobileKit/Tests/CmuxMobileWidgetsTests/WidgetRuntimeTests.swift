@@ -85,6 +85,14 @@ struct WidgetRuntimeTests {
         #expect(output.tree.children.map(\.type) == ["text"])
     }
 
+    /// The scoreboard's dark background drew its "WIN RATE" label in light mode's black: a root
+    /// with a fixed background names its scheme, and the tree keeps it for the renderer.
+    @Test func aFixedDarkWidgetNamesItsScheme() throws {
+        let output = try WidgetRuntime.render(WidgetStarters.scoreboard.spec(), snapshot: .sample(), context: WidgetRenderContext(family: .large)).get()
+        #expect(output.tree.type == "root")
+        #expect(output.tree.string("scheme") == "dark")
+    }
+
     @Test func actionsKeepState() throws {
         var spec = WidgetStarters.scoreboard.spec()
         for action in ["wins.plus", "wins.plus", "losses.plus", "wins.minus"] {

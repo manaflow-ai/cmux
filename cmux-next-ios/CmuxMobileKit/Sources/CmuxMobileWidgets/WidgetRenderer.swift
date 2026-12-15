@@ -38,6 +38,7 @@ public struct AgentWidgetView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: WidgetStyle.frameAlignment(tree.string("align") ?? "topLeading"))
             .environment(\.agentWidgetFamily, family)
             .tint(tree.string("tint").flatMap(WidgetStyle.color) ?? .accentColor)
+            .modifier(SchemeOverride(scheme: tree.string("scheme")))
     }
 
     /// The root's background, for `containerBackground(for: .widget)` in the extension
@@ -48,6 +49,20 @@ public struct AgentWidgetView: View {
 
     public static func url(for tree: WidgetNode) -> URL? {
         tree.string("url").flatMap(WidgetStyle.safeURL)
+    }
+}
+
+/// `ui.root({scheme: "dark"})`: a widget with its own fixed dark (or light) background draws its
+/// system colors (primary, secondary, separators) for that background, not for the phone's mode.
+struct SchemeOverride: ViewModifier {
+    let scheme: String?
+
+    func body(content: Content) -> some View {
+        switch scheme {
+        case "dark": content.environment(\.colorScheme, .dark)
+        case "light": content.environment(\.colorScheme, .light)
+        default: content
+        }
     }
 }
 

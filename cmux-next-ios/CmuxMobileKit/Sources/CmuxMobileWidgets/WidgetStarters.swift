@@ -175,7 +175,7 @@ function render(ctx) {
       ]),
     ]);
   };
-  return ui.root({ background: ["#1b1020", "#3a1d12"], align: "center", spacing: big ? 16 : 6 }, [
+  return ui.root({ background: ["#1b1020", "#3a1d12"], scheme: "dark", align: "center", spacing: big ? 16 : 6 }, [
     ui.text(big ? "★ SCOREBOARD ★" : "SCORE", { size: big ? 15 : 10, weight: "heavy", design: "mono", color: "yellow" }),
     ui.hstack({ spacing: big ? 22 : 10, align: "top" }, [side("WIN", wins, "#39ff88", "wins"), side("LOSS", losses, "#ff5a5a", "losses")]),
     big ? ui.progress(total ? wins / total : 0, { color: "#39ff88", label: "WIN RATE", trailing: total ? Math.round(100 * wins / total) + "%" : "–" }) : null,

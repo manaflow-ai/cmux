@@ -27,7 +27,7 @@ public enum WidgetAuthoringGuide {
           cmux.open(kind, id) -> "cmux://..." link
 
         Components (props are optional unless named; children are arrays and may contain null):
-          ui.root({background, url, spacing, align, tint}, children)   top level; background: color | ["#a","#b"] gradient | {light, dark}
+          ui.root({background, url, spacing, align, tint, scheme}, children)   top level; background: color | ["#a","#b"] gradient | {light, dark}; scheme: "dark" | "light" when the background is fixed, so default text stays readable
           ui.vstack/hstack/zstack({spacing, align, padding, background, cornerRadius, fill}, children)
           ui.spacer(), ui.divider(), ui.link(url, children)
           ui.text(value, {style: "largeTitle|title|title2|title3|headline|subheadline|body|callout|caption|caption2|footnote", size, weight, design: "rounded|mono|serif", color, lines, minScale, textAlign})
