@@ -33,6 +33,8 @@ const PROFILE = process.env.PROFILE === "1";
 // SELECTORS=1: one more round of switches traced with Chromium's selector stats, printed as the
 // selectors that cost the most style recalc time.
 const SELECTORS = process.env.SELECTORS === "1";
+// PROFILE_SECTIONS=appearance,general: profile and trace only switches to these (default every one).
+const PROFILE_SECTIONS = process.env.PROFILE_SECTIONS?.split(",").map((id) => `#/settings/${id}`);
 
 const pct = (values: number[], p: number) => {
   if (!values.length) return 0;
@@ -135,13 +137,7 @@ async function profileSwitches(page: Page, cdp: Cdp, sections: string[], label: 
   console.log(`settings-frame-time ${label} profile self time by file:\n${top(byFile, 15).join("\n")}`);
 }
 
-type SelectorTiming = {
-  selector: string;
-  elapsed: number;
-  match_attempts: number;
-  match_count: number;
-  fast_reject_count?: number;
-};
+type SelectorTiming = { selector: string; "elapsed (us)": number; match_attempts: number; match_count: number };
 
 /** One round of every switch traced with Chromium's selector stats: the costliest selectors. */
 async function selectorSwitches(page: Page, sections: string[], label: string) {
@@ -158,7 +154,7 @@ async function selectorSwitches(page: Page, sections: string[], label: string) {
   for (const event of trace.traceEvents) {
     for (const timing of event.args?.selector_stats?.selector_timings ?? []) {
       const total = totals.get(timing.selector) ?? { us: 0, attempts: 0, matches: 0 };
-      total.us += timing.elapsed;
+      total.us += timing["elapsed (us)"];
       total.attempts += timing.match_attempts;
       total.matches += timing.match_count;
       totals.set(timing.selector, total);
@@ -207,8 +203,10 @@ async function run(page: Page, cdp: Cdp, label: string) {
         .map((w) => `${w.section.replace("#/settings/", "")}:${f(w.ms)}`)
         .join(",")}`,
   );
-  if (PROFILE) await profileSwitches(page, cdp, sections, label);
-  if (SELECTORS) await selectorSwitches(page, sections, label);
+  // Each traced switch comes from General, so it mounts the whole section as a click on it would.
+  const traced = (PROFILE_SECTIONS ?? sections).flatMap((section) => ["#/settings/general", section]);
+  if (PROFILE) await profileSwitches(page, cdp, traced, label);
+  if (SELECTORS) await selectorSwitches(page, traced, label);
   const per = (k: string) => f(split[k]! / Math.max(1, switches.length));
   console.log(
     `settings-frame-time ${label} switch-split per switch: script=${per("ScriptDuration")}ms ` +
