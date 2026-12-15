@@ -44,6 +44,22 @@ struct SSHTuiAttachRetryPolicy: Sendable {
         return CloudMachineAccessLoss(error: error) != nil
     }
 
+    /// Read each affected machine's current link once per catalog notification.
+    /// A global notification has no scope; an absent machine is disconnected.
+    static func recoveryLinkStates(
+        machines: some Sequence<SurfaceMachineID>,
+        changedMachines: [String]?,
+        readState: (SurfaceMachineID) -> SurfaceLinkState?
+    ) -> [SurfaceMachineID: SurfaceLinkState] {
+        let scope = changedMachines.map { Set($0) }
+        var states: [SurfaceMachineID: SurfaceLinkState] = [:]
+        for machine in machines {
+            guard scope?.contains(machine.rawValue) != false, states[machine] == nil else { continue }
+            states[machine] = readState(machine) ?? .offline
+        }
+        return states
+    }
+
     /// Whether a waiting or failed attach should retry now instead of
     /// waiting out its backoff. The provider's terminal mirrors keep
     /// reconnecting the carrier on their own; once the machine link reports

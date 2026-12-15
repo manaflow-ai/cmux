@@ -10,7 +10,9 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from argparse import Namespace
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/main_full_suite.py"
@@ -188,6 +190,51 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
 
+    def test_older_completion_cannot_change_newer_main_status(self):
+        # Use the run IDs from the green/red pair in cmux#82819; delivery
+        # order and timestamps here are deliberately controlled.
+        for old_result, new_result in (("success", "failure"), ("failure", "success")):
+            for in_window in (True, False):
+                with self.subTest(old_result=old_result, in_window=in_window):
+                    older = run(id=49158033630, run_number=1, conclusion=old_result,
+                                created_at="2026-12-12T00:00:00Z")
+                    newer = run(id=49186531028, run_number=2, conclusion=new_result,
+                                created_at="2026-12-12T01:00:00Z")
+                    recent = [newer, older] if in_window else [newer]
+                    args = Namespace(repo="test/repo", branch="main", run_id=str(older["id"]), extra_section=None)
+                    with patch.object(MODULE, "list_runs", return_value=recent) as read, \
+                         patch.object(MODULE, "gh_json_lines", return_value=[older]) as by_id, \
+                         patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+                         patch.object(MODULE, "issue_mentions", return_value=True), \
+                         patch.object(MODULE, "gh_write", return_value=True) as write:
+                        self.assertEqual(MODULE.command_report(args), 0)
+                    read.assert_called_once()
+                    self.assertEqual(by_id.call_count, 0 if in_window else 1)
+                    issue.assert_not_called()
+                    write.assert_not_called()
+
+    def test_current_completion_reuses_list_and_ignores_later_cancelled_run(self):
+        current = run(id=1, run_number=1, conclusion="success")
+        cancelled = run(id=2, run_number=2, conclusion="cancelled",
+                        created_at="2026-09-22T01:00:00Z")
+        args = Namespace(repo="test/repo", branch="main", run_id="1", extra_section=None)
+        with patch.object(MODULE, "list_runs", return_value=[cancelled, current]) as read, \
+             patch.object(MODULE, "gh_json_lines", return_value=[current]) as by_id, \
+             patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+             patch.object(MODULE, "issue_mentions", return_value=False), \
+             patch.object(MODULE, "gh_write", return_value=True) as write:
+            self.assertEqual(MODULE.command_report(args), 0)
+        read.assert_called_once()
+        by_id.assert_not_called()
+        issue.assert_called_once()
+        self.assertEqual(write.call_count, 2)
+
+    def test_same_second_dispatches_use_workflow_run_number(self):
+        older = run(id=1, run_number=10, conclusion="success")
+        newer = run(id=2, run_number=11, conclusion="failure")
+        self.assertEqual(MODULE.latest_tested_run([older, newer])["id"], 2)
+        self.assertEqual(MODULE.latest_tested_run([newer, older])["id"], 2)
+
     def test_a_transient_gh_read_failure_is_retried(self):
         # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
         calls, pauses = [], []
@@ -223,6 +270,66 @@ class ReportTests(unittest.TestCase):
         finally:
             MODULE.subprocess.run = real
         self.assertEqual(len(calls), 1)
+
+    def _fake_writes(self, outcomes):
+        """subprocess.run stand-in: each call takes the next outcome (an exception to raise, or None for ok)."""
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            outcome = outcomes[len(calls) - 1]
+            if outcome is not None:
+                raise outcome
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        return calls, fake
+
+    def _with_fake(self, fake, fn):
+        real = MODULE.subprocess.run
+        MODULE.subprocess.run = fake
+        try:
+            return fn()
+        finally:
+            MODULE.subprocess.run = real
+
+    # Run 48236585982 (2026-12-09): one secondary-limit 403 on the issue comment failed the whole sync job.
+    SCRAPING = ("gh: You have exceeded a secondary rate limit ... For more on scraping GitHub and how it may affect "
+                "your rights, please review our Terms of Service (HTTP 403)")
+
+    def test_a_secondary_limit_write_is_retried(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr=self.SCRAPING)
+        calls, fake = self._fake_writes([limited, None])
+        pauses = []
+        self.assertTrue(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pauses, [MODULE.WRITE_BACKOFF_S[0]])
+
+    def test_a_write_still_limited_warns_instead_of_failing(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="gh: API rate limit exceeded (HTTP 429)")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), len(MODULE.WRITE_BACKOFF_S) + 1)
+        self.assertLessEqual(sum(pauses), MODULE.WRITE_DEADLINE_S)
+
+    def test_a_long_retry_after_gives_up_within_the_deadline(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 429 Retry-After: 3600")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual((len(calls), pauses), (1, []))
+
+    def test_any_other_write_failure_still_fails(self):
+        denied = subprocess.CalledProcessError(1, ["gh"], stderr="gh: Resource not accessible by integration (HTTP 403)")
+        calls, fake = self._fake_writes([denied])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=lambda _s: None))
+        self.assertEqual(len(calls), 1)
+
+    def test_issue_writes_go_through_the_rate_limit_retry(self):
+        report = SCRIPT.read_text().split("def command_report", 1)[1].split("\ndef main", 1)[0]
+        self.assertNotIn('"gh", "api"', report)
+        self.assertIn("gh_write(", report)
 
     def test_issue_plan(self):
         plan = MODULE.issue_plan
