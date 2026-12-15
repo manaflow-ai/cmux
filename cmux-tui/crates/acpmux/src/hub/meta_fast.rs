@@ -11,7 +11,7 @@
 use super::*;
 
 /// Whether `option` is a two-valued Speed/Fast switch.
-fn is_speed(option: &Value) -> bool {
+pub(super) fn is_speed(option: &Value) -> bool {
     let id = option.get("id").and_then(Value::as_str).unwrap_or("");
     let name = option.get("name").and_then(Value::as_str).unwrap_or("");
     let named = matches!(id, "fast" | "fast_mode" | "fast-mode")
