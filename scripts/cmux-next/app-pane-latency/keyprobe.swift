@@ -324,5 +324,8 @@ final class RecordingDelegate: NSObject, SCRecordingOutputDelegate, @unchecked S
 }
 
 let options = parse()
+// The window server connection: without it ScreenCaptureKit's first call asserts (CGS_REQUIRE_INIT) in a
+// command-line process started from a launcher.
+_ = NSApplication.shared
 Task { await run(options) }
 dispatchMain()

@@ -88,6 +88,19 @@ struct MacScreenFrameTimingsTests {
         }
     }
 
+    /// A replayed frame has no host release time: its Present stage (decoded to the glass) still counts,
+    /// Decode + Present does not.
+    @Test func aFrameWithNoReleaseTimeStillGivesPresent() {
+        let ms: UInt64 = 1_000_000
+        let counter = MacScreenFrameCounter()
+        _ = counter.tick(frame: 1, decodedAtNanos: 24 * ms)
+        counter.shown(RemoteViewerFrameTimes.shown(frame: 1, releasedAtNanos: 0, decodedAtNanos: 24 * ms,
+                                                   presentedAtMicros: 30_000, nowNanos: 29 * ms))
+        #expect(counter.timings.glass.summary?.p50 == 6)
+        #expect(counter.timings.decodePresent.summary == nil)
+        #expect(counter.timings.unpresented == 0)
+    }
+
     /// The counter the pane's decoder ticks keeps the same timings, at most a window of samples.
     @Test func theCounterStaysBounded() {
         let counter = MacScreenFrameCounter()

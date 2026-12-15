@@ -103,9 +103,11 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
     /// is counted in ``unpresented``: the handler's own time is not the glass.
     mutating func shown(_ times: RemoteViewerFrameTimes) {
         guard times.onGlass else { unpresented += 1; return }
-        guard times.releasedAtNanos > 0, times.releasedAtNanos <= times.decodedAtNanos,
-              times.decodedAtNanos <= times.presentedAtNanos else { return }
+        guard times.decodedAtNanos > 0, times.decodedAtNanos <= times.presentedAtNanos else { return }
         glass.add(Double(times.presentedAtNanos - times.decodedAtNanos) / 1e6)
+        // Decode + Present needs the host's release time; a replayed movie (`mac_screen.replay`) has none, and
+        // its Present stage still counts.
+        guard times.releasedAtNanos > 0, times.releasedAtNanos <= times.decodedAtNanos else { return }
         decodePresent.add(Double(times.presentedAtNanos - times.releasedAtNanos) / 1e6)
     }
 }
