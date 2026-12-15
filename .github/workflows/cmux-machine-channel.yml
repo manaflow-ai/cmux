@@ -122,7 +122,8 @@ jobs:
     uses: ./.github/workflows/base-coalesce.yml
     with:
       key: cmux-machine-channel-postmerge-batch
-      hold_minutes: ${{ fromJSON(vars.CI_POSTMERGE_BATCH_MINUTES || '30') }}
+      # Keep the post-merge window at 30 minutes so H cannot be widened by a repository variable.
+      hold_minutes: 30
       run_direct_pushes: true
 
   plan:
