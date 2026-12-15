@@ -47,5 +47,5 @@ set -e
 requests=$(cat "$tmp/requests" 2>/dev/null || echo 0)
 [[ "$status" -ne 0 ]] || { echo "fetch-ublock.sh staged a ZIP that is not the pinned one" >&2; exit 1; }
 [[ "$requests" -ge 2 ]] || { echo "fetch-ublock.sh made $requests download request(s) after a dropped connection; it must retry. Output: $out" >&2; exit 1; }
-grep -q "ZIP sha256 .* != pinned" <<<"$out" || { echo "after the retry the pinned sha256 check did not refuse the ZIP. Output: $out" >&2; exit 1; }
+[[ "$out" == *"ZIP sha256 "*" != pinned "* ]] || { echo "after the retry the pinned sha256 check did not refuse the ZIP. Output: $out" >&2; exit 1; }
 echo "fetch-ublock retry test: ok ($requests requests; the dropped one retried, the wrong ZIP refused)"
