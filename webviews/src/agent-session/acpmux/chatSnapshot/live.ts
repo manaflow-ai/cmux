@@ -162,9 +162,6 @@ function snapshotLoadHoldMs(doc: Document): number {
       raw = null;
     }
   }
-  // Capture-only scratch branch: no key reaches the page from a look, so the hold is on unless a query or
-  // the storage key says otherwise ("0" turns it off). Revert this commit before anything lands.
-  if (raw === null) raw = "9000";
   const value = Number(raw);
   return raw !== null && Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
 }
