@@ -39,7 +39,7 @@ jobs:
     name: Archive cmux-next-ios (unsigned, no secrets)
     if: github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
     # Keep the unsigned archive on a supported macOS runner with no release secrets.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 120
     env:
       ASC_APP_ID: '6783338052'
@@ -269,7 +269,6 @@ jobs:
 
       - name: Install asc
         env:
-          GH_TOKEN: ${{ github.token }}
           ASC_VERSION: 7.16.1
           ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
           ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
@@ -280,7 +279,7 @@ jobs:
           dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
           if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
             mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
-            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+            curl -fsSL --retry 3 --retry-delay 2 -o "$tmp" \
               "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
             got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
             [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
