@@ -353,6 +353,15 @@ any of them add itself.
 - cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
   it by its code signature, as it knows an added helper, never by its path: a file swapped in at the sample's path is
   any other code, and the running process is checked as any helper's is.
+- **Own code with the hardened runtime must be whole on disk.** The check of a running process covers its executable
+  alone, not the app's resources or the frameworks nested in it, and cmux's Release and Nightly builds turn library
+  validation off (`com.apple.security.cs.disable-library-validation`). A copy of one at another path, with one
+  framework swapped for a library signed on this Mac, runs that library under cmux's signature. So when the kernel
+  runs the code with the hardened runtime, cmux also checks its files strictly against its signature, resources and
+  nested code included, before it counts it as its own; any other copy is code like any other, and the card asks.
+  The files are checked as they are at that moment: a framework put back once such a copy runs is not seen, which
+  only library validation (the kernel's check as each library loads) would close. A DEV build runs without the
+  hardened runtime, so `DYLD_INSERT_LIBRARIES` reaches it with every file intact: its files are not checked.
 
 ## Isolation and safety
 

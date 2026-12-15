@@ -60,11 +60,28 @@ public nonisolated enum RemoteLayerSignatureProblem: Error, Equatable, Sendable,
 /// process the check is the kernel's view of the code that runs, not the file it came from.
 nonisolated struct RemoteLayerCode {
     var signer: RemoteLayerHelperSigner
+    /// It runs with the hardened runtime, so dyld ignores `DYLD_INSERT_LIBRARIES`: a running process by the kernel's
+    /// status word for it, a file by its signature's flags (true when neither could be read).
+    var hardenedRuntime: Bool
     private let check: (SecRequirement) -> Bool
+    private let checkFiles: () -> Bool
+
+    /// `CS_RUNTIME` in the kernel's status word for a process (XNU's `cs_blobs.h`), and `kSecCodeSignatureRuntime` in a
+    /// signature's flags: the same bit.
+    static let runtimeFlag: UInt32 = 0x0001_0000
 
     /// Whether the code satisfies `requirement` (code requirement language); false for one that does not parse.
     func satisfies(_ requirement: String) -> Bool {
         RemoteLayerCode.requirement(requirement).map(check) ?? false
+    }
+
+    /// Whether its files on disk are all as its signature seals them, strictly: an app's resources and the code nested
+    /// in it (its frameworks, its helpers) as well as its executable, which must still be the build read. The check of
+    /// a running process covers its executable alone: a copy of an app with a framework swapped for other code runs
+    /// with the app's signature, and where library validation is off (cmux's own Release and Nightly builds turn it
+    /// off), that code runs in it (PROTOCOL.md, "Which helpers cmux shows"). Hashes every file: off the main thread.
+    func filesAreIntact() -> Bool {
+        checkFiles()
     }
 
     /// The code at `path`, an executable or an app bundle, checked against its signature.
@@ -80,7 +97,7 @@ nonisolated struct RemoteLayerCode {
         if status == errSecCSUnsigned { return .failure(.unsigned(path)) }
         guard status == errSecSuccess else { return .failure(.invalid(path)) }
         // concurrency-allow: the same @concurrent callers; the file's hashes were read just above.
-        let result = read(code, path: path) { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess }
+        let result = read(code, path: path, onDisk: code) { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess }
         guard case .success(var file) = result, file.signer.builtHere else { return result }
         // A universal file holds a build per architecture, and the kernel picks the one that runs, not always the one
         // read above: the person's yes covers each of the file's builds.
@@ -112,22 +129,28 @@ nonisolated struct RemoteLayerCode {
         let status = SecCodeCheckValidity(guest, [], nil)
         if status == errSecCSUnsigned { return .failure(.unsigned(path)) }
         guard status == errSecSuccess else { return .failure(.invalid(path)) }
-        // A SecCode is a SecStaticCode to the signing information call, which then reads the running code's.
-        return read(unsafeBitCast(guest, to: SecStaticCode.self), path: path) { SecCodeCheckValidity(guest, [], $0) == errSecSuccess }
+        // A SecCode is a SecStaticCode to the signing information call, which then reads the running code's (and with
+        // the dynamic flag, the kernel's status word for it).
+        return read(unsafeBitCast(guest, to: SecStaticCode.self), path: path, onDisk: onDisk, running: true) {
+            SecCodeCheckValidity(guest, [], $0) == errSecSuccess
+        }
     }
 
     /// The signer `code` claims, each part confirmed by `check`: the identifier, and the team only when an
-    /// Apple-issued leaf certificate carries it.
-    private static func read(_ code: SecStaticCode, path: String, check: @escaping (SecRequirement) -> Bool)
-        -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+    /// Apple-issued leaf certificate carries it. `onDisk`: its files, for ``filesAreIntact()``. `running`: `code` is a
+    /// process.
+    private static func read(_ code: SecStaticCode, path: String, onDisk: SecStaticCode?, running: Bool = false,
+                             check: @escaping (SecRequirement) -> Bool) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
         var info: CFDictionary?
-        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+        let wanted = kSecCSSigningInformation | (running ? kSecCSDynamicInformation : 0)
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: wanted), &info) == errSecSuccess,
               let fields = info as NSDictionary?,
               let identifier = fields.object(forKey: kSecCodeInfoIdentifier) as? String, isPlain(identifier),
               let cdhash = hex(fields.object(forKey: kSecCodeInfoUnique) as? Data) else {
             return .failure(.invalid(path))
         }
-        guard requirement("identifier \"\(identifier)\" and cdhash H\"\(cdhash)\"").map(check) == true else { return .failure(.invalid(path)) }
+        let build = "identifier \"\(identifier)\" and cdhash H\"\(cdhash)\""
+        guard requirement(build).map(check) == true else { return .failure(.invalid(path)) }
         var team: String?
         if let claimed = fields.object(forKey: kSecCodeInfoTeamIdentifier) as? String, isTeam(claimed),
            requirement("anchor apple generic and certificate leaf[subject.OU] = \"\(claimed)\"").map(check) == true {
@@ -135,7 +158,18 @@ nonisolated struct RemoteLayerCode {
         }
         let signer = RemoteLayerHelperSigner(identifier: identifier, teamID: team, cdhash: cdhash, path: path,
                                              developer: team == nil ? nil : developerName(fields))
-        return .success(RemoteLayerCode(signer: signer, check: check))
+        // A process's: the kernel's status word for it. A file's: its signature's flags. None read: as hardened, so
+        // own code's files are checked.
+        let flags = (fields.object(forKey: running ? kSecCodeInfoStatus : kSecCodeInfoFlags) as? NSNumber)?.uint32Value
+        let checkFiles = {
+            guard let onDisk, let sameBuild = requirement(build) else { return false }
+            let strict = SecCSFlags(rawValue: kSecCSCheckNestedCode | kSecCSStrictValidate)
+            // concurrency-allow: hashes the code's files; only cmux's own code's checks call it, on the launcher's and
+            // the checks' @concurrent paths and an embedded cmux's check of who connects, off the main thread.
+            return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
+        }
+        return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, check: check,
+                                        checkFiles: checkFiles))
     }
 
     /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".
