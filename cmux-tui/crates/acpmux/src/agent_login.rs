@@ -578,7 +578,7 @@ impl Machine {
 }
 
 /// `dir` and any parent it makes, owner-only; `dir` itself set to 0700.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

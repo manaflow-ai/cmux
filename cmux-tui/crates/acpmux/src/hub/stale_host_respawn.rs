@@ -23,6 +23,9 @@
 
 use super::*;
 
+#[path = "agy_account_follow.rs"]
+mod agy_account_follow;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -404,6 +407,8 @@ impl Hub {
     /// restart restarts once: the second pass finds it already on the new binary, or already
     /// marked for its turn end.
     pub(crate) fn spawn_startup_respawns(self: &Arc<Self>) {
+        // And the agy account guard, which restarts chats on another account (`agy_pin.rs`).
+        self.spawn_agy_account_follow();
         let hub = self.clone();
         tokio::spawn(async move {
             let profiles = hub.respawn_changed_profiles().await;
