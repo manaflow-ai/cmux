@@ -137,7 +137,7 @@ await requireBrowserLane("reader-state-estimate-browser.test.ts", async () => {
         ),
       ]),
       open: "click",
-      // Past 400 lines its end shows, with Show all under the box (ShellBlock.tsx `OutputMore`).
+      // Past 400 lines its end shows in the 24-line scroll box (outputScrollBox.css).
       all: true,
     },
     {
@@ -211,6 +211,13 @@ await requireBrowserLane("reader-state-estimate-browser.test.ts", async () => {
       )) as typeof import("../src/agent-session/acpmux/turnChanges/settings");
       settings.setEditedFilesSettings(value ? { show: value as never } : {});
     }, show);
+  const scrollOutputToEnd = async (page: Page, id: string) => {
+    await page.locator(`.acpmux-row[data-row-id="${id}"] .cv-scroll-box`).evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      node.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await painted(page, 2);
+  };
 
   for (const [name] of engines) {
     test(`${name}: each line the reader opens is estimated at the height it draws, shut and open`, async () => {
@@ -235,11 +242,7 @@ await requireBrowserLane("reader-state-estimate-browser.test.ts", async () => {
           states.push(["collapsed", () => setEditedFiles(page, "collapsed")]);
         }
         states.push(["opened", () => line.click()]);
-        if (all)
-          states.push([
-            "Show all",
-            () => page.locator(`.acpmux-row[data-row-id="${shown.id}"] .cv-output-more`).click(),
-          ]);
+        if (all) states.push(["scrolled to end", () => scrollOutputToEnd(page, shown.id)]);
         for (const [state, act] of states) {
           await act();
           const drawn = await settled(page, shown.id);

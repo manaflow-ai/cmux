@@ -5,9 +5,9 @@
 // it"). Real Chromium opens and closes a command with a long log and an edit with a long diff
 // (ToolFoldBottom.gallery.ts) at the very bottom: after the chat settled, while the reply streams in
 // under them, and right after a send, the opens on a page slowed 2x (a slower or busy Mac). On every
-// painted frame it reads the opened box's height: the fold must show at least two frames between
-// closed and open, each way. TOOL_FOLD_FRAMES=1 prints every frame; TOOL_FOLD_COST=1 prints the
-// open's cost (the before and after numbers).
+// painted frame it reads the opened box's height, the clicked line's position, and the distance from
+// the scroll end. TOOL_FOLD_FRAMES=1 prints every frame; TOOL_FOLD_COST=1 prints the open's cost
+// (the before and after numbers).
 //
 // Real Chromium from Playwright on the agent pane's gallery scene.
 //
@@ -91,9 +91,11 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
 
   async function open(variant: string): Promise<Page> {
     const port = (vite!.httpServer!.address() as { port: number }).port;
-    // Tall enough that the command's line is in sight at the very bottom: the finished turn's
-    // edited-files card (#42247) sits between it and the composer.
-    const page = await browser!.newPage({ viewport: { width: 900, height: 900 } });
+    // Tall enough that the command's line is in sight at the very bottom, with its call open: the
+    // finished turn's edited-files card (#42247) sits between it and the composer, and the open
+    // command is its line over a 24-line output box (outputScrollBox.css), 557 px in all. At 900 px
+    // the view's very end put that line 12 px over the view's top, where no click reaches it (#41892).
+    const page = await browser!.newPage({ viewport: { width: 900, height: 1000 } });
     await installPaintedFrames(page);
     await page.addInitScript(() => localStorage.clear());
     if (variant !== "idle") await pinLiveTurnRuns(page);
@@ -129,7 +131,7 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
     return page;
   }
 
-  type Frame = { at: number; height: number; open: string | null; fromEnd: number };
+  type Frame = { at: number; height: number; open: string | null; fromEnd: number; lineTop: number };
 
   /// Clicks `row`'s line and reads every painted frame for `ms`: the height of the row's opened box
   /// (`.cv-fold`, 0 when none is drawn). `drive` names a gallery hook run in each frame's callbacks
@@ -168,15 +170,14 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
               const start = scope.foldStart ?? 0;
               if (!start) return;
               const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-              const box = document
-                .querySelector<HTMLElement>(line)!
-                .closest(".acpmux-row")
-                ?.querySelector<HTMLElement>(".cv-fold");
+              const lineNode = document.querySelector<HTMLElement>(line)!;
+              const box = lineNode.closest(".acpmux-row")?.querySelector<HTMLElement>(".cv-fold");
               frames.push({
                 at: performance.now() - start,
                 height: box ? box.getBoundingClientRect().height : 0,
-                open: document.querySelector<HTMLElement>(line)!.getAttribute("aria-expanded"),
+                open: lineNode.getAttribute("aria-expanded"),
                 fromEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+                lineTop: lineNode.getBoundingClientRect().top,
               });
               if (performance.now() - start < duration) return;
               resolve(frames);
@@ -195,7 +196,7 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
     return watching;
   };
 
-  /// Frames drawn strictly between the start and end heights: the fold's own motion.
+  /// Frames drawn strictly between the start and end heights: useful for the optional cost probe.
   const between = (frames: Frame[], from: number, to: number) => {
     const low = Math.min(from, to) + 1;
     const high = Math.max(from, to) - 1;
@@ -249,16 +250,36 @@ await requireBrowserLane("tool-fold-bottom-browser.test.ts", async () => {
           console.log(`tool-fold ${scene.variant} ${row}\n  open=${seen(opening)}\n  close=${seen(closing)}`);
         expect(opened).toBeGreaterThan(100);
         expect(shut).toBe(0);
-        // At least two painted frames between closed and open, each way: the fold played.
+        // Fold height lands in one frame by design. At the bottom the clicked line stays put while
+        // the rows below it are moved by the compositor, and the view remains pinned to its end.
         const scenario = { row, scene: scene.variant };
-        expect({ ...scenario, opens: between(opening, closed, opened) >= 2, seen: seen(opening) }).toEqual({
+        const lineHeld = (frames: Frame[]) => {
+          const first = frames[0]?.lineTop;
+          return first !== undefined && frames.every((frame) => Math.abs(frame.lineTop - first) < 1);
+        };
+        const pinned = (frames: Frame[]) => frames.every((frame) => Math.abs(frame.fromEnd) < 1);
+        expect({
           ...scenario,
-          opens: true,
+          lineHeld: lineHeld(opening),
+          closeHeld: lineHeld(closing),
+          pinned: pinned(opening) && pinned(closing),
+          seen: seen(opening),
+        }).toEqual({
+          ...scenario,
+          lineHeld: true,
+          closeHeld: true,
+          pinned: true,
           seen: seen(opening),
         });
-        expect({ ...scenario, closes: between(closing, opened, 0) >= 2, seen: seen(closing) }).toEqual({
+        expect({
           ...scenario,
-          closes: true,
+          closeHeld: lineHeld(closing),
+          pinned: pinned(closing),
+          seen: seen(closing),
+        }).toEqual({
+          ...scenario,
+          closeHeld: true,
+          pinned: true,
           seen: seen(closing),
         });
         await page.close();

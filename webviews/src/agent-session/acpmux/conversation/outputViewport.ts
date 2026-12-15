@@ -50,7 +50,7 @@ function observeSharedResize(shared: SharedResize, target: Element, cb: () => vo
   };
 }
 
-export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: boolean) => void): () => void {
+export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: boolean) => void = () => {}): () => void {
   const view = node.ownerDocument.defaultView;
   let frame: number | undefined;
   let edgeFrame: number | undefined;
@@ -70,6 +70,7 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
 
   const applyEdge = (height: number, client: number, scrollTop = node.scrollTop) => {
     const overflow = height > client + 1;
+    node.toggleAttribute("data-scrolls", overflow);
     setMoreBelow(overflow && scrollTop + client < height - 1);
   };
 

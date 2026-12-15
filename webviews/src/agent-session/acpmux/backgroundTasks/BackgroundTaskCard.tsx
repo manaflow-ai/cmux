@@ -1,5 +1,5 @@
 // A background command's body: the chat's own Shell block (conversation/ShellBlock.tsx: the `$` prompt
-// and the command's words in their colours, an eight-line output box that follows a running command,
+// and the command's words in their colours, its scroll box (outputScrollBox.css) that follows a running command,
 // Wrap and Copy on hover). A command that has printed nothing shows its command alone, with no filler
 // line. The composer hat's expanded row draws it (subagents/BackgroundTaskTail.tsx); the Background
 // tasks panel sets the same Shell block on its list's grid (BackgroundTasksPanel.tsx CommandItem).
@@ -38,7 +38,6 @@ export function BackgroundTaskBody({
         cut={read.cut}
         exitCode={read.exitCode}
         live={read.running}
-        whole
         footer={foot}
       />
     </div>

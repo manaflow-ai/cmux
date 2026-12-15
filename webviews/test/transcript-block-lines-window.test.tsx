@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture output, not shipped UI.
 // A long block inside a transcript row (a finished command's output, a call's output, a read past
-// the highlight limits) scrolls in its own eight-line box, and mounts only the lines in that box's
+// the highlight limits) scrolls in its own box (outputScrollBox.css), and mounts only the lines in that box's
 // view plus one box past each edge (lineWindow.ts). The count is the same for 1,000 lines and for
 // 10,000; a scroll step swaps at most one chunk and leaves every other mounted line's node alone; the
 // line at the box's top edge stays the line the reader scrolled to; a held selection keeps its lines
@@ -15,14 +15,16 @@ import { importWithDom } from "./support/importWithDom";
 const { ShellBlock } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ShellBlock"));
 const { ToolOutput } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolOutputBody"));
 const { FileResultCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/FileResultCard"));
-const { PREVIEW_LINES } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/blockPartsModel"));
+const { OUTPUT_BOX_LINES } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/blockPartsModel"),
+);
 
 const LINE = 18;
-const BOX = PREVIEW_LINES * LINE;
+const BOX = OUTPUT_BOX_LINES * LINE;
 /// The contract, from the box alone (not lineWindow.ts's constants, so the file runs against a tree
 /// without it): its viewport's lines, one box past each edge, rounded out to a box of lines each way.
-const WINDOW_CHUNK = PREVIEW_LINES;
-const MOUNTED_MAX = 3 * PREVIEW_LINES + 2 * WINDOW_CHUNK;
+const WINDOW_CHUNK = OUTPUT_BOX_LINES;
+const MOUNTED_MAX = 3 * OUTPUT_BOX_LINES + 2 * WINDOW_CHUNK;
 const LINE_SELECTOR = ".cv-line, .cv-code-plain__line";
 
 let dom: JSDOM;
@@ -54,7 +56,7 @@ afterEach(async () => {
   await restore();
 });
 
-const isBox = (node: Element) => node.matches("[data-preview]");
+const isBox = (node: Element) => node.matches(".cv-scroll-box");
 const isLine = (node: Element) => node.matches(LINE_SELECTOR);
 
 /// Lays every element out in one column: a box is BOX tall at the top of the page and scrolls; a
@@ -109,7 +111,7 @@ function installLayout(window: JSDOM["window"]) {
 }
 
 const text = (lines: number) => Array.from({ length: lines }, (_, index) => `line ${index}`).join("\n");
-const box = () => document.querySelector<HTMLElement>("[data-preview]")!;
+const box = () => document.querySelector<HTMLElement>(".cv-scroll-box")!;
 const mounted = () => [...box().querySelectorAll<HTMLElement>(LINE_SELECTOR)];
 /// The source line at the box's top edge, read off the fake layout.
 const lineAtTop = () =>
@@ -164,15 +166,15 @@ for (const [name, view, whole] of [
 }
 
 test("a scroll step swaps at most one chunk, keeps every other line's node, and holds the line at the top", () => {
+  // A finished Shell block draws its last 2,000 lines (toolOutputModel.ts): its first is line 8,000.
   draw(shell(10_000));
-  showAll();
-  const steps = [3 * LINE, 40 * LINE, 41 * LINE, 500 * LINE, 499 * LINE, 9_000 * LINE];
+  const steps = [3 * LINE, 40 * LINE, 41 * LINE, 500 * LINE, 499 * LINE, 1_900 * LINE];
   for (const y of steps) {
     const before = new Set(mounted());
     scrollTo(y);
     const after = mounted();
     expect(after.length).toBeLessThanOrEqual(MOUNTED_MAX);
-    expect(lineAtTop()).toBe(`line ${y / LINE}`);
+    expect(lineAtTop()).toBe(`line ${8_000 + y / LINE}`);
     // A one-line step: no more than a chunk comes in, and every line that stays is the same node.
     if (Math.abs(y - steps[steps.indexOf(y) - 1]!) === LINE) {
       expect(after.filter((line) => !before.has(line)).length).toBeLessThanOrEqual(WINDOW_CHUNK);
@@ -180,8 +182,8 @@ test("a scroll step swaps at most one chunk, keeps every other line's node, and 
       expect(stayed.length).toBeGreaterThanOrEqual(after.length - WINDOW_CHUNK);
     }
   }
-  // The box's content keeps its full height: the spacers stand for every line not drawn.
-  expect(box().scrollHeight).toBe(10_001 * LINE);
+  // The box's content keeps its full height: the spacers stand for every drawn line not mounted.
+  expect(box().scrollHeight).toBe(2_001 * LINE);
 });
 
 test("the read's gutter numbers the lines drawn beside them", () => {
@@ -230,9 +232,9 @@ test("Find's reveal draws the block whole, as before", () => {
 });
 
 test("a screen reader meets one region named with the true line count, its lines placed in the whole", () => {
-  // A finished Shell block shows its last 400 lines (toolOutputModel.ts): its first is line 9,600.
+  // A finished Shell block shows its last 2,000 lines (toolOutputModel.ts): its first is line 8,000.
   for (const [view, name, total, firstLine] of [
-    [shell(10_000), "Shell, 400 lines", 400, 9_600],
+    [shell(10_000), "Shell, 2,000 lines", 2_000, 8_000],
     [read(10_000), "big.txt, 10,000 lines", 10_000, 0],
   ] as const) {
     draw(view);
@@ -248,7 +250,7 @@ test("a screen reader meets one region named with the true line count, its lines
     expect(places).toEqual(places.map((_, index) => places[0]! + index));
     expect(lines[0]!.textContent!.startsWith(`line ${firstLine + places[0]! - 1}`)).toBe(true);
     // Scrolling on mounts the next lines, numbered on from these.
-    scrollTo(208 * LINE);
+    scrollTo((200 + 2 * WINDOW_CHUNK) * LINE);
     expect(Number(mounted().at(-1)!.getAttribute("aria-posinset"))).toBeGreaterThan(places.at(-1)!);
     draw(null);
   }

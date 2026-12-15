@@ -8,6 +8,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { BlockKind } from "./browser/transcript-block-lines.harness";
+import { OUTPUT_BOX_LINES } from "../src/agent-session/acpmux/conversation/blockPartsModel";
+import { WINDOW_CHUNK, WINDOW_OVERSCAN } from "../src/agent-session/acpmux/conversation/lineWindow";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -53,7 +55,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         ),
       [kind, lines, reveal] as const,
     );
-    await page.waitForSelector("[data-preview]");
+    await page.waitForSelector(".cv-scroll-box");
     await frames(page, 3);
     return page;
   };
@@ -69,7 +71,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     );
   const counts = (page: Page) =>
     page.evaluate(() => {
-      const box = document.querySelector("[data-preview]")!;
+      const box = document.querySelector(".cv-scroll-box")!;
       return {
         lines: box.querySelectorAll(".cv-line, .cv-code-plain__line").length,
         nodes: document.getElementById("column")!.querySelectorAll("*").length,
@@ -81,7 +83,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
   const scrollThrough = (page: Page, steps: number, step: number) =>
     page.evaluate(
       async ([steps, step]) => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const column = document.getElementById("column")!;
         const reader = document.getElementById("reader")!;
         const lineSelector = ".cv-line, .cv-code-plain__line";
@@ -132,7 +134,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         const started = performance.now();
         column.style.width = `${index % 2 ? 640 : 600}px`;
         // Reading the box's content height forces the layout the step costs.
-        if (document.querySelector("[data-preview]")!.scrollHeight < 0) break;
+        if (document.querySelector<HTMLElement>(".cv-scroll-box")!.scrollHeight < 0) break;
         times.push(performance.now() - started);
       }
       times.sort((a, b) => a - b);
@@ -140,6 +142,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     });
 
   const measure = process.env.BLOCK_LINES_MEASURE === "1";
+  const maxMounted = (1 + 2 * WINDOW_OVERSCAN) * OUTPUT_BOX_LINES + 2 * WINDOW_CHUNK;
   for (const kind of ["shell", "output", "read"] as const) {
     test(`${kind}: the same lines at 1,000 and 10,000, and nothing moves while its box scrolls`, async () => {
       const seen: { lines: number; nodes: number }[] = [];
@@ -157,12 +160,12 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
             );
           expect(scrolled.drift).toBe(0);
           expect(scrolled.jumps).toBe(0);
-          expect(scrolled.mounted).toBeLessThanOrEqual(40);
+          expect(scrolled.mounted).toBeLessThanOrEqual(maxMounted);
         } finally {
           await page.close();
         }
       }
-      expect(seen[0]!.lines).toBeLessThanOrEqual(40);
+      expect(seen[0]!.lines).toBeLessThanOrEqual(maxMounted);
       expect(Math.abs(seen[1]!.nodes - seen[0]!.nodes)).toBeLessThanOrEqual(seen[0]!.nodes * 0.1);
     });
   }
@@ -171,9 +174,9 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     const page = await open("shell", 10_000);
     try {
       const text = await page.evaluate(async () => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const frame = () => window.cmuxPaintFrame();
-        // A finished output draws its last 400 lines: the drag starts on the third one drawn.
+        // A finished output draws its last 2,000 lines: the drag starts on the third one drawn.
         const start = [...box.querySelectorAll(".cv-line")][2]!;
         const selection = document.getSelection()!;
         selection.setBaseAndExtent(start.firstChild!, 0, start.firstChild!, 1);
@@ -189,11 +192,11 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         return selection.toString();
       });
       const lines = text.split("\n");
-      expect(lines[0]).toBe("line 9602");
+      expect(lines[0]).toBe("line 8002");
       // Every line from the start of the drag to its end, none missing.
       const numbers = lines.map((line) => Number(/^line (\d+)/.exec(line)?.[1]));
       expect(numbers.length).toBeGreaterThan(200);
-      expect(numbers).toEqual(numbers.map((_, index) => 9602 + index));
+      expect(numbers).toEqual(numbers.map((_, index) => 8002 + index));
     } finally {
       await page.close();
     }
@@ -203,7 +206,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     const page = await open("shell", 10_000);
     try {
       const { copied, during, after } = await page.evaluate(async () => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const frame = () => window.cmuxPaintFrame();
         const count = () => box.querySelectorAll(".cv-line").length;
         document.getSelection()!.selectAllChildren(document.body);
@@ -221,10 +224,10 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         .split("\n")
         .filter((line) => /^line \d+/.test(line))
         .map((line) => Number(/^line (\d+)/.exec(line)![1]));
-      // The finished output's 400-line tail (toolOutputModel.ts), every line of it.
-      expect(numbers).toEqual(Array.from({ length: 400 }, (_, index) => 9_600 + index));
-      expect(during).toBe(401);
-      expect(after).toBeLessThanOrEqual(40);
+      // The finished output's 2,000-line tail (toolOutputModel.ts), every line of it.
+      expect(numbers).toEqual(Array.from({ length: 2_000 }, (_, index) => 8_000 + index));
+      expect(during).toBe(2_001);
+      expect(after).toBeLessThanOrEqual(maxMounted);
     } finally {
       await page.close();
     }
