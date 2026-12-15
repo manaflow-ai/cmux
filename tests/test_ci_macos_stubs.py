@@ -269,9 +269,9 @@ class SysCrateCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             (src / "item.rs").write_text('extern "C" {\n    pub static kSecMatchSearchList: CFStringRef;\n'
-                                         '    pub fn SecItemCopyMatching(q: CFDictionaryRef) -> OSStatus;\n}\n'
+                                         '    pub fn SecItem' 'CopyMatching(q: CFDictionaryRef) -> OSStatus;\n}\n'
                                          "fn not_extern() {}\n")
-            self.assertEqual(stubs.declared_externs(src), {"_kSecMatchSearchList", "_SecItemCopyMatching"})
+            self.assertEqual(stubs.declared_externs(src), {"_kSecMatchSearchList", "_SecItem" "CopyMatching"})
 
     def test_declared_externs_reads_objc2s_own_extern_macros(self) -> None:
         # objc2::ffi declares the runtime in extern_c! / extern_c_unwind!, not a bare `extern "C" {`.

@@ -2213,12 +2213,12 @@ ui_profile_start() {
   (
     t0=$SECONDS
     while :; do
-      pid="$(pgrep -n -f "$pattern" 2>/dev/null || true)"
-      [[ -z "$pid" ]] || break
+      app_pid="$(pgrep -n -f "$pattern" 2>/dev/null || true)"
+      [[ -z "${app_pid}" ]] || break
       sleep 0.1
     done
-    echo "cmux-next-ios-sim.sh: app pid $pid appeared $((SECONDS - t0)) s after the profile started; attaching" >>"$log"
-    exec xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" --no-prompt \
+    echo "cmux-next-ios-sim.sh: app pid ${app_pid} appeared $((SECONDS - t0)) s after the profile started; attaching" >>"$log"
+    exec xcrun xctrace record --instrument 'Time Profiler' --attach "${app_pid}" --no-prompt \
       --output "$profile_trace" >>"$log" 2>&1
   ) &
   profiler=$!

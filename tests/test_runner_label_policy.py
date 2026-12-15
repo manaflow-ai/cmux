@@ -22,7 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
