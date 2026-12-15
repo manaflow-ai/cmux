@@ -2254,6 +2254,18 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with: *build-ref-no-submodules
+      - &restore-daemon-go
+        name: Restore pinned Go for the SSH daemon assets
+        if: *same-if-3
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: |
+          tool="$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh"
+          # Older source trees or a stable CI overlay that predates Go keep setup-go unchanged.
+          grep -q '^restore_go()' "$tool" 2>/dev/null || exit 0
+          version="$(awk '$1 == "toolchain" && $2 ~ /^go[0-9]+[.][0-9]+[.][0-9]+$/ {print substr($2,3); exit}' daemon/remote/go.mod)"
+          [[ -n "$version" ]] || exit 0
+          CI_TIMEOUT_IMPL=perl bash "$GITHUB_WORKSPACE/scripts/ci/timeout.sh" --kill-after=2s 12s bash "$tool" restore go "$version" || true
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3
@@ -6605,6 +6617,7 @@ jobs:
       - *x46-mint
       - *x46
       - *x47
+      - *restore-daemon-go
       - *x51
       - *x52
       - name: Hand this job's build, helper and license trees to the prepare and sign steps
