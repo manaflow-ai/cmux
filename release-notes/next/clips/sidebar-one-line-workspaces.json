@@ -1,0 +1,19 @@
+{
+  "caption": "Turn off Compact Workspace List to show directories, then switch back to one line per workspace.",
+  "frameInterval": 0.25,
+  "settings": {
+    "sidebar": {
+      "side": "left",
+      "workspaceRow": { "lines": [["icon", "name"], ["directory"]] }
+    }
+  },
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Project notes", "cmux": ["workspace", "create", "--name", "Project notes", "--cwd", "/tmp"], "wait": 1},
+    {"title": "Build logs", "cmux": ["workspace", "create", "--name", "Build logs", "--cwd", "/var/log"], "wait": 1},
+    {"title": "Default rows", "wait": 1, "clip": true},
+    {"title": "Switch row details", "cmux": ["action", "run", "sidebar.compactList.toggle"], "wait": 2, "clip": true},
+    {"title": "Restore default rows", "cmux": ["action", "run", "sidebar.compactList.toggle"], "wait": 2, "clip": true}
+  ],
+  "crop": [0, 0.05, 0.3, 0.7]
+}
