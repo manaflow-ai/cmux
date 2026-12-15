@@ -17308,6 +17308,20 @@ export class AcpmuxDirectClient {
       // l10n-allow: as above.
       if (this.selectedSessionId !== forked) throw new Error("the fork did not open");
       return forked;
+    } catch (error) {
+      // Every caller keeps the message or ignores the failure (the composer's held pick, Continue
+      // In…, `/continue`), so the switch says why here, as Fork does: refused, the pending line
+      // only flashed and the prompt stayed with no word why (cmux#83986). Not for a switch the
+      // person cancelled or left for another chat.
+      if (!this.forkCancelled && generation === this.selectionGeneration) {
+        const reason = knownRefusalText(error);
+        if (!reason) console.warn("agent pane: model switch did not fork", error);
+        this.transient(
+          reason ? translate("notice.forkFailedReason", { reason }) : translate("notice.forkFailed"),
+          "error",
+        );
+      }
+      throw error;
     } finally {
       this.forking = false;
       this.forkCancelled = false;

@@ -899,11 +899,16 @@ impl Hub {
                 candidates.push(mode);
             }
         }
-        let none_offered = candidates.is_empty();
-        for mode in candidates {
-            if self.set_mode(child, &mode).await.is_ok()
-                && self.receiver_access(&child.meta(), pm).await <= mine
-            {
+        let before = crate::web_modes::mode_of(&cm);
+        let mut set_failed = false;
+        let mut moved = false;
+        for mode in &candidates {
+            if self.set_mode(child, mode).await.is_err() {
+                set_failed = true;
+                continue;
+            }
+            moved = true;
+            if self.receiver_access(&child.meta(), pm).await <= mine {
                 return Ok(());
             }
         }
@@ -914,7 +919,21 @@ impl Hub {
                 crate::web_modes::mode_of(&cm).as_deref().unwrap_or("(none)")
             )
         });
-        Err(if none_offered { cannot_ask(&why) } else { asks_less(&why) })
+        // Every candidate it offers took and none asks as much: the harness cannot ask, the same as
+        // one that offers none. A mode merely named like an asking one (Grok's `ask` is its
+        // question-only mode, which asks nothing) is no asking mode (cmux#83986). It goes back to
+        // the mode it had, so a person's switch it lets through runs as a new chat on it does, not
+        // in a mode only tried here. A candidate that failed to set stays `asks_less`.
+        if set_failed {
+            return Err(asks_less(&why));
+        }
+        if moved
+            && let Some(before) = before
+            && crate::web_modes::mode_of(&child.meta()).as_deref() != Some(before.as_str())
+        {
+            let _ = self.set_mode(child, &before).await;
+        }
+        Err(cannot_ask(&why))
     }
 }
 
