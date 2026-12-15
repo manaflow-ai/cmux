@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "keepCount.next.keeps": {
+      "comment": "Agent pane, under the keep-running switch while it is off with room left: what turning it on does. {after} and {slots} are numbers",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تشغيله يُبقي هذه المحادثة قيد التشغيل أيضًا ({after} من {slots})."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključivanjem i ovaj chat nastavlja raditi ({after} od {slots})."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når du slår den til, holdes denne chat også kørende ({after} af {slots})."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einschalten lässt auch diesen Chat weiterlaufen ({after} von {slots})."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning it on keeps this chat running too ({after} of {slots})."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Al activarlo, este chat también sigue ejecutándose ({after} de {slots})."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "L'activer maintient aussi ce chat en exécution ({after} sur {slots})."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attivandolo, anche questa chat continua a funzionare ({after} di {slots})."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オンにするとこのチャットも実行を続けます（{slots}件中{after}件）。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការបើកវាធ្វើឲ្យការជជែកនេះបន្តដំណើរការដែរ ({after} នៃ {slots})។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "켜면 이 채팅도 계속 실행됩니다({slots}개 중 {after}개)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når du slår den på, holdes også denne chatten i gang ({after} av {slots})."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włączenie sprawi, że ten czat też będzie działał dalej ({after} z {slots})."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ativar mantém este chat executando também ({after} de {slots})."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включение оставит работать и этот чат ({after} из {slots})."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การเปิดจะให้แชทนี้ทำงานต่อด้วย ({after} จาก {slots})"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Açmak bu sohbetin de çalışmaya devam etmesini sağlar ({after}/{slots})."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкнення залишить працювати і цей чат ({after} з {slots})."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật lên sẽ giữ cả cuộc trò chuyện này tiếp tục chạy ({after}/{slots})."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打开后此聊天也会保持运行（{after}/{slots}）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "開啟後此聊天也會保持執行（{after}/{slots}）。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
