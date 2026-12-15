@@ -10,10 +10,12 @@ import { ROUNDS, runDuress, SWIPES } from "./support/scrollUpDuress";
 await requireBrowserLane("transcript-scroll-up-duress.test.ts", async () => {
   setDefaultTimeout(600_000);
   const { chromium, webkit } = await import("playwright");
+  const only = (process.env.DURESS_ENGINES ?? "webkit,chromium").split(",");
   for (const [name, engine] of [
     ["webkit", webkit],
     ["chromium", chromium],
   ] as const) {
+    if (!only.includes(name)) continue;
     if (!(await probeEngineOrSkip("transcript-scroll-up-duress.test.ts", name, engine))) continue;
     describe(`scroll-up duress (${name})`, () => {
       let result: Awaited<ReturnType<typeof runDuress>> | undefined;

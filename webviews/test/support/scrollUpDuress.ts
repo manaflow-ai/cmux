@@ -38,7 +38,14 @@ const lead: PapercutStep[] = log.events.map((event) => [
 ]);
 const prompts = log.events.filter((event) => event.kind === "user_message").length + 1;
 
-export type DuressFrame = { drift: number | null; wheel: number; readAt: number; why?: string };
+export type DuressFrame = {
+  drift: number | null;
+  wheel: number;
+  readAt: number;
+  why?: string;
+  room?: number;
+  top?: number;
+};
 
 /** A frame's unexplained move, by kind: `reversal` against the wheel, `jump` with it or in a quiet frame. */
 export function judgeFrames(frames: DuressFrame[], limit = 1) {
@@ -215,6 +222,8 @@ export async function runDuress(engine: BrowserType, name: string) {
           wheel: sample.wheelPixels,
           readAt: sample.readAt,
           why: why.slice(0, 6).join("; "),
+          room: sample.room,
+          top: sample.scrollTop,
         });
       }
       topPosInSet = await page.evaluate(() =>
@@ -251,7 +260,7 @@ export async function runDuress(engine: BrowserType, name: string) {
     console.log(`transcript-scroll-up-duress ${JSON.stringify(summary)}`);
     for (const jump of jumps.slice(0, 20))
       console.log(
-        `transcript-scroll-up-duress ${name} ${jump.kind} frame ${jump.frame} drift ${jump.drift.toFixed(2)} wheel ${jump.wheel.toFixed(2)} (${frames[jump.frame]?.why || "no offset write in frame"})`,
+        `transcript-scroll-up-duress ${name} ${jump.kind} frame ${jump.frame} drift ${jump.drift.toFixed(2)} wheel ${jump.wheel.toFixed(2)} (${frames[jump.frame]?.why || "no offset write in frame"}) room ${frames[jump.frame - 1]?.room}>${frames[jump.frame]?.room} top ${Math.round(frames[jump.frame - 1]?.top ?? 0)}>${Math.round(frames[jump.frame]?.top ?? 0)}`,
       );
     // The position-error trace, one value a frame (null: the anchor left the view), for the before/after plot.
     if (process.env.DURESS_TRACE)

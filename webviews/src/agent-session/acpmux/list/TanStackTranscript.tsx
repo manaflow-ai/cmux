@@ -1793,7 +1793,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       ),
     );
     if (Math.abs(el.scrollTop - nextTop) <= 0.5) return;
-    const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
+    const landed = writeProgrammaticScrollTop(el, nextTop, "older");
     applySubpixelLift(landed - nextTop);
     const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
     virtualApi.syncOffset(synced);
