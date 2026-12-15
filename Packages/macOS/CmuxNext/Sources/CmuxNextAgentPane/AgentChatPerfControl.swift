@@ -120,6 +120,8 @@ public struct AgentChatPerfControl: Sendable {
         return report
     }
 
+    /// Keep page lookup, capture invocation, and response decoding as separate typed stages so the async hot path
+    /// does not make the compiler solve the entire control dispatcher at once.
     @MainActor
     private static func capture(_ params: [String: JSONValue], find: @MainActor @Sendable (String) -> ChatPage) async throws -> JSONValue {
         let seconds = try seconds(params)
