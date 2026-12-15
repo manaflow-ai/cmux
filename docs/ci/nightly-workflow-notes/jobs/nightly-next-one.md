@@ -38,7 +38,7 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Notarize app ticket through final DMG`: [2026-11-26-nightly-next-one-1.md](../2026-11-26-nightly-next-one-1.md)
 - step `Notarize app ticket through final DMG`, `CMUX_STAPLE_APP_IN_DMG`: [2026-12-11-staple-app-in-dmg.md](../2026-12-11-staple-app-in-dmg.md)
 - step `Start the nearest deltas and the notes fetch (no key, no token)`: [2026-12-09-nightly-next-one-overlap-keyless-deltas.md](../2026-12-09-nightly-next-one-overlap-keyless-deltas.md)
-- step `Compare the signer shadow with the live signed app`: [docs/ci/nightly-workflow-notes/2026-12-11-signer-shadow-parity.md](../../nightly-workflow-notes/2026-12-11-signer-shadow-parity.md)
+- step `Record the live signed app for the signer shadow compare`: [docs/ci/nightly-workflow-notes/2026-12-11-signer-shadow-parity.md](../../nightly-workflow-notes/2026-12-11-signer-shadow-parity.md)
 - step `Hand the final DMG to the macOS matrix job`: [2026-12-13-nightly-next-one-l7474.md](../2026-12-13-nightly-next-one-l7474.md)
 - step `Wait for the macOS matrix job's verdict`: [2026-12-03-macos-matrix-nightly.md](../2026-12-03-macos-matrix-nightly.md)
 - step `Finish the bundle size budget before the stray-process check`: [2026-12-13-nightly-next-one-join-size-budget.md](../2026-12-13-nightly-next-one-join-size-budget.md)
