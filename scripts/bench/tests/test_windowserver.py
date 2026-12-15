@@ -130,13 +130,31 @@ class WindowServerTest(unittest.TestCase):
 
         def rpc(method):
             shown = focused[0] == "source"
+            if method == "snapshot.get":
+                entries = [{"id": "source", "key": "key-a"}, {"id": "other", "key": "key-b"}]
+                if invalid[0] == "missing-key":
+                    del entries[1]["key"]
+                if invalid[0] == "empty-key":
+                    entries[0]["key"] = ""
+                if invalid[0] == "duplicate-key":
+                    entries[1]["key"] = "key-a"
+                if invalid[0] == "duplicate-id":
+                    entries.append({"id": "other", "key": "key-c"})
+                if invalid[0] == "missing-id":
+                    entries.pop()
+                focus = "wrong" if invalid[0] == "focus" else focused[0]
+                return {"topology": {"focus": {"workspace": focus}, "workspaces": entries}}
             if method == "debug.themes":
-                workspaces = [{"workspace": "source", "shown": shown}, {"workspace": "other", "shown": not shown}]
+                workspaces = [{"workspace": "key-a", "shown": shown}, {"workspace": "key-b", "shown": not shown}]
                 if invalid[0] == "evicted":
                     workspaces = workspaces[1:]
+                if invalid[0] == "split":
+                    return {"windows": [{"window_number": n, "workspaces": [entry]}
+                                        for n, entry in enumerate(workspaces, 7)]}
                 if invalid[0] == "shown":
                     workspaces[0]["shown"] = not shown
                 return {"windows": [{"window_number": 7, "workspaces": workspaces}]}
+            self.assertEqual(method, "debug.surfaces")
             status = {"parked_workspaces": 1, "hibernated_workspaces": 0, "workspaces_hibernated_total": 0,
                       "hibernation": {"pressure": "normal", "page_phases": {
                           "front": "mountedVisible" if shown else "mountedHidden", "loading": "mountedHidden"}}}
@@ -146,6 +164,10 @@ class WindowServerTest(unittest.TestCase):
                 del status["parked_workspaces"]
             if invalid[0] == "page":
                 status["hibernation"]["page_phases"]["front"] = "hibernated"
+            if invalid[0] == "pressure":
+                status["hibernation"]["pressure"] = "critical"
+            if invalid[0] == "loading":
+                status["hibernation"]["page_phases"]["loading"] = "mountedVisible"
             return status
 
         switches = []
@@ -169,11 +191,15 @@ class WindowServerTest(unittest.TestCase):
                                                             "loading" if phase == "loading" else None))
         self.assertEqual(switches, ["source", "other", "source"] * 2)
         self.assertEqual([row["workspace_state"] for row in rows], ["shown", "parked", "restored"] * 2)
-        self.assertEqual(rows[4]["evidence"]["before"]["mounted_workspaces"], {"source": False, "other": True})
+        evidence = rows[4]["evidence"]["before"]
+        self.assertEqual(evidence["focused_workspace"], "other")
+        self.assertEqual(evidence["workspace_keys"], {"source": "key-a", "other": "key-b"})
+        self.assertEqual(evidence["mounted_workspaces"], {"key-a": False, "key-b": True})
         normalized = _harness.extract_runs("spinner", {"phases": rows})
         self.assertEqual(normalized[4]["visibility"], "parked")
         self.assertEqual(normalized[4]["evidence"], rows[4]["evidence"])
-        for problem in ("evicted", "shown", "hibernated", "missing", "page", "request", "focus"):
+        for problem in ("evicted", "split", "shown", "hibernated", "missing", "page", "request", "focus",
+                        "pressure", "loading", "missing-key", "empty-key", "duplicate-key", "duplicate-id", "missing-id"):
             with self.subTest(problem=problem):
                 invalid[0] = problem
                 with self.assertRaises(RuntimeError):
