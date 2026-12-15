@@ -1228,6 +1228,42 @@ export type RailFilter = "all" | "mine" | "agents";
 
 /// The turns and ticks a filter keeps, in order, and the new `loadedStart` (counts earlier indexed
 /// turns kept). Pending ticks are dropped: they have no sender yet (ThreadMinimap).
+type FilteredTicksPlan = {
+  indices: Int32Array;
+  keptTicks: readonly MinimapTick[];
+  loadedStart: number;
+  lastTurns?: readonly MinimapTurn[];
+  lastKeptTurns?: readonly MinimapTurn[];
+};
+const othersInTicks = new WeakMap<readonly MinimapTick[], boolean>();
+const filteredPlans = new WeakMap<readonly MinimapTick[], Map<string, FilteredTicksPlan>>();
+
+function ticksHaveOthers(ticks: readonly MinimapTick[]): boolean {
+  let has = othersInTicks.get(ticks);
+  if (has === undefined) {
+    has = false;
+    for (let at = 0; at < ticks.length; at += 1) {
+      if (ticks[at]!.others) {
+        has = true;
+        break;
+      }
+    }
+    othersInTicks.set(ticks, has);
+  }
+  return has;
+}
+
+function lowerBoundInt32(arr: Int32Array, target: number): number {
+  let low = 0;
+  let high = arr.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (arr[mid]! < target) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 export function filterTurns(
   turns: readonly MinimapTurn[],
   ticks: readonly MinimapTick[],
@@ -1235,17 +1271,56 @@ export function filterTurns(
   filter: RailFilter,
 ): { turns: readonly MinimapTurn[]; ticks: readonly MinimapTick[]; loadedStart: number } {
   if (filter === "all") return { turns, ticks, loadedStart };
-  if (filter === "mine" && !ticks.some((tick) => tick.others)) return { turns, ticks, loadedStart };
-  const keptTurns: MinimapTurn[] = [];
-  const keptTicks: MinimapTick[] = [];
-  let start = 0;
-  for (let at = 0; at < ticks.length; at += 1) {
-    if ((ticks[at]!.others === true) !== (filter === "agents")) continue;
-    if (at < loadedStart) start += 1;
-    keptTurns.push(turns[at]!);
-    keptTicks.push(ticks[at]!);
+  if (filter === "mine" && !ticksHaveOthers(ticks)) return { turns, ticks, loadedStart };
+  let byKey = filteredPlans.get(ticks);
+  if (!byKey) filteredPlans.set(ticks, (byKey = new Map()));
+  const cacheKey = `${filter}:${loadedStart}`;
+  let plan = byKey.get(cacheKey);
+  if (!plan) {
+    const idxList: number[] = [];
+    const keptTicks: MinimapTick[] = [];
+    let start = 0;
+    const wantAgents = filter === "agents";
+    for (let at = 0; at < ticks.length; at += 1) {
+      if ((ticks[at]!.others === true) !== wantAgents) continue;
+      if (at < loadedStart) start += 1;
+      idxList.push(at);
+      keptTicks.push(ticks[at]!);
+    }
+    plan = { indices: Int32Array.from(idxList), keptTicks, loadedStart: start };
+    byKey.set(cacheKey, plan);
   }
-  return { turns: keptTurns, ticks: keptTicks, loadedStart: start };
+  const { indices, keptTicks } = plan;
+  if (plan.lastTurns === turns && plan.lastKeptTurns) {
+    return { turns: plan.lastKeptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
+  }
+  if (plan.lastTurns && plan.lastKeptTurns) {
+    const agree = agreed.get(turns);
+    if (agree && agree.list === plan.lastTurns) {
+      const from = lowerBoundInt32(indices, agree.same);
+      let same = true;
+      for (let j = from; j < indices.length; j += 1) {
+        if (plan.lastKeptTurns[j] !== turns[indices[j]!]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        plan.lastTurns = turns;
+        return { turns: plan.lastKeptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
+      }
+      const nextTurns = plan.lastKeptTurns.slice();
+      for (let j = from; j < indices.length; j += 1) nextTurns[j] = turns[indices[j]!]!;
+      plan.lastTurns = turns;
+      plan.lastKeptTurns = nextTurns;
+      return { turns: nextTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
+    }
+  }
+  const keptTurns: MinimapTurn[] = [];
+  for (let j = 0; j < indices.length; j += 1) keptTurns.push(turns[indices[j]!]!);
+  plan.lastTurns = turns;
+  plan.lastKeptTurns = keptTurns;
+  return { turns: keptTurns, ticks: keptTicks, loadedStart: plan.loadedStart };
 }
 
 /// Whether a turn has what a kind's choice keeps (`errors` and on).
@@ -1424,14 +1499,59 @@ function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
 /// The choices that keep something in this chat (others offered disabled); every prompt always.
 /// Kept as a running union (`offeredRuns`), so an update reads only turns after the last kept: reading
 /// whole walked every turn per streamed record (0.15 ms at 20,000 rows, bench/transcript-replay.bench.ts PROFILE=1).
+type OfferedRun = {
+  turns: readonly MinimapTurn[];
+  ticks: readonly MinimapTick[];
+  length: number;
+  unions: Uint16Array;
+  union: number;
+  offered: ReadonlySet<RailShow>;
+};
+const OFFERED_CACHE_LIMIT = 4;
+const offeredRuns: OfferedRun[] = [];
+
+function findOfferedRun(turns: readonly MinimapTurn[], ticks: readonly MinimapTick[]): OfferedRun | undefined {
+  const agree = agreed.get(turns);
+  let fallback: OfferedRun | undefined;
+  for (let i = 0; i < offeredRuns.length; i += 1) {
+    const run = offeredRuns[i]!;
+    if (run.turns === turns && run.ticks === ticks) return run;
+    if (agree && agree.list === run.turns) return run;
+    if (!fallback && run.ticks === ticks) fallback = run;
+  }
+  return fallback;
+}
+
 export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly MinimapTick[]): ReadonlySet<RailShow> {
-  const last = offeredRun;
-  const from = last ? Math.min(keptPrefix(last.turns, turns), keptPrefix(last.ticks, ticks)) : 0;
-  if (last && from === turns.length && from === last.turns.length) return last.offered;
-  const unions = new Uint16Array(turns.length);
-  if (from > 0) unions.set(last!.unions.subarray(0, from));
+  const last = findOfferedRun(turns, ticks);
+  const len = turns.length;
+  let from = 0;
+  if (last) {
+    let turnsFrom: number;
+    if (last.turns === turns) {
+      turnsFrom = Math.min(last.length, len);
+    } else {
+      const agree = agreed.get(turns);
+      turnsFrom =
+        agree && agree.list === last.turns ? Math.min(agree.same, last.length, len) : keptPrefix(last.turns, turns);
+    }
+    const ticksFrom = last.ticks === ticks ? Math.min(last.length, ticks.length) : keptPrefix(last.ticks, ticks);
+    from = Math.min(turnsFrom, ticksFrom, last.length, len);
+    if (from === len && len === last.length) {
+      last.turns = turns;
+      last.ticks = ticks;
+      return last.offered;
+    }
+  }
+  let unions: Uint16Array;
+  if (last && last.unions.length >= len) {
+    unions = last.unions;
+  } else {
+    unions = new Uint16Array(Math.max(len, last ? last.unions.length * 2 : 0));
+    if (last && from > 0) unions.set(last.unions.subarray(0, from));
+  }
   let union = from > 0 ? unions[from - 1]! : OFFERED_BIT.prompts;
-  for (let at = from; at < turns.length; at += 1) {
+  for (let at = from; at < len; at += 1) {
     const turn = turns[at]!;
     union |= OFFERED_BIT[ticks[at]?.others ? "received" : "mine"];
     if (turn.replyAt) union |= OFFERED_BIT.replies | OFFERED_BIT.everything;
@@ -1442,18 +1562,23 @@ export function railShowsOffered(turns: readonly MinimapTurn[], ticks: readonly 
     last && union === last.union
       ? last.offered
       : new Set<RailShow>(RAIL_SHOWS.filter((each) => (union & OFFERED_BIT[each]) !== 0));
-  offeredRun = { turns, ticks, unions, union, offered };
+  if (last) {
+    last.turns = turns;
+    last.ticks = ticks;
+    last.length = len;
+    last.unions = unions;
+    last.union = union;
+    last.offered = offered;
+    const idx = offeredRuns.indexOf(last);
+    if (idx > 0) {
+      offeredRuns.splice(idx, 1);
+      offeredRuns.unshift(last);
+    }
+  } else {
+    offeredRuns.unshift({ turns, ticks, length: len, unions, union, offered });
+    if (offeredRuns.length > OFFERED_CACHE_LIMIT) offeredRuns.pop();
+  }
   return offered;
 }
 const TURN_KINDS = ["errors", "edits", "tools", "subagents"] as const;
 const OFFERED_BIT = Object.fromEntries(RAIL_SHOWS.map((each, at) => [each, 1 << at])) as Record<RailShow, number>;
-/// The last turns `railShowsOffered` read, the running union of choices, and its answer.
-let offeredRun:
-  | {
-      turns: readonly MinimapTurn[];
-      ticks: readonly MinimapTick[];
-      unions: Uint16Array;
-      union: number;
-      offered: ReadonlySet<RailShow>;
-    }
-  | undefined;
