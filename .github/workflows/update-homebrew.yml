@@ -211,27 +211,6 @@ jobs:
                    intel: "${SHA256_X86_64}"
 
             url "https://github.com/manaflow-ai/cmux/releases/download/v#{version}/cmux-macos-#{arch}.dmg"
-            name "cmux"
-            desc "Lightweight native macOS terminal with vertical tabs for AI coding agents"
-            homepage "https://cmux.com/"
-
-            livecheck do
-              url :url
-              strategy :github_latest
-            end
-
-            depends_on macos: :sonoma
-
-            app "cmux.app"
-            binary "#{appdir}/cmux.app/Contents/Resources/bin/cmux"
-            generate_completions_from_executable "#{HOMEBREW_PREFIX}/bin/cmux", "completion"
-
-            zap trash: [
-              "~/Library/Application Support/cmux",
-              "~/Library/Caches/cmux",
-              "~/Library/Preferences/ai.manaflow.cmuxterm.plist",
-            ]
-          end
           CASKEOF
           else
             cat > homebrew-cmux/Casks/cmux.rb << CASKEOF
@@ -240,6 +219,9 @@ jobs:
             sha256 "${SHA256}"
 
             url "https://github.com/manaflow-ai/cmux/releases/download/v#{version}/cmux-macos.dmg"
+          CASKEOF
+          fi
+          cat >> homebrew-cmux/Casks/cmux.rb << 'CASKEOF'
             name "cmux"
             desc "Lightweight native macOS terminal with vertical tabs for AI coding agents"
             homepage "https://cmux.com/"
@@ -262,7 +244,6 @@ jobs:
             ]
           end
           CASKEOF
-          fi
           # Remove leading whitespace from heredoc
           sed -i 's/^          //' homebrew-cmux/Casks/cmux.rb
 
