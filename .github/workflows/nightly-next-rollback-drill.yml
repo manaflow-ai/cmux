@@ -97,7 +97,6 @@ jobs:
             now=$(date +%s)
             case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
             [ "$wait" -lt 10 ] && wait=10
-            [ "$wait" -gt 3610 ] && wait=3610
             if (( now + wait + 90 > end )); then
               echo "::error::Cannot dispatch step $STEP again before the job deadline. The reset needs ${wait}s."
               exit 1
