@@ -110,15 +110,34 @@ jobs:
           set -euo pipefail
           mkdir -p pr-head
           git -C pr-head init --quiet
-          git -C pr-head remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C pr-head remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
-          # Fetch base and PR head commits with bounded timeout and minimal transfer.
+          # Blobless shallow fetch of base and head (trees only, ~2s), then sparse-checkout ONLY changed files + config.
           timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-            fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
+            fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-              fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
-          git -C pr-head -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
+              fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "$HEAD_SHA"
+          git -C pr-head diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          git -C pr-head sparse-checkout init --no-cone
+          {
+            cat "$RUNNER_TEMP/changed-paths.txt"
+            printf '%s\n' \
+              "cmux-tui/Cargo.toml" \
+              "cmux-tui/rustfmt.toml" \
+              "Native/OptChat/rustfmt.toml" \
+              "biome.json" \
+              "plans/cmux-next/arch-ratchet.json" \
+              "scripts/cmux-next/godfile-baseline.tsv" \
+              "scripts/ci/swift-acpmux-protocol-allowlist.txt"
+          } | awk 'NF && !seen[$0]++ { print "/" $0 }' > "$RUNNER_TEMP/preflight-sparse.txt"
+          git -C pr-head sparse-checkout set --no-cone --stdin < "$RUNNER_TEMP/preflight-sparse.txt"
+          timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
+          if [ -s "$RUNNER_TEMP/changed-paths.txt" ]; then
+            timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+              diff -U0 "$BASE_SHA" "$HEAD_SHA" --pathspec-from-file="$RUNNER_TEMP/changed-paths.txt" >/dev/null
+          fi
 
       - name: Run parity checks and publish agent-preflight Check Run
         env:
