@@ -724,6 +724,15 @@ impl Pacer {
         self.connections.values().filter_map(|connection| connection.srtt).max()
     }
 
+    /// The connection with the most segments queued behind its delay window: that window,
+    /// its bytes on the wire and the segments queued. For the repair log, which must tell a
+    /// transfer the window holds at its floor from one the link slows.
+    pub(crate) fn held_most(&self) -> Option<(u32, u32, usize)> {
+        let held = self.connections.values().max_by_key(|connection| connection.queue.len())?;
+        let window = held.delay.window()?;
+        (!held.queue.is_empty()).then(|| (window, held.wire_flight(), held.queue.len()))
+    }
+
     pub(crate) fn has_queued(&self) -> bool {
         self.queued > 0
             || !self.screen.is_empty()

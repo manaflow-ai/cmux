@@ -438,6 +438,18 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
+    /// Segments the stack sent again that Auto was told of, and those of them taken back as
+    /// not loss after all; counters skipped and known lost on the way in. All since the
+    /// tunnel started ([`UltraUnderlay::note_pass`]).
+    pub resent: AtomicU64,
+    pub taken_back: AtomicU64,
+    pub lost: AtomicU64,
+    pub gaps: AtomicU64,
+    /// The connection with the most data queued behind its delay window, as of the last
+    /// pass: that window, its bytes on the wire and its segments queued (zero with none).
+    pub held_window: AtomicU64,
+    pub held_flight: AtomicU64,
+    pub held_queued: AtomicU64,
     /// The repair data's turns, on or off, numbered and kept ([`RepairState`]).
     pub repair: tokio::sync::watch::Sender<pass::RepairTurns>,
 }
@@ -452,6 +464,13 @@ pub struct UltraStats {
     pub overhead_bytes: u64,
     pub data_bytes: u64,
     pub auto_on: u64,
+    pub resent: u64,
+    pub taken_back: u64,
+    pub lost: u64,
+    pub gaps: u64,
+    pub held_window: u64,
+    pub held_flight: u64,
+    pub held_queued: u64,
 }
 
 impl UltraCounters {
@@ -464,6 +483,13 @@ impl UltraCounters {
             overhead_bytes: self.overhead_bytes.load(Ordering::Relaxed),
             data_bytes: self.data_bytes.load(Ordering::Relaxed),
             auto_on: self.auto_on.load(Ordering::Relaxed),
+            resent: self.resent.load(Ordering::Relaxed),
+            taken_back: self.taken_back.load(Ordering::Relaxed),
+            lost: self.lost.load(Ordering::Relaxed),
+            gaps: self.gaps.load(Ordering::Relaxed),
+            held_window: self.held_window.load(Ordering::Relaxed),
+            held_flight: self.held_flight.load(Ordering::Relaxed),
+            held_queued: self.held_queued.load(Ordering::Relaxed),
         }
     }
 

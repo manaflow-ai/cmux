@@ -559,3 +559,21 @@ fn a_tab_on_screen_between_two_bursts_holds_nothing() {
         assert_eq!(pop_data(&mut pacer, gap).map(|(port, _)| port), Some(waiting));
     }
 }
+
+/// The repair log names the connection the delay window holds: its window, what it has on
+/// the wire and what waits behind it. With nothing queued there is none.
+#[test]
+fn the_connection_held_by_its_window_is_named_with_its_window_and_flight() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    assert_eq!(pacer.held_most(), None);
+    first_window(&mut pacer, BODY, start);
+    assert_eq!(pacer.held_most(), None, "all of it left: nothing is held");
+    push(&mut pacer, BODY, 10, 110, start);
+    while pop_data(&mut pacer, start).is_some() {}
+    let (window, flight, queued) = pacer.held_most().expect("the window holds the rest");
+    assert!(queued > 0, "{queued} segments wait");
+    assert!(flight <= window, "{flight} bytes on the wire within a window of {window}");
+    let waiting = u32::try_from(queued).unwrap() * SEGMENT;
+    assert_eq!(flight + waiting, 110 * SEGMENT, "what left is on the wire, the rest waits");
+}
