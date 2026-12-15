@@ -178,6 +178,84 @@ final class ChiefMediaOpenUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The way back brings the picture alone (Aziz, 2026-12-15, from a recording of an iPhone on
+    /// iOS 27: "there's a gray rect background when the video / image returns to position briefly").
+    /// The system's zoom moved the viewer's whole page back to the bubble: around a picture smaller
+    /// than the page (the demo's recording, wider than tall) the page showed as a rectangle over the
+    /// messages above and below the bubble. Now only the picture flies and the page fades evenly, so
+    /// in every frame of the return, by Close and by a released drag, light and dark: outside the
+    /// picture's path nothing that is black at rest turns gray, and the transcript shows through
+    /// evenly (no part covered while another is clear).
+    @MainActor
+    func testReturningMediaBringsNoPageWithIt() throws {
+        for dark in [false, true] {
+            let app = launch(.video, dark: dark)
+            let row = app.cells["conversation.message.msg_local_10"]
+            pause(1.5)
+            let screen = app.windows.firstMatch.frame
+            let tile = row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            let player = app.descendants(matching: .any).matching(identifier: "conversation.video.player").firstMatch
+            let viewer = app.descendants(matching: .any).matching(identifier: "conversation.photoViewer").firstMatch
+            for way in ["close", "drag"] {
+                let name = "return-\(way)-\(dark ? "dark" : "light")"
+                let rest = XCUIScreen.main.screenshot()
+                step(app, "\(name)-0-rest")
+                tile.tap()
+                try require(player.waitForExistence(timeout: 20), "the video in the viewer", app)
+                try require(viewer.exists, "the viewer the video opened in", app)
+                pause(1.0)
+                // Where the picture travels: between its place in the viewer and its bubble.
+                var path = row.frame.union(player.frame)
+                // The status bar is the system's, above the viewer and the transcript alike.
+                var chrome = [CGRect(x: 0, y: 0, width: screen.width, height: 62)]
+                if way == "close" {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                    let close = app.buttons["conversation.photoViewer.close"]
+                    try require(close.waitForExistence(timeout: 5), "the Close button", app)
+                    pause(0.5)
+                    // The viewer's own controls fade with its page; they are not the page.
+                    let scrubber = app.descendants(matching: .any).matching(identifier: "conversation.video.scrubber").firstMatch
+                    for control in [close, app.buttons["conversation.photoViewer.share"], scrubber] where control.exists {
+                        chrome.append(control.frame.insetBy(dx: -8, dy: -8))
+                    }
+                    step(app, "\(name)-1-opened")
+                    close.tap()
+                } else {
+                    let distance: CGFloat = 230
+                    path = path.union(player.frame.offsetBy(dx: 0, dy: distance))
+                    step(app, "\(name)-1-opened")
+                    drag(app, by: distance, hold: 0)
+                }
+                // The return lasts about half a second: as many looks at it as the simulator gives.
+                let looks = (0..<8).map { _ in XCUIScreen.main.screenshot() }
+                try require(gone(viewer), "the viewer closed (\(way))", app)
+                pause(0.8)
+                step(app, "\(name)-9-back")
+                var worstSpread = 0.0, worstGray = 0.0
+                var trace: [String] = []
+                for (index, shot) in looks.enumerated() {
+                    let attachment = XCTAttachment(screenshot: shot)
+                    attachment.name = "chiefmedia~~\(name)-\(2 + index)-returning"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    guard let marks = pageMarks(rest: rest, now: shot, screen: screen, path: path.insetBy(dx: -16, dy: -16), chrome: chrome) else {
+                        XCTFail("a look at the return could not be read")
+                        continue
+                    }
+                    XCTAssertGreaterThan(marks.lit, 400, "enough of the transcript outside the picture's path to read (\(marks))")
+                    if dark { XCTAssertGreaterThan(marks.black, 400, "enough black outside the picture's path to read (\(marks))") }
+                    worstSpread = max(worstSpread, marks.spread)
+                    worstGray = max(worstGray, marks.gray)
+                    trace.append(String(format: "%d: spread %.2f gray %.3f veil %.2f", index, marks.spread, marks.gray, marks.veil))
+                }
+                note("\(name)-page", "every look at the return (spread: how unevenly the transcript shows; gray: black turned gray; veil: how much the page still covers): \(trace.joined(separator: " | "))")
+                XCTAssertLessThan(worstSpread, 0.35, "the page fades evenly over the transcript, it does not cover a part of it (\(way), \(dark ? "dark" : "light"): \(trace))")
+                XCTAssertLessThan(worstGray, 0.10, "nothing black turns gray around the returning picture (\(way), \(dark ? "dark" : "light"): \(trace))")
+            }
+            app.terminate()
+        }
+    }
+
     /// Opens the scene's photo or video in the viewer.
     @MainActor
     private func open(_ scene: Scene, in app: XCUIApplication) throws -> XCUIElement {
@@ -447,6 +525,64 @@ final class ChiefMediaOpenUITests: XCTestCase {
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
             context.interpolationQuality = .medium
             context.draw(cropped, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// What a look at the returning picture shows outside the picture's `path` and the viewer's
+    /// `chrome` (screen points), against the transcript at rest.
+    /// - `spread`: among the points lit at rest (bubbles, words, a light background), how unevenly
+    ///   they show now: the gap between the 5th and the 95th percentile of now / rest. An even veil
+    ///   dims them all alike (0); a page lying over some of them leaves those dark and the rest clear.
+    /// - `gray`: the share of the points black at rest that are a neutral gray now.
+    /// - `veil`: how much darker the lit points are on the whole (1: covered, 0: clear).
+    private struct PageMarks: CustomStringConvertible {
+        var spread: Double, gray: Double, veil: Double, lit: Int, black: Int
+        var description: String { String(format: "spread %.2f gray %.3f veil %.2f lit %d black %d", spread, gray, veil, lit, black) }
+    }
+
+    private func pageMarks(rest: XCUIScreenshot, now: XCUIScreenshot, screen: CGRect, path: CGRect, chrome: [CGRect]) -> PageMarks? {
+        let width = 201
+        let height = Int((CGFloat(width) * screen.height / max(screen.width, 1)).rounded())
+        guard let before = colors(rest, width: width, height: height), let after = colors(now, width: width, height: height) else { return nil }
+        var ratios: [Double] = []
+        var black = 0, gray = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let point = CGPoint(x: (CGFloat(x) + 0.5) * screen.width / CGFloat(width), y: (CGFloat(y) + 0.5) * screen.height / CGFloat(height))
+                if path.contains(point) || chrome.contains(where: { $0.contains(point) }) { continue }
+                let i = (y * width + x) * 4
+                let was = (Int(before[i]), Int(before[i + 1]), Int(before[i + 2]))
+                let nowIs = (Int(after[i]), Int(after[i + 1]), Int(after[i + 2]))
+                let wasLight = (was.0 * 299 + was.1 * 587 + was.2 * 114) / 1000
+                let isLight = (nowIs.0 * 299 + nowIs.1 * 587 + nowIs.2 * 114) / 1000
+                if max(was.0, was.1, was.2) <= 8 {
+                    black += 1
+                    let low = min(nowIs.0, nowIs.1, nowIs.2), high = max(nowIs.0, nowIs.1, nowIs.2)
+                    if low >= 14, high <= 80, high - low <= 10 { gray += 1 }
+                } else if wasLight >= 30 {
+                    ratios.append(min(1.5, Double(isLight) / Double(wasLight)))
+                }
+            }
+        }
+        ratios.sort()
+        func percentile(_ share: Double) -> Double {
+            ratios.isEmpty ? 0 : ratios[min(ratios.count - 1, Int(Double(ratios.count) * share))]
+        }
+        return PageMarks(spread: percentile(0.95) - percentile(0.05), gray: black == 0 ? 0 : Double(gray) / Double(black),
+                         veil: max(0, 1 - percentile(0.5)), lit: ratios.count, black: black)
+    }
+
+    /// The screenshot's colors at `width` x `height` samples, four bytes each (red, green, blue, unused).
+    private func colors(_ shot: XCUIScreenshot, width: Int, height: Int) -> [UInt8]? {
+        guard let image = shot.image.cgImage else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         return drawn ? pixels : nil

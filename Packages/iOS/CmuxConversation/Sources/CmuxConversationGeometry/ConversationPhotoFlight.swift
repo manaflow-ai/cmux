@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 /// Geometry of the photo and video zoom between a bubble and the full-screen
-/// viewer on iOS 26, where Messages hands media to Quick Look.
+/// viewer on iOS 26, where Messages hands media to Quick Look. The viewer
+/// flies media this way on every iOS: only the media moves, never the
+/// viewer's page.
 ///
 /// Measured at 60 fps, first in the iOS 26.5 simulator's Messages and again
 /// from a recording of Messages on an iPhone (iOS 26, 440 pt wide):
@@ -182,8 +184,9 @@ public enum ConversationPhotoViewerLayout {
         /// trailing edge, Reply bottom leading, Share bottom trailing.
         case quickLook26
         /// iOS 27 (a real iPhone): close at the leading edge and Share at the
-        /// trailing edge of the top bar, nothing else.
-        case zoom27
+        /// trailing edge of the top bar, nothing else. The chrome only: the
+        /// photo flies as on iOS 26.
+        case topBar27
     }
 
     /// iOS 26 opens on black with the chrome hidden; a tap shows it.
@@ -202,7 +205,7 @@ public enum ConversationPhotoViewerLayout {
         switch style {
         case .quickLook26:
             return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop, width: buttonSize, height: buttonSize)
-        case .zoom27:
+        case .topBar27:
             return CGRect(x: sides.left + sideInset, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
     }
@@ -212,7 +215,7 @@ public enum ConversationPhotoViewerLayout {
         case .quickLook26:
             // 48 pt, centered 52 pt above the bottom edge, 28 pt in.
             return CGRect(x: width - sides.right - 28 - 48, y: bottom - 52 - 24, width: 48, height: 48)
-        case .zoom27:
+        case .topBar27:
             return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
     }

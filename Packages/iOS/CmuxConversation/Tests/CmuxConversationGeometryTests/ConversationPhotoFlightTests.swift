@@ -58,11 +58,11 @@ import Testing
     /// (Aziz, 2026-12-14: "the bottom left quoted + button is unnecessary").
     @Test func viewerChromePerOS() {
         #expect(ConversationPhotoViewerLayout.opensWithChromeHidden(.quickLook26))
-        #expect(!ConversationPhotoViewerLayout.opensWithChromeHidden(.zoom27))
-        #expect(ConversationPhotoViewerLayout.closeFrame(.zoom27, width: 440, safeTop: 62) == CGRect(x: 16, y: 66, width: 44, height: 44))
-        #expect(ConversationPhotoViewerLayout.shareFrame(.zoom27, width: 440, safeTop: 62, bottom: 956) == CGRect(x: 380, y: 66, width: 44, height: 44))
-        #expect(!ConversationPhotoViewerLayout.showsTitle(.zoom27))
-        #expect(!ConversationPhotoViewerLayout.showsReply(.zoom27))
+        #expect(!ConversationPhotoViewerLayout.opensWithChromeHidden(.topBar27))
+        #expect(ConversationPhotoViewerLayout.closeFrame(.topBar27, width: 440, safeTop: 62) == CGRect(x: 16, y: 66, width: 44, height: 44))
+        #expect(ConversationPhotoViewerLayout.shareFrame(.topBar27, width: 440, safeTop: 62, bottom: 956) == CGRect(x: 380, y: 66, width: 44, height: 44))
+        #expect(!ConversationPhotoViewerLayout.showsTitle(.topBar27))
+        #expect(!ConversationPhotoViewerLayout.showsReply(.topBar27))
         #expect(ConversationPhotoViewerLayout.showsTitle(.quickLook26))
         #expect(ConversationPhotoViewerLayout.showsReply(.quickLook26))
         let reply = ConversationPhotoViewerLayout.replyFrame(bottom: 874)

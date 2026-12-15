@@ -14,9 +14,13 @@ import UIKit
 /// long press on the message still offers it. Dragging down shrinks the photo and fades the black
 /// veil; letting go flies it back into its bubble.
 ///
-/// iOS 27 (a real iPhone): UIKit's zoom transition carries the whole viewer,
-/// a rounded card, out of the bubble and back, and drags it down to dismiss;
-/// the chrome is a close button and Share at the ends of the top bar.
+/// iOS 27 (a real iPhone): the chrome is a close button and Share at the ends
+/// of the top bar. The photo flies and drags as on iOS 26, alone: UIKit's
+/// zoom transition carried the whole viewer page out of the bubble and back,
+/// and on the way back the page showed as a gray rounded rectangle around the
+/// photo, over the messages beside it (Aziz, 2026-12-15, from a recording of
+/// an iPhone: "there's a gray rect background when the video / image returns
+/// to position briefly").
 /// Pinch and double-tap zoom on both.
 ///
 /// A video opens the same way, out of its bubble's poster, and plays as it
@@ -66,7 +70,7 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         self.image = image
         videoURL = video
         if #available(iOS 27.0, *), !Self.forcesQuickLook26 {
-            style = .zoom27
+            style = .topBar27
         } else {
             style = .quickLook26
         }
@@ -99,18 +103,6 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// Quick Look brings the status bar back as soon as a drag starts (26.5,
     /// 60 fps: the second frame of the drag), not when the photo is let go.
     override var prefersStatusBarHidden: Bool { style == .quickLook26 && chromeHidden && dragStart == nil }
-
-    /// UIKit's zoom transition drives the presentation (iOS 27).
-    var usesSystemZoom: Bool { style == .zoom27 }
-
-    /// Where the bubble's photo lands in the viewer, for the zoom transition.
-    var photoAlignmentRect: CGRect {
-        view.layoutIfNeeded()
-        return imageView.convert(imageView.bounds, to: view)
-    }
-
-    /// The system drag to dismiss waits while the photo is zoomed in.
-    var allowsInteractiveDismiss: Bool { !isZoomed }
 
     /// The photo's on-screen view, the zoom flight's end point.
     var photoView: UIImageView { imageView }
@@ -172,12 +164,10 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(tap)
-        if !usesSystemZoom {
-            let drag = TouchUpPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
-            drag.delegate = self
-            drag.name = "conversation.photoViewer.dismissDrag"
-            view.addGestureRecognizer(drag)
-        }
+        let drag = TouchUpPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+        drag.delegate = self
+        drag.name = "conversation.photoViewer.dismissDrag"
+        view.addGestureRecognizer(drag)
         titleLabel.isHidden = !ConversationPhotoViewerLayout.showsTitle(style)
         let chrome: CGFloat = chromeHidden ? 0 : 1
         for view in chromeViews { view.alpha = chrome }
