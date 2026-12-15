@@ -303,9 +303,9 @@ public struct CodePasteButton: View {
                 code.wrappedValue = characters.pasted(pasted, into: code.wrappedValue, length: length)
             }
         }
+        .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .labelStyle(.titleAndIcon)
-        .tint(fill)
         .accessibilityIdentifier("codeBoxes.paste")
         .opacity(isShown ? 1 : 0)
         .allowsHitTesting(isShown)
