@@ -122,7 +122,15 @@ export function useHarnessUpdateList({
   useEffect(() => subscribeSkipped(() => setDismissedTick((tick) => tick + 1)), []);
   const dismiss = useCallback((id: string, latest: string) => {
     const stored = skip(id, latest);
-    if (!stored) setMemorySkipped((now) => (now[id] === latest ? now : { ...now, [id]: latest }));
+    if (stored) {
+      setMemorySkipped((now) => {
+        if (!(id in now)) return now;
+        const { [id]: _, ...rest } = now;
+        return rest;
+      });
+    } else {
+      setMemorySkipped((now) => (now[id] === latest ? now : { ...now, [id]: latest }));
+    }
   }, []);
   const start = useCallback(
     (id: string, latest: string, previous: string, reply?: Promise<unknown>) => {
@@ -162,7 +170,7 @@ export function useHarnessUpdateList({
       });
     // dismissedTick forces recomputation when another row or pane persists a skip to localStorage.
     void dismissedTick;
-    const skippedVersions = Object.keys(memorySkipped).length > 0 ? { ...memorySkipped, ...skipped() } : skipped();
+    const skippedVersions = Object.keys(memorySkipped).length > 0 ? { ...skipped(), ...memorySkipped } : skipped();
     for (const health of ownOnly ? [] : outdatedHarnesses(rows, skippedVersions, own ?? offer?.harness, offered)) {
       const id = health.id;
       const latest = health.latest ?? "";

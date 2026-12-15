@@ -510,3 +510,21 @@ test("dismiss is disabled while updating, works on failed rows, and calls offer.
   expect(view.names()).toEqual(["claude"]);
   expect(JSON.parse(localStorage.getItem(SKIPPED) ?? "{}")).toEqual({ openclaw: "1.2.3" });
 });
+
+test("dismissing still hides a row when localStorage.setItem throws over an older skipped version", async () => {
+  const view = await mount([openclaw, codex]);
+  localStorage.setItem(SKIPPED, JSON.stringify({ openclaw: "1.2.2" }));
+  await view.draw([openclaw, codex]);
+  expect(view.names()).toEqual(["openclaw", "codex"]);
+
+  const originalSetItem = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = () => {
+    throw new Error("QuotaExceededError");
+  };
+  try {
+    await view.click(view.rowOf("openclaw")!.querySelector("[data-harness-update-dismiss]"));
+    expect(view.names()).toEqual(["codex"]);
+  } finally {
+    localStorage.setItem = originalSetItem;
+  }
+});
