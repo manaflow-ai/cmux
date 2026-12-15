@@ -48,6 +48,18 @@ class PoolBuildPathScopeTests(unittest.TestCase):
         self.assertIn("cmux-tui", str(with_.get("sparse-checkout", "")))
         self.assertTrue(with_.get("sparse-checkout-cone-mode"))
 
+    def test_plan_scopes_to_ffi_root_in_sparse_checkout(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('rust-workspaces.py plan "$ROOT" --base "$base" --own-only', text)
+
+        rw = load_rust_workspaces()
+        # Simulate a sparse checkout where unrelated workspaces (e.g. Native/OptChat/chief-turn)
+        # are not materialized: planning only FFI_ROOT must not KeyError on missing roots.
+        planned = rw.plan_paths(ROOT, [f"{FFI_ROOT}/src/lib.rs"], own_only=True, only_root=FFI_ROOT)
+        self.assertEqual([j["root"] for j in planned], [FFI_ROOT])
+        skipped = rw.plan_paths(ROOT, ["README.md"], own_only=True, only_root=FFI_ROOT)
+        self.assertEqual(skipped, [])
+
 
 if __name__ == "__main__":
     unittest.main()

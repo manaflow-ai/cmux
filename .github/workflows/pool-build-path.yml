@@ -149,7 +149,7 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
-          jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$base" --own-only)
+          jobs=$(python3 .github/scripts/rust-workspaces.py plan "$ROOT" --base "$base" --own-only)
           if python3 -c 'import json, os, sys; sys.exit(0 if any(j["root"] == os.environ["ROOT"] for j in json.loads(sys.argv[1])) else 1)' "$jobs"; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
             echo "the change reaches $ROOT: compiling it"
