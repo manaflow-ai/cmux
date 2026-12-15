@@ -244,6 +244,9 @@ export function adjustsScrollOnResize(
 export type ResizeTraceEntry = {
   at: number;
   index: number;
+  key: VirtualItem["key"];
+  live?: number;
+  hold?: number;
   first: boolean;
   start: number;
   size: number;
@@ -274,6 +277,9 @@ export function resizeMovesScroll(
     trace.push({
       at: performance.now(),
       index: item.index,
+      key: item.key,
+      live: instance.scrollElement?.scrollTop,
+      hold: (instance as unknown as { _holdOffset?: number })._holdOffset,
       first,
       start: item.start,
       size: item.size,

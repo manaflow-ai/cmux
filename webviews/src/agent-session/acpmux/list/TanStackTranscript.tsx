@@ -96,13 +96,6 @@ import { viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
 import { pageScrollQuiet } from "../scrollQuiet";
-import {
-  type CommittedRow,
-  type PreCommitAnchor,
-  captureCommittedRows,
-  capturePreCommitAnchor,
-  computeRelativeAnchorTarget,
-} from "./prependAnchor";
 import { ReservePlanner } from "./reservePlanner";
 import { useListArrivals } from "./useListArrivals";
 import { KeepFrom, SeenRows, unloadedTurns } from "./useListClient";
@@ -546,32 +539,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // plays from them to the rows this commit placed. Without it the ended turn's lines drop in one frame
   // and the rows under them jump up by their height (chat-flow-shift-budget compaction-steer: 40 px).
   const turnEnd = useRef<{ capture?: TurnEndCapture; end?: TurnEndFold }>({});
-  const committedRowsRef = useRef<readonly CommittedRow[]>([]);
-  const preCommitAnchorRef = useRef<PreCommitAnchor | null>(null);
-  const topInsetRef = useRef(topInset);
   const readTurnEnd = useCallback((before: TurnRows, next: TurnRows) => {
-    const el = scroller.current;
-    if (
-      before.sessionId === next.sessionId &&
-      el &&
-      el.clientHeight > 0 &&
-      !releasedRef.current &&
-      !pendingScrollRef.current &&
-      !followingRef.current &&
-      !draggingThumbRef.current &&
-      !activeGlideRef.current &&
-      !pendingRailJumpRef.current &&
-      committedRowsRef.current.length > 0
-    ) {
-      preCommitAnchorRef.current = capturePreCommitAnchor(
-        before.sessionId,
-        el.scrollTop,
-        topInsetRef.current,
-        committedRowsRef.current,
-      );
-    } else {
-      preCommitAnchorRef.current = null;
-    }
     if (before.sessionId !== next.sessionId) {
       turnEnd.current.capture = undefined;
       return;
@@ -1043,7 +1011,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     newerRoomRef.current = newerRoomPx;
     holdOffsetRef.current = holdOffset;
     boxHeightRef.current = box.height;
-    topInsetRef.current = topInset;
   });
 
   const captureReadingAnchorFromLayout = useCallback(
@@ -1486,8 +1453,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     reservePlanner.reset(sessionId);
     pinnedAnchorRef.current = null;
     readingAnchorRef.current = null;
-    committedRowsRef.current = [];
-    preCommitAnchorRef.current = null;
     cancelResizeRestore();
     openAtSettleUntilRef.current = 0;
     disclosureOpenUntilRef.current = 0;
@@ -1756,13 +1721,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     checkOlder,
   ]);
 
-  // Atomically preserve the reader's live visual anchor across older-page prepends, olderRoom
-  // settlements, and above-viewport estimate-to-actual height changes. Uses the pre-commit snapshot
-  // captured by `<BeforeCommit>` right before DOM mutation so intervening upward wheel/momentum
-  // travel is never snapped back, and performs zero scrollTop writes when the anchor did not move.
+  // Keep the reader's place when only the older room changes (a page that settles its reserve without new rows) and
+  // when a pinned anchor (an open or a jump that landed) holds its row. Nothing else here moves the offset: a row that
+  // changes size is corrected by the list's resize rule as it is measured, and a page that lands is re-anchored by
+  // virtual-core from the live offset (useChatVirtualizer). A second pass from a snapshot taken at the commit corrected
+  // those again: a ResizeObserver correction moves `scrollTop` between commits, after the snapshot's rows were read,
+  // so every such resize moved the view twice (the scroll-up duress gate, WebKit: 79 reversals, up to 3256 px).
   useLayoutEffect(() => {
-    const preCommit = preCommitAnchorRef.current;
-    preCommitAnchorRef.current = null;
     const prev = prevAppliedOlderRef.current;
     prevAppliedOlderRef.current = { sessionId, room: olderRoomPx };
     const prevEdge = prevEdgeIdsRef.current;
@@ -1832,21 +1797,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             nextTop = Math.max(olderRoomPx, Math.min(ceiling, item.start - holdOffsetRef.current - pinned.screenY));
           }
         }
-      } else if (preCommit && preCommit.sessionId === sessionId) {
-        const anchorIdx = rowIndexOf(rows, preCommit.rowId);
-        if (anchorIdx !== undefined) {
-          const measurements = virtualApi.getMeasurements();
-          const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-          if (item) {
-            nextTop = computeRelativeAnchorTarget({
-              snapshot: preCommit,
-              postCommitStart: item.start - holdOffsetRef.current,
-              liveScrollTop: el.scrollTop,
-              olderRoomPx,
-              ceiling,
-            });
-          }
-        }
       } else if (olderChanged && !edgeKeysChanged) {
         // Only the room moved, so every row moved by `deltaOlder`: move the offset by exactly that from where the
         // reader is now. Not from `readingAnchorRef`: it is read at the last scroll event, and a wheel step moves
@@ -1867,17 +1817,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         minimapPlaced.current?.(nextTop);
       }
     }
-
-    committedRowsRef.current = released ? [] : captureCommittedRows(virtualItems, rows, holdOffset);
   }, [
     sessionId,
     olderRoomPx,
     released,
     pendingScroll,
     rows,
-    virtualItems,
-    totalSize,
-    holdOffset,
     virtualApi,
     writeProgrammaticScrollTop,
     applySubpixelLift,

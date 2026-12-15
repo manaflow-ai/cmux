@@ -1,19 +1,12 @@
 // l10n-allow-file: under-duress upward-scroll prepend snap-back test for TanStackTranscript.
 // Verifies:
-//   1. Pure unit invariants of `prependAnchor.ts` (zero write on absorbed prepend, exact relative
-//      delta on layout shift, zero snap-back of intervening upward wheel travel).
-//   2. Live React + TanStackTranscript test: scrolling up with intervening wheel movement before an
+//   Live React + TanStackTranscript test: scrolling up with intervening wheel movement before an
 //      older-page prepend commit produces ZERO backward snap-back (before: snapped back to stale
 //      readingAnchorRef scrollTop by the entire intervening wheel delta!) and activates pageScrollQuiet().
 import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  captureCommittedRows,
-  capturePreCommitAnchor,
-  computeRelativeAnchorTarget,
-} from "../src/agent-session/acpmux/list/prependAnchor";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { pageScrollQuiet, resetPageScrollQuietForTests } from "../src/agent-session/acpmux/scrollQuiet";
 
@@ -129,63 +122,7 @@ function makeRangeRows(from: number, to: number): AcpmuxRow[] {
   return rows;
 }
 
-describe("TanStackTranscript atomic pre-commit prepend anchor (zero snap-back)", () => {
-  test("prependAnchor performs zero scrollTop writes on absorbed prepend and preserves intervening upward wheel travel", () => {
-    const rows = Array.from({ length: 10 }, (_, i) => ({ id: `r-${i}` }));
-    const virtualItems = rows.map((_, i) => ({
-      index: i,
-      key: `s:r-${i}`,
-      start: 8000 + i * 100,
-      end: 8000 + (i + 1) * 100,
-      size: 100,
-      lane: 0,
-    }));
-    const committed = captureCommittedRows(virtualItems, rows, 0);
-
-    // Reader scrolled up from 8200 to 8110 (-90 px wheel delta) right before prepend commits.
-    const snapshot = capturePreCommitAnchor("s", 8110, 0, committed);
-    expect(snapshot).not.toBeNull();
-    expect(snapshot!.rowId).toBe("r-1");
-    expect(snapshot!.preCommitStart).toBe(8100);
-    expect(snapshot!.preCommitScrollTop).toBe(8110);
-
-    // Case 1: olderRoom absorbed the prepended page (postCommitStart === 8100, layoutShift === 0).
-    // Must return undefined (ZERO scrollTop write -> ZERO snap-back to stale 8200!).
-    expect(
-      computeRelativeAnchorTarget({
-        snapshot: snapshot!,
-        postCommitStart: 8100,
-        liveScrollTop: 8110,
-        olderRoomPx: 5000,
-        ceiling: 20_000,
-      }),
-    ).toBeUndefined();
-
-    // Case 2: olderRoom shifted by -240 px (postCommitStart === 7860, layoutShift === -240).
-    // Must target live 8110 - 240 = 7870 (preserving 100% of the -90 px upward wheel delta!).
-    expect(
-      computeRelativeAnchorTarget({
-        snapshot: snapshot!,
-        postCommitStart: 7860,
-        liveScrollTop: 8110,
-        olderRoomPx: 4760,
-        ceiling: 20_000,
-      }),
-    ).toBe(7870);
-
-    // Case 3: newly mounted historical row above viewport measured 220 px shorter than estimate
-    // (postCommitStart === 7880, layoutShift === -220). Must target 8110 - 220 = 7890 -> 0 px snap-back!
-    expect(
-      computeRelativeAnchorTarget({
-        snapshot: snapshot!,
-        postCommitStart: 7880,
-        liveScrollTop: 8110,
-        olderRoomPx: 5000,
-        ceiling: 20_000,
-      }),
-    ).toBe(7890);
-  });
-
+describe("TanStackTranscript older-page prepends (zero snap-back)", () => {
   test("live TanStackTranscript preserves upward wheel travel across 10 async older-page prepends with 0 px snap-back and activates pageScrollQuiet", async () => {
     const { win, flushRaf, flushRO } = setupDom();
     let clockNow = 1000;
