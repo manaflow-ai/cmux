@@ -54,10 +54,11 @@ public final class WrappedFixtureSource: WrappedSessionSource {
                       "Profile the terminal renderer", "Add dark mode to the docs site", "Triage the crash reports"]
         let days = count < 50 ? 40 : 340
         return (0..<count).map { index in
-            var day = Int(random.next() % UInt64(days))
+            // The first session opens the year (the first-chat card names it).
+            var day = index == 0 ? 0 : Int(random.next() % UInt64(days))
             // Autumn crunch: a third of the work lands in September to November.
-            if count >= 50, random.next() % 3 == 0 { day = 240 + Int(random.next() % 90) }
-            let hour = [9, 10, 11, 14, 15, 16, 20, 21, 21, 22, 22, 23, 1][Int(random.next() % 13)]
+            if count >= 50, index > 0, random.next() % 3 == 0 { day = 240 + Int(random.next() % 90) }
+            let hour = index == 0 ? 10 : [9, 10, 11, 14, 15, 16, 20, 21, 21, 22, 22, 23, 1][Int(random.next() % 13)]
             let created = calendar.date(byAdding: DateComponents(day: day, hour: hour, minute: Int(random.next() % 60)), to: start)!
             let pick = Int(random.next() % 100)
             var acc = 0

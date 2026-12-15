@@ -37,6 +37,9 @@ private struct WrappedRow: View {
     let store: AppStore
     @Environment(\.wrappedSource) private var source
     @State private var presented: WrappedPresentation?
+    #if DEBUG
+    @MainActor private static var openedAtLaunch = false
+    #endif
 
     /// The year Wrapped is about: last year's in January, this year's from February on.
     static func year(now: Date = Date(), calendar: Calendar = .current) -> Int {
@@ -71,7 +74,11 @@ private struct WrappedRow: View {
         }
         .onAppear {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-wrapped"), presented == nil { present() }
+            // Once per launch: the row appears again when Wrapped closes.
+            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-wrapped"), !Self.openedAtLaunch {
+                Self.openedAtLaunch = true
+                present()
+            }
             #endif
         }
     }

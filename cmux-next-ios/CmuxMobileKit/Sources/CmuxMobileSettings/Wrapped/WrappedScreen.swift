@@ -385,8 +385,11 @@ struct WrappedSummaryCard: View {
         }
         .frame(maxWidth: .infinity)
         .cmuxMobileSensoryFeedback(.success, trigger: shown)
-        .onAppear {
+        .task {
+            // After the card's first frame: the 1080×1920 render is not in the way of its entrance.
             image = WrappedShareImage.render(year: year, scheme: scheme)
+        }
+        .onAppear {
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.9, bounce: 0.3).delay(0.15)) { shown = true }
         }
         .onChange(of: scheme) { _, scheme in image = WrappedShareImage.render(year: year, scheme: scheme) }
