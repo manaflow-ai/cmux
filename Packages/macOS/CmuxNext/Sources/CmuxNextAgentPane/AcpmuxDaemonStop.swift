@@ -3,6 +3,50 @@ import Darwin
 import Foundation
 import os
 
+extension AcpmuxStatusClient {
+    /// `_acpmux/shutdown` to the daemon of `home`: it stops; agents under agent hosts keep
+    /// running for the next daemon. With `endAgents` (Quit Everything) they end, except the
+    /// agents of `keepSessions`. A daemon of another acpmux home on the socket belongs to
+    /// another app or tag and is never stopped: `.otherHome`.
+    /// `reason` names the trigger; the daemon logs it beside this app's executable, and the daily
+    /// count of the app's stops (leo-workspace tools/daemon_stops.py) sorts them by it. Required,
+    /// so no stop is added without saying why.
+    @concurrent static func shutdown(socketPath: String, home: URL, expectedPid: Int32? = nil, reason: String,
+                                     endAgents: Bool = false, keepSessions: [String] = [], deadline: Duration = .seconds(2)) async throws {
+        var params = try await shutdownParams(socketPath: socketPath, home: home, expectedPid: expectedPid, reason: reason, deadline: deadline)
+        if endAgents {
+            params["endAgents"] = true
+            params["keepSessions"] = keepSessions
+        }
+        _ = try await call(socketPath: socketPath, method: "_acpmux/shutdown", params: params, deadline: deadline)
+    }
+
+    /// `_acpmux/shutdown` with `swapIfReplaced` to the daemon of `home`, for one whose executable
+    /// an update replaced: an acpmux that has a build at its installed path swaps to it
+    /// make-before-break (`daemon/exe_swap.rs`) instead of stopping, and answers `swapping` (true
+    /// here): it serves until the new build takes the home, and serves on if it never does. One
+    /// from before the flag, or with no build to swap to, stops as ``shutdown`` asks (false).
+    @concurrent static func swapOrStop(socketPath: String, home: URL, expectedPid: Int32, reason: String,
+                                       deadline: Duration = .seconds(2)) async throws -> Bool {
+        var params = try await shutdownParams(socketPath: socketPath, home: home, expectedPid: expectedPid, reason: reason, deadline: deadline)
+        params["swapIfReplaced"] = true
+        let result = try await call(socketPath: socketPath, method: "_acpmux/shutdown", params: params, deadline: deadline)
+        return result["swapping"] as? Bool == true
+    }
+
+    @concurrent private static func shutdownParams(socketPath: String, home: URL, expectedPid: Int32?, reason: String,
+                                                   deadline: Duration) async throws -> [String: any Sendable] {
+        let running = try await status(socketPath: socketPath, deadline: deadline)
+        guard running.serves(home: home) else { throw Failure.otherHome(running.home ?? "") }
+        var params: [String: any Sendable] = ["reason": "app: " + reason]
+        if let expectedPid {
+            guard running.pid == expectedPid else { throw Failure.rpc("the daemon targeted for shutdown changed") }
+            params["expectedPid"] = expectedPid
+        }
+        return params
+    }
+}
+
 /// Stops this app's own acpmux daemon (SIGTERM) for a decided stop: an outdated daemon's restart
 /// (``AcpmuxHost/restartOutdatedAcpmux(sessionId:)``) or a version handoff whose ask went unanswered
 /// (``finishHandOff(_:pid:)``). The next lookup starts a new daemon, which adopts the agent hosts and

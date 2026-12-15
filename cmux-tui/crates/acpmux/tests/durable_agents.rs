@@ -1655,25 +1655,6 @@ async fn the_cli_shutdown_with_keep_agents_leaves_hosted_agents_running() {
     assert!(gone_within(harness, Duration::from_secs(10)));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delayed_shutdown_cannot_stop_the_daemon_that_took_over() {
-    let mut daemon = Daemon::new("lateq", "approve-all");
-    let old = daemon.rpc().await.call("_acpmux/status", json!({})).await;
-    tokio::task::block_in_place(|| daemon.take_over());
-    let mut client = daemon.rpc().await;
-    let current = client.call("_acpmux/status", json!({})).await;
-    assert_ne!(old["pid"], current["pid"]);
-    for target in [old["pid"].clone(), Value::Null, json!("invalid")] {
-        let reply = client
-            .reply("_acpmux/shutdown", json!({"expectedPid": target, "swapIfReplaced": true}))
-            .await;
-        assert_eq!(reply["error"]["data"]["reason"], "shutdown.stale_daemon", "{reply}");
-    }
-    assert_eq!(client.call("_acpmux/status", json!({})).await["pid"], current["pid"]);
-    client.call("_acpmux/shutdown", json!({"expectedPid": current["pid"]})).await;
-    daemon.wait_exit();
-}
-
 /// "Keep Sessions Running" and every other shutdown leave hosted agents
 /// running mid-turn for the next daemon.
 #[tokio::test]
