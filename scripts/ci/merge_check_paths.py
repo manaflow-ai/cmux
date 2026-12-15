@@ -120,16 +120,17 @@ class Api:
         self.repo = repo
         self.repo_dir = repo_dir
 
-    def gh(self, *args: str, source: bool = False) -> str:
+    def gh(self, *args: str) -> str:
         # The dispatch (-X POST) is asked again too: a timed-out dispatch may have started a run, so a second ask can
         # start a second one, and the gate waits for the run id the answered ask names. One spare run beats a
         # refused merge after 20 minutes of waiting.
         what = next((a for a in args if a.startswith("repos/")), args[0] if args else "")
         for attempt in range(1, GH_ATTEMPTS + 1):
             try:
-                # source=True: a read of repository source that local git could not answer. The gh-quota wrapper
-                # (cmux-gh) refuses those unless GLAEDA_GH_ALLOW_API_SOURCE=1 says git cannot answer it here.
-                env = {**os.environ, "GLAEDA_GH_ALLOW_API_SOURCE": "1"} if source else None
+                # A contents read is asked only after local git could not answer it. The gh-quota wrapper (cmux-gh)
+                # refuses an API read of source a checkout here holds unless GLAEDA_GH_ALLOW_API_SOURCE=1 says so.
+                env = ({**os.environ, "GLAEDA_GH_ALLOW_API_SOURCE": "1"}
+                       if any("/contents/" in arg for arg in args) else None)
                 out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=GH_TIMEOUT, env=env)
                 break
             except subprocess.TimeoutExpired:
@@ -197,7 +198,7 @@ class Api:
             return local
         try:
             return self.gh(f"repos/{self.repo}/contents/{CHECK_PATHS}?ref={branch}",
-                           "-H", "Accept: application/vnd.github.raw", source=True)
+                           "-H", "Accept: application/vnd.github.raw")
         except RateLimited:
             raise
         except Refused as error:

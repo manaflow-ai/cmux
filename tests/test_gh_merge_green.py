@@ -2818,7 +2818,10 @@ class MergedHeadChecksRegression(unittest.TestCase):
         for protected in (".github/workflows/cmux-next.yml", "scripts/ci/merge_freeze.py", "scripts/gh-merge-green"):
             with self.subTest(protected=protected), tempfile.TemporaryDirectory() as directory:
                 result, marker, log = self.run_merge(
-                    directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n", protected: "# changed\n"}, full=False)
+                    # The head's workflow is read from the fixture clone's git: a changed one still names the lanes.
+                    directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n",
+                                protected: (CMUX_NEXT_WORKFLOW if protected.endswith(".yml") else "") + "# changed\n"},
+                    full=False)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse(marker.exists())
                 self.assertIn("--only swift --base", log)
