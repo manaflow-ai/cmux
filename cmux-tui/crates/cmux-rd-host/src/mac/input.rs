@@ -15,6 +15,9 @@ use super::capture::Bounds;
 use super::keys::{key_code, modifier_flag};
 use super::sys::{self, cf, cg, event_type, CGEventFlags, CGEventRef, CGKeyCode, CGPoint};
 use crate::Res;
+use cmux_rd_core::scroll_phase::{
+    PhasedScroll, ScrollPost, FIELD_IS_CONTINUOUS, FIELD_MOMENTUM_PHASE, FIELD_SCROLL_PHASE,
+};
 use cmux_rd_proto::InputEvent;
 use std::collections::BTreeSet;
 
@@ -189,6 +192,8 @@ pub struct Injector {
     last_press: Option<(Instant, Button, CGPoint, i64)>,
     /// Fractions of a line or point not yet posted.
     scroll_rest: (i32, i32),
+    /// Phased (trackpad) scrolls: their remainder and phase rules.
+    phased: PhasedScroll,
 }
 
 impl Injector {
@@ -223,6 +228,7 @@ impl Injector {
             flags: CGEventFlags::empty(),
             last_press: None,
             scroll_rest: (0, 0),
+            phased: PhasedScroll::new(),
         })
     }
 
@@ -244,6 +250,11 @@ impl Injector {
                 }
             }
             InputEvent::Scroll { dx, dy, precise } => self.scroll(*dx, *dy, *precise),
+            InputEvent::ScrollPhased { dx, dy, precise, phase, momentum } => {
+                if let Some(post) = self.phased.step(*dx, *dy, *precise, *phase, *momentum) {
+                    self.post_scroll(post.x, post.y, *precise, Some(post));
+                }
+            }
             InputEvent::Key { usage, down } => self.key(*usage, *down),
             InputEvent::Text(text) => self.text(text),
             // Desktop sessions do not offer the input.service cap.
@@ -325,12 +336,23 @@ impl Injector {
         if whole_x == 0 && whole_y == 0 {
             return;
         }
+        self.post_scroll(whole_x, whole_y, precise, None);
+    }
+
+    /// Posts one scroll-wheel event of whole lines (points when `precise`); `phases` sets its
+    /// gesture, momentum and continuous fields (a phased scroll, possibly of zero deltas).
+    fn post_scroll(&self, whole_x: i32, whole_y: i32, precise: bool, phases: Option<ScrollPost>) {
         let unit = if precise { sys::SCROLL_UNIT_PIXEL } else { sys::SCROLL_UNIT_LINE };
         // SAFETY: a live source; the event is released by `Event`.
         let created = unsafe {
             cg::CGEventCreateScrollWheelEvent2(self.source, unit, 2, whole_y, whole_x, 0)
         };
         if let Some(event) = Event::new(created) {
+            if let Some(post) = phases {
+                event.set_field(FIELD_IS_CONTINUOUS, post.continuous);
+                event.set_field(FIELD_SCROLL_PHASE, post.scroll_phase);
+                event.set_field(FIELD_MOMENTUM_PHASE, post.momentum_phase);
+            }
             if let Route::Window { window, .. } = self.route {
                 // A process-routed scroll reaches its window only with a point and the window
                 // named (cmux Computer Use: AppKit and WebKit drop it otherwise).

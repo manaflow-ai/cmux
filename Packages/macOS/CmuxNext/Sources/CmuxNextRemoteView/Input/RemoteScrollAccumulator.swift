@@ -1,11 +1,13 @@
 public import AppKit
 
-/// Turns AppKit scroll deltas into `.scroll` events in hundredths, carrying
+/// Turns AppKit scroll deltas into scroll events in hundredths, carrying
 /// the sub-hundredth remainder so a slow trackpad gesture is not lost to
-/// rounding. The wire has no phase field, so phases act here: a new gesture
-/// (`began`, or the first momentum event) drops the previous remainder, and
-/// momentum events are sent like the gesture (the host sees one smooth
-/// stream; the viewer's momentum curve is kept).
+/// rounding: a new gesture (`began`, `mayBegin`, or the first momentum event)
+/// drops the previous remainder, and an end drops it after the event.
+/// `addPhased` also carries the raw phase bits for a host that posts them
+/// (`input.scroll_phase`); `add` makes the plain `.scroll` of the wire
+/// without phases, where momentum events are sent like the gesture (the host
+/// sees one smooth stream; the viewer's momentum curve is kept).
 public nonisolated struct RemoteScrollAccumulator: Sendable, Equatable {
     private var remainderX = 0.0
     private var remainderY = 0.0
@@ -19,6 +21,32 @@ public nonisolated struct RemoteScrollAccumulator: Sendable, Equatable {
         deltaX: Double, deltaY: Double, precise: Bool,
         phase: NSEvent.Phase, momentumPhase: NSEvent.Phase
     ) -> RemoteInputEvent? {
+        let (dx, dy) = advance(deltaX: deltaX, deltaY: deltaY, phase: phase, momentumPhase: momentumPhase)
+        guard dx != 0 || dy != 0 else { return nil }
+        return .scroll(dx: dx, dy: dy, precise: precise)
+    }
+
+    /// One scroll event for a host that takes phases (`input.scroll_phase`):
+    /// the hundredths `add` would send, with the raw `NSEvent.Phase` bits of
+    /// the gesture and its momentum. An event with a phase is sent even when
+    /// it moves nothing, so the host sees every begin, end and momentum
+    /// change (it decides what to post); nil only for a phaseless event (a
+    /// wheel) that moves nothing.
+    public mutating func addPhased(
+        deltaX: Double, deltaY: Double, precise: Bool,
+        phase: NSEvent.Phase, momentumPhase: NSEvent.Phase
+    ) -> RemoteInputEvent? {
+        let (dx, dy) = advance(deltaX: deltaX, deltaY: deltaY, phase: phase, momentumPhase: momentumPhase)
+        guard dx != 0 || dy != 0 || !phase.isEmpty || !momentumPhase.isEmpty else { return nil }
+        return .scrollPhased(dx: dx, dy: dy, precise: precise,
+                             phase: UInt8(truncatingIfNeeded: phase.rawValue),
+                             momentum: UInt8(truncatingIfNeeded: momentumPhase.rawValue))
+    }
+
+    /// Whole hundredths of this event, clamped to the wire's range; the rest carries.
+    private mutating func advance(
+        deltaX: Double, deltaY: Double, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase
+    ) -> (Int32, Int32) {
         if phase.contains(.began) || momentumPhase.contains(.began) || phase.contains(.mayBegin) {
             remainderX = 0
             remainderY = 0
@@ -33,8 +61,7 @@ public nonisolated struct RemoteScrollAccumulator: Sendable, Equatable {
             remainderX = 0
             remainderY = 0
         }
-        guard dx != 0 || dy != 0 else { return nil }
-        return .scroll(dx: Self.clamp(dx), dy: Self.clamp(dy), precise: precise)
+        return (Self.clamp(dx), Self.clamp(dy))
     }
 
     private static func clamp(_ value: Double) -> Int32 {

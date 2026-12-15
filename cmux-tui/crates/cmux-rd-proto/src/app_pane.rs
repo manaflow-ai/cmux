@@ -5,12 +5,22 @@
 
 use std::fmt;
 
-/// Bundle identifiers of cmux's own apps; their windows are never offered.
+/// Bundle identifiers of cmux's own apps; their windows are not offered, except a DEV build's.
 pub const OWN_BUNDLE_PREFIX: &str = "com.cmuxterm.";
+/// A cmux NEXT DEV build's bundle identifier (`com.cmuxterm.app.next.dev`, or it with a tag after a dot):
+/// its windows are offered, so a DEV build runs in an app pane of the app that is being worked on (Leo,
+/// 2026-12-15: "kinda cmuxception for dev iterations"). It is another process, so no pane shows itself.
+pub const DEV_BUNDLE: &str = "com.cmuxterm.app.next.dev";
+
+/// Whether `bundle` is a cmux DEV build's.
+pub fn is_dev_build(bundle: &str) -> bool {
+    bundle == DEV_BUNDLE
+        || bundle.strip_prefix(DEV_BUNDLE).is_some_and(|rest| rest.starts_with('.'))
+}
 
 /// Whether a window may be offered: on screen, the normal layer (0, not the menu bar, Dock or
 /// overlays), titled, and not one of `own_pids`' (the process asking and the app that ran it) or of
-/// a cmux app's.
+/// a cmux app's other than a DEV build's ([`is_dev_build`]).
 pub fn offered(
     on_screen: bool,
     layer: i64,
@@ -23,7 +33,7 @@ pub fn offered(
         && layer == 0
         && title.is_some_and(|t| !t.trim().is_empty())
         && !own_pids.contains(&pid)
-        && !bundle.is_some_and(|b| b.starts_with(OWN_BUNDLE_PREFIX))
+        && !bundle.is_some_and(|b| b.starts_with(OWN_BUNDLE_PREFIX) && !is_dev_build(b))
 }
 
 /// One window a Mac offers, front to back as the window server lists them.

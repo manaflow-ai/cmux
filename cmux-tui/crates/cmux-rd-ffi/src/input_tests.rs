@@ -38,6 +38,8 @@ fn blank(kind: u32) -> CmuxRdInputEvent {
         down: 0,
         precise: 0,
         service_flags: 0,
+        phase: 0,
+        momentum: 0,
     }
 }
 
@@ -241,11 +243,42 @@ fn stream_carrier_frames_each_packet() {
 }
 
 #[test]
+fn phased_scroll_events_carry_their_phases_and_refuse_unknown_bits() {
+    let h = input(CMUX_RD_CARRIER_STREAM);
+    let ended =
+        CmuxRdInputEvent { dy: -250, precise: 1, phase: 8, ..blank(CMUX_RD_INPUT_SCROLL_PHASED) };
+    // A momentum begin with no deltas is still an event (the host posts it).
+    let momentum =
+        CmuxRdInputEvent { precise: 1, momentum: 1, ..blank(CMUX_RD_INPUT_SCROLL_PHASED) };
+    assert_eq!(push(&h, &ended), (CMUX_RD_OK, 1));
+    assert_eq!(push(&h, &momentum), (CMUX_RD_OK, 2));
+    for bad in [
+        CmuxRdInputEvent { phase: 0x40, ..blank(CMUX_RD_INPUT_SCROLL_PHASED) },
+        CmuxRdInputEvent { momentum: 0x80, ..blank(CMUX_RD_INPUT_SCROLL_PHASED) },
+        CmuxRdInputEvent { precise: 2, ..blank(CMUX_RD_INPUT_SCROLL_PHASED) },
+    ] {
+        assert_eq!(push(&h, &bad).0, CMUX_RD_ERR_INVALID);
+    }
+    let sent = packets(&h, 0);
+    assert_eq!(sent.len(), 1);
+    let mut d = StreamDeframer::default();
+    d.extend(&sent[0]);
+    let (_, datagram) = d.next_frame().expect("frame").expect("complete");
+    assert_eq!(
+        decode(&datagram).events,
+        vec![
+            InputEvent::ScrollPhased { dx: 0, dy: -250, precise: true, phase: 8, momentum: 0 },
+            InputEvent::ScrollPhased { dx: 0, dy: 0, precise: true, phase: 0, momentum: 1 },
+        ]
+    );
+}
+
+#[test]
 fn bad_events_and_acks_are_refused() {
     assert!(cmux_rd_input_new(7, RESEND_US).is_null());
     let h = input(CMUX_RD_CARRIER_DATAGRAM);
     assert_eq!(push(&h, &blank(0)).0, CMUX_RD_ERR_INVALID);
-    assert_eq!(push(&h, &blank(6)).0, CMUX_RD_ERR_INVALID);
+    assert_eq!(push(&h, &blank(7)).0, CMUX_RD_ERR_INVALID);
     assert_eq!(push_text(&h, b""), CMUX_RD_ERR_INVALID);
     assert_eq!(push_text(&h, &[0xff, 0xfe]), CMUX_RD_ERR_INVALID);
     assert_eq!(push_text(&h, &[b'a'; CMUX_RD_INPUT_MAX_TEXT + 1]), CMUX_RD_ERR_INVALID);

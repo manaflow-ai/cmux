@@ -37,6 +37,21 @@ fn only_titled_normal_on_screen_windows_of_other_apps_are_offered() {
 }
 
 #[test]
+fn a_cmux_dev_build_is_offered_but_no_other_cmux_app_or_the_asking_one() {
+    let own = [100, 99];
+    let ok =
+        |pid: i32, bundle: &str| offered(true, 0, Some("cmux NEXT DEV"), pid, Some(bundle), &own);
+    assert!(ok(500, "com.cmuxterm.app.next.dev"));
+    assert!(ok(500, "com.cmuxterm.app.next.dev.pane-frames"));
+    assert!(!ok(500, "com.cmuxterm.app.next"));
+    assert!(!ok(500, "com.cmuxterm.app.next.nightly"));
+    assert!(!ok(500, "com.cmuxterm.app.next.devtools"));
+    assert!(!ok(500, "com.cmuxterm.app.next.screen-sharing"));
+    // A DEV build asking never offers its own windows.
+    assert!(!ok(99, "com.cmuxterm.app.next.dev"));
+}
+
+#[test]
 fn a_window_id_names_that_window_exactly() {
     let all = windows();
     assert_eq!(resolve(&all, Query::Window(13)).map(|w| w.id), Ok(13));

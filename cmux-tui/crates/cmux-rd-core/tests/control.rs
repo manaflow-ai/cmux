@@ -459,6 +459,28 @@ fn a_must_deliver_service_event_repeats_until_acknowledged() {
 }
 
 #[test]
+fn a_phased_scroll_end_repeats_until_acknowledged_and_a_change_does_not() {
+    use cmux_rd_proto::scroll_phase;
+    let phased =
+        |phase, momentum| InputEvent::ScrollPhased { dx: 0, dy: 0, precise: true, phase, momentum };
+    for end in [phased(scroll_phase::ENDED, 0), phased(0, scroll_phase::ENDED)] {
+        let mut s = InputSender::new();
+        s.push(end);
+        for _ in 0..10 {
+            assert_eq!(s.packet().expect("still queued").first_seq, 1);
+        }
+        s.ack(1);
+        assert!(s.packet().is_none());
+    }
+    let mut s = InputSender::new();
+    s.push(phased(scroll_phase::CHANGED, 0));
+    for _ in 0..MAX_SENDS {
+        assert!(s.packet().is_some());
+    }
+    assert!(s.packet().is_none());
+}
+
+#[test]
 fn a_plain_service_event_stops_after_three_sends() {
     let mut s = InputSender::new();
     s.push(InputEvent::Service { must_deliver: false, bytes: vec![1] });

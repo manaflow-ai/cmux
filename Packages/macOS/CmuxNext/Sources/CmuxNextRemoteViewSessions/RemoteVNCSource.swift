@@ -272,7 +272,8 @@ struct RemoteVNCInput {
             case .right: await client.button(.right, down: down)
             case .back, .forward: break
             }
-        case let .scroll(dx, dy, precise):
+        // VNC has no scroll phases: a phased scroll is a plain one.
+        case let .scroll(dx, dy, precise), let .scrollPhased(dx, dy, precise, _, _):
             let clicks = scroll.add(dx: dx, dy: dy, precise: precise)
             guard clicks.dx != 0 || clicks.dy != 0 else { return }
             await client.scroll(dx: clicks.dx, dy: clicks.dy)

@@ -15,6 +15,25 @@ pub mod service_flags {
     pub const MUST_DELIVER: u8 = 0b0000_0001;
 }
 
+/// AppKit `NSEvent.Phase` bits, as [`InputEvent::ScrollPhased`] carries them in `phase` (the
+/// gesture) and `momentum` (its inertia after the fingers lift). A decoder refuses other bits.
+pub mod scroll_phase {
+    /// `NSEvent.Phase.began`: fingers touched and moved; a new gesture.
+    pub const BEGAN: u8 = 1;
+    /// `NSEvent.Phase.stationary`: fingers rest without moving.
+    pub const STATIONARY: u8 = 2;
+    /// `NSEvent.Phase.changed`: the gesture (or its momentum) moved.
+    pub const CHANGED: u8 = 4;
+    /// `NSEvent.Phase.ended`: fingers lifted (or the momentum ran out).
+    pub const ENDED: u8 = 8;
+    /// `NSEvent.Phase.cancelled`: the system cancelled the gesture.
+    pub const CANCELLED: u8 = 16;
+    /// `NSEvent.Phase.mayBegin`: fingers touched without moving yet (stops a running momentum).
+    pub const MAY_BEGIN: u8 = 32;
+    /// Every defined bit.
+    pub const ALL: u8 = BEGAN | STATIONARY | CHANGED | ENDED | CANCELLED | MAY_BEGIN;
+}
+
 /// One viewer input event. Keys use USB HID usages (page << 16 | id), so the
 /// meaning does not depend on the viewer's keyboard layout; committed IME text
 /// travels as [`InputEvent::Text`].
@@ -40,6 +59,19 @@ pub enum InputEvent {
         precise: bool,
     },
     Text(String),
+    /// A trackpad scroll with its gesture phases (tag 6): `dx`, `dy` and `precise` as in
+    /// [`InputEvent::Scroll`]; `phase` and `momentum` the AppKit phase bits ([`scroll_phase`])
+    /// of the gesture and of its momentum, 0 for a wheel. The host posts the begin, end and
+    /// momentum events apps need to rubber-band and to stop or carry inertia, so an event may
+    /// carry zero deltas (a phase change alone). Sent only when both sides list the
+    /// `input.scroll_phase` cap; otherwise the viewer sends [`InputEvent::Scroll`].
+    ScrollPhased {
+        dx: i32,
+        dy: i32,
+        precise: bool,
+        phase: u8,
+        momentum: u8,
+    },
     /// A service-defined event (rd change C2, tag 0x80): opaque bytes the
     /// session's service (for example `rb/1`) interprets, applied in order
     /// and exactly once like every event. Sent only when both sides list the
@@ -64,6 +96,7 @@ const TAG_POINTER: u8 = 2;
 const TAG_BUTTON: u8 = 3;
 const TAG_SCROLL: u8 = 4;
 const TAG_TEXT: u8 = 5;
+const TAG_SCROLL_PHASED: u8 = 6;
 const TAG_SERVICE: u8 = 0x80;
 
 impl InputEvent {
@@ -74,6 +107,7 @@ impl InputEvent {
             Self::Pointer { .. } => 9,
             Self::Button { .. } => 3,
             Self::Scroll { .. } => 10,
+            Self::ScrollPhased { .. } => 12,
             Self::Text(text) => 3 + truncate_utf8(text, MAX_TEXT_BYTES).len(),
             Self::Service { bytes, .. } => 4 + bytes.len().min(MAX_SERVICE_BYTES),
         }
@@ -102,6 +136,14 @@ impl InputEvent {
                 out.extend_from_slice(&dy.to_le_bytes());
                 out.push(u8::from(*precise));
             }
+            Self::ScrollPhased { dx, dy, precise, phase, momentum } => {
+                out.push(TAG_SCROLL_PHASED);
+                out.extend_from_slice(&dx.to_le_bytes());
+                out.extend_from_slice(&dy.to_le_bytes());
+                out.push(u8::from(*precise));
+                out.push(*phase);
+                out.push(*momentum);
+            }
             Self::Text(text) => {
                 out.push(TAG_TEXT);
                 let bytes = truncate_utf8(text, MAX_TEXT_BYTES);
@@ -124,6 +166,11 @@ impl InputEvent {
             TAG_POINTER => Self::Pointer { x: r.i32()?, y: r.i32()? },
             TAG_BUTTON => Self::Button { button: r.u8()?, down: bool_byte(r.u8()?)? },
             TAG_SCROLL => Self::Scroll { dx: r.i32()?, dy: r.i32()?, precise: bool_byte(r.u8()?)? },
+            TAG_SCROLL_PHASED => {
+                let (dx, dy, precise) = (r.i32()?, r.i32()?, bool_byte(r.u8()?)?);
+                let (phase, momentum) = (phase_byte(r.u8()?)?, phase_byte(r.u8()?)?);
+                Self::ScrollPhased { dx, dy, precise, phase, momentum }
+            }
             TAG_TEXT => {
                 let len = r.u16()? as usize;
                 if len > MAX_TEXT_BYTES {
@@ -158,6 +205,14 @@ fn bool_byte(b: u8) -> Result<bool, DecodeError> {
         1 => Ok(true),
         _ => Err(DecodeError::Invalid("bool")),
     }
+}
+
+/// A phase byte of [`InputEvent::ScrollPhased`]: only [`scroll_phase::ALL`] bits.
+fn phase_byte(b: u8) -> Result<u8, DecodeError> {
+    if b & !scroll_phase::ALL != 0 {
+        return Err(DecodeError::Invalid("scroll phase"));
+    }
+    Ok(b)
 }
 
 /// The longest prefix of `text` that fits `max` bytes and ends on a character boundary.

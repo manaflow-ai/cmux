@@ -153,6 +153,8 @@ public final class MacScreenPane {
     private var replaySource: RemoteMovieReplaySource?
     /// The local session's server, for a window of this Mac (``init(local:window:name:preferences:)``); nil otherwise.
     let localHost: MacScreenLocalHost?
+    /// An app pane's follow through relaunches and resizes (``MacScreenAppPaneFollow``); nil otherwise.
+    var appPaneFollow: MacScreenAppPaneFollow?
 
     /// One of the user's devices from the device hub. Each stream is one
     /// approved session: `viewer` asks for it and hands its ticket's
@@ -202,6 +204,7 @@ public final class MacScreenPane {
         view.input.sink = sink
         wire(session)
         Self.prepareLocal(session, window: window, model: model, view: view)
+        setUpFollow()
     }
 
     /// A recorded screen share played through this pane's decoder and presenter with no peer
@@ -390,6 +393,7 @@ public final class MacScreenPane {
                 }
                 view.needsLayout = true
                 handlers.keyboardChanged()
+                followPhase(session)
                 observePhase(session)
             }
         }.registration.held
@@ -460,6 +464,7 @@ public final class MacScreenPane {
             session?.close()
         }
         localHost?.stop()
+        appPaneFollow?.stop()
         handlers.keyboardChanged()
     }
 
@@ -632,6 +637,7 @@ public final class MacScreenPaneView: NSView {
         let style = style
         chrome.toolbar.frame = toolbarFrame()
         capture.frame = screenRect
+        onScreenSize?(screenRect.size)
         layer?.backgroundColor = style.backdrop.color(chrome.toolbar.colors).cgColor
         // Auto streams at the pane's size; the next session (Connect, a quality change) reads it.
         let pixels = Int((screenRect.width * (window?.backingScaleFactor ?? 2)).rounded(.up))
@@ -727,6 +733,8 @@ public final class MacScreenPaneView: NSView {
 
     /// The input gate was synced (the pane tells the system shortcut tap).
     var onInputGateChange: (() -> Void)?
+    /// The screen area's size (points) at each layout (an app pane's window follows it).
+    var onScreenSize: ((CGSize) -> Void)?
 
     #if DEBUG
     /// Where the picture sits in the pane, for `debug.mac_screen`.

@@ -729,6 +729,10 @@ fn serve_session(
     }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);
+    // Trackpad phases and momentum, posted as CGEvent scroll phases (mac/input.rs).
+    if cfg!(target_os = "macos") {
+        host_caps.push(cmux_rd_core::service::caps::SCROLL_PHASE);
+    }
     // Clipboard text when the app's setup asks for it and this host has a clipboard it can
     // watch (macOS, an X display). A `view` scope session never offers it, and could never
     // apply or send one anyway: it never holds control (clipboard.rs).

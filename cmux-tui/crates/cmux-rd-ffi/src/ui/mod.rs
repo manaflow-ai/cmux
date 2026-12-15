@@ -21,6 +21,7 @@
 mod actions;
 mod agents;
 mod app_pane;
+mod app_pane_follow;
 mod buttons;
 mod card;
 mod home_sharing;
