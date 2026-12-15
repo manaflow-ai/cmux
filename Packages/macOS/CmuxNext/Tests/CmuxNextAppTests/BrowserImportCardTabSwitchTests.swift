@@ -70,6 +70,18 @@ import Testing
             return card.window?.parent === window && !card.isHiddenOrHasHiddenAncestor
         }
 
+        /// What the card's page and the card look like now (a diagnostic for a red run).
+        func why(_ card: NSView?) -> String {
+            let page = chrome.contentContainer
+            let shown = PageFloatingOverlays.shownArea(of: page)
+            let clips = CEFClipShape.clips(around: page).map { "\($0.rect)" }
+            return "card hidden \(card?.isHidden ?? false) anc \(card?.isHiddenOrHasHiddenAncestor ?? false) win \(card?.window != nil) parent \(card?.window?.parent === window) "
+                + "super \(card.map { String(describing: $0.superview) } ?? "nil") superHidden \(card?.superview?.isHidden ?? false) frame \(card?.frame ?? .zero) fit \(card?.fittingSize ?? .zero); "
+                + "chrome hidden \(chrome.isHidden) anc \(chrome.isHiddenOrHasHiddenAncestor) frame \(chrome.frame); "
+                + "page hidden \(page.isHidden) anc \(page.isHiddenOrHasHiddenAncestor) win \(page.window != nil) frame \(page.frame) inWin \(page.convert(page.bounds, to: nil)); "
+                + "shown visible \(shown.visible) cutouts \(shown.cutouts) clips \(clips); content \(String(describing: pane.content))"
+        }
+
         func tearDown() {
             chrome.hideCookieImportOffer()
             chrome.closePopupPanels()
@@ -83,7 +95,7 @@ import Testing
         let tab = Pane()
         defer { tab.tearDown() }
         let card = try #require(tab.offer())
-        #expect(tab.shows(card), "the card shows over its browser tab")
+        #expect(tab.shows(card), "the card shows over its browser tab: \(tab.why(card))")
 
         let clip = try #require(card.superview, "presented in its overlay clip")
         let other = NSView()
@@ -93,12 +105,7 @@ import Testing
 
         tab.pane.show(tab.chrome)
         tab.pane.layoutSubtreeIfNeeded()
-        #expect(tab.shows(card), """
-            its tab shows again, and so does the card: card window \(String(describing: card.window)) parent \(String(describing: card.window?.parent)), \
-            card hidden \(card.isHidden) in hidden \(card.isHiddenOrHasHiddenAncestor), superview \(String(describing: card.superview)), \
-            chrome window \(String(describing: tab.chrome.window)) hidden \(tab.chrome.isHiddenOrHasHiddenAncestor) superview \(String(describing: tab.chrome.superview)), \
-            content \(String(describing: tab.pane.content)), current card \(String(describing: tab.chrome.currentCookieImportCard)) same \(tab.chrome.currentCookieImportCard === card)
-            """)
+        #expect(tab.shows(card), "its tab shows again, and so does the card: \(tab.why(card))")
         // Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". A card
         // presented again moves its page to a new view, which draws a blank frame at full opacity.
         #expect(card.superview === clip, "it waited hidden in place: the same present, no blank frame")
@@ -110,12 +117,12 @@ import Testing
         let tab = Pane()
         defer { tab.tearDown() }
         let card = try #require(tab.offer())
-        #expect(tab.shows(card), "the card shows over its browser tab")
+        #expect(tab.shows(card), "the card shows over its browser tab: \(tab.why(card))")
         let page = UnpaintedPage()
         tab.pane.show(page)
         tab.pane.layoutSubtreeIfNeeded()
         #expect(!tab.chrome.isHidden, "the browser stays on screen until the page paints")
-        #expect(tab.shows(card), "and its card with it")
+        #expect(tab.shows(card), "and its card with it: \(tab.why(card))")
         page.paint()
         tab.pane.layoutSubtreeIfNeeded()
         #expect(tab.chrome.isHidden, "the browser is parked once the page painted")
@@ -131,7 +138,7 @@ import Testing
         tab.pane.show(page)
         tab.pane.layoutSubtreeIfNeeded()
         let card = try #require(tab.offer())
-        #expect(tab.shows(card), "the browser is still on screen under the hold, and so is its card")
+        #expect(tab.shows(card), "the browser is still on screen under the hold, and so is its card: \(tab.why(card))")
         page.paint()
         tab.pane.layoutSubtreeIfNeeded()
         #expect(!tab.shows(card), "the New Tab page shows: the card is not over it")
