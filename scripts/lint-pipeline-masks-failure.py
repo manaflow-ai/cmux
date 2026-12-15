@@ -584,14 +584,20 @@ def main(argv: list[str] | None = None) -> int:
         names = [p for p in git("ls-tree", "-r", "--name-only", a.rev).split("\n") if p and in_scope(p)]
         if a.paths:
             names = [p for p in names if any(p == q or p.startswith(q.rstrip("/") + "/") for q in a.paths)]
+        # A partial clone lacks some blobs: never fetch them one by one, count them as unread instead.
+        env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         proc = subprocess.run(["git", "cat-file", "--batch"], input="".join(f"{a.rev}:{p}\n" for p in names).encode(),
-                              capture_output=True, check=True)
-        buf, pos = proc.stdout, 0
+                              capture_output=True, env=env)
+        buf, pos, unread = proc.stdout, 0, 0
         for p in names:
-            header_end = buf.index(b"\n", pos)
+            header_end = buf.find(b"\n", pos)
+            if header_end < 0:
+                unread += 1
+                continue
             header = buf[pos:header_end].split()
             pos = header_end + 1
             if len(header) < 3 or header[1] != b"blob":
+                unread += 1
                 continue
             size = int(header[2])
             blob = buf[pos:pos + size]
@@ -600,6 +606,8 @@ def main(argv: list[str] | None = None) -> int:
                 total.extend(scan_text(p, blob.decode("utf-8")))
             except UnicodeDecodeError:
                 pass
+        if unread:
+            print(f"{LINT}: {unread} file(s) at {a.rev} were not in this clone and were not read", file=sys.stderr)
         paths = []
     else:
         paths = a.paths or git("ls-files").split("\n")
