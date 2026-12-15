@@ -182,10 +182,15 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
             const owner = owners.nth(index);
             await owner.scrollIntoViewIfNeeded();
             const row = owner.locator(surface.row).first();
-            const controls = row.locator(surface.controls);
+            const controls = row.locator(surface.controls).filter({ visible: true });
             const count = await controls.count();
             if (count === 0) continue;
             const where = `${surface.name} #${index}`;
+            // Every control named before any move, so a failure says which one the pointer is on instead.
+            await controls.evaluateAll(
+              (els, where) => els.forEach((el, i) => el.setAttribute("data-hover-probe", `${where}/${i}`)),
+              where,
+            );
             const content = await contentBox(page, owner, surface);
             if (!content) {
               failures.push(`${where}: no content box above its row`);
@@ -195,7 +200,6 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
             // Path: content -> gap -> each control.
             for (let at = 0; at < count; at++) {
               const control = controls.nth(at);
-              await control.evaluate((el, id) => el.setAttribute("data-hover-probe", id), `${where}/${at}`);
               for (const from of [
                 { x: content.x + content.width - 12, y: content.y + content.height / 2 },
                 { x: content.x + 12, y: content.y + content.height / 2 },
