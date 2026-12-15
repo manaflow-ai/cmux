@@ -124,12 +124,8 @@ JIT_ARM_JOBS = frozenset({'sentry-dsyms-nightly', 'sign-release-notes', 'publish
 
 
 def hosted_route(name: str, attempt: object) -> str:
-    """The label a hosted tail or loop job resolves to on a manaflow-ai run at `attempt`: the nightly's reserved Linux
-    label on every attempt. GitHub-hosted Ubuntu starts nothing in manaflow-ai, and since #75351 (2026-12-06) the
-    `nightly-jit-runs-on` anchor names RESERVED_LINUX: only GCP VMs serve the JIT label, offline under the cost
-    ceiling, while the owned elastic runners serve RESERVED_LINUX, which no PR job may name either
-    (tests/test_ci_nightly_labels_reserved.py)."""
-    return RESERVED_LINUX
+    """Source admission shares the publisher's reserved route. Other loop and tail jobs keep their route."""
+    return CMUX_LINUX if name == 'admit-nightly-next-source' else RESERVED_LINUX
 
 
 # Runner preflight left the reserved Linux label for the nightly-only Mac pool (RFD 0021 step 2: on
@@ -1313,6 +1309,19 @@ class SourceAdmission(unittest.TestCase):
         for result in ('failure', 'cancelled', 'skipped'):
             with self.subTest(result=result):
                 self.assertFalse(self.enabled(name, {'needs.runner-preflight.result': result}))
+
+    def test_admission_uses_the_publication_control_runner(self):
+        job = DOC['jobs'][self.job_name]
+        self.assertEqual(job['permissions'], {'contents': 'read'})
+        self.assertEqual(job['environment'], {'name': 'release-next', 'deployment': False})
+        self.assertEqual(job['needs'], ['decide', 'resolve-nightly-cmux-tui-client'])
+        selector = parse_expression(runs_on_text(job, self.job_name).removeprefix('${{').removesuffix('}}'))
+        for owner, expected in (('manaflow-ai', CMUX_LINUX), ('fork', 'ubuntu-24.04')):
+            for attempt in (1, 2):
+                ctx = {**self.context, 'github.repository_owner': owner, 'github.run_attempt': attempt}
+                with self.subTest(owner=owner, attempt=attempt):
+                    self.assertEqual(evaluate(selector, ctx), expected)
+        self.assertFalse(self.enabled(self.job_name, {'github.repository': 'fork/cmux'}))
 
     def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
         self.assertTrue(self.enabled(self.job_name, {}))
