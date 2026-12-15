@@ -25,8 +25,16 @@ import Testing
         return (view, ids)
     }
 
-    private func room(_ slots: Int) -> CGFloat {
-        PaneToolbarView.trailingGap + CGFloat(slots) * Metrics.tabBarControlSide + CGFloat(max(0, slots - 1)) * PaneToolbarView.toolGap
+    /// A chat tool's square: the web header's `--grid-pill` (#77412), smaller than the tab row's square.
+    private var toolSide: CGFloat { PaneToolbarHeaderGlyph.side }
+
+    /// How far the trailing chat tool sits past the trailing gap, so its center stays on the pane's control column.
+    private var nudge: CGFloat { max(0, (Metrics.tabBarControlSide - toolSide) / 2) }
+
+    /// Room for `slots` chat tools and `pins` pinned buttons (a tab row square each), the trailing gap included.
+    private func room(_ slots: Int, pins: Int = 0) -> CGFloat {
+        PaneToolbarView.trailingGap + CGFloat(slots) * toolSide + CGFloat(pins) * Metrics.tabBarControlSide
+            + CGFloat(max(0, slots + pins - 1)) * PaneToolbarView.toolGap
     }
 
     @Test func toolsFoldBrowserThenTerminalThenChangesThenSessionInfoNeverMore() {
@@ -35,7 +43,7 @@ import Testing
         #expect(shown(at: room(3)).ids == ["inspector", "changes", "chat-menu"])
         #expect(shown(at: room(2)).ids == ["inspector", "chat-menu"])
         #expect(shown(at: room(1)).ids == ["chat-menu"])
-        #expect(shown(at: 1).ids == ["chat-menu"], "More stays even with no room")
+        #expect(shown(at: 1).ids == [], "with no room at all More hides rather than draw over the tabs")
     }
 
     /// The folded tools are the ones the chat's "..." lists, in the row's order.
@@ -47,13 +55,13 @@ import Testing
     /// Between whole slots the next button in the fold narrows by exactly the overflow, so the row fills its room at
     /// every width and the last button stays on the pane's edge.
     @Test func theEdgeButtonNarrowsPointByPoint() {
-        let side = Metrics.tabBarControlSide, gap = PaneToolbarView.toolGap
+        let side = toolSide, gap = PaneToolbarView.toolGap
         var lastBrowser = side
         for step in stride(from: CGFloat(1), to: side + gap, by: 3) {
             let width = room(5) - step
             let (view, _) = shown(at: width)
             let browser = view.nativeButtons[3], more = view.nativeButtons[4]
-            #expect(abs(more.frame.maxX - (width - PaneToolbarView.trailingGap)) < 0.01, "More keeps the trailing slot")
+            #expect(abs(more.frame.maxX - (width - PaneToolbarView.trailingGap + nudge)) < 0.01, "More keeps the trailing slot")
             if !browser.isHidden {
                 #expect(browser.frame.width <= lastBrowser)
                 lastBrowser = browser.frame.width
@@ -66,8 +74,8 @@ import Testing
     /// Pins fold after every chat tool but More.
     @Test func pinnedButtonsFoldLast() {
         let pin = PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "square.split.2x1", shortcut: nil)
-        #expect(shown(at: room(2), pins: [pin]).ids == ["splitRight", "chat-menu"])
-        #expect(shown(at: room(3), pins: [pin]).ids == ["splitRight", "inspector", "chat-menu"])
+        #expect(shown(at: room(1, pins: 1), pins: [pin]).ids == ["splitRight", "chat-menu"])
+        #expect(shown(at: room(2, pins: 1), pins: [pin]).ids == ["splitRight", "inspector", "chat-menu"])
         #expect(shown(at: room(1), pins: [pin]).ids == ["chat-menu"])
     }
 
