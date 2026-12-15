@@ -30,7 +30,7 @@ public final class RemoteLayerEmbeddedApp {
     /// nothing, and `whenShown` is never called.
     public func startIfAsked(arguments: [String] = CommandLine.arguments, whenShown: (@escaping @MainActor () -> Void) -> Void,
                                     window: @escaping @MainActor () -> NSWindow?) {
-        guard helper == nil, let path = listenPath(in: arguments) else { return }
+        guard helper == nil, let path = Self.listenPath(in: arguments) else { return }
         whenShown { [weak self] in self?.adopt(window(), listen: path) }
     }
 
