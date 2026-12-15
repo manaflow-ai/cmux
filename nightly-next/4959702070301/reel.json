@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "build": "4959702070301",
+  "notes": "notes/4959702070301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 84745,
+      "title": "test(cef): hidden workspace pages are counted back at their reveal, not the next motion frame (swift test base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84764,
+      "title": "test(UnsentDraftTests): a New Tab page takes no window leftover as its draft, as #68054 made it",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84694,
+      "title": "perf(ci): scope pool-build-path.yml to cmux-app-ffi reach and sparse-checkout",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84748,
+      "title": "test(next tab search): count the chats the builder names by their page lookup, not the untitled fallback",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84768,
+      "title": "test(AgentPaneAttachmentViewReplayTests): the persisted non-default view is strip, as #76452 made inline the default",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84640,
+      "title": "perf(chat): resolve Find presentation only for matching runs, 515 → 3 ancestor lookups",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84502,
+      "title": "test(cmux-git): differential proptest + cargo-fuzz for the #84266 SWAR parsers",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84690,
+      "title": "ci: resolve notice toolchains before parallel cargo trees",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84723,
+      "title": "test(favicons): the write-cost test compares the file as written, not decoded and encoded again (swift test base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84508,
+      "title": "nightly: bound artifact downloads on the signing Macs (deltas, live-code variant)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84797,
+      "title": "measure: Rust compile-time profile and per-crate pass scripts",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84186,
+      "title": "perf(webviews): defer Chat Find match scanning with React 19 useDeferredValue",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84186/hv-54afed843cdc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 83766,
+      "title": "Update When Idle test: advance only once both hold timers sleep",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84741,
+      "title": "test(AgentPaneCloudSignInTests): a failed set up's acpmux code is the reply's userMessage",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84688,
+      "title": "ci: distinguish the nightly handoff repository check from runner labels",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84765,
+      "title": "test(agent pane gestures): the gated mode in two gesture tests is one that widens permissions",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84747,
+      "title": "test(next settings): a submenu row's AppKit submenuAction: is no action of its own",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84744,
+      "title": "test(next design): an empty settings file is the flat chrome, where the default corner is off",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84742,
+      "title": "test(pages): the document-start theme test reads Chromium's wrapped script (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84423,
+      "title": "ci: add opt-in changed-files-only PR format autofix workflow",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84728,
+      "title": "measure: force quit with agents at work, base against head, recorded",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84718,
+      "title": "cmux-doctor: scroll-hot rule flags flushSync and layout reads after a DOM write, not every read",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82985,
+      "title": "CmuxAuthRuntime: sign-in code exchange through the egress gate (base red: egress gate guard)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84702,
+      "title": "agent bridge contract: list render.load, which the app serves since #81325",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84750,
+      "title": "Route perf cron plan off saturated Linux pool",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84779,
+      "title": "tests: sync test_publish_app_token_workflow.py with cmux-infra's copy",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84364,
+      "title": "Name GitHub Copilot (OpenCode) and OpenRouter login commands, and read a Models connection as signed in",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84649,
+      "title": "perf(transcript): reuse recorded row spans, 100k → 1 prefix and 0 suffix reads",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84471,
+      "title": "evals/computer-use: multi-agent tier, two agents, two windows and a person, leases off and on",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84686,
+      "title": "webviews: the first-user journey reads BUNDLED_MODEL_CATALOG from bundledModelCatalog.ts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84788,
+      "title": "docs(findings): native 120 Hz tracking areas and main-thread hot frames",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84717,
+      "title": "DemandTimer: an injected clock's deadline is read at the schedule, not when its task starts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84709,
+      "title": "AgentChatDotFollowsRingTests: turns() makes its store instead of calling itself (swift test shard 7 SIGSEGV)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84692,
+      "title": "measure: debug_link arms for swift-driver file hashing and cross-module incremental builds",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76299,
+      "title": "Backdrop art export: read the download base and the daily rotation from cmux-design-core (base red)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84677,
+      "title": "Update preflight: a 0 free-space reading is unknown, not a full disk (swift test base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84737,
+      "title": "test(LayoutMotionJudge): the native judge reads a declaration's strict, as the pages' judge does (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84710,
+      "title": "test(ThemeFavoritesSettingTests): a light/dark pair turns each side on its own (#80076) (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84280,
+      "title": "test(cmux-next): WebDevOverride repick pages are loaded before the live loop reloads them",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84639,
+      "title": "test: keep iOS App Review family assertions formatting-tolerant",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84699,
+      "title": "cmux-next: test the titlebar arrows walk workspaces and the Chief clicked in the sidebar",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84455,
+      "title": "code-index: Swift SCIP index per feat-cmux-next commit from the live-code seed's index store",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84725,
+      "title": "test(MachineIconTests): the machine header menu has no Customize row since #76346 (swift test base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84724,
+      "title": "test(browser): restored tabs in RestoredPageLastFrameTests carry their tab_ resource id (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84153,
+      "title": "CEF pane host: an end-of-turn block does nothing once its runtime is gone",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84528,
+      "title": "browser: navigate answers once its page has loaded, and says when it has not",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84591,
+      "title": "acpmux role ls: list roles held on other machines from the hub book",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84110,
+      "title": "Fix overlapping chat text when the next turn arrives (CMUX-896)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84110/hv-cdaf8e56d189-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84485,
+      "title": "App pane option 3: cmux hands a cooperating app its IOSurfaces; Doom draws straight into them (cmux-app-surface)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83683,
+      "title": "updater: Restart to Update installs when the simulated relaunch cannot run (tip Swift reds)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84697,
+      "title": "tab-switch: keep the app and acpmux logs in report.tgz",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84160,
+      "title": "perf(webviews): replace O(N*M) LCS table in artifacts lineDiff with linear-space Myers diff",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84160/hv-850cc37c0a82-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84311,
+      "title": "perf(files): the Markdown outline's scroll fades stop re-rendering on every scroll event (115 → 0 commits per 120 scrolls)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83726,
+      "title": "perf(computer-use): stream benchmark resource accounting",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84680,
+      "title": "test: Upgrade to cmux Pro opens cmux.com/next/pricing (#80046)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84687,
+      "title": "bench: require a window and preserve how reboot launches settled",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84660,
+      "title": "gallery advisory: a quota 403 in mark-stale is neutral, not a red check",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84628,
+      "title": "perf(host-frames): 128-byte cache-line-padded lock-free SPSC frame ring",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82841,
+      "title": "Subagent pane: never show its subagent under a spare's fallback chat",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82841/hv-5f7f0e937573-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84461,
+      "title": "test(terminal-projection): differential proptest + fuzz target for the #84296 row-at-a-time feed",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82694,
+      "title": "Composer: drop the machine chip's dead leftovers; measure the crown's column alignment",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82694/session-info-row-click.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84439,
+      "title": "perf(webviews): thread rail waves read ticks from an index, not querySelector per frame",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84606,
+      "title": "perf(chat): copy live output items on demand, 34,600 → 1 arrays",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84642,
+      "title": "acpmux: retry untried idle chats after a held eviction batch",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83965,
+      "title": "cmux-next tests: restore the DesignSettings a test found, not a guessed default",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84558,
+      "title": "acpmux: picker load-state contract test (cmux#84290)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84576,
+      "title": "perf(transcript): find selection endpoints in one pass, 199,981 → 100,000 ID reads",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84576/hv-93b85c30f9e2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84299,
+      "title": "perf(acpmux): use copy-on-write cloning (fclonefileat / FICLONE) in home_fs::copy",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84322,
+      "title": "perf(acpmux): indexed O(log N) LRU/due queue, O(1) disk totals, and zero-alloc head sizing in peer_snapshot",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84517,
+      "title": "perf(transcript): defer selection IDs until Copy, 100k rows 7.98 → 1.01 ms",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84517/hv-4b10e1faf555-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 82968,
+      "title": "iPhone host: the app tells hostd where its Chief owner listens once it is connected",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
