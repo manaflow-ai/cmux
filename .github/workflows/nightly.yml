@@ -2510,6 +2510,7 @@ jobs:
         if: steps.source-pack.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: ${{ steps.source-name.outputs.name }}
@@ -3379,6 +3380,7 @@ jobs:
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
@@ -3389,6 +3391,7 @@ jobs:
           overwrite: true
       - name: Upload signed app for the verify job (retry)
         if: "!cancelled() && steps.upload-signed-app-for-the-verify-job.outcome == 'failure' && (!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *signed-app-artifact
@@ -3400,11 +3403,13 @@ jobs:
       - name: Upload the signed unnotarized app
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' && (steps.notarize-nightly.outcome != 'success' || steps.notarize-nightly.outputs.submission_pending == 'true')"
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: cmux-nightly-signed-unnotarized-${{ matrix.variant }}
           overwrite: true
           path: ${{ runner.temp }}/signed-unnotarized/*.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
       - name: Package signed fast dogfood DMG
@@ -3492,10 +3497,11 @@ jobs:
         id: upload-nightly-variant-artifacts
         continue-on-error: true
         if: *notary-pending-if
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
-          compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
+          compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ steps.rc-dmg-alias.outputs.exclude }}
@@ -3506,6 +3512,7 @@ jobs:
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *rc-variant-upload
       - name: Upload fast arm64 dogfood artifact
@@ -6830,9 +6837,11 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &one-up-variant
           name: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && 'cmux-nightly-feed-files-arm64' || 'cmux-nightly-variant-arm64' }}
+          compression-level: 0
           path: |
             final-dmg/*
             !final-dmg/${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
@@ -6842,6 +6851,7 @@ jobs:
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *one-up-variant
       - name: Upload tested DMG digests
