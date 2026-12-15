@@ -891,8 +891,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_job_wait_rescue.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_owned_job_wait_rescue.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_nightly_cmux_tui_client_download.py"
