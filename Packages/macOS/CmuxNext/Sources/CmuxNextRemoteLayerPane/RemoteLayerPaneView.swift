@@ -3,6 +3,7 @@ public import CmuxNextDesign
 package import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
+import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import QuartzCore
 
@@ -261,26 +262,46 @@ public final class RemoteLayerPaneView: NSView {
         var geometry = actual
         var fenced = !live
         var ahead = 0
+        var again = false
         if predicting, live, sizePredictor.predicts {
-            let nanos = UInt64(max(period > 0.002 ? period : 1.0 / 60, 0) * 1e9)
+            let nanos = UInt64((period > 0.002 ? period : 1.0 / 60) * 1e9)
             guard let plan = sizePredictor.plan(actual, sent: lastGeometry, now: now, deadline: deadline, period: nanos) else {
-                logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
-                return
+                return logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
             }
             geometry = plan.geometry
             ahead = plan.ahead
             if plan.correction, sizePredictor.fencesCorrections { fenced = true }
+            // A hit sent again: only to carry a fence for this commit, which the helper answers once its picture of this
+            // size (drawn since the step before) is committed.
+            if plan.hit, sizePredictor.fencesHits { fenced = true; again = true }
+            schedulePauseCheck()
         }
-        guard geometry != lastGeometry else {
-            logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
-            return
+        guard again || geometry != lastGeometry else {
+            return logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
         }
         logStep(actual, sent: geometry, now: now, deadline: deadline, live: live, ahead: ahead)
-        let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
+        let sizeChanged = again || geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
         let root = root
         session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: !fenced,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+    }
+
+    private var pauseGeneration = 0
+    private let pauseTimer = DemandTimer(owner: "remote-layer.predict-pause")
+
+    /// The drag stopped between steps with a predicted size at the helper: the pane's own goes.
+    private func schedulePauseCheck() {
+        guard let at = sizePredictor.pauseCheck else { return }
+        pauseGeneration += 1
+        let generation = pauseGeneration
+        let now = DispatchTime.now().uptimeNanoseconds
+        pauseTimer.schedule(after: .nanoseconds(Int64(at > now ? at - now : 0))) { @MainActor [weak self] in
+            guard let self, self.pauseGeneration == generation,
+                  let geometry = self.sizePredictor.pausedGeometry(now: DispatchTime.now().uptimeNanoseconds) else { return }
+            self.resizeLog.add(["k": "pause", "t": DispatchTime.now().uptimeNanoseconds])
+            self.sendGeometry(geometry, predicting: false)
+        }
     }
 
     private func logStep(_ actual: RemoteLayerMessage.Geometry, sent: RemoteLayerMessage.Geometry?, now: UInt64, deadline: UInt64, live: Bool,

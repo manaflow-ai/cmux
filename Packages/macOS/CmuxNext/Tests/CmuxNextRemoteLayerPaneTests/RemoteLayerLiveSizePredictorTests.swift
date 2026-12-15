@@ -134,6 +134,37 @@ struct RemoteLayerLiveSizePredictorTests {
         #expect(!plans.isEmpty)
     }
 
+    /// With fenced hits, the step a prediction was for sends the same geometry again, to carry the fence for its commit.
+    @Test func withFencedHitsAHitGoesAgain() {
+        let predictor = RemoteLayerLiveSizePredictor()
+        predictor.predicts = true
+        predictor.fencesHits = true
+        var sent: RemoteLayerMessage.Geometry?
+        let steps = Self.drag(predictor, steps: 6, sent: &sent) { 400 + 2 * Double($0) }
+        #expect(steps[2].1?.geometry.width == 406)
+        #expect(steps[2].1?.hit == false)
+        #expect(steps[3].1?.geometry.width == 406)
+        #expect(steps[3].1?.hit == true)
+        #expect(steps[5].1?.hit == true)
+        #expect(predictor.hits == 2)
+    }
+
+    /// The person held still between steps with a predicted size at the helper: the pane's own goes, once.
+    @Test func aPauseAfterAPredictionSendsThePanesOwnGeometry() {
+        let predictor = RemoteLayerLiveSizePredictor()
+        predictor.predicts = true
+        var sent: RemoteLayerMessage.Geometry?
+        _ = Self.drag(predictor, steps: 5, sent: &sent) { 400 + 2 * Double($0) }
+        #expect(sent?.width == 410)
+        let last: UInt64 = 1_000_000 + 4 * Self.step
+        #expect(predictor.pauseCheck.map { $0 > last + 2 * Self.step } == true)
+        #expect(predictor.pausedGeometry(now: last + 1_000_000) == nil)
+        #expect(predictor.pausedGeometry(now: last + 20_000_000)?.width == 408)
+        #expect(predictor.pauses == 1)
+        #expect(predictor.pausedGeometry(now: last + 30_000_000) == nil)
+        #expect(predictor.pauseCheck == nil)
+    }
+
     @Test func theLogKeepsEntriesOnlyWhileOn() {
         let log = RemoteLayerResizeLog()
         log.add(["k": "step"])
