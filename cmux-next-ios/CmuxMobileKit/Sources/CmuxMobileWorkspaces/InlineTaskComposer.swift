@@ -45,6 +45,7 @@ struct InlineTaskComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
+    @State private var usingCamera = false
     /// Photos and files still being read (send waits for them).
     @State private var loadingAttachments = 0
     /// Why the last picked file wasn't added (too large, unreadable, over the limit).
@@ -86,7 +87,7 @@ struct InlineTaskComposer: View {
     private var hasDraft: Bool { !draft.trimmedPrompt.isEmpty }
     private var hasAttachments: Bool { !draft.images.isEmpty || !draft.files.isEmpty || loadingAttachments > 0 }
     /// A picker is up: it takes the keyboard, and the composer stays open under it.
-    private var picking: Bool { choosingPhotos || choosingFiles }
+    private var picking: Bool { choosingPhotos || choosingFiles || usingCamera }
     private var attaching: InlineComposerAttaching { InlineComposerAttaching(creator: creator) }
 
     var body: some View {
@@ -129,7 +130,14 @@ struct InlineTaskComposer: View {
             if !now, expanded { focused = true }
         }
         .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                          maxSelectionCount: attaching.photoRoom, matching: .images)
+                          maxSelectionCount: attaching.libraryRoom, matching: .any(of: [.images, .videos]))
+        .fullScreenCover(isPresented: $usingCamera) {
+            CameraPicker { photo in
+                // task-owner: the camera photo's encode.
+                Task { await attaching.addCameraPhoto(photo, loading: $loadingAttachments) }
+            }
+            .ignoresSafeArea()
+        }
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             // task-owner: the files' reads, for this pick only.
@@ -139,7 +147,7 @@ struct InlineTaskComposer: View {
             guard !items.isEmpty else { return }
             photoItems = []
             // task-owner: the photos' encodes, for this pick only.
-            Task { await attaching.addPhotos(items, loading: $loadingAttachments) }
+            Task { attachRefusal = await attaching.addLibraryItems(items, loading: $loadingAttachments) }
         }
         .onChange(of: expanded) { _, now in
             if focused != now { focused = now }
@@ -357,10 +365,23 @@ struct InlineTaskComposer: View {
     /// Attach: photos (library or the clipboard's) and files, sent with the first message.
     private var attachMenu: some View {
         Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
-                .disabled(attaching.photosFull)
+            Button("Photos & Videos", systemImage: "photo.on.rectangle") { choosingPhotos = true }
+                .disabled(attaching.photosFull && attaching.filesFull)
                 .accessibilityIdentifier("workspaces.inlineComposer.attach.photos")
-            Button("Choose Files", systemImage: "folder") { choosingFiles = true }
+            if CameraPicker.isAvailable {
+                Button("Camera", systemImage: "camera") { usingCamera = true }
+                    .disabled(attaching.photosFull)
+                    .accessibilityIdentifier("workspaces.inlineComposer.attach.camera")
+            } else {
+                // Simulators and devices without a camera: say why instead of failing on tap.
+                Button {} label: {
+                    Label("Camera", systemImage: "camera")
+                    Text("No camera on this device")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.camera")
+            }
+            Button("Files", systemImage: "folder") { choosingFiles = true }
                 .disabled(attaching.filesFull)
                 .accessibilityIdentifier("workspaces.inlineComposer.attach.files")
             if UIPasteboard.general.hasImages {

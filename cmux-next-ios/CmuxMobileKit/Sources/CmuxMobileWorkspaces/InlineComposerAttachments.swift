@@ -1,38 +1,74 @@
 #if os(iOS)
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private let theme = CmuxMobileTheme.standard
 
 /// What the inline composer's attach menu adds to the draft (``WorkspaceCreator/taskDraft``'s
-/// photos and files): photos go to the agent as images with the first message, files are
-/// uploaded to the chat's folder on the Mac and named in it (``AgentTask``). Aziz, 2026-12-14:
-/// "when the composer is focused we should show an option to attach things like files and images".
+/// photos and files): photos (the library's, the camera's, the clipboard's) go to the agent as
+/// images with the first message; videos from the library and files are uploaded to the chat's
+/// folder on the Mac and named in it (``AgentTask``), as the chat composer sends a video. Aziz,
+/// 2026-12-14: "attach things like files and images", "photos videos and files and camera".
+/// The camera takes photos only: recording a video with its sound needs the microphone, which
+/// the app doesn't ask for (no NSMicrophoneUsageDescription since 2026-12-03).
 @MainActor
 struct InlineComposerAttaching {
     let creator: WorkspaceCreator
 
     var photosFull: Bool { creator.taskDraft.images.count >= TaskDraft.imageLimit }
     var filesFull: Bool { creator.taskDraft.files.count >= TaskDraft.fileLimit }
-    var photoRoom: Int { max(1, TaskDraft.imageLimit - creator.taskDraft.images.count) }
+    /// The library picker's most picks: the room left for photos and for videos (files) together.
+    var libraryRoom: Int {
+        max(1, TaskDraft.imageLimit - creator.taskDraft.images.count + TaskDraft.fileLimit - creator.taskDraft.files.count)
+    }
 
-    /// Picked photos, encoded as agents take them, up to the limit. `loading` counts the ones
-    /// still being read (send waits for them).
-    func addPhotos(_ items: [PhotosPickerItem], loading: Binding<Int>) async {
-        let room = TaskDraft.imageLimit - creator.taskDraft.images.count
-        let items = Array(items.prefix(max(0, room)))
+    /// Picked photos and videos, up to their limits: a photo encoded as agents take one, a video
+    /// read as a file (copied out of the picker, at most ``TaskDraft/maxFileBytes``). `loading`
+    /// counts the ones still being read (send waits for them). Returns why the last one wasn't
+    /// added.
+    func addLibraryItems(_ items: [PhotosPickerItem], loading: Binding<Int>) async -> String? {
+        var refusal: String?
         loading.wrappedValue += items.count
         for item in items {
             defer { loading.wrappedValue -= 1 }
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                guard !filesFull else { refusal = "A task takes up to \(TaskDraft.fileLimit) files and videos."; continue }
+                guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                    refusal = "Couldn't read the video."
+                    continue
+                }
+                let read = await TaskFileReader.read(movie.url)
+                // The copy is read into the draft (or refused): it isn't needed after.
+                try? FileManager.default.removeItem(at: movie.url.deletingLastPathComponent())
+                switch read {
+                case .success(let file) where !filesFull: creator.taskDraft.files.append(file)
+                case .success: break
+                case .failure(let reason): refusal = reason.message
+                }
+                continue
+            }
+            guard !photosFull else { refusal = "A task takes up to \(TaskDraft.imageLimit) photos."; continue }
             guard let data = try? await item.loadTransferable(type: Data.self),
                   let image = await TaskImageEncoder.encode(data),
-                  creator.taskDraft.images.count < TaskDraft.imageLimit else { continue }
+                  !photosFull else { continue }
             creator.taskDraft.images.append(image)
         }
+        return refusal
+    }
+
+    /// A photo the camera took, encoded as a picked one is.
+    func addCameraPhoto(_ photo: UIImage, loading: Binding<Int>) async {
+        guard !photosFull, let data = photo.jpegData(compressionQuality: 0.9) else { return }
+        loading.wrappedValue += 1
+        defer { loading.wrappedValue -= 1 }
+        guard let image = await TaskImageEncoder.encode(data), !photosFull else { return }
+        creator.taskDraft.images.append(image)
     }
 
     /// The pasteboard's images, encoded as picked photos are.
@@ -65,7 +101,7 @@ struct InlineComposerAttaching {
                 refusal = reason.message
             }
         }
-        if urls.count > room { refusal = "A task takes up to \(TaskDraft.fileLimit) files." }
+        if urls.count > room { refusal = "A task takes up to \(TaskDraft.fileLimit) files and videos." }
         return refusal
     }
 }
@@ -162,7 +198,7 @@ struct InlineComposerPhoto: View {
     }
 }
 
-/// One attached file: a document glyph and its name.
+/// One attached file or video: its kind's glyph and its name.
 struct InlineComposerFile: View {
     let file: TaskFile
     let disabled: Bool
@@ -171,7 +207,7 @@ struct InlineComposerFile: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             HStack(spacing: 8) {
-                Image(systemName: "doc.text")
+                Image(systemName: AgentVideo.isVideoName(file.name) ? "film" : "doc.text")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(theme.colors.label2.color)
                     .accessibilityHidden(true)

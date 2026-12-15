@@ -141,7 +141,7 @@ final class InlineTaskComposerUITests: XCTestCase {
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
-            let app = launch(environment: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "2", "CMUX_MOBILE_TASK_DRAFT_FILES": "1"])
+            let app = launch(environment: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "2", "CMUX_MOBILE_TASK_DRAFT_FILES": "2"])
             XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
             let count = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.attachmentCount").firstMatch
             XCTAssertTrue(count.waitForExistence(timeout: 5), "the capsule counts the draft's attachments at rest\n\(app.debugDescription)")
@@ -154,7 +154,7 @@ final class InlineTaskComposerUITests: XCTestCase {
             let photos = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.photo")
             let files = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.file")
             XCTAssertEqual(photos.count, 2, "both photos in the strip")
-            XCTAssertEqual(files.count, 1, "the file in the strip")
+            XCTAssertEqual(files.count, 2, "the file and the video in the strip")
             waitForField(app).typeText("match this design")
             settle()
             shoot(app, "\(mode)-11-open-with-attachments")
@@ -163,8 +163,9 @@ final class InlineTaskComposerUITests: XCTestCase {
             XCTAssertTrue(waitUntil { photos.count == 1 }, "the photo is removed")
 
             attach.tap()
-            XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5), "the attach menu offers photos\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["Choose Files"].exists, "and files")
+            XCTAssertTrue(app.buttons["Photos & Videos"].waitForExistence(timeout: 5), "the attach menu offers photos and videos\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Camera"].exists, "the camera (off on a simulator, which has none)")
+            XCTAssertTrue(app.buttons["Files"].exists, "and files")
             settle()
             shoot(app, "\(mode)-12-attach-menu")
             // Dismissing the menu leaves the composer open.
