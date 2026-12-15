@@ -45,7 +45,7 @@ def command(argv: list[str], root: Path, env: dict[str, str]) -> float:
         # restoring source or deleting its private build state.
         try:
             os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         try:
             process.wait(timeout=10)
@@ -54,7 +54,7 @@ def command(argv: list[str], root: Path, env: dict[str, str]) -> float:
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             process.wait()
         raise

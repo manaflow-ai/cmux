@@ -710,7 +710,7 @@ FAKE_RISK_GH = textwrap.dedent("""\
         sys.exit(1)
     if sys.argv[1:3] == ["pr", "view"]:
         print(os.environ.get("CURRENT_LABELS", ""))
-    elif ("--add-label" in sys.argv and os.environ.get("MISSING_LABELS")
+    elif (sys.argv[1:4] == ["api", "-X", "POST"] and sys.argv[4].endswith("/labels") and os.environ.get("MISSING_LABELS")
           and not any(c["args"][:2] == ["label", "create"] for c in calls)):
         sys.exit(1)
     """)
@@ -795,13 +795,15 @@ class RiskTierCalls(unittest.TestCase):
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", CURRENT_LABELS="risk:low")
         writes = [c for c in calls if c["args"][:2] != ["pr", "view"]]
         self.assertEqual([c["token"] for c in writes], ["workflow", "workflow"])
-        self.assertIn("--remove-label", writes[0]["args"])
-        self.assertIn("--add-label", writes[1]["args"])
+        # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so every edit failed).
+        self.assertEqual(writes[0]["args"][:4], ["api", "-X", "DELETE", f"repos/{REPO}/issues/7/labels/risk:low"])
+        self.assertEqual(writes[1]["args"][:4], ["api", "-X", "POST", f"repos/{REPO}/issues/7/labels"])
+        self.assertIn("labels[]=risk:normal", writes[1]["args"])
 
     def test_a_missing_label_is_created_then_added(self) -> None:
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", MISSING_LABELS="1")
         self.assertEqual(sum(c["args"][:2] == ["label", "create"] for c in calls), 4)
-        self.assertEqual(sum("--add-label" in c["args"] for c in calls), 2)
+        self.assertEqual(sum(c["args"][:3] == ["api", "-X", "POST"] for c in calls), 2)
 
     def test_a_refused_app_read_reads_the_labels_on_the_workflow_token(self) -> None:
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", FAIL_READ_TOKEN="app",

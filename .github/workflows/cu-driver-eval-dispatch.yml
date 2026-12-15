@@ -2,11 +2,14 @@ name: cu driver eval dispatcher
 
 # HQ#7146 G3a. Leo, 2026-11-05: "honestly i'd rather us look at lot more at Petal and stuff like we
 # ought to be able to get a lot more efficient and start going towards crazy stuff... after being able
-# to do the basics end to end and adding eval measurements, ofc". The Computer Use driver eval
-# (feat-cmux-next's cu-driver-eval.yml, scripts/measure/cu-driver-eval/README.md) lives only on
-# feat-cmux-next, and scheduled workflows run only from the default branch. Once a day this file on
-# main starts it on feat-cmux-next, unless a run is already pending. Report only: nothing reads its
-# result but the next run's summary diff.
+# to do the basics end to end and adding eval measurements, ofc". The Computer Use eval
+# (feat-cmux-next's cu-driver-eval.yml: the evals/computer-use hill-climb suite, suite=cueval of
+# scripts/measure/cu-driver-bench.sh) lives only on feat-cmux-next, and scheduled workflows run only
+# from the default branch. Once a day this file on main starts it on feat-cmux-next. A day it starts
+# nothing is red, never green: from 2026-11-19 (cmux#37003 removed the eval workflow) this job found no
+# workflow, printed "no cu driver eval to start" and passed every day, so Computer Use had no eval for
+# weeks behind a green check (run 49528324291). A run still pending from the day before is red too: an
+# eval runs under 7 h, so one a day later is stuck, and waiting on it starts nothing.
 on:
   schedule:
     - cron: "17 11 * * *"
@@ -20,20 +23,24 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   dispatch:
     if: github.repository == 'manaflow-ai/cmux'
     # It holds the cmux-bot App key, so no variable may move it (tests/test_ci_fork_runner_routing.py), and it
     # takes an owned one-job JIT VM, the nightly/cron label (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     permissions:
       actions: write
       contents: read
     timeout-minutes: 20
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -100,7 +107,7 @@ jobs:
           permission-actions: write
           permission-contents: read
 
-      - name: Start the cu driver eval on feat-cmux-next unless one is pending
+      - name: Start the cu driver eval on feat-cmux-next, or fail
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
@@ -111,14 +118,13 @@ jobs:
             const { owner, repo } = context.repo;
             const source = 'feat-cmux-next';
             const workflow = 'cu-driver-eval.yml';
-            // feat-cmux-next dropped its cu-driver-eval.yml in cmux#37003 (the Rust Computer Use
-            // engine). Without that copy GitHub answers a dispatch with 422 "does not have
-            // 'workflow_dispatch' trigger", which turned every daily tick red. Say so instead.
+            // Every path that starts no eval fails the job: a day without a Computer Use eval is
+            // never green.
             try {
               await github.rest.repos.getContent({ owner, repo, path: `.github/workflows/${workflow}`, ref: `refs/heads/${source}` });
             } catch (error) {
               if (error.status !== 404) throw error;
-              core.notice(`${source} has no ${workflow} (removed in cmux#37003); no cu driver eval to start`);
+              core.setFailed(`${source} has no ${workflow}; no Computer Use eval started today. Restore it (it runs scripts/measure/cu-driver-bench.sh suite=cueval) or point this dispatcher at its replacement.`);
               return;
             }
             for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
@@ -126,7 +132,8 @@ jobs:
                 owner, repo, workflow_id: workflow, branch: source, status, per_page: 5,
               });
               if (data.total_count > 0) {
-                core.notice(`A cu driver eval run is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
+                const run = data.workflow_runs[0];
+                core.setFailed(`cu driver eval run ${run.id} (${run.html_url}) is still ${status} from ${run.created_at}; no eval started today. A run a day old is stuck: cancel it or find what holds it.`);
                 return;
               }
             }

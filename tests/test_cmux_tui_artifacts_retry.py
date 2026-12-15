@@ -38,7 +38,7 @@ def job(job_id, conclusion):
 
 def started(job_id, conclusion):
     """A job a runner took: it has a runner name and steps."""
-    return {**job(job_id, conclusion), "runner_name": "cmux-gcp-lane-build-x64-3", "runner_id": 41,
+    return {**job(job_id, conclusion), "runner_name": "cmux-need-l-3", "runner_id": 41,
             "steps": [{"name": "Set up job", "conclusion": "success"}]}
 
 
@@ -83,6 +83,21 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(decision.action, "refuse")
         self.assertIn("immutable", decision.reason)
         self.assertIn("job 2", decision.reason)
+
+    def test_a_missing_local_action_is_not_retried(self):
+        # nightly-next run 49101962571 (2026-12-13): the tree preflight's checkout left out
+        # .github/actions/ci-infra-lay; attempt 2 failed identically.
+        note = {"title": "", "message": "Can't find 'action.yml', 'action.yaml' or 'Dockerfile' under "
+                "'/w/cmux/cmux/.github/actions/ci-infra-lay'. Did you forget to run actions/checkout before "
+                "running your local action?"}
+        decision = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure"), job(3, "failure")),
+                                {2: [note], 3: []})
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("job 2", decision.reason)
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+        other = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure")),
+                             {2: [{"title": "", "message": "Process completed with exit code 1."}]})
+        self.assertEqual(other.action, "rerun-failed-jobs")
 
     def test_attempt_cap(self):
         self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(job(2, "failure")), {2: []}).action, "skip")
@@ -201,7 +216,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(cancelled.action, "skip")
 
     def test_a_run_cancelled_before_a_runner_took_it_is_retried(self):
-        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-gcp-lane-build-x64 from
+        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-need-l from
         # 02:34Z, the queue janitor cancelled it at 04:33Z with no runner, and nothing reran it, so the commit
         # never got a manifest or the mac-live.json `cmux app try` reads. The rerun is attempt 2 (Blacksmith).
         preflight = {**job(99, "cancelled"), "name": "cmux-tui tree preflight", "runner_name": "", "steps": []}

@@ -539,19 +539,19 @@ class JanitorSnapshot(unittest.TestCase):
 
 # The pull-request lane, wherever its event condition puts it: compile admission
 # also takes it for main's full-suite dispatch (#14158), where the inputs are empty.
-PR_ROUTE = re.compile(r"&& \((?P<lane>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*vars\.MACOS_RUNNER_PR[^()]*)\)")
+PR_ROUTE = re.compile(r"&& \((?P<lane>(?:[^()]|\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\))*vars\.MACOS_RUNNER_PR[^()]*)\)")
 
 
 def retry_lane(key: str) -> str:
     """The pull-request lane of the job whose owned_jobs key is `key`."""
-    return (f"(github.run_attempt > 2 && github.triggering_actor == 'github-actions[bot]' || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
-            "|| inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
+    return (f"(github.run_attempt > 2 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
+            "|| inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
 
 
 def root_lane(key: str) -> str:
     """retry_lane() for a root job: the root label, when the picker named one, before the pool label."""
-    return (f"(github.run_attempt > 2 && (github.triggering_actor == 'github-actions[bot]' || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
-            "|| inputs.pr_root_runner || inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
+    return (f"(github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
+            "|| inputs.pr_root_runner || inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
 
 
 def gui_lane(key: str) -> str:
@@ -561,8 +561,8 @@ def gui_lane(key: str) -> str:
 
 def side_lane(key: str) -> str:
     """retry_lane() for a side lane: the side label, when the picker named one, before the pool label."""
-    return (f"(github.run_attempt > 2 && github.triggering_actor == 'github-actions[bot]' || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
-            "|| inputs.pr_side_runner || inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
+    return (f"(github.run_attempt > 2 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || !contains(inputs.pr_owned_jobs, {key})) && inputs.pr_retry_runner "
+            "|| inputs.pr_side_runner || inputs.pr_runner || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'")
 
 
 def warm_lane(index: str = "") -> str:
@@ -875,7 +875,7 @@ class OwnedPools(unittest.TestCase):
         snap = fleet(busy=11)
         snap["pools"][LIGHT] = {"queued": 0, "running": 0}
         slots = json.dumps({MINI: 11, LIGHT: 3})
-        bot = pool.RESCUE_ACTOR
+        bot = "github-actions[bot]"
         for actor in (bot, "", "teamleaderleo", "github-actions"):
             choice = owned_choice(snap, owned_slots=slots, attempt=2, actor=actor)
             self.assertEqual(choice.runner, LIGHT, actor)
@@ -895,7 +895,7 @@ class OwnedPools(unittest.TestCase):
                       head="someone/cmux", default="", pins={})
         self.assertFalse(fork.runner.startswith("glaeda-"))
         # The workflows ask who started a later re-run: only github-actions[bot]'s goes to Blacksmith.
-        self.assertIn("github.run_attempt > 2 && github.triggering_actor == 'github-actions[bot]'",
+        self.assertIn("github.run_attempt > 2 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)",
                       (WORKFLOWS / "ci.yml").read_text())
         # main() reads the attempt and the actor Actions sets on every step.
         fresh = snap
@@ -1062,7 +1062,7 @@ class OwnedPools(unittest.TestCase):
                 {"id": 7, "run_attempt": 1, "status": "in_progress",
                  "head_repository": {"id": 8}, "repository": {"id": 5}, "event": "pull_request"},
                 {"id": 8, "run_attempt": 2, "status": "in_progress", **same,
-                 "triggering_actor": {"login": pool.RESCUE_ACTOR}},
+                 "triggering_actor": {"login": "github-actions[bot]"}},
                 {"id": 9, "run_attempt": 1, "status": "in_progress", **same},
                 # Main's full-suite dispatch is routed and looked up like a pull request.
                 {"id": 10, "run_attempt": 1, "status": "in_progress", **dispatch},
@@ -1255,8 +1255,8 @@ class OwnedPools(unittest.TestCase):
     def test_a_host_fault_retry_past_attempt_two_skips_the_owned_pool(self):
         # github-actions[bot]'s attempt 3 is the rescue moving a job stuck or refused on attempt 2
         # (pool.host_fault_retry()); its attempt 2 picks like attempt 1.
-        self.assertEqual(owned_choice(fleet(), attempt=2, actor=pool.RESCUE_ACTOR).runner, MINI)
-        choice = owned_choice(fleet(), attempt=3, actor=pool.RESCUE_ACTOR)
+        self.assertEqual(owned_choice(fleet(), attempt=2, actor="github-actions[bot]").runner, MINI)
+        choice = owned_choice(fleet(), attempt=3, actor="github-actions[bot]")
         self.assertEqual(choice.runner, LARGE)
         self.assertTrue(choice.reason.startswith("retry attempt 3; "), choice.reason)
 
@@ -1271,7 +1271,7 @@ class OwnedPools(unittest.TestCase):
                          LARGE)
 
     def test_retry_with_only_owned_pools_keeps_todays_route(self):
-        choice = owned_choice(fleet(), order=MINI, attempt=3, actor=pool.RESCUE_ACTOR)
+        choice = owned_choice(fleet(), order=MINI, attempt=3, actor="github-actions[bot]")
         self.assertEqual((choice.runner, choice.xcode_app), ("", ""))
         self.assertIn("no ephemeral pool", choice.reason)
 
@@ -1300,8 +1300,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual((first["runner"], first["persistent"], first["retry_runner"]), (MINI, "true", LARGE))
         self.assertEqual(first["jobs"], "1")
         # The bot's attempt 2 is placed like attempt 1; its attempt 3 is the rescue's move to Blacksmith.
-        self.assertEqual(self.output(2, actor=pool.RESCUE_ACTOR)["persistent"], "true")
-        retried = self.output(3, actor=pool.RESCUE_ACTOR)
+        self.assertEqual(self.output(2, actor="github-actions[bot]")["persistent"], "true")
+        retried = self.output(3, actor="github-actions[bot]")
         self.assertEqual((retried["runner"], retried["persistent"], retried["retry_runner"]), (LARGE, "false", ""))
         # A person's full re-run (after a code failure) picks the fleet again.
         self.assertEqual(self.output(2, actor="teamleaderleo")["persistent"], "true")
@@ -1985,6 +1985,26 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.slots('{"std": 50, "root-std": 19, "gui-std": 10}', PR_XCODE)[gui], 10)
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
+
+    def test_gui_jobs_take_mac_gui_while_an_office_runner_carries_it(self):
+        """2026-12-09: all 5 runners of glaeda-gui-std-xcode-27.2 held, 7 GUI jobs queued 36 min, 9 mac-gui online."""
+        gui = GUI_MINI
+        rooted = pool.Choice(MINI, PR_XCODE, "", LARGE, 5, root_runner=ROOT_MINI, root_budget=3)
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10, "mac-gui": 9}), "mac-gui")
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, "mac-gui": 9}), "mac-gui")
+        # None online on mac-gui: the versioned label as before; no root runner or a Blacksmith pick: none.
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10}), gui)
+        self.assertEqual(pool.gui_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 50, "mac-gui": 9}), "")
+        self.assertEqual(pool.gui_runner(pool.Choice(LARGE, "", ""), {MINI: 50, "mac-gui": 9}), "")
+        # The live read counts mac-gui on office runners only; an AWS runner carrying it adds no office capacity.
+        office = {"status": "online", "busy": True, "labels": [{"name": "mac-gui"}, {"name": "glaeda-gui-light-xcode-26.6"}]}
+        aws = {"status": "online", "busy": False, "labels": [{"name": "mac-gui"}, {"name": "glaeda-aws-gui-std-xcode-26.6"}]}
+        held = {"status": "offline", "busy": False, "labels": [{"name": gui}, {"name": "mac-gui"}]}
+        routed = pool.routing_slots("{}", PR_XCODE, [office, aws, held])
+        self.assertEqual(routed.get("mac-gui"), 1)
+        self.assertNotIn(gui, routed)
+        self.assertEqual(pool.gui_runner(rooted, routed), "mac-gui")
+        self.assertEqual(pool.routing_slots("{}", PR_XCODE, [aws, held]).get("mac-gui", 0), 0)
 
     def test_no_root_count_keeps_the_pool_label(self):
         choice = owned_choice(fleet(busy=0), jobs=4, root_jobs=2)
@@ -2941,7 +2961,7 @@ class Wiring(unittest.TestCase):
             # The Claude wrapper, a side lane: the light side label when the picker put it there, else the side
             # label first.
             "ci.yml": "(contains(needs.changes.outputs.macos_pr_light_side_jobs, ' claude-wrapper ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner) || needs.changes.outputs.macos_pr_runner "
-                      "|| vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'",
+                      "|| vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_PR || 'blacksmith-6vcpu-macos-15'",
             # Compile admission (and its CMUX_PRODUCT_RUNNER mirror) and
             # tests-build-and-lag each test their own owned_jobs key, and are
             # root jobs; the side lanes are not. tests-build-and-lag is a GUI
@@ -2960,13 +2980,13 @@ class Wiring(unittest.TestCase):
                                             "[format('shard-{0}', matrix.shard)] "
                                             # The Mac grant (cmuxterm-hq#16502): "" while scripts/ci/mac-grants.json is off.
                                             "|| github.event_name == 'pull_request' && inputs.pr_grant != '' && fromJSON(inputs.pr_grant) "
-                                            "|| (github.run_attempt > 2 && (github.triggering_actor == 'github-actions[bot]' || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
+                                            "|| (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
                                             "format(' shard-{0} ', matrix.shard))) && inputs.pr_retry_runner "
                                             "|| inputs.pr_shard_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}")
         wrapper = self.workflow("ci.yml")["jobs"]["claude-wrapper"]["runs-on"]
         self.assertNotIn("run_attempt == 2", wrapper)
         self.assertIn("github.event_name == 'pull_request' && "
-                      "(github.run_attempt > 2 && github.triggering_actor == 'github-actions[bot]' || !contains(needs.changes.outputs.macos_pr_owned_jobs, "
+                      "(github.run_attempt > 2 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || !contains(needs.changes.outputs.macos_pr_owned_jobs, "
                       "' claude-wrapper ')) && needs.changes.outputs.macos_pr_retry_runner", wrapper)
         # Main's dispatch takes the side label only where the picker placed the wrapper.
         # Attempts 1 and 2, as the picker's LAST_OWNED_ATTEMPT (the janitor charges both).
@@ -2976,7 +2996,7 @@ class Wiring(unittest.TestCase):
                       "(needs.changes.outputs.macos_pr_side_runner || needs.changes.outputs.macos_pr_runner) "
                       # With vars.CI_BLACKSMITH_MACOS off, a dispatch the picker did not place takes the side lane.
                       "|| github.event_name == 'workflow_dispatch' && vars.CI_BLACKSMITH_MACOS != 'on' && "
-                      "(github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) "
+                      "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) "
                       "|| vars.CI_PAID_MACOS_OVERFLOW == '1'", wrapper)
 
     def test_callers_pass_the_choice(self):
@@ -3018,7 +3038,7 @@ class Wiring(unittest.TestCase):
         dispatch_lane = (f"(inputs.pr_xcode_app || (github.event_name != 'pull_request' || {same}) "
                          "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15)")
         main_dispatch = ("${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')"
-                         f" && {dispatch_lane} || vars.CMUX_CI_XCODE_APP_MACOS_15 }}}}")
+                         f" && {dispatch_lane} || '' }}}}")
         macos = self.workflow("ci-macos.yml")["jobs"]
         for job in ("macos-compile-admission", "tests-build-and-lag"):
             self.assertEqual(macos[job]["env"]["CMUX_CI_XCODE_APP"], main_dispatch, job)
@@ -3121,7 +3141,7 @@ class Wiring(unittest.TestCase):
         # attempts that read it, when owned_jobs names ' swift-package '.
         job = self.workflow("ci-macos.yml")["jobs"]["swift-package-tests"]
         owned = ("(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
-                 "(github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || "
+                 "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "
                  "github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && "
                  "contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner)")
         self.assertIn("fromJSON(inputs.owned_head_repos)", job["runs-on"])
@@ -3154,7 +3174,7 @@ class Wiring(unittest.TestCase):
         # macOS 26 variable, and its product-contract mirror says the same.
         job = self.workflow("ci-macos.yml")["jobs"]["release-build"]
         owned = ("(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
-                 "(github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') || "
+                 "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "
                  "github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && "
                  "contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner)")
         self.assertIn("fromJSON(inputs.owned_head_repos)", job["runs-on"])
@@ -3202,14 +3222,14 @@ IOS_SLOTS = {MINI: 40, ROOT_MINI: 10, IOS_SIM: 2}
 
 
 # test-ios.yml's per-job Xcode pin: only on an owned Mac, and never for a fork's pull request.
-IOS_XCODE_PIN = ("${{ startsWith(needs.runner.outputs.label, 'glaeda-') && (github.event_name == 'workflow_dispatch' || "
+IOS_XCODE_PIN = ("${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-')) && (github.event_name == 'workflow_dispatch' || "
                  "github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}")
 
 
 def ios_route(snap=None, *, lane="test-ios", requested="auto", variable="", ios_owned="1", owned="1",
               slots=None, ios_version="", device_family="", upload="", called="", ios_since=0, measure=None,
               swift_package="", seed_cache="", fork=False, queue_rounds=None, pull_requests_since=0, log=None,
-              blacksmith_on=True):
+              blacksmith_on=True, pr_xcode_app=PR_XCODE):
     calls = []
 
     def measured():
@@ -3221,7 +3241,7 @@ def ios_route(snap=None, *, lane="test-ios", requested="auto", variable="", ios_
     route = ios_pool.resolve(
         lane, requested, variable, ios_owned=ios_owned, owned=owned,
         owned_slots=json.dumps(IOS_SLOTS if slots is None else slots),
-        pr_xcode_app=PR_XCODE, order="", max_queued="",
+        pr_xcode_app=pr_xcode_app, order="", max_queued="",
         ios_version=ios_version, device_family=device_family, upload=upload, called=called,
         swift_package=swift_package, seed_cache=seed_cache, measure=measured, now=NOW, fork=fork,
         queue_rounds=queue_rounds, log=log or (lambda message: None), blacksmith_on=blacksmith_on)
@@ -3713,6 +3733,11 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(holds[4], ios_pool.Hold(2, 2))
         self.assertEqual(holds[5], ios_pool.Hold(1, 1, frozenset({"mini-a"})))
         self.assertEqual(holds[6], ios_pool.Hold())
+        # Retries of an owned Xcode 27.2 run still consume simulator slots.
+        retry = run(5, attempt=2)
+        self.assertEqual(ios_pool.hold(retry, jobs[5], MINI, placed, NOW), holds[5])
+        self.assertEqual(ios_pool.hold(retry, jobs[1], MINI, placed, NOW), ios_pool.Hold())
+        self.assertEqual(ios_pool.charged_sim_jobs(retry, placed, NOW), 2)
         self.assertEqual(holds[7], ios_pool.Hold())
         self.assertEqual(holds[8], ios_pool.Hold(2, 2))
         # The burst alone, all on Blacksmith, holds nothing.
@@ -3829,7 +3854,7 @@ class IOSRouting(unittest.TestCase):
                          list(range(1, ios_pool.MAX_JOB_READS + 1)))
         # A run the markers and age settle on Blacksmith is not read.
         client = Client()
-        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30)], ios_pool.Placements(frozenset({2})), NOW)
+        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30, attempt=2)], ios_pool.Placements(frozenset({2})), NOW)
         self.assertEqual(client.paths, ["/actions/runs/2/jobs?filter=latest&per_page=100"])
 
     def test_owned_placements_reads_one_page_of_watch_markers(self):
@@ -4361,6 +4386,38 @@ class IOSBlacksmithSwitch(unittest.TestCase):
         self.assertEqual(route.retry_label, SMALL)
         self.assertEqual(self.blacksmith(route), [SMALL, SMALL])
 
+    def test_xcode_27_2_retries_keep_each_jobs_compatible_pool(self):
+        # Run 49396094576: a retry inherited the original Xcode pin on an
+        # image whose libswiftCore lacked _swift_initBorrow.
+        label = "glaeda-std-xcode-27.2"
+        for enabled in (True, False):
+            for free in (0, 4):
+                for package in ("", "CmuxMobileCore"):
+                    with self.subTest(enabled=enabled, free=free, package=package):
+                        route, calls = ios_route(
+                            pr_xcode_app="/Applications/Xcode_27.2.app", slots={label: 4, IOS_SIM: 2},
+                            measure=lambda: self.live(pool=free, sim=min(free, 2), sim_online=0 if package else 2),
+                            swift_package=package, blacksmith_on=enabled)
+                        self.assertEqual(calls, 1)
+                        self.assertTrue(route.persistent)
+                        self.assertEqual(route.retry_label, label)
+                        # The workflow evaluates retry_runs_on || <job-specific output>.
+                        self.assertEqual(json.loads(route.retry_runs_on or route.package_runs_on), label)
+                        if not package:
+                            for job in (route.build_runs_on, route.sim_runs_on):
+                                self.assertEqual(json.loads(route.retry_runs_on or job), [label, IOS_SIM])
+
+    def test_xcode_27_2_never_bypasses_eligibility_or_targets_an_offline_pool(self):
+        for options in ({"fork": True}, {"owned": "0"}, {"ios_owned": "0"}, {"requested": SMALL},
+                        {"ios_version": "18.0"}, {"measure": lambda: self.live(online=0, sim_online=0)},
+                        {"measure": lambda: self.live(sim_online=0)}):
+            with self.subTest(options=options):
+                route, _ = ios_route(pr_xcode_app="/Applications/Xcode_27.2.app",
+                                     slots={"glaeda-std-xcode-27.2": 4, IOS_SIM: 2},
+                                     **{"measure": self.live, **options})
+                self.assertFalse(route.persistent)
+                self.assertEqual(json.loads(route.retry_runs_on), SMALL)
+
     def test_a_full_pool_with_runners_online_waits_on_the_minis_while_off(self):
         self.assertFalse(ios_route(measure=self.live, variable=SMALL)[0].persistent)  # on: today's default
         route, calls = ios_route(measure=self.live, variable=SMALL, blacksmith_on=False)
@@ -4523,7 +4580,9 @@ class IrohReleaseGateWiring(unittest.TestCase):
                                          f"{self.BLACKSMITH}) }}}}")
         self.assertEqual(job["env"]["CMUX_CI_XCODE_APP"],
                          "${{ github.run_attempt == 1 && needs.runner.outputs.label != '' && "
-                         "vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}")
+                         "vars.CMUX_CI_XCODE_APP_PR || '' }}")
+        # Off the owned pick, select-ci-xcode.sh takes the pin for the macOS the runner booted:
+        # vars.MACOS_RUNNER_15 may name a pool on any macOS (test_ci_macos_version_routing.py).
         names = [step.get("name") for step in job["steps"]]
         self.assertLess(names.index("Take this Mac's gui token"), names.index("Run deterministic version-skew gate"))
 
@@ -4535,7 +4594,7 @@ class IrohReleaseGateWiring(unittest.TestCase):
             self.assertIn(word, pool["if"])
         self.assertIn("python3 scripts/ci/e2e_runner_pool.py", pool["run"])
         self.assertNotIn("--queue-rounds", pool["run"])
-        self.assertIn("glaeda-*) ;;", pool["run"])
+        self.assertIn("glaeda-*|mac-std|mac-light|mac-gui) ;;", pool["run"])
         self.assertTrue(janitor.may_hold_owned_pool(
             {"run_attempt": 1, "event": "workflow_dispatch", "path": ".github/workflows/iroh-release-gate.yml",
              "head_repository": {"id": 1}, "repository": {"id": 1}}, []))
@@ -4646,7 +4705,8 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(seed["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
+                         "'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || "
+                         "'nscloud-ubuntu-24.04-amd64-4x16' }}")  # owned_linux_spill.rung(): a re-run spills to Namespace
         self.assertEqual(seed["environment"], "${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}")
         self.assertEqual(seed["needs"], ["ios-simulator-build"])
         # As the step ran: only after a successful build, only on a main seed_cache run.
@@ -4678,7 +4738,7 @@ class IOSWiring(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", step["env"])
         screenshots = jobs["screenshots"]
         self.assertEqual(screenshots["env"]["CMUX_CI_XCODE_APP"],
-                         "${{ startsWith(needs.runner.outputs.label, 'glaeda-') && vars.CMUX_CI_XCODE_APP_PR || '' }}")
+                         "${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-')) && vars.CMUX_CI_XCODE_APP_PR || '' }}")
         capture = next(step for step in screenshots["steps"] if step.get("name") == "Capture screenshots")
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")
