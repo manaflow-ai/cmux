@@ -96,6 +96,19 @@ class Summary(unittest.TestCase):
     def test_valid_run_has_all_expected_minutes(self):
         self.assertEqual(lmg.incomplete_reasons(LOG, expected_minutes=4), [])
 
+    def test_main_emits_verdict_for_valid_run(self):
+        from tempfile import NamedTemporaryFile
+
+        with NamedTemporaryFile("w+", encoding="utf-8") as log:
+            log.writelines(line + "\n" for line in LOG)
+            log.flush()
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = lmg.main([log.name, "--minutes", "4"])
+        self.assertEqual(status, 0)
+        self.assertIn("LM-GROWTH-VERDICT", output.getvalue())
+        self.assertNotIn("LM-GROWTH-INCOMPLETE", output.getvalue())
+
     def test_main_suppresses_empty_verdict_for_incomplete_log(self):
         from tempfile import NamedTemporaryFile
 

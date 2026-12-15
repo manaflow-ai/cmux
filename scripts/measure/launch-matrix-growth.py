@@ -20,7 +20,12 @@ import sys
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def rows(lines):
@@ -66,11 +71,14 @@ def incomplete_reasons(lines, expected_minutes=None):
             else:
                 reasons.append(f"invalid minute: {minute!r}")
             continue
-        if minute < 0 or (expected_minutes is not None and minute > expected_minutes):
+        out_of_range = minute < 0 or (expected_minutes is not None and minute > expected_minutes)
+        if out_of_range:
             upper = expected_minutes if expected_minutes is not None else "infinity"
             reasons.append(f"minute {minute}: out of range (expected 0..{upper})")
         if error:
             reasons.append(f"minute {minute}: {error}")
+            continue
+        if out_of_range:
             continue
         if minute in seen:
             reasons.append(f"minute {minute}: duplicate sample")
