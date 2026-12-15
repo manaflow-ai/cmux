@@ -44,6 +44,24 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         #expect(handle.app == RemoteLayerHelperLook.app(containing: me))
     }
 
+    /// `remoteLayer.open` checks a socket's helper before it attaches it (`helpers.check`), and that check takes cmux's
+    /// own code as the attach does: an embedded cmux asks nothing. It once read every socket's listener as code to
+    /// add, so the card showed for another cmux and the pane never ran (fleet measurement, 2026-12-15).
+    @MainActor @Test func theSocketCheckTakesCmuxsOwnCodeAsAdded() async throws {
+        let path = "/tmp/rlp-check-\(getpid()).sock"
+        let listener = try Self.listen(at: path)
+        defer {
+            Darwin.close(listener)
+            unlink(path)
+        }
+        let me = try RemoteLayerCode.process(getpid()).get().signer.path
+        let other = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory())).check(socket: path)
+        #expect(!other.isAdded)
+        let own = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()), ownCode: [me]).check(socket: path)
+        #expect(own.own)
+        #expect(own.isAdded)
+    }
+
     /// Launched, a cmux starts as a whole second cmux beside this one (its launch drops the helper's socket variable),
     /// never as its helper: it is refused before anything starts.
     @Test func cmuxNeverLaunchesItselfAsAHelper() async throws {

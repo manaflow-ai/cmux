@@ -8,7 +8,9 @@ import CmuxRemoteLayerKit
 ///
 /// Start such a cmux with its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`,
 /// `CMUX_NEXT_SOCKET_PATH`) and `CMUX_NEXT_NO_ACTIVATE=1`; beside a running copy of the same app, also
-/// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`, or it hands off to that copy and exits (`SingleInstanceGuard`). It runs cmux's
+/// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`, or it hands off to that copy and exits (`SingleInstanceGuard`); that copy also
+/// shares the first one's terminal daemon (``BuildIdentity/appSession`` is the build's), so another build is the way
+/// to show a cmux with terminals of its own. It runs cmux's
 /// own code, so the cmux that attaches it shows it without the approval card (``RemoteLayerPanes/ownCode(in:)``).
 /// ``RemoteLayerPanes/embedded`` is the app's one.
 @MainActor

@@ -453,8 +453,10 @@ main window's content into a helper listening at `PATH` and leaves the screen, a
 `cmux helper open --socket PATH`. That cmux runs cmux's own code, so it needs no adding; give it its own state,
 settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`), and, when it is the
 same app as the cmux that shows it, `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a
-second copy without it hands off to the first and exits. cmux never launches itself as a helper: launched, it would
-start as a whole second cmux.
+second copy without it hands off to the first and exits. A copy of the same build also shares the first one's terminal
+daemon (its session is named by the build, not by the state root), so its workspaces and terminals are the first
+one's: to show a cmux with terminals of its own, start another build (another tag or channel). cmux never launches
+itself as a helper: launched, it would start as a whole second cmux.
 
 ## Writing a helper in another language
 

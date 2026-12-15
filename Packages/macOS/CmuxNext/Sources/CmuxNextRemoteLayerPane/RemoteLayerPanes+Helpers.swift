@@ -92,7 +92,11 @@ extension RemoteLayerPanes {
         let fd: Int32
         do { fd = try RemoteLayerHelperLauncher.connect(socket: socket) } catch { return RemoteLayerHelperCheck(problem: "\(error)") }
         defer { Darwin.close(fd) }
-        return Self.check(RemoteLayerHelperLauncher.listenerCode(fd), approvals: approvals)
+        let read = RemoteLayerHelperLauncher.listenerCode(fd)
+        // cmux's own code listening (another cmux, ``RemoteLayerEmbeddedApp``) is shown as the launcher's attach shows
+        // it: without adding, so `remoteLayer.open` asks nothing.
+        if case .success(let code) = read, ownCode.contains(code.signer.path) { return RemoteLayerHelperCheck(own: true) }
+        return Self.check(read, approvals: approvals)
     }
 
     private nonisolated static func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>,
