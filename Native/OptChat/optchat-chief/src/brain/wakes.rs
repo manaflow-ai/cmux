@@ -18,9 +18,14 @@ use crate::state::{WAKES_KEPT, Wake};
 use crate::tools::SleepCall;
 
 impl Brain {
-    /// The `stop` tool: ends the running turn; a noop outside one.
+    /// The `stop` tool: ends the running turn, or a turn Claude Code runs
+    /// on its own in a followed session (`background.rs`); a noop when
+    /// neither runs.
     pub(super) fn stop_turn(&mut self) -> Result<String, String> {
         if self.phase != Phase::Running {
+            if let Some(session) = self.background_live.clone() {
+                return Ok(self.stop_background_turn(session));
+            }
             return Ok("outcome: noop. no turn is running".to_owned());
         }
         self.refuse_unanswered("stop")?;
