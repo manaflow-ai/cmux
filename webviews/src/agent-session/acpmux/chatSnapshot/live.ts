@@ -143,19 +143,6 @@ export function chatSnapshotTimes():
   };
 }
 
-const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
-
-function snapshotLoadHoldMs(doc: Document): number {
-  const href = doc.defaultView?.location.href;
-  if (!href) return 0;
-  try {
-    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
-    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
-  } catch {
-    return 0;
-  }
-}
-
 /// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
 /// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose

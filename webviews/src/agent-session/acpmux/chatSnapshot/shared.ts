@@ -40,10 +40,6 @@ export const SNAPSHOT_HOST_TAG = "cmux-chat-snapshot";
 export const SNAPSHOT_LOAD_CUE_ATTRIBUTE = "data-cmux-chat-load-cue";
 /// The injected style sheet for the light-DOM loading cue.
 export const SNAPSHOT_LOAD_CUE_STYLE_ATTRIBUTE = "data-cmux-chat-load-cue-style";
-/// A capture-only query parameter that holds the snapshot on screen long enough to film the cue.
-export const SNAPSHOT_LOAD_HOLD_QUERY = "cmux-chat-load-hold";
-/// Marks a snapshot already scheduled for a capture-only hold, preventing a second hold loop.
-export const SNAPSHOT_LOAD_HOLD_ATTRIBUTE = "data-cmux-chat-load-hold";
 /// The copy's stand-ins for `<html>` and `<body>`, which a shadow tree cannot hold: the page's own
 /// rules for those are rewritten to these, with the same specificity.
 export const SNAPSHOT_HTML_TAG = "cmux-snapshot-html";
