@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 import Metal
 import QuartzCore
 
@@ -37,7 +38,7 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
         guard let renderer = MetalYUVRenderer(layer: metalLayer) else { return nil }
         pacer = Pacer(layer: metalLayer, renderer: renderer)
         // Only a changed size hops to the main actor (none per frame at 120 Hz).
-        pacer.onSize = { [weak self] size in Task { @MainActor in self?.reportSize(size) } }
+        pacer.onSize = { [weak self] size in MainDelivery().run { self?.reportSize(size) } }
     }
 
     deinit {
@@ -62,9 +63,8 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
 
     /// The link, its thread and the latch. Everything the link callback touches runs on the link's thread,
     /// except the mailbox (locked) and the wake semaphore.
-    // crash-allow: `link`, `idle` and `paused` are touched only on the link's thread (its callback and the blocks
-    // performed on its run loop); `runLoop` is written once before `init` returns (it waits for it); `onSize` is set
-    // once before the first frame; the mailbox is locked and the semaphores are thread-safe.
+    // `runLoop` is written once before `init` returns (it waits for it); `onSize` is set once before the first frame.
+    // crash-allow: link, idle and paused are touched only on the link's own thread; the mailbox is locked
     nonisolated final class Pacer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         let mailbox = LatestFrameMailbox<RemoteDecodedFrame>()
         private let renderer: MetalYUVRenderer
