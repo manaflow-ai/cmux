@@ -253,6 +253,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
+  const visibleGrowth = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
@@ -272,13 +273,26 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // offset before the step: the write undid the step and the rows in view held still for that frame (the scroll-up
     // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
     // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
-    measureElement: (element, _entry, instance) => {
+    measureElement: (element, entry, instance) => {
       if (!offsetReadRef.current) {
         offsetReadRef.current = true;
-        queueMicrotask(() => (offsetReadRef.current = false));
+        queueMicrotask(() => {
+          offsetReadRef.current = false;
+          visibleGrowth.current = false;
+        });
         readOffsetIn(instance, readOffsetRef.current);
       }
-      return options.measureElement(element);
+      const size = options.measureElement(element);
+      if (entry && !visibleGrowth.current && instance.range) {
+        const index = instance.indexFromElement(element);
+        // Only growth with a visible successor can cover its text. Ignore ref measurements,
+        // unchanged boxes and overscan. TanStack sends one change after the whole batch.
+        if (index >= instance.range.startIndex && index < instance.range.endIndex) {
+          const item = instance.measurementsCache[index];
+          if (item && size > (instance.itemSizeCache.get(item.key) ?? item.size)) visibleGrowth.current = true;
+        }
+      }
+      return size;
     },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
@@ -333,6 +347,22 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         onProgrammaticWriteRef.current?.(el.scrollTop);
       }
     },
+  });
+
+  // React Virtual normally flushes only scroll corrections. A visible reply can grow over
+  // the following line without changing scrollTop. Promote the batch's existing notification
+  // so the new positions commit before paint, with one render for all entries.
+  useLayoutEffect(() => {
+    const resolved = virtualizer.options;
+    const notify = resolved.onChange;
+    resolved.onChange = (instance, sync) => {
+      const growth = visibleGrowth.current;
+      visibleGrowth.current = false;
+      notify(instance, sync || growth);
+    };
+    return () => {
+      resolved.onChange = notify;
+    };
   });
 
   // The scroll-up bench's probe (`resizeMovesScroll`): virtual-core reads the size-change rule from the instance, not
