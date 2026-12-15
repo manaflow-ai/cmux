@@ -255,6 +255,8 @@ pub fn probe_needs_person(message: &str) -> bool {
         || lower.contains("authentication required")
         || lower.contains("api key missing")
         || lower.contains("api key is missing")
+        // Muse 1.4.28 signed out: "log in to Muse before opening a session" (2026-12-14).
+        || (lower.contains("log in to ") && lower.contains(" before "))
         || (lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 
@@ -294,7 +296,8 @@ pub fn says_api_key(message: &str) -> bool {
     let m = message.to_lowercase();
     let key = ["api key", "api_key", "apikey", "x-api-key"].iter().any(|k| m.contains(k));
     // Kiro ("run `kiro-cli login` first") and Cursor ("run 'agent login' first") name their own
-    // login beside a key variable: a login fixes it.
+    // login beside a key variable, and Pi's adapter offers one ("Configure an API key or log in
+    // with an OAuth provider"): a login fixes it.
     let login = [
         "/login",
         "auth login",
@@ -302,6 +305,7 @@ pub fn says_api_key(message: &str) -> bool {
         "run login",
         "login` first",
         "login' first",
+        "or log in",
     ]
     .iter()
     .any(|k| m.contains(k));
