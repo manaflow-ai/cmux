@@ -833,14 +833,34 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The start of each section in the list's flat order of cells (rows, edges, the list's header
     /// and footer), as the collection view has them now: the anchor and the shift measure compare
     /// rows' places across sections by it.
+    ///
+    /// Kept from one apply of the data source to the next: it changes only there, and it was counted
+    /// again on every call, a walk of every section's count through the collection view several times
+    /// a layout pass and once per row the layout corrected (``ledgerKey(_:)``). On a list of a few
+    /// hundred sections under a flood that held the main thread (PagedList stress, up-medium-sections:
+    /// the UI test's query timed out or the main thread stayed busy 30 s; 300-500 ms a second of
+    /// hitches in the sections cases, against 2-8 for the same flood in one section).
     private func sectionStarts() -> [Int] {
+        if let starts = keptStarts, starts.count == collectionView.numberOfSections { return starts }
         var starts: [Int] = []
+        starts.reserveCapacity(collectionView.numberOfSections)
         var at = 0
         for section in 0 ..< collectionView.numberOfSections {
             starts.append(at)
             at += collectionView.numberOfItems(inSection: section)
         }
+        keptStarts = starts
+        keptTotal = at
         return starts
+    }
+
+    /// ``sectionStarts()`` as of the last apply (nil: count again), and the cells in all.
+    private var keptStarts: [Int]?
+    private var keptTotal = 0
+
+    /// The cells in `section`, from the kept starts.
+    private func count(inSection section: Int, _ starts: [Int]) -> Int {
+        (section + 1 < starts.count ? starts[section + 1] : keptTotal) - starts[section]
     }
 
     private func flat(_ indexPath: IndexPath, _ starts: [Int]) -> Int {
@@ -848,9 +868,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func indexPath(flat: Int, _ starts: [Int]) -> IndexPath? {
-        guard flat >= 0, let section = starts.lastIndex(where: { $0 <= flat }) else { return nil }
-        let item = flat - starts[section]
-        return item < collectionView.numberOfItems(inSection: section) ? IndexPath(item: item, section: section) : nil
+        guard flat >= 0, flat < keptTotal, !starts.isEmpty else { return nil }
+        // The last section starting at or before `flat` (starts ascend; an empty section shares its start).
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if starts[mid] <= flat { low = mid } else { high = mid - 1 }
+        }
+        let item = flat - starts[low]
+        return item < count(inSection: low, starts) ? IndexPath(item: item, section: low) : nil
     }
 
     /// The ledger's key for a row (its place in the flat order) or a section header or footer
@@ -1021,7 +1047,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         placing = anchor != nil
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
+        keptStarts = nil
         dataSource.apply(snapshot, animatingDifferences: false)
+        keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
         arriving = false
