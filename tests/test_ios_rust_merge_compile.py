@@ -69,6 +69,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi', status["run"])
 
 
+@unittest.skipUnless((ROOT / "cmux-tui/Cargo.toml").is_file(),
+                     "the joined workspace is absent from the infra-only mirror")
 class Reach(unittest.TestCase):
     def test_reach_covers_the_culprits_paths_and_not_unrelated_ones(self):
         paths = reach_mod.reach(ROOT)
