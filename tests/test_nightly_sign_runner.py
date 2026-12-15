@@ -30,13 +30,14 @@ import nightly_sign_runner as picker  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from runs_on_labels import holds_signing_material  # noqa: E402
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with its moved jobs inline)
 from workflow_jobs import holds_secret  # noqa: E402
 
 NOW = dt.datetime(2026, 10, 26, 9, 30, tzinfo=dt.timezone.utc)
 LARGE, SMALL = "blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26"
 LINUX4, LINUX16, LINUX32 = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
                              "blacksmith-32vcpu-ubuntu-2404")
-WORKFLOW = workflow_jobs.document(ROOT / ".github/workflows/nightly.yml")
+WORKFLOW = workflow_jobs.document(nightly_source())  # nightly.yml with build-nightly-app put back
 
 # The pickers that name a signing-phase Mac job's label, and the output each one would print for Blacksmith.
 SIGN_PICKERS = {

@@ -5923,7 +5923,6 @@ jobs:
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
           TRACK: *same-decide-track-4
-          # Why: 2026-12-03-tui-client-fallback.md
           CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
           CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
           CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
@@ -6505,7 +6504,6 @@ jobs:
       - &x16
         name: Restore Xcode compilation cache
         id: compilation-cache-restore
-        # Why: 2026-11-26-build-nightly-app-look-up-the-nightly-app-compiled-on-the-sa-2.md
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && (needs.decide.outputs.cold_cache != 'true')) && !env.LEFT_SLOT
         uses: ./.github/actions/cache-restore
         with:
