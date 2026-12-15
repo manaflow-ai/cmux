@@ -1711,6 +1711,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_next_macos_cascade.py
 
+      - name: Validate owned job waits have a same-tree rescue route
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_job_wait_rescue.py
+
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py

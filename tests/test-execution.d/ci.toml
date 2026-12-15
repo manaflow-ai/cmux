@@ -894,6 +894,10 @@ path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_cmux_tui_client_download.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_nightly_cmux_tui_client_download.py"
