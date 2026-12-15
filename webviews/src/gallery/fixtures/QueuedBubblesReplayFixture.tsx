@@ -143,30 +143,34 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     };
   }, [mode, runSeq]);
 
-  const stopAndSend = (which: "q1" | "q2") => {
-    const cur = which === "q1" ? q1 : q2;
-    if (cur !== "queued") return;
-    clearStopTimers();
-    const setItem = which === "q1" ? setQ1 : setQ2;
-    setItem("sending");
-    setPhase("stopping");
-    setNote("Stop & send disabled immediately + optimistic Stopping.");
-    const t1 = window.setTimeout(() => {
-      setItem("sent");
-      setNote("Queue edit accepted; Stop & send cleared via shared pending state.");
-    }, 520);
-    const t2 = window.setTimeout(() => {
-      setPhase("done");
-      setToolStatus("cancelled");
-      setReply(
-        which === "q1"
-          ? "Stopped the previous turn and picked up your inline screenshot + message right away."
-          : "Stopped the previous turn and checked the timeout branch from your annotation.",
-      );
-      setNote("Next turn running with the UserBubble intact (zero layout jump).");
-    }, 1050);
-    stopTimersRef.current = [t1, t2];
-  };
+  const stopAndSend = useCallback(
+    (which: "q1" | "q2") => {
+      if (phase !== "working") return;
+      const cur = which === "q1" ? q1 : q2;
+      if (cur !== "queued") return;
+      clearStopTimers();
+      const setItem = which === "q1" ? setQ1 : setQ2;
+      setItem("sending");
+      setPhase("stopping");
+      setNote("Stop & send disabled immediately + optimistic Stopping.");
+      const t1 = window.setTimeout(() => {
+        setItem("sent");
+        setNote("Queue edit accepted; Stop & send cleared via shared pending state.");
+      }, 520);
+      const t2 = window.setTimeout(() => {
+        setPhase("done");
+        setToolStatus("cancelled");
+        setReply(
+          which === "q1"
+            ? "Stopped the previous turn and picked up your inline screenshot + message right away."
+            : "Stopped the previous turn and checked the timeout branch from your annotation.",
+        );
+        setNote("Next turn running with the UserBubble intact (zero layout jump).");
+      }, 1050);
+      stopTimersRef.current = [t1, t2];
+    },
+    [clearStopTimers, phase, q1, q2],
+  );
 
   const startEdit = (which: "q1" | "q2") => {
     if (editing === "q1") setQ1("queued");
@@ -295,8 +299,34 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
   const currentNow = useCallback(() => BASE_TIME + elapsed * 1000, [elapsed]);
 
   // Only the newest visible queued bubble shows Stop & send (matching PendingSteer so Stop & send never repeats twice).
+  // While a stop is already in flight, never activate Stop & send on an older queued bubble before the first stop settles.
   const activeStopSendTarget: "q1" | "q2" | null =
-    q2 === "queued" || q2 === "sending" ? "q2" : q1 === "queued" || q1 === "sending" ? "q1" : null;
+    phase === "done"
+      ? null
+      : phase === "stopping"
+        ? q2 === "sending"
+          ? "q2"
+          : q1 === "sending"
+            ? "q1"
+            : null
+        : q2 === "queued"
+          ? "q2"
+          : q1 === "queued"
+            ? "q1"
+            : null;
+
+  useEffect(() => {
+    if (mode !== "pr-82619" || phase !== "working" || editing !== null || !activeStopSendTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
+      event.preventDefault();
+      stopAndSend(activeStopSendTarget);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeStopSendTarget, editing, mode, phase, stopAndSend]);
 
   const renderQueuedFooter = (which: "q1" | "q2", itemState: ItemState, copyText?: string) => {
     if (itemState === "sent") return null;
@@ -309,7 +339,7 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
         </div>
       ) : null;
     }
-    const busy = itemState === "sending";
+    const busy = itemState === "sending" || phase === "stopping";
     const showStopAndSend = activeStopSendTarget === which;
     return (
       <PendingActionsRow
