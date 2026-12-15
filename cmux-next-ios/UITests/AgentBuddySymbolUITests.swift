@@ -33,7 +33,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
         for (size, category) in Self.sizes { body(look, size, category) }
     }
 
-    /// The Workspaces list's long-press menu on the strip workspace, then the New Workspace panel.
+    /// The Workspaces list's long-press menu on the strip workspace, then (a new launch) the New Workspace panel.
     @MainActor
     private func workspaces(_ look: String, _ size: String, _ category: String) {
         let app = launch(look, category, environment: ["CMUX_MOBILE_MOCK_STRIP": "1"],
@@ -44,11 +44,19 @@ final class AgentBuddySymbolUITests: XCTestCase {
             row.press(forDuration: 1.0)
             pause(1.2)
             shot(app, "rowmenu", look, size)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
-            pause(1.0)
         } else {
             XCTFail("strip workspace row (\(look) \(size))")
         }
+        app.terminate()
+        compose(look, size, category)
+    }
+
+    /// The New Workspace panel, New Agent Workspace opened to its agents.
+    @MainActor
+    private func compose(_ look: String, _ size: String, _ category: String) {
+        let app = launch(look, category, environment: ["CMUX_MOBILE_MOCK_STRIP": "1"],
+                         arguments: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access"])
+        defer { app.terminate() }
         let new = app.buttons.matching(identifier: "workspaces.new").firstMatch
         guard new.waitForExistence(timeout: 15) else { return XCTFail("New Workspace button (\(look) \(size))") }
         new.tap()
@@ -91,19 +99,25 @@ final class AgentBuddySymbolUITests: XCTestCase {
         shot(app, "palette", look, size)
     }
 
-    /// The Feed's seeded events: every seventh quotes an agent's request under "Asked you".
+    /// The Feed's seeded events: event 7 quotes an agent's request under "Asked you".
     @MainActor
     private func feed(_ look: String, _ size: String, _ category: String) {
         let app = launch(look, category, environment: ["CMUX_MOBILE_FEED_STRESS": "24"],
                          arguments: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"])
         defer { app.terminate() }
-        let caption = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Asked you'")).firstMatch
+        // Event 7 is the first that quotes an agent's request (`FeedStore.stressItems`).
+        let row = app.descendants(matching: .any)["feed.row.stress-7"].firstMatch
         pause(3)
-        for _ in 0..<12 where !(caption.exists && caption.isHittable) {
-            app.swipeUp(velocity: .slow)
+        func shown() -> Bool { row.exists && row.frame.minY > 120 && row.frame.minY < app.frame.height * 0.6 }
+        for _ in 0..<20 where !shown() {
+            if row.exists, row.frame.minY <= 120 {
+                app.swipeDown(velocity: .slow)
+            } else {
+                app.swipeUp(velocity: .slow)
+            }
             pause(0.8)
         }
-        XCTAssertTrue(caption.exists, "an \"Asked you\" caption (\(look) \(size))")
+        XCTAssertTrue(shown(), "the event quoting an agent (\(look) \(size))")
         shot(app, "feed", look, size)
     }
 
