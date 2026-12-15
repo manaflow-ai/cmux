@@ -104,8 +104,25 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/gmg-bundle"
           python3 -I scripts/ci/gh_merge_green_bundle.py build --root . --sha "$GITHUB_SHA" --out "$out"
-          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" \
+          # This run's conclusion is the commit's guard verdict for merge-main (scripts/ci/last_green_base.py), so a
+          # spent token hour (GitHub's or the api_call_log shim's NIGHTLY reserve) leaves the bundle to the next main
+          # push with a warning instead of failing a commit whose guards passed (main 8d0e85fbb, 88dacb1d3: 12-15).
+          # Any other refusal still fails; a release read that fails is never taken for "no release yet".
+          err="$RUNNER_TEMP/gmg-gh.err"
+          exec 3>&1  # the step log, for the warning from a call whose stdout is discarded
+          gh_or_leave() {
+            local rc=0
+            gh "$@" 2>"$err" || rc=$?
+            cat "$err" >&2
+            if [ "$rc" != 0 ] && grep -qi 'rate limit exceeded' "$err"; then
+              echo "::warning::gh-merge-green bundle left for the next main push: the job token's hour is spent ($(head -c 300 "$err" | tr '\n' ' '))" >&3
+              exit 0
+            fi
+            return "$rc"
+          }
+          if ! gh_or_leave release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null; then
+            grep -qi 'not found' "$err" || { echo "::error::could not read the $TAG release"; exit 1; }
+            gh_or_leave release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" \
               --title "gh-merge-green bundle" --notes "The pinned gh-merge-green, installed with no git (scripts/install-gh-merge-green.sh)."
           fi
           old="$(gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p release.json -O - 2>/dev/null |
@@ -118,5 +135,5 @@ jobs:
             fi
           fi
           # The archive first: a reader between the two uploads sees a digest mismatch and keeps its install.
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/gh-merge-green.tar.gz"
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/release.json"
+          gh_or_leave release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/gh-merge-green.tar.gz"
+          gh_or_leave release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/release.json"
