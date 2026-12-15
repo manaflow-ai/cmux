@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49575904204",
+  "recorded_at": "2026-12-15T15:41:33Z",
+  "reason": "cmux-tui 1f1d2190a615 changes the image's cmux-tui (pinned 9d14c6654b97)",
+  "dry_run": false,
+  "cmux_tui": "1f1d2190a615010dd3d13234bd7d8cc8dd3d6dae",
+  "fixes": [
+    {
+      "sha": "bc17af290d818b2f9fde440891bfb36544276ff9",
+      "mergedAt": "2026-12-15T14:53:37Z",
+      "subject": "perf(acpmux): use copy-on-write cloning (fclonefileat / FICLONE) in home_fs::copy (#84299)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T15:41:33Z",
+    "snapshot_id": "sh-6d58fcf7f080467dad4708a18ea2b141",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49575904204): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "14c4f23aed739e6c76f555682d7f1056094f6355",
+    "image": "cloud-native-auto-1f1d2190-49575904204-1",
+    "revision": "ci-49575904204-1",
+    "at": "2026-12-15T15:41:33Z"
+  },
+  "rolled_back": false
+}
