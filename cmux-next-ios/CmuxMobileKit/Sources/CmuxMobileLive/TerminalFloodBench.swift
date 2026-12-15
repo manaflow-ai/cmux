@@ -30,7 +30,17 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchLiveRows 24`: rows of the agent's live area.
 /// - `-CmuxMobileFloodBenchNoFocus`: the agent workload types without giving the terminal the
 ///   keyboard (no software keyboard, no input delegate).
-/// - `-CmuxMobileFloodBenchSeconds 10`: flood length.
+/// - `-CmuxMobileFloodBenchAgentLines 6`, `-CmuxMobileFloodBenchAgentHz 60`: a busy agent: the
+///   agent workload also writes this many lines of tool output above its live area on every
+///   render, this many renders a second (default 0 lines, 30 renders: Claude Code thinking).
+/// - `-CmuxMobileFloodBenchScroll script`: a person scrolling while it streams
+///   (verify/terminal-scroll-flood.md): the page is flung up slowly and fast, rests on the rows
+///   it reached, and is sent back with Jump to bottom, during the flood and once more after it;
+///   no keys are typed. `TerminalScrollProbe` measures every frame (hitches per phase, frames
+///   placed where their rows do not belong, a reader's rows moving, blank rows, how far the page
+///   is behind while it follows) and the summary gets `scroll`. `touch` measures the same with
+///   no script, for gestures from outside (a finger, a UI test).
+/// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -83,6 +93,11 @@ final class TerminalFloodBench {
     /// Main-thread milliseconds of each native-path keystroke since the last second's row.
     private var keyMainMs: [Double] = []
     private var keyIndex = 0
+    /// `-CmuxMobileFloodBenchScroll`: `script`, `touch` or nil.
+    private let scrollMode: String?
+    private let scrollProbe = TerminalScrollProbe()
+    /// Where each scripted gesture left the page, and where it should have.
+    private var scrollSteps: [[String: Any]] = []
 
     init() {
         let defaults = UserDefaults.standard
@@ -94,13 +109,16 @@ final class TerminalFloodBench {
         let isAgent = mode == "agent"
         agent = isAgent
         let liveRows = defaults.integer(forKey: "CmuxMobileFloodBenchLiveRows")
+        scrollMode = defaults.string(forKey: "CmuxMobileFloodBenchScroll")
         let corpus = file.flatMap { FileManager.default.contents(atPath: $0) } ?? FloodDaemon.generatedCorpus()
         daemon = FloodDaemon(
             corpus: corpus,
             bytesPerSecond: (mbps > 0 ? mbps : 10) * 1_000_000 / 8,
             chunk: chunk > 0 ? chunk : 4096,
             topline: topline,
-            agentLiveRows: isAgent ? (liveRows > 0 ? liveRows : 24) : 0
+            agentLiveRows: isAgent ? (liveRows > 0 ? liveRows : 24) : 0,
+            agentLines: defaults.integer(forKey: "CmuxMobileFloodBenchAgentLines"),
+            agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz")
         )
         daemon.probe = probe
         let daemon = daemon
@@ -124,12 +142,13 @@ final class TerminalFloodBench {
         TerminalBenchProbe.shared = probe
         let clock = ContinuousClock()
         let seconds = UserDefaults.standard.integer(forKey: "CmuxMobileFloodBenchSeconds")
-        let floodSeconds = seconds > 0 ? seconds : 10
+        let floodSeconds = seconds > 0 ? seconds : scrollMode == nil ? 10 : 26
         // Wait for the attach and the first frames.
         while !model.connectionState.isAttached { try? await clock.sleep(for: .milliseconds(50)) }
         // The agent workload types into the terminal itself: it takes the keyboard first, and the
         // keyboard's animation ends in the settle below.
-        let focuses = agent && !CommandLine.arguments.contains("-CmuxMobileFloodBenchNoFocus")
+        // A person who scrolls is not typing: a key brings the prompt back.
+        let focuses = agent && scrollMode == nil && !CommandLine.arguments.contains("-CmuxMobileFloodBenchNoFocus")
         if focuses { model.benchFocusTerminal() }
         try? await clock.sleep(for: .seconds(2))
         sampler.start()
@@ -146,7 +165,16 @@ final class TerminalFloodBench {
             self.keyIndex += 1
             if let ms = self.model.benchTypeNativeKey(key) { self.keyMainMs.append(ms) }
         }
-        keys.start()
+        if scrollMode == nil { keys.start() }
+        if scrollMode != nil {
+            // This run's frames only (the log appends across launches).
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? FileManager.default.removeItem(at: documents.appendingPathComponent("frame-log.ndjson"))
+            }
+            TerminalScrollProbe.shared = scrollProbe
+            scrollProbe.sample = { [weak model] in model?.benchScrollSample() }
+            scrollProbe.start()
+        }
         var rows: [[String: Any]] = []
         var phases: [String: [[String: Any]]] = [:]
         _ = probe.take()
@@ -187,13 +215,31 @@ final class TerminalFloodBench {
         for index in 0..<3 { await second("idle", index) }
         let floodStart = clock.now
         daemon.startFlood()
+        scrollProbe.flooding = true
+        let scrolling = scrollMode == "script" ? Task { await self.scrollScript(flood: true) } : nil
         for index in 0..<floodSeconds { await second("flood", index) }
+        await scrolling?.value
         daemon.stopFlood()
+        scrollProbe.flooding = false
         // Drain: from the stop until Ghostty processed every byte the daemon
         // had sent by then (+ the session's reset), timed by the probe as the
         // bytes are parsed. Echoes typed after the stop do not move the target.
         probe.timeDrain(until: daemon.emittedTotal + 2, since: CACurrentMediaTime())
         for index in 0..<6 { await second("after", index) }
+        var scroll: [String: Any]?
+        if scrollMode != nil {
+            // The page after the flood: it rests on the last row.
+            let rest = model.benchScrollSample()
+            if scrollMode == "script" { await scrollScript(flood: false) }
+            scrollProbe.stop()
+            var report = scrollProbe.report()
+            report["steps"] = scrollSteps
+            report["unexpectedSteps"] = scrollSteps.filter { $0["ok"] as? Bool == false }.count
+            report["restPhase"] = rest?.phase.rawValue ?? "-"
+            report["restBelowBottomPt"] = rest.map { (Double($0.bottomY - $0.offsetY) * 10).rounded() / 10 } ?? -1
+            scroll = report
+            TerminalScrollProbe.shared = nil
+        }
         let drainMs = probe.take().drainMs.map { ($0 * 10).rounded() / 10 }
         keys.stop()
         sampler.stop()
@@ -238,6 +284,10 @@ final class TerminalFloodBench {
         summary["channels"] = ["main": daemon.main.counts(), "lane": daemon.lane.counts()]
         summary["connection"] = String(describing: model.connectionState)
         if let frames = Self.streamingFrameStats() { summary["streamingFrames"] = frames }
+        for phase in TerminalScrollProbe.Phase.allCases {
+            if let frames = Self.streamingFrameStats(phase: phase.rawValue) { summary["streamingFrames.\(phase.rawValue)"] = frames }
+        }
+        if let scroll { summary["scroll"] = scroll }
         _ = flood
         log("summary \(summary)")
         let report: [String: Any] = ["summary": summary, "seconds": rows]
@@ -250,10 +300,36 @@ final class TerminalFloodBench {
         log("done")
     }
 
+    /// A person scrolling: flung up slowly, back with Jump to bottom, flung up fast twice, down a
+    /// little, and back. After each gesture the page rests for a moment, on the rows it reached
+    /// (a reader) or on the newest row (following). Each step records where the page was left.
+    private func scrollScript(flood: Bool) async {
+        let clock = ContinuousClock()
+        func rest(_ seconds: Double) async { try? await clock.sleep(for: .milliseconds(Int(seconds * 1000))) }
+        func step(_ name: String, expect: TerminalScrollProbe.Phase, hold: Double, _ gesture: () -> Void) async {
+            gesture()
+            await scrollProbe.settled()
+            let phase = model.benchScrollSample()?.phase
+            scrollSteps.append(["step": name, "flood": flood, "phase": phase?.rawValue ?? "-", "expected": expect.rawValue,
+                                "ok": phase == expect])
+            log("scroll \(flood ? "flood" : "idle") \(name): \(phase?.rawValue ?? "-") (expected \(expect.rawValue))")
+            await rest(hold)
+        }
+        await rest(flood ? 2 : 0.5)
+        if flood {
+            await step("slow fling up", expect: .reading, hold: 1.5) { model.benchFling(velocity: -900) }
+            await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
+        }
+        await step("fling up", expect: .reading, hold: flood ? 2 : 1) { model.benchFling(velocity: -3500) }
+        await step("fast fling up", expect: .reading, hold: 1) { model.benchFling(velocity: -7000) }
+        await step("fling down", expect: .reading, hold: 1) { model.benchFling(velocity: 2500) }
+        await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
+    }
+
     /// The terminal's frame log (`-CmuxMobileFrameLog`, `Documents/frame-log.ndjson`) over the
     /// frames output streamed in: display-link intervals, hitches (over 1.5 frames) and the
     /// screen's main-thread work per frame, with each signpost's share. Nil without a log.
-    private static func streamingFrameStats() -> [String: Any]? {
+    private static func streamingFrameStats(phase: String? = nil) -> [String: Any]? {
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
               let text = try? String(contentsOf: documents.appendingPathComponent("frame-log.ndjson"), encoding: .utf8) else { return nil }
         var intervals: [Double] = []
@@ -263,6 +339,7 @@ final class TerminalFloodBench {
         for line in text.split(separator: "\n") {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   object["streaming"] as? Bool == true, let dt = object["dt_ms"] as? Double else { continue }
+            if let phase, object["phase"] as? String != phase { continue }
             intervals.append(dt)
             work.append(object["work_ms"] as? Double ?? 0)
             targets.append(object["target_ms"] as? Double ?? 0)
@@ -385,6 +462,8 @@ final class FloodDaemon: @unchecked Sendable {
     private var topTick = 0
     /// Rows of the agent CLI's live area (0: not the agent workload).
     let agentLiveRows: Int
+    /// The agent CLI's renders a second.
+    let agentHz: Int
     private let agentLock = NSLock()
     private var agentScreen = AgentScreen()
     /// The fake PTY's grid, columns and rows (agent workload).
@@ -392,8 +471,10 @@ final class FloodDaemon: @unchecked Sendable {
 
     var emittedTotal: Int { lock.withLock { emitted } }
 
-    init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0) {
+    init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0, agentLines: Int = 0,
+         agentHz: Int = 0) {
         self.agentLiveRows = agentLiveRows
+        self.agentHz = agentHz > 0 ? agentHz : 30
         self.corpus = corpus.isEmpty ? FloodDaemon.generatedCorpus() : corpus
         self.bytesPerSecond = bytesPerSecond
         self.chunk = chunk
@@ -402,6 +483,7 @@ final class FloodDaemon: @unchecked Sendable {
         lane = FloodChannel(id: 2)
         main.onSend = { [weak self] line in self?.request(line, on: self?.main) }
         lane.onSend = { [weak self] line in self?.request(line, on: self?.lane) }
+        agentScreen.linesPerRender = max(0, agentLines)
     }
 
     /// 999-column lines (the input-lane flood) and a colored build log.
@@ -490,7 +572,7 @@ final class FloodDaemon: @unchecked Sendable {
 
     func startFlood() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "flood-bench.daemon", qos: .userInitiated))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(agentLiveRows > 0 ? 33 : topline ? 10 : 2))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(agentLiveRows > 0 ? max(1, 1000 / agentHz) : topline ? 10 : 2))
         floodStart = CACurrentMediaTime()
         floodEmitted = 0
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -551,6 +633,10 @@ struct AgentScreen {
     private var paragraph = 0
     /// Rows the last render wrote (its trailing newline included).
     private var drawn = 0
+    /// A busy agent: lines of tool output written above the live area on every render.
+    var linesPerRender = 0
+    private var linesDue = 0
+    private var line = 0
     /// Rows the cursor was left above the end of the last render (it waits in the input box,
     /// as Claude Code's does, with the box's bottom edge and the hint row below it).
     private var parkedAbove = 0
@@ -579,6 +665,7 @@ struct AgentScreen {
     /// One streaming tick: a word or two more of the reply; every 1.5 s the paragraph is done.
     mutating func advance() {
         tick += 1
+        linesDue += linesPerRender
         let word = Self.words[tick % Self.words.count]
         if reply.isEmpty || (reply.last?.count ?? 0) + word.count + 1 > 46 {
             reply.append(word)
@@ -599,6 +686,13 @@ struct AgentScreen {
             paragraph += 1
             out += "\u{1B}[1m\u{25CF}\u{1B}[22m " + reply.joined(separator: "\r\n  ").replacingOccurrences(of: "`", with: "") + "\r\n\r\n"
             reply.removeAll()
+        }
+        // A busy agent's tool output (a diff, a build log): every line differs from its neighbours.
+        while linesDue > 0 {
+            linesDue -= 1
+            line += 1
+            let mark = line % 5 == 0 ? "\u{1B}[31m-\u{1B}[39m" : "\u{1B}[32m+\u{1B}[39m"
+            out += "\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))\r\n"
         }
         let spinner = ["\u{00B7}", "\u{2722}", "\u{2733}", "\u{2736}", "\u{273B}", "\u{273D}"][tick % 6]
         var lines = ["\u{1B}[38;5;174m\(spinner) Thinking\u{2026}\u{1B}[39m \u{1B}[2m(\(tick / 30)s \u{00B7} \u{2191} \(tick * 13) tokens \u{00B7} esc to interrupt)\u{1B}[22m", ""]

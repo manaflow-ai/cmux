@@ -345,8 +345,43 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return body()
     }
     private var measureDepth = 0
+
+    /// Counts something the screen did, by the page's phase (`TerminalScrollProbe`; nothing without one).
+    private func probeCount(_ name: String) {
+        guard let probe = TerminalScrollProbe.shared else { return }
+        probe.count(name, phase: probePhase)
+    }
+
+    private var probePhase: TerminalScrollProbe.Phase {
+        switch scroll.state {
+        case .following: .following
+        case .reading: .reading
+        case .interacting: .interacting
+        }
+    }
+
+    /// The page as it is about to be committed, for `TerminalScrollProbe`: its phase and offset, where
+    /// the frame on screen lies, and the signatures of the rows a person can read.
+    func scrollProbeSample() -> TerminalScrollProbe.Sample? {
+        guard cell.height > 0, surfaceRows > 0, view.window != nil else { return nil }
+        let offset = scrollView.contentOffset.y
+        let legibleTop = offset + scrollView.contentInset.top
+        let legibleBottom = offset + min(scrollView.bounds.height, bottomStack.frame.minY)
+        let first = Int(floor((legibleTop - surface.frame.minY) / cell.height))
+        let last = Int(ceil((legibleBottom - surface.frame.minY) / cell.height))
+        let band = max(0, first)..<max(0, min(surfaceRows, last))
+        let scale = view.window?.screen.scale ?? surface.renderScale
+        let skip = model.isTUI || freezeView != nil || document == nil || replayGate.isReplaying
+        return TerminalScrollProbe.Sample(
+            phase: probePhase, skip: skip, offsetY: offset, bottomY: maxOffsetY, cellHeight: cell.height,
+            presentedTop: presentedTop, surfaceMinY: surface.frame.minY, legibleTop: legibleTop, legibleBottom: legibleBottom,
+            immutableBelow: max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows)), blank: legibleRowsBlank,
+            signatures: skip || band.isEmpty ? nil
+                : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
+    }
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
+    private func probeCount(_ name: String) {}
     #endif
 
     /// The launch marks' first typed key and its echo on screen (`LaunchMarks`).
@@ -1297,7 +1332,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// 150-214 ms frame every ~15 s while output streamed). What the main
     /// thread still spends is the frame log's work (`frame-save`).
     func captureForSaving() -> TerminalPageCapture? {
-        measured("frame-save") { capture(hidingCursor: true) }
+        probeCount("frame-save")
+        return measured("frame-save") { capture(hidingCursor: true) }
     }
 
     /// What a still needs from the main thread: the presented frame's rows
@@ -1439,7 +1475,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         measured("layout-terminal") { layoutTerminal() }
         if !started, surface.surface != nil, cell.height > 0 {
             started = true
-            model.session.start { [weak self] event in self?.sessionEvent(event) }
+            model.session.start { [weak self] event in
+                guard let self else { return }
+                self.measured("session-event") { self.sessionEvent(event) }
+            }
         }
     }
 
@@ -1556,6 +1595,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             let isReset = data == Self.mirrorReset
             if isReset {
                 sizingLog.notice("mirror reset cause=session-reset (the session's replay follows)")
+                #if DEBUG
+                TerminalScrollProbe.shared?.rowsReset()
+                #endif
                 holdAwaitsReset = false
                 // The rows being read are rebuilt from the replay: a reader
                 // goes back to their rows once it is in (V2-3,
@@ -1735,6 +1777,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// with no wait for a display frame or a burst's end: nothing is drawn
     /// until the page is seen, and once it is, what it shows is current.
     private func pumpOutput(catchUp: Bool = false) {
+        measured("pump") { pump(catchUp: catchUp) }
+    }
+
+    private func pump(catchUp: Bool) {
         outputCounts.pumps += 1
         // Not before Ghostty has the surface's size: its terminal is at the placeholder grid
         // (36 x 12 on a phone) until then, and a mirror's resize keeps the rows parsed there
@@ -1905,6 +1951,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// moved offset).
     private func historyPruned(_ rows: Int) {
         sizingLog.notice("history pruned \(rows, privacy: .public) rows at the top (total \(self.scrollbar.total, privacy: .public)): rows held move up")
+        #if DEBUG
+        TerminalScrollProbe.shared?.rowsShifted(by: -rows)
+        probeCount("history-prune")
+        #endif
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
         viewportTop = max(0, viewportTop - rows)
@@ -2111,6 +2161,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Ghostty parsed a batch (`raw` session bytes).
     private func outputProcessed(_ raw: Int) {
         pacer.finished()
+        probeCount("batch")
         // A full-screen app taller than the phone (the Mac's rows as of the
         // bytes fed, `feedHostRows`), or partly under the keyboard: keep its
         // cursor row on screen.
@@ -2607,6 +2658,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             let next = current.grown(fromTotal: documentTotal, toTotal: scrollbar.total)
             documentTotal = scrollbar.total
             measureAfterGesture = true
+            probeCount("document-grow")
             if next != current {
                 document = next
                 setContentHeight(next.contentHeight(cellHeight: cell.height))
@@ -2619,6 +2671,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let previousTotal = documentTotal
         documentTotal = scrollbar.total
         outputSinceProbe = false
+        probeCount("document-measure")
         // The cursor's row: read when it is in the viewport; while the page
         // shows older rows, its last distance from the end (an inline TUI
         // keeps its input box at the same place from the bottom).
@@ -2754,6 +2807,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm request %d (current %d visibleTop %d)", top, current, visibleTop) }
         #endif
         viewportTracker.request(top)
+        probeCount("viewport-request")
         measured("viewport-request") { surface.scroll(toRow: top) }
     }
 
@@ -2805,6 +2859,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // moved since a read frame confirmed it, so no pixel read.
             top = known
             presentSkips += 1
+            probeCount("present-known")
             #if DEBUG
             presentDebug = " steady"
             #endif
@@ -2827,6 +2882,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             presentedRows = rows
             presentReads += 1
+            probeCount("present-read")
         }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobilePresentLog") {
