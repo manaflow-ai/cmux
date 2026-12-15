@@ -812,7 +812,7 @@ jobs:
             *-glaeda|*-glaeda-[0-9]*)
               kept=/Users/Shared/cmux-build-fleet/ci-ios-ghosttykit
               if mkdir -p "$kept" 2>/dev/null && [ -w "$kept" ]; then
-                # Drop keys unused for 14 days; a reuse refreshes its directory's mtime below.
+                # Drop keys created over 14 days ago; a live one is downloaded again once.
                 find "$kept" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
                 echo "CMUX_GHOSTTYKIT_CACHE_DIR=$kept" >> "$GITHUB_ENV"
                 exit 0
