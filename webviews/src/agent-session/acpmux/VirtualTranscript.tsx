@@ -333,6 +333,7 @@ import {
   heldReaderPlace,
 } from "./transcript/scrollAnchors";
 import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
+import { transcriptSelection } from "./transcript/transcriptSelection";
 import { indexOfRow, mountedIndexOf } from "./transcript/rowIndex";
 import { toLatestKey } from "./transcript/rowKeys";
 import { type TranscriptReferences, LIST_PROPS, sameList } from "./transcript/references";
@@ -4866,16 +4867,7 @@ function TranscriptView({
     if (anchor < 0 || focus < 0) return undefined;
     return { first: Math.min(anchor, focus), last: Math.max(anchor, focus) };
   }, [rows, effectiveTranscriptRange]);
-  const selectedRows = useMemo(() => {
-    if (!selectedBounds) return new Set<number>();
-    const selected = new Set<number>();
-    for (let index = selectedBounds.first; index <= selectedBounds.last; index += 1) selected.add(index);
-    return selected;
-  }, [selectedBounds]);
-  const selectedRowIds = useMemo(
-    () => (selectedBounds ? rows.slice(selectedBounds.first, selectedBounds.last + 1).map((row) => row.id) : []),
-    [rows, selectedBounds],
-  );
+  const selectedRows = useMemo(() => transcriptSelection(selectedBounds), [selectedBounds]);
   const focusRow = useCallback(
     (index: number) => {
       if (rows.length === 0) return;
@@ -4987,11 +4979,11 @@ function TranscriptView({
         const native = window.getSelection?.();
         if (native && !native.isCollapsed) return;
         event.preventDefault();
-        const rowIds = selectedRowIds.length > 0 ? selectedRowIds : [rows[index]!.id];
+        const rowIds = selectedRows.copyIds(rows, index);
         void copyRows(rowIds).catch(() => undefined);
       }
     },
-    [copyRows, effectiveTranscriptRange, focusRow, rows, selectedRowIds],
+    [copyRows, effectiveTranscriptRange, focusRow, rows, selectedRows],
   );
   const rowFocus = useCallback((id: string) => setActiveRowId(id), [setActiveRowId]);
   // Keep the keyboard callback stable across transcript snapshots.
