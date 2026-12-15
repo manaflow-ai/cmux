@@ -445,6 +445,69 @@ pub fn check_bytes(data: &[u8]) -> Result<(), String> {
     check_program(&decode_program(data))
 }
 
+/// Shrinks a failing program to a locally minimal one (delta debugging over
+/// steps, then over each write's bytes) for crash triage: the result still
+/// fails [`check_program`], and removing any one step or written byte makes
+/// it pass.
+pub fn minimize_program(program: &RenderProgram) -> RenderProgram {
+    let fails = |p: &RenderProgram| check_program(p).is_err();
+    let mut best = program.clone();
+    if !fails(&best) {
+        return best;
+    }
+    loop {
+        let mut changed = false;
+        let mut chunk = best.steps.len().max(1);
+        while chunk >= 1 {
+            let mut start = 0;
+            while start < best.steps.len() {
+                let mut trial = best.clone();
+                let end = (start + chunk).min(trial.steps.len());
+                trial.steps.drain(start..end);
+                if fails(&trial) {
+                    best = trial;
+                    changed = true;
+                } else {
+                    start += chunk;
+                }
+            }
+            chunk /= 2;
+        }
+        for index in 0..best.steps.len() {
+            let mut at = 0;
+            loop {
+                let Some(RenderStep::Write(bytes)) = best.steps.get(index) else { break };
+                if at >= bytes.len() {
+                    break;
+                }
+                let mut trial = best.clone();
+                if let Some(RenderStep::Write(bytes)) = trial.steps.get_mut(index) {
+                    bytes.remove(at);
+                }
+                if fails(&trial) {
+                    best = trial;
+                    changed = true;
+                } else {
+                    at += 1;
+                }
+            }
+        }
+        for (cols, rows) in [
+            (best.cols.saturating_sub(1).max(1), best.rows),
+            (best.cols, best.rows.saturating_sub(1).max(1)),
+        ] {
+            let trial = RenderProgram { cols, rows, ..best.clone() };
+            if (cols, rows) != (best.cols, best.rows) && fails(&trial) {
+                best = trial;
+                changed = true;
+            }
+        }
+        if !changed {
+            return best;
+        }
+    }
+}
+
 /// The worst-case programs named in `scripts/measure/worst-case-inputs.md`.
 pub fn worst_case_programs() -> Vec<(&'static str, RenderProgram)> {
     let full_rewrite = |cols: u16, rows: u16, distinct: bool| {
@@ -562,6 +625,35 @@ mod tests {
                 panic!("{}: {diff}", path.display());
             }
         }
+    }
+
+    /// Triage: `RENDER_DIFF_BYTES="[1, 2, ...]" cargo test -p ghostty-vt --lib
+    /// minimize_render_divergence -- --ignored --nocapture` prints the
+    /// minimal program for a failing proptest/fuzz input.
+    #[test]
+    #[ignore = "triage tool: set RENDER_DIFF_BYTES"]
+    fn minimize_render_divergence() {
+        let raw = std::env::var("RENDER_DIFF_BYTES").unwrap_or_default();
+        let data: Vec<u8> = raw
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let program = decode_program(&data);
+        let minimal = minimize_program(&program);
+        println!(
+            "MINIMAL cols={} rows={} scrollback={}",
+            minimal.cols, minimal.rows, minimal.scrollback
+        );
+        for step in &minimal.steps {
+            match step {
+                RenderStep::Write(bytes) => {
+                    println!("MINIMAL Write({:?})", String::from_utf8_lossy(bytes))
+                }
+                other => println!("MINIMAL {other:?}"),
+            }
+        }
+        println!("MINIMAL result: {:?}", check_program(&minimal));
     }
 
     proptest! {
