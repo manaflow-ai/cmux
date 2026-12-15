@@ -334,7 +334,6 @@ struct PagedListSizing {
         let tF = PagedListTiming.now()
         let fitted = measure(attributes)
         PagedListTiming.fitCount += 1; PagedListTiming.fitNs += PagedListTiming.now() - tF
-        PagedListTiming.add("fitMeasure", since: tF)
         measured?(width, fitted.size.height)
         sized?(attributes, fitted.size.height)
         return fitted
