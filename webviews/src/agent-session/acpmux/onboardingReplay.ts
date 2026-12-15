@@ -171,7 +171,7 @@ function installOnboardingInteractionGuard() {
         transition: none !important;
       }
       html[data-onboarding-demo="true"] .acpmux-edited-section {
-        animation: onbContentFadeIn 240ms ${MOTION_SETTLE} both; /* motion-allow: approved immersive onboarding choreography */
+        animation: onbContentFadeIn 240ms ${MOTION_SETTLE} backwards; /* motion-allow: approved immersive onboarding choreography */
       }
     `;
     document.head.appendChild(style);
