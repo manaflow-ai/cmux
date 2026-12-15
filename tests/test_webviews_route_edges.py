@@ -75,13 +75,15 @@ class RouteEdgesTests(unittest.TestCase):
         self.assertIn("webviews/test/card-stage.test.ts", sel.always)
         status = sel.route_status()
         self.assertTrue(status.startswith("off (0 browser tests mapped"), status)
-        self.assertIn("1 of 1 GALLERY_HARNESS pins are stale", status)
-        self.assertIn("test/support/galleryFrame.ts", status)
+        self.assertIn("1 stale GALLERY_HARNESS pins they reach", status)
+        self.assertIn("test/support/galleryFrame.ts (1)", status)
 
     def test_a_missing_pinned_file_is_stale(self) -> None:
         sel = self.selector(FILES, pins={**{f: sha(FILES[f]) for f in PINNED}, "webviews/gone.ts": "0" * 64})
-        self.assertEqual(sel.gallery, {})
-        self.assertIn("gone.ts", sel.route_status())
+        # No test reaches it: nothing turns off, and the status still names it.
+        self.assertEqual(set(sel.gallery), {"webviews/test/card-stage.test.ts"})
+        self.assertIn("pins no mapped test reaches (renew or drop them): gone.ts", sel.route_status())
+        self.assertTrue(sel.route_status().startswith("on: 1 "))
 
     def test_an_unfollowed_module_in_the_roots_is_named(self) -> None:
         files = {**FILES,
@@ -99,6 +101,75 @@ class RouteEdgesTests(unittest.TestCase):
         with mock.patch.object(wa, "GALLERY_EDGES", False):
             sel = wa.Selector(fx.root)
         self.assertIn("CI_WEBVIEWS_GALLERY_EDGES=0", sel.route_status())
+
+
+# Two stage tests; the second also imports a reviewed helper of its own (it spawns: untracked, pinned).
+TWO = {
+    **FILES,
+    "webviews/test/support/lanePick.ts": 'export function lane(): void { Bun.spawn(["true"]); }\n',
+    "webviews/test/other-stage.test.ts": (
+        'import { chromium } from "playwright";\nimport { galleryFrame } from "./support/galleryFrame";\n'
+        'import { lane } from "./support/lanePick";\nlane();\n'
+        'const browser = await chromium.launch();\nconst page = await browser.newPage();\n'
+        'await page.goto(galleryFrame("other-card"));\n'),
+}
+TWO_PINNED = (*PINNED, "webviews/test/support/lanePick.ts", "webviews/src/gallery/registry.ts")
+
+
+class StalePinDegradesOnlyItsTestsTests(unittest.TestCase):
+    """A stale pin keeps only the tests that reach it always-run; the rest stay mapped (2026-12-15: one stale pin of 39
+    had turned off all 402 mapped browser tests)."""
+
+    def selector(self, stale: str = "") -> wa.Selector:
+        fx = Fixture(TWO)
+        self.addCleanup(fx.close)
+        pins = {f: ("0" * 64 if f == stale else sha(TWO[f])) for f in TWO_PINNED}
+        with mock.patch.object(wa, "GALLERY_HARNESS", pins), mock.patch.object(wa, "GALLERY_EDGES", True):
+            return wa.Selector(fx.root)
+
+    def test_all_reviewed_maps_both(self) -> None:
+        sel = self.selector()
+        self.assertEqual(set(sel.gallery), {"webviews/test/card-stage.test.ts", "webviews/test/other-stage.test.ts"})
+        self.assertTrue(sel.route_status().startswith("on: 2 "), sel.route_status())
+
+    def test_a_stale_helper_degrades_only_its_test(self) -> None:
+        sel = self.selector(stale="webviews/test/support/lanePick.ts")
+        self.assertEqual(set(sel.gallery), {"webviews/test/card-stage.test.ts"})
+        self.assertIn("webviews/test/other-stage.test.ts", sel.always)
+        status = sel.route_status()
+        self.assertTrue(status.startswith("partly off (1 browser tests mapped"), status)
+        self.assertIn("1 tests (the rest stay mapped) off", status)
+        self.assertIn("test/support/lanePick.ts (1)", status)
+
+    def test_a_stale_helper_every_test_imports_degrades_them_all(self) -> None:
+        sel = self.selector(stale=PINNED[0])  # galleryFrame.ts: both import it
+        self.assertEqual(sel.gallery, {})
+        self.assertIn("test/support/galleryFrame.ts (2)", sel.route_status())
+
+    def test_a_stale_pin_in_the_roots_turns_every_edge_off(self) -> None:
+        sel = self.selector(stale="webviews/src/gallery/registry.ts")
+        self.assertEqual(sel.gallery, {})
+        self.assertIn("pins in the gallery roots' imports are stale", sel.route_status())
+        self.assertIn("src/gallery/registry.ts", sel.route_status())
+
+    def test_a_stale_pin_an_entry_reaches_degrades_only_that_entrys_test(self) -> None:
+        files = {**TWO,
+                 "webviews/src/cards/card.gallery.tsx": 'import { Card } from "./card";\nimport { load } from "./loader";\n'
+                                                       'export default [{\n  id: "card-basic",\n  render: Card,\n}];\n',
+                 "webviews/src/cards/loader.ts": "export const load = (n: string) => import(n);\n"}
+        fx = Fixture(files)
+        self.addCleanup(fx.close)
+        pins = {f: sha(files[f]) for f in TWO_PINNED}
+        with mock.patch.object(wa, "GALLERY_HARNESS", {**pins, "webviews/src/cards/loader.ts": "0" * 64}), \
+                mock.patch.object(wa, "GALLERY_EDGES", True):
+            sel = wa.Selector(fx.root)
+        self.assertEqual(set(sel.gallery), {"webviews/test/other-stage.test.ts"})
+        self.assertIn("src/cards/loader.ts (1)", sel.route_status())
+        # Reviewed, the same loader maps both again.
+        with mock.patch.object(wa, "GALLERY_HARNESS", {**pins, "webviews/src/cards/loader.ts": sha(files["webviews/src/cards/loader.ts"])}), \
+                mock.patch.object(wa, "GALLERY_EDGES", True):
+            sel = wa.Selector(fx.root)
+        self.assertEqual(set(sel.gallery), {"webviews/test/card-stage.test.ts", "webviews/test/other-stage.test.ts"})
 
 
 class UntrackedFalsePositiveTests(unittest.TestCase):

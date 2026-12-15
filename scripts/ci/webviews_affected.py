@@ -300,6 +300,8 @@ class Selector:
         # turned it off, and its tests stay always-run (on a pull request: only the post-merge batch runs them).
         self.route_off: list[str] = [] if GALLERY_EDGES else [
             "off by CI_WEBVIEWS_GALLERY_EDGES=0 or CI_WEBVIEWS_NARROW_SELECTION=0"]
+        self.route_notes: list[str] = []  # what to tidy that turns nothing off
+        self._route_hits: set[str] = set()  # the files a sweep or page layer turned off for
         self.gallery: dict[str, set[str]] = self.gallery_stages(untracked - reviewed) if GALLERY_EDGES else {}
         self.always -= set(self.gallery)
         for test, entries in self.gallery.items():
@@ -324,9 +326,10 @@ class Selector:
         any layer is off. A stale pin or a module the graph cannot follow turns a layer off without a red; this line
         is where that shows (the pick's step summary)."""
         state = f"{len(self.gallery)} browser tests mapped to the pages they load"
+        notes = "".join(f"; note: {n}" for n in self.route_notes)
         if not self.route_off:
-            return f"on: {state}"
-        return f"{'off' if not self.gallery else 'partly off'} ({state}): " + "; ".join(self.route_off)
+            return f"on: {state}{notes}"
+        return f"{'off' if not self.gallery else 'partly off'} ({state}): " + "; ".join(self.route_off) + notes
 
     def _off(self, layer: str, why: str, files: list[str]) -> None:
         shown = ", ".join(f.removeprefix(WEB) for f in files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
@@ -341,18 +344,24 @@ class Selector:
 
     def gallery_stages(self, untracked: set[str]) -> dict[str, set[str]]:
         """The always-run tests proven to be gallery stage tests, each with the entry files it opens."""
-        harness = set(GALLERY_HARNESS)
+        # A stale pin (edited since review) is no longer reviewed: it counts as a module the graph cannot follow, so
+        # only the tests that reach it stay always-run. Every stage test reaches GALLERY_ROOTS' closure, so a stale
+        # or unfollowed module there still turns every route edge off.
+        stale = set(self.stale(GALLERY_HARNESS))
+        harness = set(GALLERY_HARNESS) - stale
+        bad = (untracked - harness) | stale
         base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
-        stale = self.stale(GALLERY_HARNESS)
-        dynamic = sorted((base & untracked) - harness)
-        if stale:
-            self._off("every route edge", f"{len(stale)} of {len(GALLERY_HARNESS)} GALLERY_HARNESS pins are stale "
-                      "(edited since review; re-review and renew the sha256)", stale)
+        base_stale = sorted(base & stale)
+        dynamic = sorted((base & untracked) - harness - stale)
+        if base_stale:
+            self._off("every route edge", f"{len(base_stale)} GALLERY_HARNESS pins in the gallery roots' imports are "
+                      "stale (edited since review; re-review and renew the sha256)", base_stale)
         if dynamic:
             self._off("every route edge", f"{len(dynamic)} modules the import graph cannot follow (a file read, a "
                       "spawn, a computed import) are in the gallery roots' imports and not in GALLERY_HARNESS", dynamic)
-        if stale or dynamic:
+        if base_stale or dynamic:
             return {}
+        degraded: dict[str, set[str]] = {}  # stale pin: the always-run tests it keeps out of the route edges
         # Entry id to the gallery files with galleryEntryPath's `id: "<id>"` line (more than one: it throws).
         ids: dict[str, set[str]] = {}
         for f, text in self.text.items():
@@ -363,12 +372,17 @@ class Selector:
         pages: dict[str, set[str] | None] = {}
         sweep: set[str] | None = None
         for test in sorted(self.always):
+            hit = self.closure(test) & stale
+            for f in hit:
+                degraded.setdefault(f, set()).add(test)
+            if hit:
+                continue
             helpers = (self.closure(test) & untracked) - harness - {test}
             if any(f.startswith(WEB + "src/") for f in helpers):
                 continue
             if helpers and helpers <= set(SWEEP_HELPERS):
                 if sweep is None:
-                    sweep = self.sweep_edges(ids, untracked - harness - set(SWEEP_HELPERS))
+                    sweep = self.sweep_edges(ids, bad - set(SWEEP_HELPERS))
                 body = STATIC_IMPORT.sub("", JS_COMMENTS.sub("", self.text[test]))
                 configs = set(re.findall(r"vite\.config[\w.-]*", body))
                 if sweep and SWEEP_TEXT.fullmatch(body) and configs <= {GALLERY_CONFIG.removeprefix(WEB)}:
@@ -383,7 +397,7 @@ class Selector:
                 if self.stage_text(test, config) is None or any(self.stage_text(f, config) is None for f in helpers):
                     continue
                 if config not in pages:
-                    pages[config] = self.page_edges(config, untracked - harness)
+                    pages[config] = self.page_edges(config, bad)
                 if pages[config] is not None:
                     out[test] = pages[config]
                 continue
@@ -399,8 +413,18 @@ class Selector:
                 continue
             entries = set().union(*found)
             reach = set().union(*(self.closure(e) for e in entries))
-            if not (reach & untracked) - harness:
+            for f in reach & stale:
+                degraded.setdefault(f, set()).add(test)
+            if not reach & bad:
                 out[test] = entries
+        idle = sorted(stale - set(degraded) - self._route_hits)
+        if idle:
+            self.route_notes.append(f"{len(idle)} stale GALLERY_HARNESS pins no mapped test reaches (renew or drop "
+                                    "them): " + ", ".join(f.removeprefix(WEB) for f in idle[:8]))
+        if degraded:
+            files = sorted(degraded, key=lambda f: (-len(degraded[f]), f))
+            self._off(f"{len(set().union(*degraded.values()))} tests (the rest stay mapped)",
+                      f"{len(files)} stale GALLERY_HARNESS pins they reach", [f"{f} ({len(degraded[f])})" for f in files])
         return out
 
     def sweep_edges(self, ids: dict[str, set[str]], untracked: set[str]) -> set[str]:
@@ -412,7 +436,8 @@ class Selector:
         entries = set().union(*ids.values())
         dynamic = sorted(set().union(*(self.closure(e) & untracked for e in entries)))
         if dynamic:
-            self._off("sweep tests", "gallery entries reach modules the import graph cannot follow", dynamic)
+            self._route_hits |= set(dynamic)
+            self._off("sweep tests", "gallery entries reach stale pins or modules the import graph cannot follow", dynamic)
             return set()
         return entries | set(SWEEP_HELPERS)
 
@@ -441,8 +466,9 @@ class Selector:
                 out.add(target)
         reach = set().union(*(self.closure(f) for f in out))
         if reach & untracked:
-            self._off(f"{config.removeprefix(WEB)} page tests", "its pages reach modules the import graph cannot follow",
-                      sorted(reach & untracked))
+            self._route_hits |= reach & untracked
+            self._off(f"{config.removeprefix(WEB)} page tests", "its pages reach stale pins or modules the import graph "
+                      "cannot follow", sorted(reach & untracked))
             return None
         return out
 
