@@ -166,8 +166,9 @@ impl Entry {
     /// Whether its cell is drawn blank: deleted by the user, not yet by the remote.
     fn is_blanked(&self) -> bool {
         self.is_glyph()
+            && self.is_displayed
             && !self.is_hidden
-            && (self.is_masked || (self.is_retracted && self.is_displayed))
+            && (self.is_masked || self.is_retracted)
     }
 
     /// Whether the overlay covers its cell at all.
@@ -461,17 +462,6 @@ impl TerminalPredictionEngine {
         drew
     }
 
-    /// Seeds whether a full-screen application already owns the screen (the
-    /// host reads the terminal's mode before the first keystroke). Ignored once
-    /// a switch was seen in output, which may be newer than the read.
-    pub fn seed_alternate_screen(&mut self, is_active: bool) {
-        if !self.has_observed_alternate_screen_switch {
-            self.is_alternate_screen = is_active;
-            // The scanner's cursor saves are per screen; this is the screen.
-            self.scanner.seed_screen(is_active);
-        }
-    }
-
     // Input
 
     /// One chunk of encoded input the host is about to send to the remote,
@@ -648,6 +638,7 @@ impl TerminalPredictionEngine {
         for entry in &mut self.entries {
             if entry.standing == Standing::Speculative
                 && entry.is_glyph()
+                && entry.is_displayed
                 && !entry.is_retracted
                 && !entry.is_masked
             {
@@ -718,27 +709,6 @@ impl TerminalPredictionEngine {
             }
         }
         changed || (moved_cursor && self.any_on_screen())
-    }
-
-    /// Output inside a full-screen application: the cursor model settles each
-    /// predicted cell. The main scanner still reads it all for the mode
-    /// switches and concealment, with nothing of its own in flight.
-    fn observed_full_screen_output(&mut self, bytes: &[u8], now: Duration) -> bool {
-        let expired = self.expire_full_screen(now);
-        let drew = !self.full_screen.glyphs().is_empty();
-        let reconciled = self.full_screen.observe(bytes, now);
-        for sample in &reconciled.confirmed {
-            self.record_echo_latency(*sample);
-        }
-        if reconciled.mismatched && reconciled.withdrew_displayed {
-            self.count_misprediction(now);
-        }
-        self.skim(bytes, now);
-        if !self.is_alternate_screen {
-            // Left mid-chunk: what follows belongs to the primary screen.
-            self.full_screen.withdraw_all();
-        }
-        expired || drew || reconciled.withdrew_displayed || !self.full_screen.glyphs().is_empty()
     }
 
     fn expire_full_screen(&mut self, now: Duration) -> bool {
@@ -1467,3 +1437,6 @@ impl TerminalPredictionEngine {
         self.hide_all(true, now) || stale_confirmation
     }
 }
+
+#[path = "engine_alt_screen.rs"]
+mod alt_screen;
