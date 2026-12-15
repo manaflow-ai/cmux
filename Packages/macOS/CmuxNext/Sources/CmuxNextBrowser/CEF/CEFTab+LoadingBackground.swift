@@ -173,6 +173,8 @@ extension CEFTab {
                 _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
         }
+        // A fork below `seeThroughForkAPI` has no switch: it is never sent one (the color alone stands).
+        guard runtime.forkAPIVersion >= Self.seeThroughForkAPI else { return }
         if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
             _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
         }
