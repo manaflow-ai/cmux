@@ -940,6 +940,12 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   --cmux-hover-reveal-out-ease: cubic-bezier(0.42, 0, 1, 1);
   --cmux-hover-reveal-in-transition: opacity var(--cmux-hover-reveal-in) var(--cmux-hover-reveal-in-ease);
   --cmux-hover-reveal-out-transition: opacity var(--cmux-hover-reveal-out) var(--cmux-hover-reveal-out-ease);
+  /* HOVER GRACE: how long a row of controls revealed by a message's hover stays after the pointer leaves
+     it, so a hand that overshoots on its way to a button still finds it there (Leo, 2026-12-15: "i hover
+     near here and the hoverable area is only the box making the icons at the bottom show up... then my
+     mouse goes over and it goes out of the picture"). A wait, not motion: Reduce Motion keeps it.
+     conversation.css --cv-reveal-delay applies it; test/hover-reveal-reach-grace.browser.test.ts holds it. */
+  --cmux-hover-grace: calc(var(--cmux-motion-micro) + var(--cmux-motion-quick));
 }
 /* Reduce Motion or motion off: shown and hidden at once. */
 :root:is([data-agent-motion="off"], [data-agent-motion="reduced"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) {

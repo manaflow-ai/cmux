@@ -1085,6 +1085,17 @@ class NightlyTrustedRouting(unittest.TestCase):
                     self.assertNotEqual(check(route.replace(old, new)), 0)
             self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
 
+            # The reusable handoff also checks repository identity. Neither
+            # runner operand may hide a bare label behind that predicate.
+            nightly.unlink()
+            handoff = DOC['jobs']['nightly-handoff-gate']
+            nightly = workflows / Path(handoff['uses']).name
+            job = yaml.safe_load((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
+            route = job['runs-on']
+            self.assertEqual(check(route), 0)
+            self.assertNotEqual(check(route.replace(OWN_LABEL, 'cmux')), 0)
+            self.assertNotEqual(check(route.replace('inputs.runner_label', "'self-hosted'")), 0)
+
     @unittest.skipUnless('nightly_next_unsigned_run' in DOC[True]['workflow_dispatch']['inputs'],
                          'unsigned resume is owned by PR 21161, not landed on this base yet')
     def test_unsigned_resume_stays_on_our_runners(self):

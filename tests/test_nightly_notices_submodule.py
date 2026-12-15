@@ -10,23 +10,25 @@ missing" and was skipped as "Apple did not accept" (runs 38625732642 through
 38659284357 on 2026-10-14). The nightly-next feed did not move although Apple
 had accepted, stapled and launch-tested each build.
 
-RFD 0217 (#83695): the signers sign-live-code-variant and recover-nightly-next-notarization run no
-checkout. Their scripts producer (prepare-live-code-variant, find-nightly-next-recovery) fetches
-ghostty-next and writes .signer/license-source-facts.env with `--source-facts`; the signer admits that
-tar by digest, and the check reads the facts. Such a signer passes when it admits the kit before its
-first check and its producer runs the init before `--source-facts`.
+A signer job with no checkout (RFD 0217) passes instead when it admits its pool
+producer's pack (`Admit this run's signing scripts`) before the check, and that
+producer, one of its needs, runs `init-submodule.sh ghostty-next` before
+`verify-app-bundle-licenses.sh --source-facts`
+(docs/ci/nightly-workflow-notes/2026-12-14-signer-license-facts.md).
 """
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text, write_out_step_aliases
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+from nightly_workflow_text import nightly_text, write_out_step_aliases  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-CHECKERS = ("verify-app-bundle-licenses.sh", "notarize-nightly-dmg.sh", "resume-nightly-notarization.sh")
+# recover-continue-pending-notarization.sh runs notarize-nightly-dmg.sh for each pending recovery.
+CHECKERS = ("verify-app-bundle-licenses.sh", "notarize-nightly-dmg.sh", "resume-nightly-notarization.sh",
+            "recover-continue-pending-notarization.sh")
 INIT = "init-submodule.sh ghostty-next"
-ADMIT = "Admit this run's signing scripts by their digest"
-PRODUCER = re.compile(r"name: nightly-signer-scripts-\$\{\{ github\.sha \}\}-([A-Za-z0-9_-]+)")
+ADMIT = "name: Admit this run's signing scripts by their digest"
 FACTS = "verify-app-bundle-licenses.sh --source-facts"
 EXEMPT: set[str] = set()
 
@@ -34,35 +36,45 @@ text = write_out_step_aliases(nightly_text())
 jobs_text = text[text.index("\njobs:\n"):]
 blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", jobs_text, re.MULTILINE | re.DOTALL))
 
+
+def live_lines(body: str) -> list[str]:
+    return [line for line in body.splitlines() if not line.lstrip().startswith("#")]
+
+
+def first(lines: list[str], needle: str) -> int | None:
+    return next((i for i, line in enumerate(lines) if needle in line), None)
+
+
+def facts_producers(body: str) -> list[str]:
+    """The needs of this job that fetch ghostty-next and then write the license source facts."""
+    match = re.search(r"^    needs: \[(.*)\]", body, re.MULTILINE)
+    found = []
+    for need in [n.strip() for n in match.group(1).split(",")] if match else []:
+        lines = live_lines(blocks.get(need, ""))
+        init, facts = first(lines, INIT), first(lines, FACTS)
+        if init is not None and facts is not None and init < facts:
+            found.append(need)
+    return found
+
+
 failures = []
 checked = []
 for name, body in blocks.items():
     if name in EXEMPT:
         continue
-    lines = [line for line in body.splitlines() if not line.lstrip().startswith("#")]
+    lines = live_lines(body)
     uses = [i for i, line in enumerate(lines) if any(c in line for c in CHECKERS)]
     if not uses:
         continue
     checked.append(name)
     inits = [i for i, line in enumerate(lines) if INIT in line]
-    if inits and inits[0] < uses[0]:
+    admit = first(lines, ADMIT)
+    if admit is not None and admit < uses[0] and len(facts_producers(body)) == 1:
         continue
-    admits = [i for i, line in enumerate(lines) if ADMIT in line]
-    producers = PRODUCER.findall(body)
-    if admits and admits[0] < uses[0] and len(set(producers)) == 1:
-        producer = producers[0]
-        made = [line for line in blocks.get(producer, "").splitlines() if not line.lstrip().startswith("#")]
-        p_inits = [i for i, line in enumerate(made) if INIT in line]
-        p_facts = [i for i, line in enumerate(made) if FACTS in line]
-        if p_facts and p_inits and p_inits[0] < p_facts[0]:
-            continue
-        failures.append(f"{name} admits {producer}'s license facts, but {producer} does not run `{INIT}` "
-                        f"before `{FACTS}`")
-        continue
-    failures.append(f"{name} runs the license check without first running `{INIT}` "
-                    "or admitting a pool job's license facts")
+    if not inits or inits[0] > uses[0]:
+        failures.append(f"{name} runs the license check without first running `{INIT}`")
 
-for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization"):
+for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization", "sign-live-code-variant"):
     if name not in checked:
         failures.append(f"{name} no longer runs the license check; update this test")
 
