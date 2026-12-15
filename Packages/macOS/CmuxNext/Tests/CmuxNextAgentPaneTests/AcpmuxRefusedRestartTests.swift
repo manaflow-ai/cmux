@@ -141,6 +141,21 @@ struct AcpmuxRefusedRestartTests {
                                                            bootOut: { _, _ in false }, exited: { _ in true })
             #expect(stopped)
             #expect(daemon.calls.contains(["initialize", "_acpmux/status", "_acpmux/shutdown"]), "\(daemon.calls)")
+            #expect(daemon.shutdownPids == [getpid()])
+        }
+    }
+
+    @Test func handoffStopsOnlyTheDaemonThatAnsweredStatus() async throws {
+        try await withFakeDaemon { environment, daemon in
+            let socket = environment.socketPath
+            let home = environment.home
+            await #expect(throws: AcpmuxStatusClient.Failure.rpc("the daemon targeted for shutdown changed")) {
+                try await AcpmuxStatusClient.shutdown(socketPath: socket, home: home, expectedPid: getpid() + 1, reason: "test")
+            }
+            #expect(!daemon.calls.joined().contains("_acpmux/shutdown"))
+            try await AcpmuxStatusClient.shutdown(socketPath: socket, home: home, expectedPid: getpid(), reason: "test")
+            _ = try await AcpmuxStatusClient.swapOrStop(socketPath: socket, home: home, expectedPid: getpid(), reason: "test")
+            #expect(daemon.shutdownPids == [getpid(), getpid()])
         }
     }
 
