@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49560234628",
+  "recorded_at": "2026-12-15T14:45:55Z",
+  "reason": "cmux-tui 538ef1037f71 changes the image's cmux-tui (pinned 09d3417fe024)",
+  "dry_run": false,
+  "cmux_tui": "538ef1037f713d61a39587a0f8f009088eaceea8",
+  "fixes": [
+    {
+      "sha": "538ef1037f713d61a39587a0f8f009088eaceea8",
+      "mergedAt": "2026-12-15T13:57:00+00:00",
+      "subject": "acpmux: shard-gate probe_early_options tests (base red on next-acpmux-test-shards) (#84613)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-15T14:45:55Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
