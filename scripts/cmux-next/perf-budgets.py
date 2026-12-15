@@ -34,13 +34,16 @@ bench launches and quits the app itself), and maps their reports to budget rows 
   suite goes on, but the gate reports an incomplete result when an expected row is absent. Output: --json
   (rows, raw report paths, host), a Markdown table in the log.
 
-Gate (--gate): a row regresses when its p95 is more than 10 % over the stored baseline for this host
-class (scripts/cmux-next/perf-budgets-baseline/<chip>-macos<major>.json) and more than the row's
+Gate (--gate): runs on any fleet Mac; no chip or model is required. A row regresses when its p95 is
+more than 10 % over the stored baseline for this host class
+(scripts/cmux-next/perf-budgets-baseline/<chip>-macos<major>.json; numbers never compare across
+classes) and more than the row's
 noise floor (1 ms; 0.3 points of CPU). Exit 1 on any regression. Rows over their absolute budget are
 listed ("over budget") but do not fail the gate: the gate stops new regressions, the budgets are the
-target the fixes work toward. --write-baseline FILE writes this run's p95s as a baseline.
+target the fixes work toward. --write-baseline FILE writes this run's p95s as a baseline. A class
+with no stored baseline prints PERF-BUDGETS-GATE SKIP and fails only on missing manifest rows.
 
-Fleet (an owned mini with a console; the step builds the app):
+Fleet (any measurement Mac with a console; the step builds the app):
   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/split-spring.sh \\
     --ref SHA --artifact artifacts/split-spring/report.json --arg=--suite=budgets [--arg=--gate] [--arg=--only=a,b]
 Local, on a built app (never on a laptop that is in use):
@@ -739,8 +742,6 @@ def finish(opts, budgets, only, runs, values):
     regressed = compare([r for r in rows if not STAGE_ROW_RE.match(r["name"])], baseline)
     over = over_budget(rows)
     incomplete = []
-    if opts.gate and not baseline:
-        incomplete.append({"name": "baseline", "reason": "missing baseline p95 rows"})
     incomplete.extend(mismatched)
     incomplete.extend(incomplete_rows(rows, baseline, budgets.get("expected", {}), only))
     counts = completeness_counts(rows, baseline, budgets.get("expected", {}), only, incomplete, regressed)
@@ -777,7 +778,11 @@ def finish(opts, budgets, only, runs, values):
                                                 if r["p95"] is not None and not STAGE_ROW_RE.match(r["name"])}},
                   open(opts.write_baseline, "w"), indent=1, sort_keys=True)
     if opts.gate and not baseline:
-        print(f"PERF-BUDGETS-GATE no baseline at {base_path}: incomplete")
+        # Any Mac in the fleet may run the gate. p95s only compare within one host class, so a class with
+        # no stored baseline has nothing to regress against: its rows are recorded, not compared (the same
+        # rule as perf-bench.sh's "PERF-BENCH-GATE SKIP no baseline"). Missing manifest rows still fail.
+        print(f"PERF-BUDGETS-GATE SKIP no baseline for host class {cls} at {base_path}: rows recorded, not "
+              f"compared; a complete run's --write-baseline output committed there turns the comparison on")
     sys.exit(1 if opts.gate and (regressed or incomplete) else 0)
 
 
