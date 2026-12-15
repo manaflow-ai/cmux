@@ -109,6 +109,8 @@ test("the rail's own scroll write flushes nothing; a scroll that moves the drawn
         await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
       });
     const drawn = () => [...list.querySelectorAll<HTMLElement>("[data-tick]")].map((tick) => Number(tick.dataset.tick));
+    // A wheel over the list browses it: the rail keeps the person's offset instead of placing the list at the band.
+    await act(async () => list.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true })));
     // A scroll to rows not drawn: they are drawn in its frame (a flush).
     flushes.count = 0;
     await scrollTo(200 * pitch);
