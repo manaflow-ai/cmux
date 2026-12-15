@@ -41,7 +41,7 @@ public final class AccountAvatarImages {
             // task-owner: one decode per picture URL for the app's lifetime; the write lands after the caller's observation read
             Task { [weak self] in
                 guard let bytes = Self.decodeInline(inline) else { return }
-                let encoded = Self.webDataURL(from: bytes)
+                let encoded = await Task.detached(priority: .utility) { Self.webDataURL(from: bytes) }.value
                 self?.data[url] = bytes
                 if let encoded { self?.dataURLs[url] = encoded }
             }

@@ -17,6 +17,8 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextAgentActivity/AgentActivityMockSource.swift": "inside Task.detached (demo frames)",
         "CmuxNextImportCards/ImportAppIconCache.swift": "nonisolated renderLive, called from a detached task",
         "CmuxNextOnboarding/Page/OnboardingPageImages.swift": "@concurrent nonisolated draw",
+        "CmuxNextOnboarding/Immersive/ImmersiveOnboardingQRCode.swift": "one cached QR code on the main-actor onboarding window",
+        "CmuxNextOnboarding/Immersive/ImmersiveOnboardingPageProvider.swift": "cached 180 px onboarding icon on the main-actor page payload",
         "CmuxNextAgentPane/AgentPaneReplyBrowsers.swift": "32 px browser icon, encoded once and cached",
         "CmuxNextAgentPane/AttachmentSourceIcons.swift": "small source icon, encoded once and cached",
         "CmuxNextAgentPane/AgentPaneReplyLinks.swift": "favicon, cached per NSImage by AgentPaneFaviconPNGs (sync reply build)",
@@ -38,6 +40,7 @@ struct PNGEncodeCallSiteTests {
     /// actor. The ones still on the main actor say so and are the next to move.
     private static let imageIOAllowed: [String: String] = [
         "CmuxNextCompat/OffMainPNG.swift": "the off-main encoder itself (pngDataOffMain, PNGDataURLCache)",
+        "CmuxNextAccounts/AccountAvatarImages.swift": "thumbnail encode is detached from the main-actor loader",
         "CmuxNextAgentPane/AgentPaneCapture.swift": "nonisolated encode under @concurrent capture",
         "CmuxNextAgentPane/AgentPaneReplyImages.swift": "nonisolated struct, reached from @concurrent local/remote",
         "CmuxNextAgentPane/AgentPaneVideoInfo.swift": "JPEG frames for AgentVideoFrames.read, @concurrent",
@@ -58,7 +61,9 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextDesign/Launch/PageImageEncoding.swift": "launch frames, encoded in detached tasks / work.run",
         "CmuxNextDesign/Windows/WindowFrame.swift": "@concurrent writeAll; writeStrip is DEBUG-only",
         "CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": "@concurrent read",
-        "CmuxNextFavicons/OriginFaviconKeeper.swift": "write runs in Task.detached",
+        "CmuxNextFavicons/PersistedFavicons.swift": "called by the favicon writer's serial background queue",
+        "CmuxNextFeedback/FeedbackImagePreparer.swift": "@concurrent attachment preparation",
+        "CmuxNextFeedback/SendFeedbackView+Attachments.swift": "called inside Task.detached paste conversion",
         "CmuxNextFloating/Avatars/AgentAvatars.swift": "dataURL runs in Task.detached",
         "CmuxNextFloating/Avatars/AvatarUploads.swift": "prepare runs in Task.detached",
         "CmuxNextHome/NativeTranscript/HomeFixtureMedia.swift": "test fixture media",
