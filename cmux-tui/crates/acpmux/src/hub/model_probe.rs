@@ -431,6 +431,8 @@ impl Hub {
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
+                        let family = profile.family.as_deref().unwrap_or(&name);
+                        hub.record_probe_sign_in(&name, family, reported_models);
                         hub.clear_probe_error_for_run(
                             &name,
                             super::probe_retry::ProbeKind::Acp,
@@ -641,16 +643,21 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
+        let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
-        let (binary, auth) = tokio::task::spawn_blocking(move || {
+        let (binary, auth, owed) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
-            (binary, auth)
+            (binary, auth, efforts::setup_owed_refusal(&family, program.as_deref(), &env))
         })
         .await
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
         self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
+        // Watched above: once its setup writes the file, the next read probes it again.
+        if let Some(refusal) = owed {
+            anyhow::bail!(refusal);
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -671,6 +678,10 @@ impl Hub {
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
+            if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
+                anyhow::bail!(refusal);
+            }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
             // once it answered, so an off that landed during the handshake counts.
@@ -979,6 +990,9 @@ mod efforts;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_parity_tests.rs"]
+mod parity_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
