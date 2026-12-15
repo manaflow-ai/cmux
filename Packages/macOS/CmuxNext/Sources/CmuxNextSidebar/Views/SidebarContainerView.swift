@@ -368,7 +368,8 @@ public final class SidebarContainerView: NSView {
         }
     }
 
-    private var lastDefaultWidth: CGFloat?
+    /// The default width the container last saw (internal for tests).
+    private(set) var lastDefaultWidth: CGFloat?
 
     /// When the user changes the sidebar width setting, adopt it.
     private func followDefaultWidth(_ value: CGFloat) {
