@@ -146,11 +146,11 @@ class PickTests(unittest.TestCase):
 
     def test_a_free_signer_that_must_drain_still_beats_a_building_host(self):
         runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
-                        secondary_pool_trusted_main=runner(f"{SIGNER_B}-{POOL}-trusted-main", busy=True, signer=False))
+                        secondary_pool_nightly_only_2=runner(f"{SIGNER_B}-{POOL}-nightly-only-2", busy=True, signer=False))
         host, pin, why = pick_mod.pick(runners, [one("in_progress", f"{SIGNER_A}-{POOL}")])
         self.assertEqual(host, SIGNER_B, why)
         self.assert_pin(pin, f"{SIGNER_B}-{POOL}")
-        self.assertIn(f"drains {SIGNER_B}-{POOL}-trusted-main", why)
+        self.assertIn(f"drains {SIGNER_B}-{POOL}-nightly-only-2", why)
 
     def test_a_free_signer_that_must_drain_loses_to_a_host_whose_build_is_finishing(self):
         """Run 48190382536 (2026-12-08): the pick drained one Mac for 43 min; a finishing build ends in minutes."""
@@ -168,7 +168,7 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, SIGNER_A, why)
 
     def test_a_sick_wholly_idle_host_still_goes_after_a_healthy_one_that_must_drain(self):
-        runners = fleet(primary_pool_trusted_main=runner(f"{SIGNER_A}-{POOL}-trusted-main", busy=True, signer=False))
+        runners = fleet(primary_pool_nightly_only_2=runner(f"{SIGNER_A}-{POOL}-nightly-only-2", busy=True, signer=False))
         host, _, why = pick_mod.pick(runners, [], {SIGNER_B})
         self.assertEqual(host, SIGNER_A, why)
 
@@ -326,8 +326,6 @@ class LongDrainTests(unittest.TestCase):
 
     def test_a_long_build_to_drain_ranks_after_a_building_host(self):
         holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
-        host, _, why = pick_mod.pick(self.runners(), holders)
-        self.assertEqual(host, SIGNER_B, why)  # unchanged without the long build
         host, pin, why = pick_mod.pick(self.runners(), holders,
                                        long_drains={self.TRUSTED_MAIN: "build-nightly-app since 17:22"})
         self.assertEqual(host, SIGNER_A, why)
@@ -340,6 +338,31 @@ class LongDrainTests(unittest.TestCase):
         host, _, why = pick_mod.pick(runners, [], long_drains={self.TRUSTED_MAIN: "build-nightly-app"})
         self.assertEqual(host, SIGNER_B, why)
         self.assertIn("long build", why)
+
+    def test_a_busy_trusted_main_runner_is_a_long_drain_without_a_build_read(self):
+        """TRUSTED_MAIN_DRAIN: nightly-next runs 49082448293 and 49108732801 (2026-12-13) went to a signer whose
+        trusted-main runner ran a main seed (seed p50 1279 s, build-nightly-app p50 2867 s on that Mac, 12-12..13),
+        and glaeda's hook refused nightly-next-one after its 600 s drain bound. A seed is in no nightly.yml run, so
+        LIVE_MAIN_BUILDS never names it: the busy trusted-main runner alone makes the drain long."""
+        holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
+        host, _, why = pick_mod.pick(self.runners(), holders)
+        self.assertEqual(host, SIGNER_A, why)  # queue behind the build, never a refused drain
+        self.assertIn("started first", why)
+        numbered = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
+                         secondary_pool_trusted_main_2=runner(f"{SIGNER_B}-{POOL}-trusted-main-2", busy=True,
+                                                              signer=False))
+        host, _, why = pick_mod.pick(numbered, holders)
+        self.assertEqual(host, SIGNER_A, why)
+
+    def test_a_short_holder_to_drain_still_beats_a_building_host(self):
+        """WHOLLY_IDLE_FIRST still holds for a holder that is not a long drain."""
+        holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
+        runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
+                        secondary_pool_nightly_only_2=runner(f"{SIGNER_B}-{POOL}-nightly-only-2", busy=True,
+                                                             signer=False))
+        host, _, why = pick_mod.pick(runners, holders)
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertIn(f"drains {SIGNER_B}-{POOL}-nightly-only-2", why)
 
     def test_evaluate_reads_the_main_nightly_on_every_pick(self):
         """LIVE_MAIN_BUILDS: the census may predate the main build, so the read no longer waits for a census drain."""

@@ -216,6 +216,77 @@ def git_read_many(repo: Path, sha: str, rels: list[str]):
             yield from zip(chunk, blobs)
 
 
+def git_blob_sha1(data: bytes) -> str:
+    """Git blob object ID (40-hex SHA-1) of DATA, computed locally without spawning git."""
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+
+def git_tree_blob_oids(repo: Path, sha: str, prefixes: list[str]) -> dict[str, str] | None:
+    """Map repo-relative path -> 40-hex git blob OID for blob entries under PREFIXES at SHA.
+
+    Reads only tree objects (`git ls-tree -r -z`), avoiding promisor blob fetches on `--filter=blob:none` clones.
+    Returns None on any git error or non-SHA-1 object format so callers fall back to full blob reads.
+    """
+    if not FULL_SHA.fullmatch(sha) or not prefixes:
+        return None
+    p = run_bounded(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha, "--", *prefixes],
+                    capture_output=True, timeout=120,
+                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if p.returncode != 0:
+        return None
+    oids: dict[str, str] = {}
+    for entry in p.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, sep, raw_path = entry.partition(b"\t")
+        if not sep:
+            continue
+        parts = meta.split(b" ")
+        if len(parts) != 3:
+            return None
+        _mode, kind, oid_b = parts
+        if kind != b"blob":
+            continue
+        oid = oid_b.decode("ascii", errors="replace")
+        if len(oid) != 40:
+            return None
+        oids[os.fsdecode(raw_path)] = oid
+    return oids
+
+
+def git_keep_read_many(repo: Path, sha: str, inventory: dict[str, dict[Path, str]]):
+    """Read only staged paths whose git blob OID at SHA matches a staged copy's git blob OID.
+
+    Because exact byte equality implies identical git blob SHA-1, any non-matching path cannot equal a staged copy and
+    needs no blob fetch over a `--filter=blob:none` promisor remote. Matching candidates are still fetched and verified
+    against their full SHA-256 in `_staged_matches`. Falls back to `git_read_many` on all paths if `ls-tree` is unavailable.
+    """
+    if not inventory:
+        return
+    prefixes = sorted({rel.split("/", 1)[0] for rel in inventory})
+    tree_oids = git_tree_blob_oids(repo, sha, prefixes)
+    if tree_oids is None:
+        yield from git_read_many(repo, sha, list(inventory))
+        return
+    candidates: list[str] = []
+    for rel, copies in inventory.items():
+        oid = tree_oids.get(rel)
+        if oid is None:
+            continue
+        staged_oids = set()
+        for copy_path in copies:
+            if copy_path.is_symlink() or not copy_path.is_file():
+                continue
+            try:
+                staged_oids.add(git_blob_sha1(copy_path.read_bytes()))
+            except OSError:
+                continue
+        if oid in staged_oids:
+            candidates.append(rel)
+    if candidates:
+        yield from git_read_many(repo, sha, candidates)
+
+
 def git_ok(repo: Path, *args: str) -> str | None:
     p = run_bounded(["git", "-C", str(repo), *args], capture_output=True, timeout=120,
                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
@@ -513,7 +584,7 @@ def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str
                     continue
                 # GitHub's changed-file sha identifies the blob, not its raw SHA-1.
                 data = guarded.read_bytes()
-                oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+                oid = git_blob_sha1(data)
                 if oid == f["sha"]:
                     continue
             out[name] = f["sha"]
@@ -654,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "keep":
         read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
         inventory = staged_copies(a.root / STAGED)
-        read_many = (lambda paths: git_read_many(a.git_dir or a.root, a.git_sha, paths)) if a.git_sha else None
+        read_many = (lambda _paths: git_keep_read_many(a.git_dir or a.root, a.git_sha, inventory)) if a.git_sha else None
         rels = keep(a.root, read, inventory=inventory, read_many=read_many)
         print(f"staged_tests: {len(rels)} staged test(s) kept as the tree has them; "
               f"{len(inventory)} staged in all")

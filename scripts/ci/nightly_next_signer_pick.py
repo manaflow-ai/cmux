@@ -198,6 +198,15 @@ BUSY_PIN_MAX_S = 30 * 60
 # build-nightly-app runs in nightly-build-app.yml, so the jobs API names it "build-nightly-app / build-nightly-app".
 LONG_DRAIN_JOBS = ("build-nightly-app", "build-nightly-app / build-nightly-app", "build-sign-notarize-nightly")
 MAX_DRAIN_RUNS = 4
+# TRUSTED_MAIN_DRAIN (nightly-next runs 49082448293 and 49108732801, 2026-12-13): a signer Mac's trusted-main runner
+# runs main's seed and build-nightly-app back to back (signer B, 12-12..13: seed p50 1279 s, max 3097 s;
+# build-nightly-app p50 2867 s; only the Ghostty helper, p50 83 s, is short). A seed is in no nightly.yml run, so
+# LIVE_MAIN_BUILDS never names it, and the pick took that Mac as "an idle signer" that "first drains" it; the hook
+# refused nightly-next-one after NEXT_ONE_DRAIN_WAIT_S. The hook's job log has 14 such refusals 12-08..13, all on
+# that one signer Mac, behind its trusted-main runner (none on the two other signers read). So a busy trusted-main
+# runner is a long drain by its name alone.
+TRUSTED_MAIN_RUNNER = re.compile(r"-trusted-main(?:-[0-9]+)?$")
+TRUSTED_MAIN_DRAIN = "a trusted-main job: a main seed or build, past the hook's 600 s drain bound"
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 MAX_RUNS = 6
@@ -580,7 +589,8 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     idle = {host: [r for r in found if str(r.get("name")) not in busy_names] for host, found in online.items()}
     busy = {host: any(str(r.get("name")) in busy_names for r in found) for host, found in by_host.items()}
     others = drain_holders(busy_names, by_host)
-    long_drains = long_drains or {}
+    long_drains = {**{name: TRUSTED_MAIN_DRAIN for names in others.values() for name in names
+                      if TRUSTED_MAIN_RUNNER.search(name)}, **(long_drains or {})}  # TRUSTED_MAIN_DRAIN
     blocked = {host: [f"{name} ({long_drains[name]})" for name in others[host] if name in long_drains]
                for host in by_host}  # LONG_DRAIN_REFUSED
     long_tails: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}

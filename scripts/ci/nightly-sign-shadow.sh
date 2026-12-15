@@ -52,13 +52,21 @@ grep -q '/v1/codesign' "$client" \
 
 input_sha="$(shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}')"
 tar -C "$work/in" -xzf "$CMUX_CI_PREPARED_APP"
-app="$work/in/cmux.app"
-[ -d "$app" ] || { echo "nightly-sign-shadow: the prepared app tarball holds no cmux.app" >&2; exit 2; }
+# nightly.yml packages the app after its channel identity step, so the one .app is named for its channel
+# (cmux NIGHTLY.app); an older run's tarball holds cmux.app.
+apps=("$work/in"/*.app)
+[ "${#apps[@]}" = 1 ] && [ -d "${apps[0]}" ] || { echo "nightly-sign-shadow: the prepared app tarball holds no single .app" >&2; exit 2; }
+app="${apps[0]}"
+app_name="$(basename "$app")"
 
 python3 -I "$client" health
 # No keychain here: the signer holds it, so the keychain step is a no-op. The bundle's own code still runs only
 # after signing, as on the live path.
 started=$(date +%s)
+# The live sign step's NIGHTLY pack env (nightly.yml "Codesign apps" with its vars unset), so the shadow seals the same
+# set of files: language packs, and the cmux-cloud-v2-bridge tool pack. The packs stay in $work.
+CMUX_NEXT_LANGUAGE_PACKS=1 CMUX_NEXT_LANGUAGE_PACKS_OUT="$work/language-packs" \
+CMUX_NEXT_TOOL_PACKS=1 CMUX_NEXT_TOOL_PACKS_TOOLS=cmux-cloud-v2-bridge \
 CMUX_CODESIGN_TOOL="$shim" CMUX_SIGNING_KEYCHAIN_TOOL=/usr/bin/true CMUX_SIGN_MODE=all \
   ./scripts/sign-cmux-bundle.sh "$app" "$entitlements" "$identity"
 echo "nightly-sign-shadow: signed by /v1/codesign in $(( $(date +%s) - started )) s"
@@ -69,7 +77,7 @@ python3 -I "$client" notarize --file "$work/cmux.zip" --kind zip
 xcrun stapler staple "$app"
 spctl --assess --type execute --verbose=4 "$app"
 
-signed_sha="$(cd "$work/in" && tar -cf - cmux.app | shasum -a 256 | awk '{print $1}')"
+signed_sha="$(cd "$work/in" && tar -cf - "$app_name" | shasum -a 256 | awk '{print $1}')"
 python3 -I - "$input_sha" "$signed_sha" "$CMUX_JOB_ID" "$identity" <<'PY'
 import json, sys
 print("nightly-sign-shadow receipt:", json.dumps({

@@ -52,6 +52,8 @@ UNKNOWN_SECONDS = 5.0
 # tests/test_cmux_next_prepush_gate.py, which runs 4x sharded in cmux-next-slow-checks.txt)
 # cannot bottleneck the lane past the step timeout.
 DEFAULT_FILE_SHARDS = 4
+# Optional sitecustomize shim that routes yaml.safe_load to CSafeLoader (~11x faster workflow parsing).
+FAST_YAML_DIR = Path(__file__).resolve().parent / "fast_yaml"
 
 
 @dataclass
@@ -141,6 +143,12 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
         home = log_path.with_suffix(".home")
         home.mkdir(mode=0o700, exist_ok=True)
         env = {**env, "CFFIXED_USER_HOME": str(home)}
+    if env.get("CMUX_FAST_YAML") != "0" and FAST_YAML_DIR.is_dir():
+        shim = str(FAST_YAML_DIR)
+        cur = env.get("PYTHONPATH", "")
+        parts = [part for part in cur.split(os.pathsep) if part]
+        if shim not in parts:
+            env = {**env, "PYTHONPATH": os.pathsep.join([shim, *parts])}
     started = time.monotonic()
     try:
         with log_path.open("wb") as log:
