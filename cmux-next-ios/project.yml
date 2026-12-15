@@ -257,7 +257,7 @@ targets:
     platform: iOS
     sources:
       - App
-      - path: AppIcon.icon
+      - path: ../AppIcon.icon
         buildPhase: resources
     dependencies:
       - package: CmuxMobileKit

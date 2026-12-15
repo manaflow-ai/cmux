@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test of stable-assets-car.sh on a Mac with Xcode: compile the app's asset
-# catalog (cmux-next-ios/AppIcon.icon + App/Assets.xcassets) twice with actool, the way an
+# catalog (AppIcon.icon + App/Assets.xcassets) twice with actool, the way an
 # archive does, and check that
 #   1. the second Assets.car is byte-identical to the first after the script,
 #   2. a change of key part stores a new entry instead of reusing,
@@ -35,7 +35,7 @@ compile() {  # <app dir>
     --target-device iphone --target-device ipad --app-icon AppIcon \
     --output-partial-info-plist "$1.partial.plist" --output-format human-readable-text \
     --notices --warnings --errors \
-    "$ios/AppIcon.icon" "$ios/App/Assets.xcassets" > "$1.actool.log" 2>&1 \
+    "$repo/AppIcon.icon" "$ios/App/Assets.xcassets" > "$1.actool.log" 2>&1 \
     || { cat "$1.actool.log"; fail "actool failed"; }
   [[ -f "$1/Assets.car" ]] || { cat "$1.actool.log"; fail "actool made no Assets.car"; }
 }
@@ -68,7 +68,7 @@ mkdir -p "$tmp/d.app"
 xcrun actool --compile "$tmp/d.app" --platform iphoneos --minimum-deployment-target "$target" \
   --target-device iphone --target-device ipad --app-icon AppIcon \
   --output-partial-info-plist "$tmp/d.partial.plist" \
-  "$ios/AppIcon.icon" "$tmp/other.xcassets" > "$tmp/d.actool.log" 2>&1 || { cat "$tmp/d.actool.log"; fail "actool failed"; }
+  "$repo/AppIcon.icon" "$tmp/other.xcassets" > "$tmp/d.actool.log" 2>&1 || { cat "$tmp/d.actool.log"; fail "actool failed"; }
 before=$(shasum -a 256 < "$tmp/d.app/Assets.car")
 out=$("$tool" "$tmp/d.app" "$cache" key=one); echo "d: $out"
 [[ $out == "assets.car: stored "* ]] || fail "other renditions under one key should replace the entry, got: $out"

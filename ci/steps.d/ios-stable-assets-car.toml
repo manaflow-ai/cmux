@@ -6,12 +6,12 @@
 job = "mac"
 timeout = 600
 title = "iOS Assets.car stays byte-identical for the same catalog inputs"
-about = "cmux-next-ios/scripts/test-stable-assets-car.sh: two actool compiles of cmux-next-ios/AppIcon.icon + App/Assets.xcassets, then reuse, other-key and other-rendition cases"
+about = "cmux-next-ios/scripts/test-stable-assets-car.sh: two actool compiles of AppIcon.icon + App/Assets.xcassets, then reuse, other-key and other-rendition cases"
 inputs = [
   "ci/steps.d/ios-stable-assets-car.toml",
   "cmux-next-ios/scripts/stable-assets-car.sh",
   "cmux-next-ios/scripts/test-stable-assets-car.sh",
-  "cmux-next-ios/AppIcon.icon/**",
+  "AppIcon.icon/**",
   "cmux-next-ios/App/Assets.xcassets/**",
 ]
 run = '''

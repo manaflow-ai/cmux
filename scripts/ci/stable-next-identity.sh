@@ -9,8 +9,8 @@
 #               nightly behaviour with roots of its own; com.cmuxterm.app.<other> would be a DEV build)
 #   URL scheme  cmux-next-stable (sign-in callback; web/app/lib/native-callback.ts allows it)
 #   feed        STABLE_FEED_URL (.../nightly-next/stable/appcast-arm64.xml)
-#   icon        the regular cmux icon (Assets.xcassets/AppIcon.appiconset as AppIcon.icns), not the
-#               Nightly one
+#   icon        the regular cmux icon, not the Nightly one: AppIcon.icon from the nightly's Assets.car on
+#               macOS 26 and later, Assets.xcassets/AppIcon.appiconset as AppIcon.icns before
 # Version, commit and SUPublicEDKey stay as built. Entitlements: cmux.next-dev.entitlements (no
 # restricted entitlement, so no provisioning profile): the input's NIGHTLY profile names
 # 7WLXT3NR37.com.cmuxterm.app.nightly and its keychain group, which this id may not claim.
@@ -103,8 +103,9 @@ pb "Set :SUFeedURL $STABLE_FEED_URL"
 pb "Set :SUAllowsAutomaticUpdates false" >/dev/null 2>&1 \
   || pb "Add :SUAllowsAutomaticUpdates bool false"
 
-# The regular cmux icon. The nightly's asset catalog holds only AppIcon-Nightly, so the icon comes
-# from AppIcon.icns: with no AppIcon in Assets.car, macOS falls back to CFBundleIconFile.
+# The regular cmux icon. The nightly's Assets.car carries AppIcon as an alternate app icon (the layered
+# AppIcon.icon, ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES), so with CFBundleIconName AppIcon macOS 26
+# and later draws its Liquid Glass stack; earlier macOS falls back to AppIcon.icns (CFBundleIconFile).
 iconset="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do
