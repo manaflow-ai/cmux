@@ -269,6 +269,8 @@ struct WrappedStory: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+        // The story's chrome stays one line at any text size; the card below grows with it.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     private func next() {

@@ -141,6 +141,10 @@ struct WrappedEyebrow: View {
             Text(text).foregroundStyle(palette.secondaryInk)
         }
         .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+        // A prompt line: it grows with the text size up to where it still reads as one command.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .accessibilityElement(children: .combine)
     }
 }

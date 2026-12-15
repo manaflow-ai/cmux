@@ -95,6 +95,10 @@ private struct IntroCard: View {
                 Cursor(palette: palette)
             }
             .font(.system(.title3, design: .monospaced).weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(command))
             Text(verbatim: String(year.year))
                 .font(.system(size: 150, weight: .black).width(.compressed))
@@ -426,6 +430,7 @@ private struct RankCard: View {
     let mono: Bool
     @State private var filled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let top = Double(max(1, ranks.first?.count ?? 1))
@@ -435,7 +440,8 @@ private struct RankCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(Array(ranks.enumerated()), id: \.element.id) { index, rank in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline) {
+                        AnyLayout(typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline))) {
                             Text(verbatim: "\(index + 1)")
                                 .font(.system(.title3, design: .monospaced).weight(.black))
                                 .foregroundStyle(index == 0 ? palette.accent : palette.secondaryInk)
@@ -443,9 +449,9 @@ private struct RankCard: View {
                             Text(verbatim: rank.name)
                                 .font(mono ? .system(.title3, design: .monospaced).weight(.bold) : .title3.weight(.bold))
                                 .foregroundStyle(palette.ink)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                                 .truncationMode(.middle)
-                            Spacer(minLength: 8)
+                            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                             Text(unit == .share ? rank.share.formatted(.percent.precision(.fractionLength(0))) : rank.count.formatted())
                                 .font(.headline.monospacedDigit())
                                 .foregroundStyle(palette.secondaryInk)

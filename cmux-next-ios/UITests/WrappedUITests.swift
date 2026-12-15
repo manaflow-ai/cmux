@@ -101,7 +101,8 @@ final class WrappedUITests: XCTestCase {
         let app = launch(fixture: "full", look: look, extra: extra)
         guard story(app) else { app.terminate(); return }
         walk(app, cards: Self.fullDeck, name: name)
-        XCTAssertTrue(app.buttons["wrapped.share"].exists, "\(name): the deck did not end on the share card")
+        // Share shows once the share image is rendered, after the card's first frame.
+        XCTAssertTrue(app.buttons["wrapped.share"].waitForExistence(timeout: 10), "\(name): the deck did not end on the share card")
         app.terminate()
     }
 
