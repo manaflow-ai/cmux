@@ -38,3 +38,32 @@ printf '%s\n' "$entries" | grep -Fqx './lib/node_modules/create-dmg/cli.js' || {
 }
 
 echo "PASS: repeated packing creates one clean create-dmg kit"
+
+# With no node on PATH the install step must say so, not exit 1 with an empty log (run 49614684103).
+empty_path="$work/empty-path"
+mkdir -p "$empty_path"
+set +e
+out="$(RUNNER_TEMP="$runner_temp" GITHUB_PATH="$work/github-path" CREATE_DMG_VERSION=0.0.0 PATH="$empty_path" \
+  "$BASH" "$ROOT_DIR/scripts/ci/nightly-steps/install-create-dmg.sh" 2>&1)"
+status=$?
+set -e
+[[ "$status" != 0 ]] || { echo "FAIL: install-create-dmg.sh succeeded with no node on PATH" >&2; exit 1; }
+printf '%s\n' "$out" | grep -Fq 'no node on PATH' || {
+  echo "FAIL: install-create-dmg.sh failed without naming the missing node:" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+}
+
+# A failing pack names its line and command.
+set +e
+out="$(RUNNER_TEMP="$runner_temp" npm_config_prefix="$prefix" PATH="$empty_path" \
+  "$BASH" "$ROOT_DIR/scripts/create-dmg-kit.sh" pack 2>&1)"
+status=$?
+set -e
+[[ "$status" != 0 ]] && printf '%s\n' "$out" | grep -Fq '::error::create-dmg-kit.sh line' || {
+  echo "FAIL: create-dmg-kit.sh pack failed silently (status $status):" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+}
+
+echo "PASS: install and pack name their failure"
