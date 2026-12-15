@@ -207,9 +207,6 @@ class Step:
     name: str
     job: str
     run: str
-    # The step is executed by this workflow, not by ci/run. The table still declares its inputs so the workflow's
-    # result key and routing coverage stay visible in one place.
-    workflow: str = ""
     blocks: bool = True
     klass: str = "pr"
     inputs: tuple[str, ...] = ()
@@ -250,8 +247,8 @@ class Step:
 TIERS = ("pr", "push", "manual")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
-UNKEYED_FIELDS = ("title", "about", "workflow", "pr_scope", "remote", "inputs_from", "key", "key_inputs",
-                  "reads_diff", "contended_retry")
+UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
+                  "contended_retry")
 
 
 @dataclass
@@ -405,7 +402,6 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             name=name,
             job=raw["job"],
             run=raw["run"],
-            workflow=raw.get("workflow", ""),
             blocks=raw.get("blocks", True),
             klass=raw.get("class", "pr"),
             inputs=tuple(raw.get("inputs", ())),
@@ -447,8 +443,6 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `tier` is one of {TIERS}")
         if step.job not in jobs:
             raise TableError(f"step {name}: job {step.job!r} is not one of [jobs] {sorted(jobs)}")
-        if not isinstance(step.workflow, str) or (step.workflow and not step.workflow.startswith(".github/workflows/")):
-            raise TableError(f"step {name}: `workflow` is a repository-relative .github/workflows path")
         if not isinstance(step.blocks, bool):
             raise TableError(f"step {name}: `blocks` is true or false")
         if not isinstance(step.alone, bool):
@@ -559,8 +553,6 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
-    if step.workflow:
-        return False
     if step.tier == "manual":
         return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
@@ -1173,7 +1165,7 @@ def parse_shard(text: str | None) -> tuple[int, int] | None:
 def shard_of(table: Table, job: str, count: int) -> dict[str, int]:
     """Each of job's steps to its shard, 1..count: longest bound first onto the shard with the least bound so far
     (ties: the lower shard), parallel, alone and remote steps each balanced on their own. Deterministic."""
-    steps = [s for s in table.steps.values() if s.job == job and not s.workflow]
+    steps = [s for s in table.steps.values() if s.job == job]
     out: dict[str, int] = {}
     for kind in ("parallel", "alone", "remote"):
         group = [s for s in steps if (s.remote and kind == "remote") or (not s.remote and s.alone and kind == "alone")
@@ -1553,9 +1545,6 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     if step.job in NO_MACHINE_JOBS:
         print(f"ci/run step: step {name} is in job {step.job}, which runs on no machine", file=out)
-        return 2
-    if step.workflow:
-        print(f"ci/run step: step {name} runs in {step.workflow}, not through ci/run", file=out)
         return 2
     want = STEP_JOB_OS.get(step.job, "Linux")
     here = system or platform.system()
