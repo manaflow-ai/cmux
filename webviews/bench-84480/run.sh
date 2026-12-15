@@ -3,10 +3,9 @@
 # interleaved base/head bench.
 set -o pipefail
 cd "$(dirname "$0")/.."
-read -r quota period < /sys/fs/cgroup/cpu.max 2>/dev/null || quota=max
-if [ "$quota" != max ]; then N=$(( quota / period )); else N=$(nproc); fi
-L=$(( N > 1 ? N - 1 : 1 ))
-echo "cpu share=$N cores; $L busy loops for load"
+# The pool's job envelope is 6 cores (cpu.max on the host side; nproc inside shows the whole VM).
+L=${LOAD:-5}
+echo "$L busy loops for load in the 6-core envelope"
 for i in $(seq "$L"); do (while :; do :; done) & done
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 bun --version
