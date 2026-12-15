@@ -7102,6 +7102,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/
+            /scripts/ci/deadline_http.py
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/timeout.sh
             /scripts/signed-app-manifest.py
