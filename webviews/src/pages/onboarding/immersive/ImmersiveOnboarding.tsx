@@ -812,7 +812,7 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
           {state.mobileQRDataURI && (
             <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
           )}
-          <span className="imm-row-detail">{qrUrl.replace(/^https?:\/\//, "")}</span>
+          <span className="imm-row-detail">cmux.com/ios</span>
         </div>
 
         <div className="imm-perms-actions">

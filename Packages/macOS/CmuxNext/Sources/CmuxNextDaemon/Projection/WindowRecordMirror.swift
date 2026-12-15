@@ -63,6 +63,15 @@ public final class WindowRecordMirror {
         // front open record, not the daemon's shared default.
         if let pane = record.focusedPane { head["focused_pane"] = .string(pane) }
         if let screen = record.screenID { head["screen_id"] = .string(screen.rawValue) }
+        // Docked workspaces (cmux#83826): the daemon reads `docks[].workspace_key` from open
+        // `window_records` so closing a dock's last pane or tab keeps it empty for the Dock page
+        // instead of cascading into a workspace close. Only edge and key are mirrored so resize
+        // and hide/show do not write patches.
+        if let docks = record.docks, !docks.isEmpty {
+            head["docks"] = .array(docks.map { dock in
+                .object(["edge": .string(dock.edge), "workspace_key": .string(dock.workspaceKey.rawValue)])
+            })
+        }
         return WindowRecordImage(head: head, workspaceKeys: record.workspaceKeys.map(\.rawValue),
                                  selectedTabs: record.selectedTabs)
     }
