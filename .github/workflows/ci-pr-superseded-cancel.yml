@@ -24,7 +24,12 @@ jobs:
   cancel:
     name: Cancel runs on older heads
     if: github.repository == 'manaflow-ai/cmux' && github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'rc/') && !startsWith(github.event.pull_request.head.ref, 'rc-dry/') && !contains(github.event.pull_request.labels.*.name, 'no-janitor') && vars.CI_CONTROLLER_SUPERSEDED_CANCEL != '1'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # frozen-label: holds a secret, the CI owner keeps it on our runners; a one-job owned VM, never the shared cmux-linux queue it drains
+    # GitHub-hosted on the first attempt, like private-names and PR path routing: cmux-need-secret's one-job VMs
+    # queued this 17 s job p50 637 s, p95 1,545 s (174 runs, 2026-12-15 11:00-13:40Z) while hosted ubuntu-24.04
+    # started jobs in 3 s (p95 6 s). Its secrets are the CI pool Apps' REST budget (GH_TOKENS), not a signing or
+    # release key, and GitHub-hosted is GitHub's own runner, not an overflow vendor. A re-run (a hosted stall, the
+    # hosted backlog rescue) keeps the owned one-job VM. Leo, 2026-12-15: "faster and faster checks for everything".
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; re-runs keep cmux-need-secret
     timeout-minutes: 3
     permissions:
       actions: write
