@@ -1305,12 +1305,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// page's insets follow in this pass, like the composer card's.
     func jumpRowHeightChanged(_ height: CGFloat) {
         guard let host = jumpRowHost else { return }
-        host.view.invalidateIntrinsicContentSize()
-        host.view.setNeedsLayout()
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        updateBottomBacking()
-        applyScroll()
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer {
+            let ms = String(format: "%.1f", (CACurrentMediaTime() - start) * 1000)
+            sizingLog.notice("jump row: \(Int(height), privacy: .public) pt laid out in \(ms, privacy: .public) ms")
+        }
+        #endif
+        measured("jump-row") {
+            host.view.invalidateIntrinsicContentSize()
+            host.view.setNeedsLayout()
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            updateBottomBacking()
+            applyScroll()
+        }
     }
 
     private var jumpRowHeight: CGFloat { jumpRowHost?.view.bounds.height ?? 0 }
