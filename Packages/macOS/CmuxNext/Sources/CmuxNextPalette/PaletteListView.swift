@@ -326,10 +326,7 @@ final class PaletteTableView: NSTableView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseMoved(with event: NSEvent) {
