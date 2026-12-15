@@ -921,10 +921,15 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
         // follow deadband), so the view no longer follows while the reply grows in sight.
         await turn(id, async () => {
           if (!scenario.scrolledUp) return;
+          await page.locator(".acpmux-cancel").waitFor({ state: "attached" });
           await page.mouse.move(450, 300);
           await page.mouse.wheel(0, -60);
         });
-        await page.locator(".acpmux-row--final-footer").waitFor({ timeout: 60_000 });
+        // The footer can be outside the mounted rows while reading scrollback. Observe the
+        // running-to-idle transition there without moving the reader or clearing held clips.
+        const footer = page.locator(".acpmux-row--final-footer");
+        if (scenario.scrolledUp) await page.locator(".acpmux-cancel").waitFor({ state: "detached", timeout: 60_000 });
+        else await footer.waitFor({ timeout: 60_000 });
         // fixed-wait: the reply's last lines drain and its rows come to rest.
         await page.waitForTimeout(800);
         // At rest no row keeps a clip: a tail glide's clip held under the reader's scroll and left on
@@ -944,6 +949,12 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
         const report = await stop(page);
         console.log(`OVERLAP_REPORT ${JSON.stringify({ engine: name, scenario: scenario.name, ...report })}`);
         await assertReplyReleased(page, id, scenario.scrolledUp);
+        if (scenario.scrolledUp) {
+          await page.locator(".acpmux-scroll").evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+          });
+          await footer.waitFor({ timeout: 10_000 });
+        }
         await page.close();
         expect(report.frames).toBeGreaterThan(20);
         expect({
