@@ -56,6 +56,7 @@ jobs:
       published: ${{ steps.publish.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -192,6 +193,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -200,6 +202,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
 
       # Trees of feat-cmux-next's recent first-parent line, no blobs: enough to diff this nightly against the last
       # one measured. A base outside it makes every interaction touched, never none.
@@ -266,7 +273,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Install webview dependencies
         if: steps.plan.outputs.count != '0'

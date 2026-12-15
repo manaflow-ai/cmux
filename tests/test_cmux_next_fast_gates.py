@@ -157,7 +157,7 @@ class WorkflowShape(unittest.TestCase):
                 if not isinstance(run, str) or "${{" in run:
                     continue
                 with self.subTest(job=key, step=step.get("name")):
-                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True, timeout=60)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_name_job_and_runner(self):
@@ -167,8 +167,8 @@ class WorkflowShape(unittest.TestCase):
                                            "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
-                                           "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
-                                           "lane-receipt-audit"])
+                                           "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast",
+                                           "merged-past-red", "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
         # fork branches, with no placement job and no dispatch runner input. Fork pull requests keep their ephemeral
@@ -295,7 +295,7 @@ class WorkflowShape(unittest.TestCase):
             (ws / ".git").mkdir(parents=True)
             (ws / "stale.txt").write_text("from an earlier job")
             env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "SHA": sha, "TOKEN": "t", "SPARSE": step["env"]["SPARSE"]}
-            subprocess.run(["bash", "-c", run], env=env, check=True, capture_output=True, text=True)
+            subprocess.run(["bash", "-c", run], env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(git(ws, "rev-parse", "HEAD").strip(), sha)
             git(ws, "rev-parse", "HEAD^1")
             self.assertTrue((ws / "scripts/ci/d.py").exists() and (ws / "Packages/p/b.swift").exists())
@@ -406,7 +406,8 @@ class WorkflowShape(unittest.TestCase):
                                 step.get("name"))
             if step.get("id") == "route":
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')&&steps.resolve.outputs.gone!='true'}}")
+                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')"
+                                 "&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -539,17 +540,23 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                                                            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
+                              ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
-        # A merged or closed PR into the base is not a failure: a notice and gone=true (#70494).
-        result, calls, waits, output = self.resolve_dispatch(
-            error=limited, failures=1,
-            graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gone=true", output)
+        # A PR merged into the branch before its dispatch ran has nothing to gate: a notice, a green resolve, and
+        # `gone` skipping every later step (#70494). Merged into another base, it is still refused.
+        merged = "merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40
+        result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=merged)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is merged", result.stdout + result.stderr)
+        self.assertEqual(output.strip(), "gone=true")
+        other = "merged|manaflow-ai/cmux|main|" + "a" * 40 + "|topic/x|" + "c" * 40
+        result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=other)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is merged into main", result.stdout + result.stderr)
+        self.assertEqual(output, "")
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
@@ -589,7 +596,17 @@ class WorkflowShape(unittest.TestCase):
         self.assertTrue(concurrency["group"].startswith("fast-gates-${{ github.event.pull_request.number || inputs.pr }}"),
                         concurrency["group"])
         self.assertIn("format('-label-{0}', github.run_id)", concurrency["group"])
-        self.assertIs(concurrency["cancel-in-progress"], True)
+        # A pull request run gives way to a newer one; a base-ref run finishes (scripts/ci/lint_base_cancel.py).
+        import cmux_next_expr  # noqa: PLC0415
+        cancel = concurrency["cancel-in-progress"]
+        for event in ("pull_request", "pull_request_target"):
+            self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": event,
+                                                                "github.ref": "refs/pull/1/merge"})), True, event)
+        self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": "workflow_dispatch",
+                                                            "github.ref": "refs/heads/lane/x"})), True)
+        for ref in ("refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/tags/v1"):
+            self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": "workflow_dispatch",
+                                                                "github.ref": ref})), False, ref)
 
     def test_a_pull_request_run_never_cancels_the_landing_dispatch(self):
         """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
@@ -739,7 +756,7 @@ class WorkflowShape(unittest.TestCase):
             merge = git("rev-parse", "HEAD")
             def run(commit):
                 script = f'set -u; BRANCH=feat-cmux-next; SRC={src}; GH_TOKEN=x\n{func}\nhead_commit_tree {commit}'
-                return subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True).stdout
+                return subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
             self.assertEqual(run(merge), f"{git('rev-parse', merge + '^{tree}')} {git('rev-parse', lane + '^{tree}')}")
             self.assertEqual(run(lane), f"{git('rev-parse', lane + '^{tree}')} ")
 
@@ -1003,6 +1020,10 @@ class WorkflowShape(unittest.TestCase):
                          # Only ever turns a success into a pending no-verdict (the land tier): a forged value can
                          # withhold a pass, never give one; compile-rust's own `if` reads the same output.
                          .replace("needs.compile-route.outputs.rust", "")
+                         # Only ever turns a compile's failure into a stopped pending (cmux#82939): a forged "none"
+                         # withholds a red's verdict and asks for another run, never gives a pass.
+                         .replace("needs.compile-swift.outputs.verdict", "")
+                         .replace("needs.compile-swift-tests.outputs.verdict", "")
                          .replace("steps.status-token.outputs.token", ""))
         self.assertIn("github.run_id", post["env"]["TARGET_URL"])
         self.assertIn("github.token", post["env"]["GH_TOKEN"])
@@ -1047,7 +1068,7 @@ class WorkflowShape(unittest.TestCase):
                    "RATCHET_REQUIRED": required,
                    "TARGET_URL": "https://example.invalid/run", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                    "GITHUB_STEP_SUMMARY": str(root / "summary"), "GH_TOKEN": "job"}
-            done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
+            done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             args = (root / "args").read_text().splitlines()
             self.posted_description = next(arg.split("=", 1)[1] for arg in args if arg.startswith("description="))
@@ -1300,7 +1321,13 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn(f"steps.{restore['id']}.outcome == 'failure'", drop["if"])
         self.assertIn(f"steps.{restore['id']}.outcome == 'cancelled'", drop["if"])
         self.assertIn("steps.bun-r2.outcome == 'failure'", drop["if"])
-        self.assertIn("~/.bun/install/cache", drop["run"])
+        # The timed-out restore's orphaned tar kept writing, so a bare `rm -rf` failed the job (job 152115724579,
+        # 2026-12-14): the drop stops it first and never fails the job (the action always exits 0).
+        self.assertEqual(drop["uses"], "./.github/actions/drop-partial-dir")
+        self.assertEqual(drop["with"]["path"], "~/.bun/install/cache")
+        self.assertEqual(drop["with"]["env-name"], "BUN_INSTALL_CACHE_DIR")
+        # A slow R2 restore (its own bound hit) installs cold at once: the GitHub fallback is only for a real miss.
+        self.assertIn("steps.bun-r2.outcome == 'success'", restore["if"])
         self.assertEqual(steps.index(drop), steps.index(restore) + 1)
         gates = step_named(steps, "Fast gates on the merge")
         self.assertLess(steps.index(drop), steps.index(gates))
@@ -1512,7 +1539,10 @@ FAKE = textwrap.dedent("""\
         marker = Path(barrier) / ("started-" + name.replace(" ", "-").replace("/", "-"))  # "db expand/contract"
         marker.touch()
         expected = int(os.environ.get("FAKE_BARRIER_COUNT", "1"))
-        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "2"))
+        # 30 s, not 2: on a loaded CI host (guards runs ~70 steps at once) one first-batch gate can start more than
+        # 2 s after another, so the barrier expired while the gates were in fact parallel. A serial runner still
+        # fails: the first gate waits alone for the whole timeout and exits with the barrier message.
+        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "30"))
         while len(list(Path(barrier).glob("started-*"))) < expected and time.monotonic() < deadline:
             time.sleep(0.01)
         if len(list(Path(barrier).glob("started-*"))) < expected:
@@ -1559,7 +1589,7 @@ class ScriptBehavior(unittest.TestCase):
         if summary is not None:
             extra += ["--summary", str(summary)]
         return subprocess.run([sys.executable, str(SCRIPT), *args, *extra, "--repo", str(repo)],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def clone(self, shallow: bool = True) -> Path:
         # Shallow like actions/checkout: a dispatch must deepen until the PR head and the tip meet.
@@ -2646,7 +2676,7 @@ class WebviewsChecksGate(unittest.TestCase):
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
                "BUNDLE_LOG": str(self.tmp / "bundle.log")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
         red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
@@ -2770,6 +2800,21 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(self.module.added(fmt("src/a.ts"), fmt("src/a.ts", "src/b.ts")), [])
         self.assertEqual(self.module.added(fmt("src/a.ts", "src/c.ts"), fmt("src/a.ts", "src/b.ts")), ["src/c.ts (2ms)"])
 
+    def test_replay_of_82011_the_ui_review_counts_are_not_findings(self):
+        # cmux#82011 fixed 3 of the base's 9 hand-set-role findings; check:ui-review's own count lines then read
+        # 74/44/6 where the base's read 77/47/9, and the comparator charged those three lines to it. The run's
+        # counts are not findings; a new finding is its own `::error file=...` line and stays one.
+        def review(total: int, role: int, extra: str = "") -> str:
+            return (extra + f"ui-review: scanned {total} finding(s); 28 new; 3 stale baseline\n"
+                    f"  hand-set-role: {role}\n  hard-coded-copy: 30\n"
+                    f"ui-review: {role - 38} failing finding(s) in hand-set-role. Use the src/ui/ component, or drop "
+                    "fixed entries with --shrink-allowlist.\n")
+        self.assertEqual(self.module.added(review(74, 44), review(77, 47)), [])
+        new = "::error file=webviews/src/a.tsx,line=3,title=UI review hand-set-role::hand-set role=\"option\"\n"
+        self.assertEqual(len(self.module.added(review(75, 48, new), review(77, 47))), 1)
+        # A `rule: N` line anywhere else is still a line of output, so a finding.
+        self.assertEqual(self.module.added("  hand-set-role: 44\n", "  hand-set-role: 47\n"), ["  hand-set-role: 44"])
+
     def test_replay_of_24524_the_lint_file_count_is_not_a_finding(self):
         # #24524's fast gates: the base's `vp lint` was red with the same 4 findings as the merge, and the merge
         # (with the pull request's one new test file) closed on 2465 files. `vp lint`'s closing line names its rules
@@ -2885,7 +2930,7 @@ class WebviewsChecksGate(unittest.TestCase):
         self.findings({"typecheck": type_error("TS2307", "Cannot find module './x.json'.", "src/a.ts:4:21")}, "red")
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}
         result = subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--repo", str(self.repo)],
-                                capture_output=True, text=True, env=env)
+                                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("typecheck failed", result.stdout)
 
@@ -2905,7 +2950,7 @@ class WebviewsChecksGate(unittest.TestCase):
         log = self.tmp / "bun-installs.log"
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "BUN_LOG": str(log)}
         result = subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
-                                capture_output=True, text=True, env=env)
+                                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         merge = str((self.repo / "webviews").resolve())
         return [line for line in log.read_text().splitlines() if line != merge]
@@ -3450,7 +3495,8 @@ class MergedTreeCompile(unittest.TestCase):
         job = self.jobs["compile-swift-tests"]
         self.assertIn("resolve", job["needs"])
         self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
-        self.assertNotIn("outputs", job)  # post reads only its result (the outputs guard above)
+        # post reads its result and only the no-verdict word (cmux#82939; the outputs guard above)
+        self.assertEqual(job.get("outputs", {}), {"verdict": "${{ steps.read.outputs.verdict }}"})
         read = next(s for s in job["steps"] if s.get("id") == "read")
         self.assertNotIn("--no-record 180", read["run"])
         plan = next(s for s in job["steps"] if s.get("id") == "plan")
@@ -3462,7 +3508,7 @@ class MergedTreeCompile(unittest.TestCase):
         for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
             got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
                                  env={**os.environ, "word": "none", "why": "", "HEAD_SHA": "a" * 40, "PACKAGES": "CmuxNext",
-                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True)
+                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
         post = self.jobs["post"]
         self.assertIn("compile-swift-tests", post["needs"])
@@ -3511,7 +3557,7 @@ class MergedTreeCompile(unittest.TestCase):
         for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
             got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
                                  env={**os.environ, "word": "none", "HEAD_SHA": "4" * 40, "GITHUB_EVENT_NAME": event},
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
         post = self.jobs["post"]
         self.assertIn("compile-swift", post["needs"])
@@ -3524,6 +3570,51 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict(*ok), "success")
         self.assertEqual(verdict(*ok, app="cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="cancelled"), "failure")
+
+    def test_82939_a_dispatch_with_no_fleet_verdict_posts_stopped_not_the_prs_red(self):
+        # cmux#82939 (2026-12-14): the build fleet's results service answered HTTP 502, both Swift compile reads of a
+        # landing dispatch found no verdict and failed, post wrote cmux-next/fast-gates failure, and the land read it
+        # as the pull request's own red. A merger dispatches again only on a stopped run, so nothing judged it again.
+        for name in ("compile-swift", "compile-swift-tests"):
+            job = self.jobs[name]
+            self.assertEqual(job.get("outputs", {}).get("verdict"), "${{ steps.read.outputs.verdict }}", name)
+            read = next(s for s in job["steps"] if s.get("id") == "read")
+            body = read["run"]
+            arm = body[body.index("\n  *)\n") + 1:body.index("\nesac")] + "\n"
+            with tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, "out")
+                for word in ("none", "down"):
+                    Path(out).write_text("")
+                    got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                                         env={**os.environ, "word": word, "HEAD_SHA": "4" * 40, "PACKAGES": "CmuxNext",
+                                              "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": out,
+                                              "GITHUB_STEP_SUMMARY": os.devnull},
+                                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual(got.returncode, 1, (name, word, got.stdout, got.stderr))
+                    self.assertIn("verdict=none", Path(out).read_text(), (name, word))
+        step = next(s for s in self.jobs["post"]["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"].get("SWIFT_APP_VERDICT"), "${{ needs.compile-swift.outputs.verdict }}")
+        self.assertEqual(step["env"].get("SWIFT_TESTS_VERDICT"), "${{ needs.compile-swift-tests.outputs.verdict }}")
+        verdict = self._verdict(step["run"])
+        ok = ("success", "skipped", "skipped", "skipped")
+        state, desc = verdict(*ok, app="failure", app_verdict="none", describe=True)
+        self.assertEqual(state, "pending")
+        self.assertRegex(desc, r"\bstopped \([^)]*\),? no verdict\b")
+        self.assertLessEqual(len(desc), 140, desc)
+        self.assertIn("app no_verdict", desc)
+        # Every job stopped at once still fits, and still ends in the words land-judge reads.
+        state, desc = verdict("cancelled", "cancelled", "cancelled", "cancelled", swift="cancelled", app="cancelled",
+                              describe=True)
+        self.assertEqual(state, "pending")
+        self.assertLessEqual(len(desc), 140, desc)
+        self.assertRegex(desc, r"\bstopped \([^)]*\),? no verdict$")
+        self.assertEqual(verdict(*ok, swift="failure", swift_verdict="none"), "pending")
+        self.assertEqual(verdict(*ok, app="failure", swift="failure", app_verdict="none", swift_verdict="none"), "pending")
+        # A compile the fleet judged red stays the pull request's own red, and so does another gate's red beside it.
+        self.assertEqual(verdict(*ok, app="failure"), "failure")
+        self.assertEqual(verdict(*ok, swift="failure"), "failure")
+        self.assertEqual(verdict(*ok, app="failure", app_verdict="none", ts="failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="failure", app_verdict="none"), "failure")
 
     def test_compile_route_names_the_typescript_workspaces_a_change_reaches(self):
         route = self.module.ts_route
@@ -3662,13 +3753,15 @@ class MergedTreeCompile(unittest.TestCase):
         body = textwrap.dedent(run[start:end])
 
         def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
-                    app: str = "skipped", ts: str = "skipped", deferred: str = "", describe: bool = False):
+                    app: str = "skipped", ts: str = "skipped", deferred: str = "", describe: bool = False,
+                    app_verdict: str = "", swift_verdict: str = ""):
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "DESC=$description"\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
                                       "SWIFT_TESTS": swift, "SWIFT_APP": app, "TS": ts, "COMPILE_DEFERRED": deferred,
+                                      "SWIFT_APP_VERDICT": app_verdict, "SWIFT_TESTS_VERDICT": swift_verdict,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
-                                 capture_output=True, text=True, check=True).stdout
+                                 capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
             lines = out.strip().splitlines()
             state = lines[-1].removeprefix("STATE=")
             return (state, lines[-2].removeprefix("DESC=")) if describe else state

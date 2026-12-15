@@ -148,6 +148,7 @@ jobs:
             /scripts/ci/workflow_guard_groups.py
             /scripts/ci/workload_entrypoints.py
             /scripts/ci/fast-check-inputs.json
+            .github/actions/ci-infra-lay
 
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ github.event_name == 'pull_request' && startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -394,6 +395,7 @@ jobs:
             /scripts/ci/
             /.gitmodules
             /.github/runners.json
+            .github/actions/ci-infra-lay
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         id: dispatch-mirror
@@ -410,21 +412,16 @@ jobs:
       # whichever of a dispatch's two tolerant base checkouts succeeded (both failed: nothing is laid into a
       # directory neither cleaned).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         if: "github.event_name == 'pull_request' && steps.resolve.outputs.gone != 'true'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284, dispatch)
-        timeout-minutes: 2
         if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && (steps.dispatch-checkout.outcome == 'success' || steps.dispatch-mirror.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
@@ -756,12 +753,9 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         id: prepare
@@ -801,7 +795,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md
       - name: Is this runner's own Bun package cache warm
@@ -854,9 +848,12 @@ jobs:
       # VM restored this 710 MB cache in 22 s (median of 104; p90 30-39 s). A Freestyle VM (fsr-*) pulled it at about
       # 1 MB/s, and at 600 s the download link expired ("Server failed to authenticate the request"), so the restore
       # failed and the gates installed cold anyway: 605 s median over 84 jobs. An R2 miss on Freestyle still lands here.
+      # Only a real R2 miss lands here. An R2 restore that ran into its own bound says this runner's network is slow
+      # right now, so the gates install cold at once: job 152115724579 (2026-12-14) spent 4 min on R2, then 2 more here,
+      # and this step's orphaned tar then failed the cleanup below.
       - name: Restore the Bun package cache
         id: bun-cache
-        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
+        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outcome == 'success' && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -866,11 +863,15 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead. The extractor that timed-out step started can still be writing here, so
+      # this stops it before the drop and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-cache.outcome == 'failure' || steps.bun-cache.outcome == 'cancelled' || steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
@@ -989,6 +990,7 @@ jobs:
             /scripts/ci/
             /scripts/cmux-next/
             /tests/test-execution.d/
+            .github/actions/ci-infra-lay
 
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1000,13 +1002,10 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1078,12 +1077,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
@@ -1180,6 +1176,9 @@ jobs:
   compile-swift:
     name: compile (Swift app, build fleet)
     needs: [compile-route, resolve]
+    # verdict=none: the dispatch read no fleet verdict and failed for that, not on a compile (post reads it as stopped).
+    outputs:
+      verdict: ${{ steps.read.outputs.verdict }}
     # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1199,6 +1198,7 @@ jobs:
           sparse-checkout: &compile-swift-sparse |
             /scripts/ci/fleet_compile_result.py
             /.gitmodules
+            .github/actions/ci-infra-lay
 
       - name: "Pool mirror: checkout the reader"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1210,14 +1210,12 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: The build fleet's Debug compile of the app at the head
+        id: read
         timeout-minutes: 22
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.resolve.outputs.head_sha }}
@@ -1249,6 +1247,7 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo "verdict=none" >> "${GITHUB_OUTPUT:-/dev/null}"  # judged nothing: post posts stopped (cmux#82939)
                 if [[ "$word" == down ]]; then
                   # infra, not a compile red: the controller never answered (base-red-watch and land-judge read the
                   # "infra: build fleet down" text as a flake, never a deterministic compile red); still no pass.
@@ -1278,6 +1277,9 @@ jobs:
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
     needs: [compile-route, resolve]
+    # verdict=none: the dispatch read no fleet verdict and failed for that, not on a compile (post reads it as stopped).
+    outputs:
+      verdict: ${{ steps.read.outputs.verdict }}
     # A pull request asks the build fleet (Linux, owned servers) to compile its Swift test targets again and hands the
     # wait to the controller (--handoff below), so it holds no Mac and a runner only for the submit. #72470 (2026-12-01)
     # skipped it on a pull request with the iPhone build and the package tests; after that, test files that no longer
@@ -1315,12 +1317,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
@@ -1394,6 +1393,7 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns, as before.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo "verdict=none" >> "${GITHUB_OUTPUT:-/dev/null}"  # judged nothing: post posts stopped (cmux#82939)
                 if [[ "$word" == down ]]; then
                   echo "::error title=Swift test compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
                   echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
@@ -1532,12 +1532,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -1907,6 +1904,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          COMPILE_GIB_PER_RUSTC: ${{ steps.compile-size.outputs.gib || 6 }}
           CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
           COMPILE_SIZE_GIB: ${{ steps.compile-size.outputs.gib || 6 }}
         run: |
@@ -1923,7 +1921,7 @@ jobs:
           # The -j1 pass is the next step, with its own bound: inline, it shared this step's, and the kill lands late
           # (16-56 min into the first pass), so 15 of 34 timed-out compiles in 6 h (08-14Z 2026-11-30, jobs 141856847619,
           # 141864169478) were killed by the step bound mid -j1 pass, with no compile error, 3-5 units from done.
-          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-$COMPILE_SIZE_GIB}" --max 4)"
+          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-${COMPILE_GIB_PER_RUSTC:-$COMPILE_SIZE_GIB}}" --max 4)"
           export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"
@@ -2048,12 +2046,9 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         id: merge
@@ -2163,12 +2158,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -2230,12 +2222,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -2290,11 +2279,14 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead, and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -2334,17 +2326,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         id: prepare
@@ -2416,7 +2406,7 @@ jobs:
   # checks nothing out and reads nothing the gates jobs wrote. A skipped
   # panic-ratchet (nothing to rejudge) does not fail it.
   post:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
     needs: [resolve, fast-gates, panic-ratchet, compile-route, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests, compile-swift, compile-ts]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
@@ -2485,6 +2475,8 @@ jobs:
           # The build fleet's Debug compile of the app at the head (compile-swift): skipped when the change touches no
           # macOS package Swift; on a dispatch, a red compile and no verdict both fail it (cmux#69330).
           SWIFT_APP: ${{ needs.compile-swift.result }}
+          SWIFT_APP_VERDICT: ${{ needs.compile-swift.outputs.verdict }}
+          SWIFT_TESTS_VERDICT: ${{ needs.compile-swift-tests.outputs.verdict }}
           # The merged tree's TypeScript typecheck of the routed workspaces (compile-ts): skipped when the change
           # reaches none of them.
           TS: ${{ needs.compile-ts.result }}
@@ -2508,6 +2500,13 @@ jobs:
             echo "- gates skipped: the change touches none of their inputs (scripts/ci/fast-check-inputs.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
           state=failure
+          # A dispatch whose Swift compile read no fleet verdict (verdict=none: the controller or its results
+          # service did not answer, an HTTP 502 on cmux#82939) failed for that, not on the PR's code: it judged
+          # nothing, so it posts stopped like a cancelled job and next-autoland dispatches again. A red beside it stays red.
+          if [[ "${TS:-skipped}" != failure && "${IOS_RUST:-skipped}" != failure ]]; then
+            if [[ "${SWIFT_APP:-}" == failure && "${SWIFT_APP_VERDICT:-}" == none ]]; then SWIFT_APP=no_verdict; fi
+            if [[ "${SWIFT_TESTS:-}" == failure && "${SWIFT_TESTS_VERDICT:-}" == none ]]; then SWIFT_TESTS=no_verdict; fi
+          fi
           if [[ "${COMPILE:-}" == failure ]]; then
             echo "::error title=Rust compile::the pull request merged with $BASE does not compile, or has a clippy lint on a line it adds (compile-rust's log names the first error or each lint)"
           fi
@@ -2580,8 +2579,20 @@ jobs:
           fi
           if [[ "$stopped" == true ]]; then
             state=pending
-            description="base $BASE; stopped (gates ${GATES:-none}, ratchet ${RATCHET:-none}, compile ${COMPILE:-none}, locks ${LOCKS:-none}, swift tests ${SWIFT_TESTS:-none}, app ${SWIFT_APP:-none}), no verdict"
-            description=${description:0:140}  # GitHub refuses a status description over 140 characters
+            # Name only the jobs that did not pass or skip, and cut that list, never the tail: GitHub refuses a status
+            # description over 140 characters, and the whole list cut at 140 lost "), no verdict", the words land-judge's
+            # STOPPED_PENDING reads (cmux#83108: "base <sha>; stopped (gates success, ... swift tests skipped,").
+            parts=""
+            for kv in "gates:${GATES:-none}" "ratchet:${RATCHET:-none}" "compile:${COMPILE:-none}" "locks:${LOCKS:-none}" \
+                      "swift tests:${SWIFT_TESTS:-none}" "app:${SWIFT_APP:-none}"; do
+              v=${kv##*:}
+              [[ "$v" == success || "$v" == skipped ]] && continue
+              parts+="${parts:+, }${kv%%:*} $v"
+            done
+            parts=${parts:-gates ${GATES:-none}}
+            lead="base $BASE; stopped ("
+            tail="), no verdict"
+            description="$lead${parts:0:$((140 - ${#lead} - ${#tail}))}$tail"
           fi
           # A receipt audit (scripts/ci/ci_receipt.py): the gates disagree with a receipt that already posted success.
           if [[ "${RECEIPT_AUDIT:-}" == true && "$state" == failure ]]; then

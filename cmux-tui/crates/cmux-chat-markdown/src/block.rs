@@ -1,9 +1,12 @@
 //! Blocks: lines, containers (quotes, lists) and leaves (code, headings, rules, tables,
 //! paragraphs with leading link reference definitions).
 
+use std::borrow::Cow;
+
 use crate::chars::{
     self, at, collect, contains_grapheme, graphemes, is_space_or_newline, trim_spaces,
 };
+use crate::inline_fast::closing_ticks_tracked;
 use crate::{Align, Block, Item, Kind, LinkPolicy, List, Refs, Table, Text, inline, style};
 
 /// Containers nested deeper than this stay literal paragraphs.
@@ -24,21 +27,39 @@ pub(crate) fn split_lines(text: &str) -> Vec<Line> {
     let lf = text.bytes().filter(|&b| b == b'\n').count();
     let mut out = Vec::with_capacity(lf.saturating_add(1));
     let mut rest = text;
-    while let Some(pos) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
-        let Some((line, tail)) = rest.split_at_checked(pos) else {
-            break;
-        };
+    while let Some((line, tail)) = next_line(rest) {
         out.push(line_of(line));
-        rest = tail
-            .strip_prefix("\r\n")
-            .or_else(|| tail.strip_prefix('\n'))
-            .or_else(|| tail.strip_prefix('\r'))
-            .unwrap_or_default();
-    }
-    if !rest.is_empty() {
-        out.push(line_of(rest));
+        rest = tail;
     }
     out
+}
+
+/// A borrowed line and the remaining text, using the parser's line endings.
+fn next_line(text: &str) -> Option<(&str, &str)> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(pos) = text.bytes().position(|b| b == b'\n' || b == b'\r') else {
+        return Some((text, ""));
+    };
+    let (line, tail) = text.split_at_checked(pos)?;
+    let rest = tail
+        .strip_prefix("\r\n")
+        .or_else(|| tail.strip_prefix('\n'))
+        .or_else(|| tail.strip_prefix('\r'))
+        .unwrap_or_default();
+    Some((line, rest))
+}
+
+/// Skip complete source lines without allocating their Unicode scalars.
+pub(crate) fn line_suffix(mut text: &str, from: usize) -> &str {
+    for _ in 0..from {
+        let Some((_, rest)) = next_line(text) else {
+            return "";
+        };
+        text = rest;
+    }
+    text
 }
 
 fn line_of(s: &str) -> Line {
@@ -50,10 +71,6 @@ fn line_of(s: &str) -> Line {
 impl Line {
     fn new(s: Vec<char>) -> Self {
         Line { s }
-    }
-
-    fn first(&self) -> Option<char> {
-        self.s.first().copied()
     }
 
     fn is_blank(&self) -> bool {
@@ -75,7 +92,7 @@ impl Line {
 
     /// The line with `cols` columns of leading whitespace removed (a partly used tab leaves
     /// spaces). Removes at most the leading whitespace.
-    fn dropping(&self, cols: usize) -> Line {
+    fn drop_offset(&self, cols: usize) -> (usize, usize) {
         let mut col = 0usize;
         let mut i = 0usize;
         while col < cols {
@@ -88,9 +105,7 @@ impl Line {
                     let w = tab_width(col);
                     if col.saturating_add(w) > cols {
                         let rest = col.saturating_add(w).saturating_sub(cols);
-                        let mut s = vec![' '; rest];
-                        s.extend_from_slice(self.tail(i.saturating_add(1)));
-                        return Line::new(s);
+                        return (i.saturating_add(1), rest);
                     }
                     col = col.saturating_add(w);
                     i = i.saturating_add(1);
@@ -98,29 +113,44 @@ impl Line {
                 _ => break,
             }
         }
-        Line::new(self.tail(i).to_vec())
+        (i, 0)
+    }
+
+    fn slice_dropping(&self, cols: usize) -> Cow<'_, [char]> {
+        if cols == 0 {
+            return Cow::Borrowed(&self.s);
+        }
+        let (i, pad) = self.drop_offset(cols);
+        if pad == 0 {
+            Cow::Borrowed(self.tail(i))
+        } else {
+            let tail = self.tail(i);
+            let mut s = Vec::with_capacity(pad.saturating_add(tail.len()));
+            s.resize(pad, ' ');
+            s.extend_from_slice(tail);
+            Cow::Owned(s)
+        }
+    }
+
+    fn push_dropping(&self, cols: usize, out: &mut String) {
+        let (i, pad) = if cols == 0 { (0, 0) } else { self.drop_offset(cols) };
+        for _ in 0..pad {
+            out.push(' ');
+        }
+        out.extend(self.tail(i).iter());
+    }
+
+    fn dropping(&self, cols: usize) -> Line {
+        Line::new(self.slice_dropping(cols).into_owned())
     }
 
     fn tail(&self, from: usize) -> &[char] {
         self.s.get(from..).unwrap_or_default()
     }
 
-    fn drop_first(&self) -> Line {
-        Line::new(self.tail(1).to_vec())
-    }
-
     fn trimmed_leading(&self) -> Line {
         let i = self.s.iter().take_while(|&&c| c == ' ' || c == '\t').count();
         Line::new(self.tail(i).to_vec())
-    }
-
-    fn string(&self) -> String {
-        collect(&self.s)
-    }
-
-    fn string_range(&self, lo: usize, hi: usize) -> String {
-        let hi = hi.min(self.s.len());
-        collect(self.s.get(lo.min(hi)..hi).unwrap_or_default())
     }
 }
 
@@ -137,6 +167,10 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn inline(&self, s: &str, breaks: bool) -> Text {
         inline::parse(s, breaks, self.known, self.policy)
+    }
+
+    fn inline_owned(&self, s: String, breaks: bool) -> Text {
+        inline::parse_owned(s, breaks, self.known, self.policy)
     }
 }
 
@@ -190,16 +224,20 @@ fn parse_in(
         let ind = line.indent();
         // Indented code.
         if ind >= 4 {
-            let mut body: Vec<Line> = Vec::new();
             while let Some(l) = lines.get(i).filter(|l| l.is_blank() || l.indent() >= 4) {
-                body.push(l.dropping(4));
+                let _ = l;
                 i = i.saturating_add(1);
             }
-            while body.last().is_some_and(Line::is_blank) {
-                body.pop();
+            while i > start && lines.get(i.saturating_sub(1)).is_some_and(Line::is_blank) {
                 i = i.saturating_sub(1);
             }
-            let text = join_lines(&body);
+            let mut text = String::new();
+            for (idx, l) in lines.get(start..i).unwrap_or_default().iter().enumerate() {
+                if idx > 0 {
+                    text.push('\n');
+                }
+                l.push_dropping(4, &mut text);
+            }
             out.add(
                 Kind::Code { lang: String::new(), text, fenced: false, closed: true },
                 start,
@@ -207,15 +245,17 @@ fn parse_in(
             );
             continue;
         }
-        let t = line.dropping(ind);
+        let t = line.slice_dropping(ind);
         // Fenced code.
         if let Some(f) = fence(&t) {
-            let mut body: Vec<Line> = Vec::new();
+            let mut code = String::new();
+            let mut first_line = true;
             let mut closed = false;
             i = i.saturating_add(1);
             while let Some(l) = lines.get(i) {
-                if l.indent() < 4
-                    && let Some(c) = fence(&l.dropping(l.indent()))
+                let li = l.indent();
+                if li < 4
+                    && let Some(c) = fence(&l.slice_dropping(li))
                     && c.ch == f.ch
                     && c.count >= f.count
                     && c.info.is_empty()
@@ -224,16 +264,20 @@ fn parse_in(
                     i = i.saturating_add(1);
                     break;
                 }
-                body.push(l.dropping(ind));
+                if !first_line {
+                    code.push('\n');
+                }
+                first_line = false;
+                l.push_dropping(ind, &mut code);
                 i = i.saturating_add(1);
             }
             let lang = first_word(&f.info);
-            out.add(Kind::Code { lang, text: join_lines(&body), fenced: true, closed }, start, i);
+            out.add(Kind::Code { lang, text: code, fenced: true, closed }, start, i);
             continue;
         }
         if let Some((level, text)) = atx_heading(&t) {
             i = i.saturating_add(1);
-            out.add(Kind::Heading(level, cx.inline(&text, true)), start, i);
+            out.add(Kind::Heading(level, cx.inline_owned(text, true)), start, i);
             continue;
         }
         if is_rule(&t) {
@@ -241,26 +285,25 @@ fn parse_in(
             out.add(Kind::Rule, start, i);
             continue;
         }
-        if nest && t.first() == Some('>') {
+        if nest && t.first() == Some(&'>') {
             let mut inner: Vec<Line> = Vec::new();
             let mut last_paragraph = false;
             while let Some(l) = lines.get(i) {
                 let li = l.indent();
-                let d = l.dropping(li);
-                if li < 4 && d.first() == Some('>') {
-                    let mut q = d.drop_first();
-                    if q.first() == Some(' ') {
-                        q = q.drop_first();
-                    } else if q.first() == Some('\t') {
-                        q = q.dropping(1);
-                    }
+                let d = l.slice_dropping(li);
+                if li < 4 && d.first() == Some(&'>') {
+                    let after_gt = d.get(1..).unwrap_or_default();
+                    let q = match after_gt.first() {
+                        Some(&' ') => Line::new(after_gt.get(1..).unwrap_or_default().to_vec()),
+                        Some(&'\t') => Line::new(after_gt.to_vec()).dropping(1),
+                        _ => Line::new(after_gt.to_vec()),
+                    };
                     // Through nested quote markers: lazy lines continue the deepest paragraph.
-                    let mut deep = q.dropping(q.indent());
-                    while deep.first() == Some('>') {
-                        deep = deep.drop_first();
-                        deep = deep.dropping(deep.indent());
-                    }
-                    last_paragraph = !deep.is_blank() && !starts_block(&deep) && q.indent() < 4;
+                    let prefix = q.s.iter().take_while(|&&c| matches!(c, ' ' | '\t' | '>')).count();
+                    let deep = q.tail(prefix);
+                    last_paragraph = !deep.iter().all(|&c| c == ' ' || c == '\t')
+                        && !starts_block(deep)
+                        && q.indent() < 4;
                     inner.push(q);
                     i = i.saturating_add(1);
                 } else if last_paragraph && !l.is_blank() && !starts_block(&d) {
@@ -286,7 +329,7 @@ fn parse_in(
                 if li >= 4 {
                     break;
                 }
-                let Some(mk) = list_marker(&l.dropping(li), false) else { break };
+                let Some(mk) = list_marker(&l.slice_dropping(li), false) else { break };
                 if mk.ordered != ordered || mk.delim != delim {
                     break;
                 }
@@ -318,12 +361,13 @@ fn parse_in(
                         }
                         saw_blank = false;
                         let d = l2.dropping(content_indent);
-                        last_paragraph = !starts_block(&d.dropping(d.indent())) || d.indent() >= 4;
+                        let di = d.indent();
+                        last_paragraph = !starts_block(&d.slice_dropping(di)) || di >= 4;
                         body.push(d);
                         i = i.saturating_add(1);
                         continue;
                     }
-                    let d2 = l2.dropping(l2.indent());
+                    let d2 = l2.slice_dropping(l2.indent());
                     // A list marker below the content column is the next item (or a new list),
                     // never lazy text.
                     if list_marker(&d2, false).is_some() {
@@ -358,8 +402,9 @@ fn parse_in(
                 if trailing > 0 {
                     // A blank line then another item of this list: loose.
                     let next_item = lines.get(i).is_some_and(|next| {
-                        next.indent() < 4
-                            && list_marker(&next.dropping(next.indent()), false)
+                        let ni = next.indent();
+                        ni < 4
+                            && list_marker(&next.slice_dropping(ni), false)
                                 .is_some_and(|n| n.ordered == ordered && n.delim == delim)
                     });
                     if next_item {
@@ -376,24 +421,26 @@ fn parse_in(
             continue;
         }
         // Table: a header row, then a delimiter row with the same cell count.
-        if is_table(lines, i) {
-            let (table, end) = table(cx, lines, i);
+        if let Some((header, aligns)) = table_head(lines, i) {
+            let (table, end) = table_with_head(cx, lines, i, header, aligns);
             i = end;
             out.add(Kind::Table(table), start, i);
             continue;
         }
         // Paragraph (maybe link reference definitions, maybe a setext heading, maybe ending in
         // a table header).
-        let mut para: Vec<Line> = vec![t];
+        let mut joined = String::with_capacity(t.len());
+        joined.extend(t.iter());
+        let mut last_para = (i, ind);
         i = i.saturating_add(1);
         let mut setext = 0u8;
-        let mut table_at: Option<usize> = None;
+        let mut table_at: Option<(usize, Vec<String>, Vec<Align>)> = None;
         while let Some(l) = lines.get(i) {
             if l.is_blank() {
                 break;
             }
             let li = l.indent();
-            let d = l.dropping(li);
+            let d = l.slice_dropping(li);
             if li < 4
                 && let Some(level) = setext_level(&d)
             {
@@ -404,21 +451,25 @@ fn parse_in(
             if li < 4 && starts_block(&d) {
                 break;
             }
-            if is_table(lines, i) {
-                table_at = Some(i);
+            if let Some((header, aligns)) = table_head(lines, i) {
+                table_at = Some((i, header, aligns));
                 break;
             }
-            para.push(d);
+            joined.push('\n');
+            joined.extend(d.iter());
+            last_para = (i, li);
             i = i.saturating_add(1);
         }
         // Leading link reference definitions.
-        let joined = join_lines(&para);
-        let text = definitions(&joined, refs);
+        let text = definitions(joined, refs);
         if setext > 0 {
             if !text.is_empty() {
                 out.add(Kind::Heading(setext, cx.inline(&text, true)), start, i);
             } else {
-                let last = para.last().map(Line::string).unwrap_or_default();
+                let mut last = String::new();
+                if let Some(l) = lines.get(last_para.0) {
+                    l.push_dropping(last_para.1, &mut last);
+                }
                 out.add(Kind::Paragraph(cx.inline(&last, true)), start, i);
             }
         } else if !text.is_empty() {
@@ -429,29 +480,14 @@ fn parse_in(
                 last.rich = rich;
             }
         }
-        if let Some(at_line) = table_at
-            && is_table(lines, at_line)
-        {
+        if let Some((at_line, header, aligns)) = table_at {
             let s2 = i;
-            let (table, end) = table(cx, lines, at_line);
+            let (table, end) = table_with_head(cx, lines, at_line, header, aligns);
             i = end;
             out.add(Kind::Table(table), s2, i);
         }
     }
     out.blocks
-}
-
-fn join_lines(lines: &[Line]) -> String {
-    let len: usize =
-        lines.iter().map(|l| l.s.iter().map(|c| c.len_utf8()).sum::<usize>() + 1).sum();
-    let mut s = String::with_capacity(len);
-    for (n, l) in lines.iter().enumerate() {
-        if n > 0 {
-            s.push('\n');
-        }
-        s.extend(l.s.iter());
-    }
-    s
 }
 
 /// A paragraph is plain when its only runs are bare links (the plain path detects those too)
@@ -460,6 +496,19 @@ pub(crate) fn paragraph_is_rich(t: &Text, source: &str) -> bool {
     if t.spans.iter().any(|s| s.style != style::LINK) {
         return true;
     }
+    // Most paragraphs retain their exact text. Avoid building two squeezed strings.
+    if t.string == source {
+        return false;
+    }
+    // Removing ASCII whitespace from UTF-8 bytes preserves scalar boundaries.
+    let keep = |b: &u8| !matches!(*b, b' ' | b'\t' | b'\n');
+    if t.string.bytes().filter(keep).eq(source.bytes().filter(keep)) {
+        return false;
+    }
+    if t.string.is_ascii() && source.is_ascii() {
+        return true;
+    }
+    // Keep canonical equivalence for the remaining Unicode comparisons.
     let squeeze =
         |s: &str| s.chars().filter(|&c| c != ' ' && c != '\t' && c != '\n').collect::<String>();
     !chars::canon_eq(&squeeze(&t.string), &squeeze(source))
@@ -473,13 +522,14 @@ struct Fence {
     info: String,
 }
 
-fn fence(t: &Line) -> Option<Fence> {
-    let c = t.first().filter(|&c| c == '`' || c == '~')?;
-    let n = t.s.iter().take_while(|&&x| x == c).count();
+fn fence(t: &[char]) -> Option<Fence> {
+    let &c = t.first().filter(|&&c| c == '`' || c == '~')?;
+    let n = t.iter().take_while(|&&x| x == c).count();
     if n < 3 {
         return None;
     }
-    let info = trim_spaces(&t.string_range(n, t.s.len())).to_owned();
+    let raw_info = collect(t.get(n..).unwrap_or_default());
+    let info = trim_spaces(&raw_info).to_owned();
     if c == '`' && contains_grapheme(&info, "`") {
         return None;
     }
@@ -488,6 +538,9 @@ fn fence(t: &Line) -> Option<Fence> {
 
 /// `info.split(separator: " ").first`: the first run of characters other than " ".
 fn first_word(info: &str) -> String {
+    if info.is_ascii() {
+        return info.split(' ').find(|w| !w.is_empty()).unwrap_or_default().to_owned();
+    }
     let mut out = String::new();
     for g in graphemes(info) {
         if g == " " {
@@ -501,15 +554,19 @@ fn first_word(info: &str) -> String {
     out
 }
 
-fn atx_heading(t: &Line) -> Option<(u8, String)> {
-    let n = t.s.iter().take_while(|&&c| c == '#').count();
+fn atx_heading(t: &[char]) -> Option<(u8, String)> {
+    if t.first() != Some(&'#') {
+        return None;
+    }
+    let n = t.iter().take_while(|&&c| c == '#').count();
     if !(1..=6).contains(&n) {
         return None;
     }
-    if !matches!(at(&t.s, n), None | Some(' ' | '\t')) {
+    if !matches!(at(t, n), None | Some(' ' | '\t')) {
         return None;
     }
-    let body = trim_spaces(&t.string_range(n, t.s.len())).to_owned();
+    let raw_body = collect(t.get(n..).unwrap_or_default());
+    let body = trim_spaces(&raw_body).to_owned();
     // Closing sequence: spaces then #s at the end (the regex `#+$`, whose `$` also matches
     // before a final line terminator).
     if let Some(cut) = closing_hashes(&body) {
@@ -535,10 +592,10 @@ fn closing_hashes(s: &str) -> Option<usize> {
     if run > 0 { Some(end.saturating_sub(run)) } else { None }
 }
 
-fn is_rule(t: &Line) -> bool {
-    let Some(c) = t.first().filter(|&c| c == '-' || c == '*' || c == '_') else { return false };
+fn is_rule(t: &[char]) -> bool {
+    let Some(&c) = t.first().filter(|&&c| c == '-' || c == '*' || c == '_') else { return false };
     let mut n = 0usize;
-    for &x in &t.s {
+    for &x in t {
         if x == c {
             n = n.saturating_add(1);
         } else if x != ' ' && x != '\t' {
@@ -548,9 +605,9 @@ fn is_rule(t: &Line) -> bool {
     n >= 3
 }
 
-fn setext_level(t: &Line) -> Option<u8> {
-    let c = t.first().filter(|&c| c == '=' || c == '-')?;
-    let mut rest = t.s.iter().skip_while(|&&x| x == c);
+fn setext_level(t: &[char]) -> Option<u8> {
+    let &c = t.first().filter(|&&c| c == '=' || c == '-')?;
+    let mut rest = t.iter().skip_while(|&&x| x == c);
     if rest.all(|&x| x == ' ' || x == '\t') { Some(if c == '=' { 1 } else { 2 }) } else { None }
 }
 
@@ -564,33 +621,37 @@ struct Marker {
 }
 
 /// A list item marker at the start of `t` (indentation removed).
-fn list_marker(t: &Line, interrupts_paragraph: bool) -> Option<Marker> {
-    let c = t.first()?;
+fn list_marker(t: &[char], interrupts_paragraph: bool) -> Option<Marker> {
+    let &c = t.first()?;
     let (marker_len, ordered, number, delim) = if c == '-' || c == '+' || c == '*' {
         (1usize, false, 1i64, c)
     } else if c.is_ascii_digit() {
-        let j = t.s.iter().take(10).take_while(|c| c.is_ascii_digit()).count();
+        let j = t.iter().take(10).take_while(|c| c.is_ascii_digit()).count();
         if j > 9 {
             return None;
         }
-        let d = at(&t.s, j).filter(|&d| d == '.' || d == ')')?;
-        let number = t.string_range(0, j).parse::<i64>().unwrap_or(1);
+        let d = at(t, j).filter(|&d| d == '.' || d == ')')?;
+        let mut number = 0i64;
+        for &digit in t.get(..j).unwrap_or_default() {
+            number = number.saturating_mul(10).saturating_add(i64::from(digit as u8 - b'0'));
+        }
         (j.saturating_add(1), true, number, d)
     } else {
         return None;
     };
-    let rest = Line::new(t.tail(marker_len).to_vec());
-    if let Some(r) = rest.first()
+    let tail = t.get(marker_len..).unwrap_or_default();
+    if let Some(&r) = tail.first()
         && r != ' '
         && r != '\t'
     {
         return None;
     }
-    if interrupts_paragraph && (rest.is_blank() || (ordered && number != 1)) {
+    let blank = tail.iter().all(|&x| x == ' ' || x == '\t');
+    if interrupts_paragraph && (blank || (ordered && number != 1)) {
         return None;
     }
+    let rest = Line::new(tail.to_vec());
     // Content indent: marker + 1..4 spaces; 5 or more means 1 (the rest is indented code).
-    let blank = rest.is_blank();
     let mut sp = if blank { 1 } else { rest.indent() };
     if !(1..=4).contains(&sp) {
         sp = 1;
@@ -600,21 +661,30 @@ fn list_marker(t: &Line, interrupts_paragraph: bool) -> Option<Marker> {
         ordered,
         delim,
         number,
-        marker: t.string_range(0, marker_len),
+        marker: collect(t.get(..marker_len).unwrap_or_default()),
         width: marker_len.saturating_add(sp),
         first,
     })
 }
 
 /// Whether a line (indentation removed) starts a block that ends a paragraph.
-fn starts_block(t: &Line) -> bool {
-    if fence(t).is_some() || atx_heading(t).is_some() || is_rule(t) || t.first() == Some('>') {
-        return true;
+fn starts_block(t: &[char]) -> bool {
+    match t.first() {
+        Some(&'`' | &'~') => fence(t).is_some(),
+        Some(&'#') => atx_heading(t).is_some(),
+        Some(&'>') => true,
+        Some(&'-' | &'*') => is_rule(t) || list_marker(t, true).is_some(),
+        Some(&'_') => is_rule(t),
+        Some(&'+') => list_marker(t, true).is_some(),
+        Some(c) if c.is_ascii_digit() => list_marker(t, true).is_some(),
+        _ => false,
     }
-    list_marker(t, true).is_some()
 }
 
 fn task_prefix(p: &Text) -> Option<(bool, Text)> {
+    if !p.string.starts_with('[') {
+        return None;
+    }
     let u: Vec<u16> = p.string.encode_utf16().collect();
     let g = |i: usize| u.get(i).copied();
     if u.len() < 3
@@ -652,16 +722,19 @@ fn task_prefix(p: &Text) -> Option<(bool, Text)> {
 // MARK: Tables
 
 fn split_row(line: &Line) -> Vec<String> {
-    let mut t = line.dropping(line.indent()).s;
-    while matches!(t.last(), Some(' ' | '\t')) {
-        t.pop();
+    let mut start = line.s.iter().take_while(|&&c| c == ' ' || c == '\t').count();
+    let mut end = line.s.len();
+    while end > start && matches!(line.s.get(end.saturating_sub(1)), Some(&' ' | &'\t')) {
+        end = end.saturating_sub(1);
     }
+    let t = line.s.get(start..end).unwrap_or_default();
+    let _ = &mut start;
     let mut cells = Vec::new();
-    let mut cur = String::new();
+    let mut cur = String::with_capacity(t.len().min(64));
     let mut i = usize::from(t.first() == Some(&'|'));
     let mut ticks = 0usize; // open code span's backtick count
-    while let Some(c) = at(&t, i) {
-        let next = at(&t, i.saturating_add(1));
+    while let Some(c) = at(t, i) {
+        let next = at(t, i.saturating_add(1));
         if c == '\\' && next == Some('|') {
             cur.push('|');
             i = i.saturating_add(2);
@@ -678,7 +751,7 @@ fn split_row(line: &Line) -> Vec<String> {
         if c == '`' {
             let n = t.get(i..).unwrap_or_default().iter().take_while(|&&x| x == '`').count();
             if ticks == 0 {
-                if has_closing_ticks(&t, i.saturating_add(n), n) {
+                if has_closing_ticks(t, i.saturating_add(n), n) {
                     ticks = n;
                 }
             } else if n == ticks {
@@ -698,7 +771,7 @@ fn split_row(line: &Line) -> Vec<String> {
         i = i.saturating_add(1);
     }
     let last = trim_spaces(&cur).to_owned();
-    let escaped_end = t.len() >= 2 && at(&t, t.len().saturating_sub(2)) == Some('\\');
+    let escaped_end = t.len() >= 2 && at(t, t.len().saturating_sub(2)) == Some('\\');
     if !last.is_empty() || t.last() != Some(&'|') || escaped_end {
         cells.push(last);
     }
@@ -706,32 +779,16 @@ fn split_row(line: &Line) -> Vec<String> {
 }
 
 fn has_closing_ticks(t: &[char], from: usize, count: usize) -> bool {
-    closing_ticks(t, from, count).is_some()
-}
-
-/// The index of the next run of exactly `count` backticks at or after `from`.
-pub(crate) fn closing_ticks(t: &[char], from: usize, count: usize) -> Option<usize> {
-    let mut i = from;
-    while let Some(c) = at(t, i) {
-        if c == '`' {
-            let n = t.get(i..).unwrap_or_default().iter().take_while(|&&x| x == '`').count();
-            if n == count {
-                return Some(i);
-            }
-            i = i.saturating_add(n);
-        } else {
-            i = i.saturating_add(1);
-        }
-    }
-    None
+    closing_ticks_tracked(t, from, count).is_ok()
 }
 
 fn delimiter_row(line: &Line) -> Option<Vec<Align>> {
-    if line.indent() >= 4 {
+    let ind = line.indent();
+    if ind >= 4 {
         return None;
     }
-    let t = line.dropping(line.indent());
-    if !t.s.contains(&'-') || !t.s.iter().all(|&c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) {
+    let t = line.slice_dropping(ind);
+    if !t.contains(&'-') || !t.iter().all(|&c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) {
         return None;
     }
     let cells = split_row(line);
@@ -757,7 +814,7 @@ fn delimiter_row(line: &Line) -> Option<Vec<Align>> {
         });
     }
     // A single column needs a pipe (else "---" is a setext underline or a rule).
-    if cells.len() == 1 && !t.s.contains(&'|') {
+    if cells.len() == 1 && !t.contains(&'|') {
         return None;
     }
     Some(aligns)
@@ -765,10 +822,6 @@ fn delimiter_row(line: &Line) -> Option<Vec<Align>> {
 
 /// Whether a table starts at line `i`: a header row with a pipe, then a delimiter row with the
 /// same cell count.
-fn is_table(lines: &[Line], i: usize) -> bool {
-    table_head(lines, i).is_some()
-}
-
 fn table_head(lines: &[Line], i: usize) -> Option<(Vec<String>, Vec<Align>)> {
     let h = lines.get(i)?;
     let below = lines.get(i.saturating_add(1))?;
@@ -780,19 +833,27 @@ fn table_head(lines: &[Line], i: usize) -> Option<(Vec<String>, Vec<Align>)> {
     (header.len() == aligns.len()).then_some((header, aligns))
 }
 
-/// The table at line `i` (`is_table` holds) and the line after it.
-fn table(cx: &Ctx<'_>, lines: &[Line], i: usize) -> (Table, usize) {
-    let Some((header, aligns)) = table_head(lines, i) else {
-        return (Table { aligns: Vec::new(), header: Vec::new(), rows: Vec::new() }, i);
-    };
+/// The table at line `i` (with parsed header & alignments) and the line after it.
+fn table_with_head(
+    cx: &Ctx<'_>,
+    lines: &[Line],
+    i: usize,
+    header: Vec<String>,
+    aligns: Vec<Align>,
+) -> (Table, usize) {
     let mut rows: Vec<Vec<Text>> = Vec::new();
     let mut cols = aligns.len();
     let mut j = i.saturating_add(2);
     while let Some(l) = lines.get(j) {
-        if l.is_blank() || (l.indent() < 4 && starts_block(&l.dropping(l.indent()))) {
+        if l.is_blank() {
             break;
         }
-        let cells: Vec<Text> = split_row(l).iter().map(|c| cx.inline(c, false)).collect();
+        let li = l.indent();
+        if li < 4 && starts_block(&l.slice_dropping(li)) {
+            break;
+        }
+        let cells: Vec<Text> =
+            split_row(l).into_iter().map(|c| cx.inline_owned(c, false)).collect();
         cols = cols.max(cells.len());
         rows.push(cells);
         j = j.saturating_add(1);
@@ -800,7 +861,7 @@ fn table(cx: &Ctx<'_>, lines: &[Line], i: usize) -> (Table, usize) {
     // Rows keep every cell: missing cells are empty, extra cells add columns (no data lost).
     let mut al = aligns;
     al.resize(cols.max(al.len()), Align::None);
-    let mut head: Vec<Text> = header.iter().map(|c| cx.inline(c, false)).collect();
+    let mut head: Vec<Text> = header.into_iter().map(|c| cx.inline_owned(c, false)).collect();
     head.resize(cols.max(head.len()), Text::default());
     for r in &mut rows {
         r.resize(cols.max(r.len()), Text::default());
@@ -811,11 +872,11 @@ fn table(cx: &Ctx<'_>, lines: &[Line], i: usize) -> (Table, usize) {
 // MARK: Link reference definitions
 
 /// Removes leading `[label]: dest "title"` definitions from a paragraph's text.
-fn definitions(text: &str, refs: &mut Refs) -> String {
+fn definitions(text: String, refs: &mut Refs) -> String {
     if !text.starts_with('[') {
-        return text.to_owned();
+        return text;
     }
-    let g = graphemes(text);
+    let g = graphemes(&text);
     let is = |k: usize, s: &str| g.get(k).is_some_and(|x| *x == s);
     let find = |from: usize, pred: &dyn Fn(&str) -> bool| -> Option<usize> {
         g.get(from..)
@@ -884,4 +945,28 @@ fn definitions(text: &str, refs: &mut Refs) -> String {
         r = if k >= end { end } else { k.saturating_add(1) };
     }
     join(r, end)
+}
+
+#[cfg(test)]
+mod plain_paragraph_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_and_canonical_equivalence_keep_paragraphs_plain() {
+        for (display, source, rich) in [
+            ("hello world", "hello world", false),
+            ("a b", "a\t\nb", false),
+            ("é", "e\u{301}", false),
+            ("e\u{301}", "é", false),
+            ("K", "\u{212a}", false),
+            ("a\u{a0}b", "a b", true),
+            ("😀", "😀\t", false),
+            ("abc", "abd", true),
+            ("a\rb", "ab", true),
+            ("", " \t\n", false),
+        ] {
+            let text = Text { string: display.to_owned(), spans: Vec::new() };
+            assert_eq!(paragraph_is_rich(&text, source), rich, "{display:?} / {source:?}");
+        }
+    }
 }

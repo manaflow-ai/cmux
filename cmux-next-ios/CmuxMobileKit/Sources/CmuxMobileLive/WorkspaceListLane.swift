@@ -31,14 +31,18 @@ actor WorkspaceListLane {
     private let deviceID: String
     private let deviceName: String
     private let liveness: (@Sendable () async -> Bool)?
+    /// The pages go on the list's own lane. Always true in the app; false is a test's way to
+    /// read them on the input lane, as a link without a list lane does.
+    private let ownLane: Bool
     private var client: DaemonClient?
     private var unavailable = false
     /// Channels opened for the pages (tests).
     private(set) var opened = 0
 
     init(link: (any MacLink)?, bound: DaemonClient, deviceID: String, deviceName: String,
-         liveness: (@Sendable () async -> Bool)?) {
+         liveness: (@Sendable () async -> Bool)?, ownLane: Bool = true) {
         self.link = link
+        self.ownLane = ownLane
         self.bound = bound
         self.deviceID = deviceID
         self.deviceName = deviceName
@@ -89,7 +93,11 @@ actor WorkspaceListLane {
         do {
             // Opened as the bound channel is: deflated unless `workspaces.deflate` is off.
             let args: [String: String] = WorkspaceSync.channelArgs()
-            let channel = try await link.openInputChannel(service: "daemon", args: args)
+            // The list's lane; the link opens the input lane's channel itself
+            // when the Mac or the carrier has no list lane.
+            let channel = ownLane
+                ? try await link.openListChannel(service: "daemon", args: args)
+                : try await link.openInputChannel(service: "daemon", args: args)
             // Opened by another call meanwhile (the actor was free while this one opened).
             if let client {
                 await channel.close(code: "eof", reason: "list channel open twice")

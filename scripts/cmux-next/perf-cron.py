@@ -380,7 +380,9 @@ PARTS = [
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+     # 1800 s for the bench, plus 1140 s since the two settled windows run 600 s (memory-agents-cron GOAL_WINDOW_S) for
+     # 30 s, plus a cold bench build (800 s) when this part runs first
+     "run_seconds": 3900},
     # The app's memory growth per simulated hour (memory-day-replay.py): a typical day of use replayed in about 18
     # minutes on the bench build (a chat workspace, a terminal tab with output, a browser tab, switches, the oldest
     # workspace closed, each simulated hour), MB/h per process kind (app, Chromium renderers, GPU, daemons, total).
@@ -527,7 +529,13 @@ PARTS = [
     # agent pane in 81 s, and seven benches, each building its page cold inside its own timeout, were killed with exit
     # 137 (Actions run 45457645242, 2026-11-24): no web-ui row stored. The suite now makes those builds once before the
     # benches, within its SHARED_BUILDS_CAP_MS, and the sum of its timeouts and that (SUITE_CAP_MS) sits 30 s under.
-    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000},
+    # feeds_goal: NOW's idle_cpu_wakeups_per_s (goal idle-cpu-wakeups) reads this part's webui.*.idle_wakeups rows.
+    # Untagged, it was never side-asked at a newer tip, so its rows waited on the Mac pass of the tip measurement in
+    # flight. goal_rows: on 2026-12-14 tip 53f79be8's run (13:16Z) lost its headless shell mid-job, stored 22 rows
+    # and no chat_switch row, and moved its date (store_part_rows), so webui.chat_switch.read_ahead.idle_wakeups read
+    # 31 h old while the Mac pass held the tip; a store without those rows now leaves the part due.
+    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000,
+     "feeds_goal": "idle-cpu-wakeups", "goal_rows": r"webui\.chat_switch\.(unread|read_ahead)\.idle_wakeups@"},
     # The update-one bench (webviews/bench/update-one.bench.ts): one session's change at 100, 1,000 and 3,000 listed
     # sessions, its cost and its growth. Its own part, so the suite's other benches keep their 30-minute cap.
     {"name": "web-ui-scale", "where": "linux", "kind": "webui", "needs": "web-ui-scale"},
@@ -4952,6 +4960,13 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         r["confirmed"] = True
         # The newest reading of an open regression (this run's value), as a recovering one keeps above.
         r["last_p95"], r["last_at"] = r["p95"], iso(t)
+        # The newest reading of an open regression, beside its first_bad record (which stays the detection): a tip
+        # measurement replaces it; a bisect step measures an older commit, so it keeps the one it had. Without it a
+        # still-regressed row showed its detection-time value and date, and the probe read it as unmeasured.
+        if cur.get("kind") == "tip" and isinstance(r.get("p95"), (int, float)):
+            r["latest"] = {"sha": cur["sha"], "p95": r["p95"], "measured_at": iso(t), "run_url": run_url}
+        elif prev and isinstance(prev.get("latest"), dict):
+            r["latest"] = prev["latest"]
         regressions.append(r)
     now_bad = {r["name"] for r in regressions} | held
     row_ok.update({name: cur["sha"] for name in judged if name not in now_bad})
@@ -6391,6 +6406,14 @@ def report(o, t=None):
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
+        if cur and part in PART_BY_NAME and late_no_host(cur, part):
+            try:
+                with open(path) as f:
+                    late_done = json.load(f).get("state") == "done"
+            except (OSError, ValueError, AttributeError):
+                late_done = False
+            if late_done and reopen_late_no_host(cur, part):  # it ran after all (late_no_host)
+                changed = True
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
             continue
@@ -7072,10 +7095,30 @@ def result_refusal(state, value):
                 f"{iso(ended)}, before the measurement in flight started ({iso(started)}); dropped")
     if value.get("step_id") and value["step_id"] in {(e or {}).get("step_id") for e in (cur.get("parts") or {}).values()}:
         return f"the controller's result of step {value['step_id']} was stored already; dropped"
-    if value["sha"] != cur.get("sha") or value["part"] not in (cur.get("parts_todo") or []):
+    if value["sha"] != cur.get("sha") or (value["part"] not in (cur.get("parts_todo") or [])
+                                          and not late_no_host(cur, value["part"])):
         return (f"the controller's {value['part']} result for {value['sha'][:12]} is not for the measurement in "
                 f"flight ({str(cur.get('sha') or 'none')[:12]}); dropped")
     return None
+
+
+def late_no_host(cur, part):
+    """Whether PART is a Mac part the measurement in flight ended as no_host (no_host_for_tip) (pure). The controller
+    keeps a batch it was asked for after the cron gives up on its host, and may run it elsewhere: 2026-12-13, tip
+    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on another bench host that afternoon, and
+    every result was dropped as not to do, so tabs-keep-speed read no row since 12-08 while its part ran green. Such
+    a result measured the part after all; result_refusal keeps it and the report stores it (reopen_late_no_host).
+    Detector: LateNoHostResultTests in tests/test_perf_cron.py."""
+    e = ((cur or {}).get("parts") or {}).get(part)
+    return not is_linux_part(part) and isinstance(e, dict) and e.get("state") == "no_host"
+
+
+def reopen_late_no_host(cur, part):
+    """Put a late no_host PART back into the measurement's parts_todo so its result is stored; whether it did."""
+    if not late_no_host(cur, part) or part in cur.get("parts_todo", []):
+        return False
+    cur.setdefault("parts_todo", []).append(part)
+    return True
 
 
 def result_plan(o, state, t):

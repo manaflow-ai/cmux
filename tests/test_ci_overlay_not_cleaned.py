@@ -23,9 +23,7 @@ CLEAN = re.compile(r"(?:^|[;&|(!]|\bthen\b|\bdo\b)\s*git(?:\s+-C\s+\S+)?\s+clean
 
 
 def lays_overlay(step: dict) -> bool:
-    uses = str(step.get("uses") or "")
-    with_ = step.get("with") or {}
-    return "download-artifact" in uses and str(with_.get("pattern") or "").startswith("ci-infra-")
+    return str(step.get("uses") or "").split("@")[0].endswith(".github/actions/ci-infra-lay")
 
 
 def cleans(step: dict) -> bool:
@@ -52,14 +50,14 @@ def offenders(workflow: dict, name: str) -> list[str]:
 class OverlayNotCleaned(unittest.TestCase):
     def test_the_detector_sees_a_clean_after_the_lay(self) -> None:
         wf = {"jobs": {"j": {"steps": [
-            {"uses": "actions/download-artifact@x", "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}},
+            {"uses": "./.github/actions/ci-infra-lay", "with": {"path": "scripts/ci"}},
             {"run": "scripts/ci/reset-stale-submodules.sh\ngit clean -ffd"},
         ]}}}
         self.assertEqual(len(offenders(wf, "w.yml")), 1)
         wf["jobs"]["j"]["steps"].reverse()
         self.assertEqual(offenders(wf, "w.yml"), [])
         self.assertEqual(offenders({"jobs": {"j": {"steps": [
-            {"uses": "actions/download-artifact@x", "with": {"pattern": "ci-infra-overlay-*"}},
+            {"uses": "./.github/actions/ci-infra-lay", "with": {"path": "tests", "what": "tests"}},
             {"run": "# git clean -ffd would drop the overlay\necho ok"},
         ]}}}, "w.yml"), [])
 

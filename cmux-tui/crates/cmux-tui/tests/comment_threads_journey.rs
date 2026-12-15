@@ -386,18 +386,23 @@ mod cmux_next_comment_threads_journey {
                           "ids": [answered, ignored], "threads": true});
         let sent = client.ok("diff.comments.send", send, &key);
         assert_eq!(sent["value"]["sent"], 2, "{sent}");
+
+        // The agent answers one thread inside the bound, on the connection that sent it: the
+        // next request after the send. It went through a `cmux git comments reply` process
+        // after a `diff.comments.list`, and on a loaded runner that cold start passed the
+        // 1.5 s bound: the first chase then named both threads ("2 review threads you took
+        // have no answer in them yet"), so only 2 of the 3 chases matched (cmux-tui artifacts
+        // run 49107165384, 7611b20a8). The CLI's reply is the surface round trips' answer.
+        let reply = json!({"root": ROOT, "id": answered, "author": "agent", "reply": "looking at it"});
+        client.ok("diff.comments.thread", reply, "reply-answered");
         let threads = client.threads();
         assert_eq!(threads[&ignored]["sentTo"], session.as_str(), "chase: {}", threads[&ignored]);
-
-        // The agent's own CLI answers one thread inside the bound.
-        let reply = mac
-            .command()
-            .env("CMUX_TUI_SOCKET", &mac.socket)
-            .args(["git", "comments", "reply", &answered, "--root", ROOT])
-            .args(["--text", "looking at it", "--json"])
-            .output()
-            .unwrap();
-        assert!(reply.status.success(), "reply: {}", String::from_utf8_lossy(&reply.stderr));
+        assert_eq!(
+            threads[&answered]["chases"],
+            0,
+            "chase: the reply landed after the first chase: {}",
+            threads[&answered]
+        );
 
         let chase_ids = |events: &[Value]| -> Vec<String> {
             turn_prompt_ids(events).into_iter().filter(|id| id.starts_with("dchase_")).collect()

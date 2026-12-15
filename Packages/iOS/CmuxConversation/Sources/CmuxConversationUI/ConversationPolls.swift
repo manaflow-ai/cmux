@@ -425,7 +425,14 @@ extension ConversationViewController {
     func presentPollComposer() {
         let composer = PollComposerViewController { [weak self] question, choices in
             guard let self else { return }
-            let send = { [weak self] in _ = self?.store.sendPoll(question: question, choices: choices) }
+            let send = { [weak self] in
+                guard let self else { return }
+                if let refusal = self.store.sendRefusal(mediaBytes: 0) {
+                    self.onSendRefused?(refusal)
+                } else {
+                    _ = self.store.sendPoll(question: question, choices: choices)
+                }
+            }
             if self.sendGateAllows(retry: send) { send() }
         }
         let nav = UINavigationController(rootViewController: composer)

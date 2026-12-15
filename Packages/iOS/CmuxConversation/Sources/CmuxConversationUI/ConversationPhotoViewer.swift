@@ -7,9 +7,11 @@ import UIKit
 ///
 /// iOS 26 (Quick Look, measured in the 26.5 simulator): the photo opens
 /// aspect-fit on black with the chrome and status bar hidden; a tap shows a
-/// "Photo" title with a glass close button at the trailing edge, Tapback and
-/// Reply (a glass capsule, bottom leading) and Share (bottom trailing) on the
-/// system background. Dragging down shrinks the photo and fades the black
+/// "Photo" title with a glass close button at the trailing edge, Reply
+/// (bottom leading) and Share (bottom trailing) on the system background.
+/// Messages puts Tapback beside Reply there; this viewer leaves it out
+/// (Aziz, 2026-12-14: "the bottom left quoted + button is unnecessary"), and a
+/// long press on the message still offers it. Dragging down shrinks the photo and fades the black
 /// veil; letting go flies it back into its bubble.
 ///
 /// iOS 27 (a real iPhone): UIKit's zoom transition carries the whole viewer,
@@ -22,7 +24,7 @@ import UIKit
 /// it, the chrome hidden; a tap shows a "Video" title, the close button, a
 /// large play/pause button on the video between skip back and skip forward
 /// 10 seconds, a scrubber capsule with the elapsed and remaining time, and
-/// the same Tapback, Reply and Share. Its backdrop stays black.
+/// the same Reply and Share. Its backdrop stays black.
 final class ConversationPhotoViewerController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private let image: UIImage
     /// A video's file: the viewer plays it over `image`, its poster.
@@ -46,8 +48,6 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
-    private let actionsBar = UIView()
-    private let tapbackButton = UIButton(type: .system)
     private let replyButton = UIButton(type: .system)
     let style: ConversationPhotoViewerLayout.Style
     private var chromeHidden: Bool
@@ -59,14 +59,13 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// Hides (true) or shows the photo's bubble while the photo is dragged
     /// away from it, so the photo never shows twice.
     var hidesSource: ((Bool) -> Void)?
-    /// Tapback and Reply act on the photo's message once the viewer closes.
-    var onTapback: (() -> Void)?
+    /// Reply acts on the photo's message once the viewer closes.
     var onReply: (() -> Void)?
 
     init(image: UIImage, video: URL? = nil) {
         self.image = image
         videoURL = video
-        if #available(iOS 27.0, *) {
+        if #available(iOS 27.0, *), !Self.forcesQuickLook26 {
             style = .zoom27
         } else {
             style = .quickLook26
@@ -77,6 +76,17 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         modalPresentationCapturesStatusBarAppearance = true
         // A video's viewer is black with light controls in both appearances.
         if video != nil { overrideUserInterfaceStyle = .dark }
+    }
+
+    /// `-cmux-conversation-photo-viewer-26 YES` in a DEBUG build: iOS 26's viewer (its title, and
+    /// Reply and Share at the bottom) on a newer system, so a simulator run on the newest runtime
+    /// shows and tests the chrome an iOS 26 phone gets.
+    private static var forcesQuickLook26: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "cmux-conversation-photo-viewer-26")
+        #else
+        return false
+        #endif
     }
 
     /// The viewer shows a video (it plays over its poster).
@@ -116,7 +126,7 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     }
 
     private var chromeViews: [UIView] {
-        [titleLabel, closeButton, shareButton, actionsBar] + (isVideo ? [playButton, backButton, forwardButton, scrubberBar] : [])
+        [titleLabel, closeButton, shareButton, replyButton] + (isVideo ? [playButton, backButton, forwardButton, scrubberBar] : [])
     }
 
     override func viewDidLoad() {
@@ -151,29 +161,9 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         configure(shareButton, symbol: "square.and.arrow.up", symbols: symbols, label: String(localized: "conversation.photoViewer.share", defaultValue: "Share", bundle: .module), id: "conversation.photoViewer.share")
         shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
 
-        // Tapback and Reply share one glass capsule, as in Messages.
-        if #available(iOS 26.0, *) {
-            let glass = UIVisualEffectView(effect: UIGlassEffect())
-            glass.isUserInteractionEnabled = false
-            actionsBar.addSubview(glass)
-        } else {
-            actionsBar.backgroundColor = .secondarySystemBackground
-        }
-        actionsBar.clipsToBounds = true
-        let actions: [(UIButton, String, String, String)] = [
-            (tapbackButton, "plus.bubble", String(localized: "conversation.photoViewer.tapback", defaultValue: "Tapback", bundle: .module), "conversation.photoViewer.tapback"),
-            (replyButton, "arrowshape.turn.up.left", String(localized: "conversation.photoViewer.reply", defaultValue: "Reply", bundle: .module), "conversation.photoViewer.reply"),
-        ]
-        for (button, symbol, label, id) in actions {
-            button.setImage(UIImage(systemName: symbol, withConfiguration: symbols), for: .normal)
-            button.tintColor = .label
-            button.accessibilityLabel = label
-            button.accessibilityIdentifier = id
-            actionsBar.addSubview(button)
-        }
-        tapbackButton.addAction(UIAction { [weak self] _ in self?.closeThen(self?.onTapback) }, for: .touchUpInside)
+        // Reply alone, bottom leading: the same glass button as Share across from it.
+        configure(replyButton, symbol: "arrowshape.turn.up.left", symbols: symbols, label: String(localized: "conversation.photoViewer.reply", defaultValue: "Reply", bundle: .module), id: "conversation.photoViewer.reply")
         replyButton.addAction(UIAction { [weak self] _ in self?.closeThen(self?.onReply) }, for: .touchUpInside)
-        view.addSubview(actionsBar)
         if isVideo { setUpVideo() }
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -382,24 +372,20 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         // Measured in Messages (402 x 874 pt): on iOS 26 a 44 pt close button
         // 16 pt in from the trailing edge at the safe-area top, the title
         // centered on it, and 48 pt bottom controls whose centers sit 52 pt
-        // above the bottom edge (the Tapback/Reply capsule is 111 pt wide,
-        // 28 pt in). See ConversationPhotoViewerLayout for iOS 27.
+        // above the bottom edge, 28 pt in (Reply leading, Share trailing).
+        // See ConversationPhotoViewerLayout for iOS 27.
         // The chrome stays inside each side's own safe-area inset (a Duo's
         // vertical system bar); the photo and backdrop stay full screen.
         let sides = ConversationSideInsets(left: safe.left, right: safe.right)
         titleLabel.frame = ConversationPhotoViewerLayout.titleFrame(width: width, safeTop: safe.top, sides: sides)
         closeButton.frame = ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: safe.top, sides: sides)
         shareButton.frame = ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: safe.top, bottom: view.bounds.height, sides: sides)
-        actionsBar.frame = ConversationPhotoViewerLayout.actionsFrame(bottom: view.bounds.height, sides: sides)
-        actionsBar.layer.cornerRadius = 24
-        actionsBar.subviews.first { $0 is UIVisualEffectView }?.frame = actionsBar.bounds
-        tapbackButton.frame = CGRect(x: 6, y: 0, width: 48, height: 48)
-        replyButton.frame = CGRect(x: 57, y: 0, width: 48, height: 48)
-        actionsBar.isHidden = !ConversationPhotoViewerLayout.showsActions(style) || (onTapback == nil && onReply == nil)
+        replyButton.frame = ConversationPhotoViewerLayout.replyFrame(bottom: view.bounds.height, sides: sides)
+        replyButton.isHidden = !ConversationPhotoViewerLayout.showsReply(style) || onReply == nil
         if isVideo {
             // Above the bottom controls on iOS 26; on iOS 27 (controls in the top bar) 12 pt above the safe area.
             let controlsTop = style == .quickLook26
-                ? actionsBar.frame.minY
+                ? replyButton.frame.minY
                 : view.bounds.height - safe.bottom - 12 + ConversationVideoViewerLayout.scrubberGap
             layoutVideo(controlsTop: controlsTop, sides: sides)
         }

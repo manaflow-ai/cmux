@@ -422,6 +422,8 @@ struct AcpCacheFile {
     models: Vec<AcpModel>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     efforts: std::collections::HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    fast: std::collections::HashMap<String, bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binary: Option<CacheKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,6 +445,9 @@ pub struct AcpCachedEntry {
 pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
+    /// Whether each model offers a Speed (Fast) switch, where the agent says so per model
+    /// (Grok's `_meta.modelOptions`, `hub/meta_fast.rs`). Empty: the agent said nothing.
+    pub fast: std::collections::HashMap<String, bool>,
     pub binary: Option<CacheKey>,
     pub(crate) auth: Option<AuthFingerprint>,
     pub from_model_option: bool,
@@ -512,6 +517,7 @@ impl AcpCache {
                     list: AcpModelList {
                         models,
                         efforts: file.efforts,
+                        fast: file.fast,
                         binary: file.binary,
                         auth: file.auth,
                         from_model_option: file.from_model_option,
@@ -557,6 +563,7 @@ impl AcpCache {
                 .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
                 .collect(),
             efforts: entry.list.efforts.clone(),
+            fast: entry.list.fast.clone(),
             binary: entry.list.binary.clone(),
             auth: entry.list.auth.clone(),
             from_model_option: entry.list.from_model_option,

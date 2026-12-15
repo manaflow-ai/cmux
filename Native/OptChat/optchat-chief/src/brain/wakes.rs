@@ -18,9 +18,14 @@ use crate::state::{WAKES_KEPT, Wake};
 use crate::tools::SleepCall;
 
 impl Brain {
-    /// The `stop` tool: ends the running turn; a noop outside one.
+    /// The `stop` tool: ends the running turn, or a turn Claude Code runs
+    /// on its own in a followed session (`background.rs`); a noop when
+    /// neither runs.
     pub(super) fn stop_turn(&mut self) -> Result<String, String> {
         if self.phase != Phase::Running {
+            if let Some(session) = self.background_live.clone() {
+                return Ok(self.stop_background_turn(session));
+            }
             return Ok("outcome: noop. no turn is running".to_owned());
         }
         self.refuse_unanswered("stop")?;
@@ -76,8 +81,8 @@ impl Brain {
         let untold: Vec<String> = self
             .turn_landed
             .iter()
-            .filter(|(id, _)| !super::outcome_ledger::names(&self.turn_posts, id))
-            .map(|(id, range)| format!("{id} ({range})"))
+            .filter(|(id, landed)| !landed.told_by(&self.turn_posts, id))
+            .map(|(id, landed)| format!("{id} ({})", landed.range))
             .collect();
         if untold.is_empty() {
             return Ok(());
@@ -100,12 +105,12 @@ impl Brain {
     /// Report `r` (its text `text`) went into the running turn: a landed
     /// range in it is owed to the person in this turn.
     pub(super) fn saw_report(&mut self, r: &crate::state::SpawnRef, text: &str) {
-        let Some(range) = landed_range(text) else {
+        let Some(landed) = Landed::from_report(text) else {
             return;
         };
         for (id, _) in &r.subs {
             if !self.turn_landed.iter().any(|(i, _)| i == id) {
-                self.turn_landed.push((id.clone(), range.clone()));
+                self.turn_landed.push((id.clone(), landed.clone()));
             }
         }
     }
@@ -313,4 +318,85 @@ fn landed_range(text: &str) -> Option<String> {
             let b = b.trim_start_matches('.');
             (sha(a) && sha(b)).then(|| format!("{a}..{b}"))
         })
+}
+
+/// What a landed report owes the person this turn: its range, and the marks
+/// a post that tells it carries. The Chief's link rule says a reply names the
+/// work, not the subagent id (a PR or compare link whose text is the work's
+/// name), so a post that links the report's PR or names either end of its
+/// range tells it as well as the id does. Dec 7-13 on Leo's Chief: 8 of 10
+/// refused `stop`s followed such a post.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Landed {
+    pub range: String,
+    /// The range's two ends, cut to 7 hex digits (a short sha matches).
+    shas: [String; 2],
+    /// `github.com/OWNER/REPO/pull/N` (and `commit/SHA`) in the report.
+    links: Vec<String>,
+}
+
+impl Landed {
+    pub(super) fn from_report(text: &str) -> Option<Self> {
+        let range = landed_range(text)?;
+        let (a, b) = range.split_once("..")?;
+        let short = |s: &str| s[..s.len().min(7)].to_ascii_lowercase();
+        Some(Self {
+            shas: [short(a), short(b)],
+            links: github_links(text),
+            range,
+        })
+    }
+
+    /// Whether `posts` tell this work: they name subagent `id`, link the
+    /// report's PR or commit, or name an end of its range.
+    pub(super) fn told_by(&self, posts: &str, id: &str) -> bool {
+        if super::outcome_ledger::names(posts, id) {
+            return true;
+        }
+        if github_links(posts).iter().any(|l| self.links.contains(l)) {
+            return true;
+        }
+        let lower = posts.to_ascii_lowercase();
+        let hex = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        self.shas.iter().any(|sha| {
+            lower
+                .match_indices(sha.as_str())
+                .any(|(at, _)| !hex(lower[..at].chars().next_back()))
+        })
+    }
+}
+
+/// The `github.com/OWNER/REPO/pull/N` and `.../commit/SHA` links in `text`,
+/// cut to that form (a `/files` tail or `#anchor` dropped).
+fn github_links(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("github.com/") {
+        let rest = &text[at..];
+        let parts: Vec<&str> = rest.splitn(6, '/').collect();
+        if parts.len() < 5 || !matches!(parts[3], "pull" | "commit") {
+            continue;
+        }
+        let tail: String = parts[4]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if tail.is_empty() {
+            continue;
+        }
+        let link = format!(
+            "{}/{}/{}/{}",
+            parts[1].to_ascii_lowercase(),
+            parts[2].to_ascii_lowercase(),
+            parts[3],
+            if parts[3] == "commit" {
+                tail[..tail.len().min(7)].to_ascii_lowercase()
+            } else {
+                tail
+            }
+        );
+        if !out.contains(&link) {
+            out.push(link);
+        }
+    }
+    out
 }
