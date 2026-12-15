@@ -104,6 +104,11 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
 
@@ -239,6 +244,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.repository_owner == 'manaflow-ai'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -390,6 +396,7 @@ jobs:
           submodules: recursive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

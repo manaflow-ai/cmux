@@ -126,6 +126,16 @@ jobs:
           ref: ${{ env.BUILD_SHA }}
           persist-credentials: false
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Select the SDK of the selected Xcode
@@ -139,6 +149,16 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Release compile (the nightly's Xcode, defines and settings)
         id: compile
         run: |
@@ -334,6 +354,18 @@ jobs:
           # The refs/golden/compile push or PATCH onto a range that touches .github/workflows needs Workflows write,
           # which github.token never has (nightly_golden.py ref_tokens, cmux-infra#2012).
           permission-workflows: write
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.cmux-bot-token.outputs.token != ''"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.cmux-bot-token.outputs.token != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Send this job's gh calls as the cmux-bot App, github.token as the fallback
         if: steps.cmux-bot-token.outputs.token != ''
         continue-on-error: true
@@ -341,6 +373,16 @@ jobs:
           GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
         run: bash scripts/ci/gh_app_token.sh --install
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set this job's deadline for rate-limit waits
         run: bash scripts/ci/job_deadline.sh --set 70
       - name: Record the verdict and alert on a failure

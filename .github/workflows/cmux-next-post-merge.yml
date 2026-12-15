@@ -223,9 +223,14 @@ jobs:
           permission-actions: read
           permission-contents: read
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Plan the suites
         id: plan
         env:
@@ -625,9 +630,10 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/gallery-reds
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: scripts/ci
+          path: "${{ runner.temp }}/judge-root/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Judge the run
         id: judge
         env:
@@ -797,9 +803,10 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/gallery-reds
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: scripts/ci
+          path: "${{ runner.temp }}/judge-root/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Judge the run
         id: judge
         # A rate-limit deferral is expected control flow: the marker and the next two steps keep it out of the
@@ -1018,9 +1025,14 @@ jobs:
           permission-workflows: write
       - *post-merge-dispatch-token
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Swap out the piece, or open the revert pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}

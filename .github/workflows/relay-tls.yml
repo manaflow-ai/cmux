@@ -31,6 +31,11 @@ jobs:
         with:
           # May run on a persistent owned Mac (vars.CI_SIDE_LANE_RUNNER): keep no token in .git/config.
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select the app's pinned Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Verify diagnostic presentation against the published framework

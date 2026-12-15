@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-compilation-cache.yml",
+  "job": "refresh-compilation-cache",
+  "step": "Make the initial laid scripts/ci runnable (RFD 0284)",
+  "plumbing": true
+}

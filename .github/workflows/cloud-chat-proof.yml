@@ -490,15 +490,15 @@ jobs:
           submodules: recursive
 
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         if: env.CMUX_PROOF_BUILD != 'published'
         run: ./scripts/select-ci-xcode.sh
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.CMUX_PROOF_BUILD != 'published'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
       # webviews/package.json devEngines pin, which stopped run 41798237731.
@@ -1070,6 +1070,11 @@ jobs:
             .github/actions/ci-infra-lay
 
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -1094,10 +1099,6 @@ jobs:
           cp "$out/active.env" "$HOME/.secrets/cmuxterm-dev.env"
           echo "CMUX_PROOF_CREDENTIALS=$out/active.env" >> "$GITHUB_ENV"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Production refuses every dev build space (backend/apps/api/src/build-space.ts, #55002: 403
       # build_space.not_allowed before auth), and both the tagged build and the published NEXT DEV app are dev
       # builds, so the production half runs the published, signed cmux NIGHTLY: the base space real users are in.

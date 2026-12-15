@@ -233,6 +233,10 @@ jobs:
         with:
           path: ".car-guard-tools/tests"
           what: tests
+      - name: Lay ci-stable scripts/ci in the car checkout
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The workflow-guard tests' modules, pinned as ci-guards.yml installs them.
       - name: Prepare the focused python tests' modules
         run: |
@@ -372,6 +376,20 @@ jobs:
           echo /.car-guard-tools/ >> .git/info/exclude
           echo "CAR_GUARD_TOOLS=$GITHUB_WORKSPACE/.car-guard-tools" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ".car-guard-tools/scripts/ci"
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ".car-guard-tools/tests"
+          what: tests
+      - name: Lay ci-stable scripts/ci in the car checkout
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -391,17 +409,6 @@ jobs:
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
           restore-keys: ${{ steps.fast-cache-key.outputs.swift-restore-keys }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.fast-cache-restore.outputs.cache-matched-key != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".car-guard-tools/scripts/ci"
-      - name: Lay ci-stable copied tests
-        if: "steps.fast-cache-restore.outputs.cache-matched-key != ''"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".car-guard-tools/tests"
-          what: tests
       - name: Replay the seed's input times
         if: ${{ steps.fast-cache-restore.outputs.cache-matched-key != '' }}
         continue-on-error: true

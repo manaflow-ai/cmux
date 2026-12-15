@@ -1234,7 +1234,6 @@ class RePinPublication(unittest.TestCase):
         self.assertNotIn("schedule", workflow[True])
         job = workflow["jobs"]["repin"]
         release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
-        self.assertNotIn("needs", job)
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read", "checks": "read", "statuses": "read"})
@@ -1245,12 +1244,19 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        # The release workflow also configures the host-mirror checkout with
-        # its push credential. The dispatched re-pin workflow only reads the
-        # base and has no corresponding step, so compare the shared steps.
-        release_shared_steps = [s for s in release["steps"]
-                                if s.get("name") != "Give the mirror checkout the release App's push credential"]
-        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release_shared_steps])
+        # The dispatched re-pin downloads the workflow's overlay. The release re-pin
+        # fetches the public overlay itself and configures the mirror's push credential.
+        downloads = [s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertEqual([s["with"] for s in downloads], [
+            {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"},
+        ])
+        public_lays = [s for s in release["steps"] if s.get("uses") == "./.github/actions/ci-infra-stable"]
+        self.assertEqual([s["with"] for s in public_lays], [{"pin": "${{ vars.CI_INFRA_PIN }}"}])
+        repin_shared_steps = [s for s in job["steps"] if s not in downloads
+                              and s.get("name") != "Make the laid scripts/ci runnable (RFD 0284)"]
+        release_shared_steps = [s for s in release["steps"] if s not in public_lays
+                                and s.get("name") != "Give the mirror checkout the release App's push credential"]
+        self.assertEqual([s.get("with") for s in repin_shared_steps], [s.get("with") for s in release_shared_steps])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
         self.assertEqual(result.returncode, 0, result.stderr)

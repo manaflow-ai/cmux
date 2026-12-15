@@ -726,7 +726,6 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1009,7 +1008,6 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1335,6 +1333,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # A green result of this job for the same input tree (affected_jobs.py result_key) is this
       # run's result: the tested steps are skipped and the job reports green with that run named.
       - name: Reuse a green result for the same input tree
@@ -1345,12 +1348,6 @@ jobs:
           job: conformance
           key: ${{ needs.contract.outputs.conformance_tree }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Initialize Ghostty protocol submodule
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash

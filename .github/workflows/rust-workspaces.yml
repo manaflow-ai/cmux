@@ -425,9 +425,11 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -499,7 +501,7 @@ jobs:
             /.gitmodules
             .github/actions/ci-infra-lay
 
-      - name: Check out the trusted receipt verifier
+      - name: Check out the base workspace policy
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -507,26 +509,17 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /scripts/ci/ci_receipt.py
-            /scripts/ci/ci_process_tree.py
-            /scripts/ci/ci_scratch.py
-            /scripts/ci/github_refusal.py
-            /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
-            /scripts/ci/cmux_next_fast_gates.py
-            /scripts/ci/fleet_config.py
-            /scripts/ci/pr_head_ref.py
-            /scripts/ci/ci_process_tree.py
             /.github/rust-workspaces.toml
             /.gitmodules
-            scripts/ci/fleet_config.py
-            scripts/ci/pr_head_ref.py
-            .github/actions/ci-infra-lay
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+      # Keep the verifier on an immutable published CI snapshot. It decides whether to skip tests,
+      # so a pull request must not supply it or select its ref.
+      - name: Lay the trusted receipt verifier
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".receipt-verifier/scripts/ci"
+          path: .receipt-verifier/scripts/ci
+          pin: d52dfc30ceb28d8c3643a9d7b9c895fd31bffbb3
+
       - name: Verify the local test receipt
         id: verify
         env:
@@ -539,7 +532,7 @@ jobs:
           verifier=.receipt-verifier/scripts/ci/ci_receipt.py
           if [[ ! -f "$verifier" ]]; then
             echo "valid=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=CI receipt::the base has no receipt verifier yet; every workspace runs"
+            echo "::notice title=CI receipt::the trusted receipt verifier is unavailable; every workspace runs"
             exit 0
           fi
           [[ "$(git rev-parse HEAD^2)" == "$HEAD_SHA" ]] || { echo "valid=false" >> "$GITHUB_OUTPUT"; echo "::notice title=CI receipt::the merge ref is not on the head"; exit 0; }
@@ -702,10 +695,11 @@ jobs:
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' && contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml, cmux-tui-spec.yml), with the same
       # switches. A head it gives `none` (an idle or green-head base merge, a same patch, or a base merge onto a
       # red head where this workflow's own run was green) plans no workspace: its previous head proved the change.
@@ -928,9 +922,11 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Install Linux build dependencies
         env:
           EXTRA_APT: ${{ matrix.apt }}

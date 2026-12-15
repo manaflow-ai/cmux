@@ -111,6 +111,16 @@ jobs:
             bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.headless-cache.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.headless-cache.outputs.cache-hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned cmux-tui Rust
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -149,6 +159,16 @@ jobs:
           mode: restore
           name: cmux-tui-headless-debug
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.headless-cache.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.headless-cache.outputs.cache-hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build exact headless cmux-tui
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
         working-directory: cmux-tui
@@ -165,6 +185,16 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.headless-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && steps.headless-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Only a feat-cmux-next push writes it; the next-cache-writer environment holds the R2 credentials.
       - name: Save the cargo build to R2
         if: ${{ !cancelled() && steps.headless-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}

@@ -81,6 +81,7 @@ jobs:
         with:
           path: scripts/ci
       - name: Ask whether any compile gate was late at the merge
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         id: gate
         continue-on-error: true
         timeout-minutes: 2

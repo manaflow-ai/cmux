@@ -447,6 +447,11 @@ jobs:
       # no INSTANTPERF line for over a day on base (run 45149422676; three findings in files the bench
       # never reads). The job stays red from the step that failed
       # (tests/test_ios_kit_bench_runs_after_red_step.py).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled()"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Select Xcode
         if: ${{ !cancelled() }}
         run: ./scripts/select-ci-xcode.sh
@@ -467,11 +472,6 @@ jobs:
           workspaces: cmux-next-ios/rust
           key: cmux-next-ios-kit-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The xcframework is reused when nothing it is built from changed: the key is the git tree ids of every package
       # the FFI library compiles (its path dependencies into cmux-tui included), the lock, the toolchain, the build
       # script and the checked-in bindings (scripts/ci/ios_link_ffi_key.py), plus the selected Xcode. Only a build

@@ -116,13 +116,28 @@ jobs:
             /tests/**/*.py
             /.gitmodules
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: routing-overlay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Look for test paths in the complete diff
         id: candidates
+        env:
+          ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
         run: |
           set -euo pipefail
+          if [[ ! "$ROUTING_OVERLAY_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::ci-infra/stable did not load for test routing"
+            exit 1
+          fi
           # Both checkouts use GitHub's pull-request merge commit. Its first parent is the base, even when the
           # pull request's own head is a merge made by a base update.
-          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
+          # The ci-stable overlay supplies deleted scripts/ci files. Route other deletions normally.
+          { git diff --no-renames --name-only --diff-filter=d HEAD^1 HEAD
+            git diff --no-renames --name-only --diff-filter=D HEAD^1 HEAD -- . ':!scripts/ci/**'; } > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
           import fnmatch
           import sys
@@ -152,6 +167,17 @@ jobs:
           sparse-checkout: |
             /*
 
+      # Each attempt resolves ci-stable before routing, then lays that same commit over the full checkout.
+      # Keep the checkout's test files so the run exercises the changes under review.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: full-overlay
+        if: steps.candidates.outputs.full == 'true'
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ steps.routing-overlay.outputs.ref }}
+
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
         # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router's
@@ -159,49 +185,23 @@ jobs:
         # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
         # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
         # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
-        run: |
-          git sparse-checkout disable
-          python3 tests/test_ci_changed_tests_full_tree.py
-
-      # Every attempt lays ci-infra/stable (or CI_INFRA_PIN) here, the same source the land gates test against: the
-      # checkout's tests come back to the commit's bytes, then the current copies are laid, less any the commit holds
-      # staged bytes of. This step once ran only on a rerun (`gh run rerun --failed` reuses attempt 1's artifacts,
-      # 2026-12-10, cmux#79289), so attempt 1 tested cmux's older in-tree scripts/ci and a rerun tested ci-stable's:
-      # a test of a script cmux-infra owns flipped between attempts (2026-12-13, cmux#82209 red on attempt 1, green on
-      # the rerun). Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
-      - name: Lay ci-infra/stable on every attempt (RFD 0284)
-        timeout-minutes: 3
         env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_CONFIG_COUNT: "0"
+          ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
+          FULL_OVERLAY_REF: ${{ steps.full-overlay.outputs.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          ref=ci-infra/stable
-          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
-          d="$RUNNER_TEMP/ci-infra-stable"; rm -rf "$d"; mkdir -p "$d"
-          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not resolve $ref ($1); changed tests would run cmux's in-tree copies instead of ci-stable's: rerun this job"; exit 1; }
-          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
-          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
-          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
-          # A changed test ci-stable still replaces (its staged copy went stale after a push, cmux#82289, or it was
-          # never staged) fails this step naming "staged copy stale, restage" and the one-line restage, instead of
-          # running ci-stable's copy as if it were the edit. The head's own copy is never trusted (RFD 0284).
-          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
-            if grep -q -- '--changed-file' "$d/scripts/ci/staged_tests.py" 2>/dev/null && grep -q 'stale_errors' "$d/scripts/ci/staged_tests.py"; then
-              rc=0; python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" \
-                --changed-file "$RUNNER_TEMP/changed-tests-paths" --pr "${PR_NUMBER:-PR}" || rc=$?
-              if [ "$rc" = 1 ]; then echo "::error::a changed test would run ci-stable's copy, not this pull request's edit: restage it (above)"; exit 1; fi
-              [ "$rc" = 0 ] || stale "staged_tests.py keep failed"
-            else
-              python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
-            fi
+          git sparse-checkout disable
+          if [[ "$FULL_OVERLAY_REF" != "$ROUTING_OVERLAY_REF" ]]; then
+            echo "::error::the full checkout did not load the ci-infra/stable commit used for test routing"
+            exit 1
           fi
-          git checkout -q HEAD -- tests
-          cp -a "$d/scripts/ci/." scripts/ci/
-          cp -a "$d/tests/." tests/
-          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over the checkout"
+          # Check that other jobs laying copied tests can exercise the changed test bytes too.
+          d="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$FULL_OVERLAY_REF"
+          awk '/^tests\//' "$RUNNER_TEMP/changed-tests-paths" > "$RUNNER_TEMP/changed-tests-to-stage"
+          python3 -I "$d/scripts/ci/staged_tests.py" check --root "$d" --tree "$GITHUB_WORKSPACE" \
+            --changed-file "$RUNNER_TEMP/changed-tests-to-stage" --base HEAD^1 --pr "${PR_NUMBER:-PR}"
+          python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route

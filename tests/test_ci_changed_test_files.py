@@ -39,7 +39,8 @@ THIS_REPO: dict = {
     "needles": [
         "python3 scripts/ci/changed_test_files.py < \"$RUNNER_TEMP/changed-tests-paths\" | tee -a \"$GITHUB_OUTPUT\"",
         # GitHub checks out the test merge, whose first parent is the target branch even after a PR base update.
-        "git diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed-tests-paths\"",
+        "git diff --no-renames --name-only --diff-filter=d HEAD^1 HEAD",
+        "git diff --no-renames --name-only --diff-filter=D HEAD^1 HEAD -- . ':!scripts/ci/**'",
         # --base HEAD^1: a failed changed file is run again at the merge parent, and a red it shares test for test is
         # the base's, not counted. Base pushes never run this workflow, so no base verdict exists for the land judge
         # to compare with; without it a base red in a changed file stops the PR (cmux#81615, 2026-12-12).
@@ -394,6 +395,7 @@ class TheDiffIsThePullRequestsOwn(unittest.TestCase):
         self.repo.mkdir()
         self.git("init", "-q", "-b", "base")
         self.commit("base0.txt")
+        self.overlay_ref = self.git("rev-parse", "HEAD")
         self.script = candidates_script((ctf.ROOT / THIS_REPO["workflow"]).read_text())
 
     def git(self, *args):
@@ -418,8 +420,10 @@ class TheDiffIsThePullRequestsOwn(unittest.TestCase):
     def changed(self):
         temp = Path(self._tmp.name) / "runner"
         temp.mkdir(exist_ok=True)
+        # The workflow supplies this commit ID from the overlay step before running the candidates shell.
         subprocess.run(["bash", "-c", self.script], cwd=self.repo, check=True, timeout=60,
-                       env={**os.environ, "RUNNER_TEMP": str(temp), "GIT_CONFIG_GLOBAL": os.devnull})
+                       env={**os.environ, "RUNNER_TEMP": str(temp), "GIT_CONFIG_GLOBAL": os.devnull,
+                            "ROUTING_OVERLAY_REF": self.overlay_ref})
         return sorted((temp / "changed-tests-paths").read_text().split())
 
     def test_a_merge_ref_after_the_base_moved_diffs_only_the_pull_requests_files(self):
@@ -445,6 +449,13 @@ class TheDiffIsThePullRequestsOwn(unittest.TestCase):
     def test_a_plain_single_parent_commit_diffs_against_its_parent(self):
         self.commit("tests/test_pushed.py")
         self.assertEqual(self.changed(), ["tests/test_pushed.py"])
+
+    def test_removed_overlay_scripts_do_not_hide_other_deletions(self):
+        self.commit("scripts/ci/test_migrated.py")
+        self.commit("tests/test_removed.py")
+        self.git("rm", "scripts/ci/test_migrated.py", "tests/test_removed.py")
+        self.git("commit", "-q", "-m", "Remove tests")
+        self.assertEqual(self.changed(), ["tests/test_removed.py"])
 
 
 if __name__ == "__main__":

@@ -595,10 +595,9 @@ class WorkflowTests(unittest.TestCase):
         # diffs the tested merge against itself.
         run = self.steps["detect"]["run"]
         start = run.index('if git rev-parse -q --verify "$MERGE_SHA^2"')
-        end = run.index(CHANGED_FILES_REDIRECT)
-        end = run.index("\n", end)
-        snippet = run[start:end].replace(CHANGED_FILES_REDIRECT, '> "$OUT"')
-        snippet = snippet.replace("if ! git diff", "git diff", 1).rstrip().removesuffix("; then")
+        redirect = run.index(CHANGED_FILES_REDIRECT, start)
+        end = run.index("\n  fi\n", redirect) + len("\n  fi\n")
+        snippet = run[start:end]
         with tempfile.TemporaryDirectory() as directory:
             env = git_fixture_env.write_env()
             env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
@@ -620,9 +619,9 @@ class WorkflowTests(unittest.TestCase):
             merge = git("rev-parse", "HEAD")
             # off: the delta routes what the base gained since the green head; on: nothing
             for flag, expected in (("true", ""), ("false", "c.txt")):
-                out = Path(directory, f"out-{flag}")
+                out = Path(directory, "cmux-ci-changed-files.txt")
                 script = (f"set -euo pipefail\nRUNNER_TEMP={directory}\nMERGE_SHA={merge}\nBASE_SHA={base}\nDELTA_BASE_SHA={green}\n"
-                          f"DRAFT_BASE_MERGE={flag}\nOUT={out}\n{snippet}\n")
+                          f"DRAFT_BASE_MERGE={flag}\n{snippet}\n")
                 subprocess.run(["bash", "-c", script], cwd=directory, env=env, check=True, capture_output=True)
                 with self.subTest(draft_base_merge=flag):
                     self.assertEqual(out.read_text().strip(), expected)

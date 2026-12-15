@@ -454,6 +454,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - &lay-ci-stable-scripts-ci-rfd-0284-step
+        name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Probe the same-tree cmux-tui
         id: tree
         env:
@@ -490,11 +495,6 @@ jobs:
           permission-administration: read
           permission-organization-self-hosted-runners: read
           permission-actions: read
-      - &lay-ci-stable-scripts-ci-rfd-0284-step
-        name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Place the compile
         id: place
         env:

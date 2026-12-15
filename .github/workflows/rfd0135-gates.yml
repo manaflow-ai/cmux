@@ -1,4 +1,5 @@
 name: RFD 0135 gates (nightly)
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 
 # RFD 0135 ("why not a $5 VPS", cmuxterm-hq docs/rfd/0135-why-not-a-five-dollar-vps.md), "What to build next",
 # gates 2 to 4 as numbers, re-run nightly (scripts/cmux-next/rfd0135_gates.py):
@@ -76,6 +77,7 @@ jobs:
             scripts/cmux-next
             scripts/ci
             tests
+            .github/actions/ci-infra-lay
       # A pull request runs the three high-memory gates only when it changes what they test (the gate runner and its
       # tests, the gate tests in cmux-tui, the phone crate, phone_chat.rs). A change to only this file or
       # scripts/ci/job_deadline.py runs the runner's unit tests here; the gates run nightly (09:17Z) on feat-cmux-next.
@@ -102,6 +104,11 @@ jobs:
           subject='^(scripts/cmux-next/rfd0135_gates\.py|tests/test_rfd0135_gates\.py|cmux-tui/crates/cmux-tui/tests/(lid_close_gate|move_times|phone_direct_gate)\.rs|cmux-tui/crates/cmux-cloud-phone-acp/|cmux-tui/crates/cmux-tui/src/link/phone_chat\.rs)'
           if grep -qE "$subject" <<<"$changed"; then gates=true; else gates=false; fi
           echo "gates=$gates" | tee -a "$GITHUB_OUTPUT"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Gate runner tests
         run: python3 tests/test_rfd0135_gates.py
 
@@ -220,10 +227,16 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next
             scripts/ci
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: rfd0135-gate-*-${{ github.run_id }}
           path: ${{ runner.temp }}/gates
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: RFD 0135 gates 2 to 4
         run: |
           set -euo pipefail

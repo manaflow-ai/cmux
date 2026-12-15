@@ -72,9 +72,14 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
       # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
       # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
@@ -86,8 +91,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # cmux-infra's ci-stable copy (RFD 0284 step 3: no cmux commit carries scripts/ci); a branch never runs its own
+          # edit of the mint with the pool keys.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -100,9 +106,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-pool-mint/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -220,9 +227,14 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Post the verdict
         env:
           TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}

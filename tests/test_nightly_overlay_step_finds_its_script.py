@@ -111,6 +111,9 @@ class OverlayStepFindsItsScript(unittest.TestCase):
 
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("# sparse fixture placeholder\n")
                 original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
                 # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
@@ -195,6 +198,14 @@ smoke.self_responsible = lambda argv: [
     sys.executable, "-I", "-S", "-c", "import os,sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
 sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seeded-seconds", "0",
                      "--startup-timeout", "10", *sys.argv[6:]]))
+""")
+        fixture["write_executable"](ci / "nightly-steps/launch-smoke-gate.sh", """#!/usr/bin/env bash
+set -euo pipefail
+ci="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out="${RUNNER_TEMP:?}/launch-smoke/attempt-1"
+mkdir -p "$out"
+"$ci/frame-pacing/console-session.sh" python3 -I "$ci/fresh_home_launch_smoke.py" --dmg "$1" --out "$out" --arms empty,seeded
+printf '%s\n' 'launch smoke passed'
 """)
         log = run("bash", "-eo", "pipefail", "-c", command, timeout=45)
         self.assertIn("New Tab action: created", log)

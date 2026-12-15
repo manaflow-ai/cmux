@@ -3,5 +3,5 @@
   "job": "verify-final-dmg-nightly",
   "step": "Empty the final DMG download directory",
   "plumbing": true,
-  "note": "rm -rf of the DMG download directory so a DMG an earlier job left on a persistent Mac is never verified as this run's; no product check"
+  "note": "clears download directories before artifacts are fetched on a persistent runner"
 }
