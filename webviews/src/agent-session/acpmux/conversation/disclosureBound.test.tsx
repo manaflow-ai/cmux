@@ -6,7 +6,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure, useRowDisclosure } from "./transcriptDisclosureModel";
+import {
+  choicesNaming,
+  forgetInsideTurn,
+  resetTranscriptDisclosure,
+  useRowDisclosure,
+} from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const STORAGE_KEY = "cmux.acpmux.transcriptDisclosure";
@@ -96,4 +101,76 @@ test("choices are kept for at most 40 chats and views", async () => {
   expect(chats).toHaveLength(40);
   expect(chats).not.toContain("chat0");
   expect(chats).toContain("chat44");
+});
+
+test("a chat's disclosure edits leave other chats' naming indexes warm", async () => {
+  await mount({ a: ["c"], "a#thinking": ["c"], b: ["c"] });
+  await act(async () => {
+    setters.get("a/c")!(true);
+    setters.get("a#thinking/c")!(true);
+    setters.get("b/c")!(true);
+  });
+  expect(choicesNaming("a", ["a/c", "a#thinking/c"])).toBe("row:a/c=1;#thinkingrow:a#thinking/c=1");
+  expect(choicesNaming("b", ["b/c"])).toBe("row:b/c=1");
+  let unrelatedBuilds = 0;
+  const readOther = () => {
+    const set = Map.prototype.set;
+    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      if (key === "b/c" && value === "row:b/c=1") unrelatedBuilds += 1;
+      return set.call(this, key, value);
+    };
+    try {
+      expect(choicesNaming("b", ["b/c"])).toBe("row:b/c=1");
+    } finally {
+      Map.prototype.set = set;
+    }
+  };
+  for (let i = 0; i < 20; i += 1) {
+    await act(async () => setters.get("a/c")!(i % 2 === 0));
+    expect(choicesNaming("a", ["a/c"])).toBe(`row:a/c=${i % 2 === 0 ? 1 : 0}`);
+    readOther();
+  }
+  await act(async () => setters.get("a#thinking/c")!(false));
+  expect(choicesNaming("a", ["a#thinking/c"])).toBe("#thinkingrow:a#thinking/c=0");
+  await act(async () => setters.get("a#thinking/c")!(true));
+  await act(async () => forgetInsideTurn("a", new Set(["a#thinking/c"])));
+  expect(choicesNaming("a", ["a#thinking/c"])).toBe("");
+  readOther();
+  expect(unrelatedBuilds).toBe(0);
+});
+
+test("evicting a stored view also invalidates its chat's naming index", async () => {
+  const sessions = Object.fromEntries(
+    ["old#thinking", ...Array.from({ length: 40 }, (_, i) => `new-${i}`)].map((session) => [session, ["c"]]),
+  );
+  await mount(sessions);
+  await act(async () => setters.get("old#thinking/c")!(true));
+  expect(choicesNaming("old", ["old#thinking/c"])).toBe("#thinkingrow:old#thinking/c=1");
+  await act(async () => {
+    for (let i = 0; i < 40; i += 1) setters.get(`new-${i}/c`)!(true);
+  });
+  expect(choicesNaming("old", ["old#thinking/c"])).toBe("");
+  expect(choicesNaming("new-39", ["new-39/c"])).toBe("row:new-39/c=1");
+  await act(async () => resetTranscriptDisclosure("new-39"));
+  expect(choicesNaming("new-39", ["new-39/c"])).toBe("");
+});
+
+test("cached naming indexes are bounded even when chats have no choices", async () => {
+  await mount({ kept: ["c"] });
+  await act(async () => setters.get("kept/c")!(true));
+  expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+  for (let i = 0; i < 40; i += 1) expect(choicesNaming(`empty-${i}`, ["c"])).toBe("");
+  let builds = 0;
+  const set = Map.prototype.set;
+  Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (key === "kept/c" && value === "row:kept/c=1") builds += 1;
+    return set.call(this, key, value);
+  };
+  try {
+    expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+    expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+    expect(builds).toBe(1);
+  } finally {
+    Map.prototype.set = set;
+  }
 });

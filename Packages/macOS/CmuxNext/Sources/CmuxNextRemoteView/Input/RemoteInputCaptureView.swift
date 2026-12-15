@@ -57,10 +57,18 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
 
     private var keyObservers: [MainActorObservation] = []
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow {
+            isFirstResponder = false
+            updateActive()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyObservers.removeAll()
-        if window == nil, isFirstResponder { isFirstResponder = false }
+        isFirstResponder = window?.firstResponder === self
         if let window {
             // A window that stops being key takes the keyboard with it: release held keys.
             keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
@@ -77,7 +85,7 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
     var forwardsMouseButtons: Bool { controlMode }
 
     private func updateActive() {
-        let active = controlMode && isFirstResponder && window?.isKeyWindow != false
+        let active = controlMode && isFirstResponder && window?.isKeyWindow == true
         guard active != controller.isActive else { return }
         controller.isActive = active
         // Input now goes to the host, or stopped: the pane re-decides which cursor shows.

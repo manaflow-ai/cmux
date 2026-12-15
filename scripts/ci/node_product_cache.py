@@ -1461,6 +1461,13 @@ def _report(event: str, result: dict) -> None:
         **result,
     }
     print("CMUX_NODE_PRODUCT_CACHE " + json.dumps(record, sort_keys=True))
+    if event == "seed-nightly":
+        # The best-effort step exits successfully even when nothing was staged.
+        # Make the result visible in the job annotations without the full build log.
+        detail = ""
+        if result["status"] == "seeded":
+            detail = f" ({result['archive_bytes']} bytes, evictions={result['evicted_objects']})"
+        print(f"::notice title=nightly prebuild::direct LAN cache {result['status']}{detail}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         try:
