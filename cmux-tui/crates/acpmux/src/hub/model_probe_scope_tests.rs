@@ -51,10 +51,13 @@ async fn the_openrouter_tab_keeps_only_openrouters_models() {
     assert_eq!(ids(&hub, "openrouter"), ["openrouter/openai/gpt-5.4-mini"]);
 }
 
-/// Signed in, but OpenCode loaded no Copilot provider: the probe is refused as Copilot's sign-in
-/// (its login is what writes a fresh token), never served OpenCode's free models as Copilot's.
+/// Signed in, but OpenCode loaded no Copilot provider. OpenCode 1.19.6 drops it now and then with
+/// a valid sign-in (the person's Mac, 2026-12-15: 3 of 5 runs listed 29 Copilot models, later runs
+/// "Provider not found"), so a login cannot fix it: the probe fails as transient, retried within
+/// its bound (Checking, then Unavailable with Refresh), never read as Copilot's sign-in and never
+/// served OpenCode's free models as Copilot's.
 #[tokio::test]
-async fn a_signed_in_copilot_whose_opencode_lists_no_copilot_model_is_its_sign_in() {
+async fn a_signed_in_copilot_whose_opencode_lists_no_copilot_model_is_retried_not_a_sign_in() {
     let script = r#"
 import json, sys
 for line in sys.stdin:
@@ -82,8 +85,9 @@ for line in sys.stdin:
     let profile = hub.config.read().await.harnesses["github-copilot"].clone();
     let refused = hub.probe_one("github-copilot", &profile).await.expect_err("no Copilot model");
     let message = refused.to_string();
-    assert!(crate::recovery::probe_wants_sign_in(&message), "{message}");
-    assert!(message.contains("opencode auth login --provider github-copilot"), "{message}");
+    assert!(!crate::recovery::probe_needs_person(&message), "{message}");
+    assert!(!crate::recovery::probe_wants_sign_in(&message), "{message}");
+    assert!(message.contains("GitHub Copilot"), "{message}");
     assert!(ids(&hub, "github-copilot").is_empty());
 }
 
@@ -104,4 +108,12 @@ fn a_kept_copilot_list_serves_only_copilots_models() {
     let ids: Vec<_> = list.models.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["github-copilot/gpt-5-mini"]);
     assert!(list.efforts.is_empty());
+}
+
+/// OpenRouter listing none of its own models still owes its connection (unchanged).
+#[test]
+fn an_openrouter_with_none_of_its_own_models_still_owes_its_connection() {
+    let answer = json!({"configOptions": [{"id": "model", "options": [{"value": "opencode/big-pickle"}]}]});
+    let refusal = super::super::provider_scope::none_of_its_own("openrouter", &answer).unwrap();
+    assert!(crate::recovery::probe_needs_person(&refusal), "{refusal}");
 }
