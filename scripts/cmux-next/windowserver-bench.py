@@ -176,7 +176,7 @@ def provenance(app: str, source_sha: str | None, *, vdisplay: bool = False) -> d
     result = {"declared_app_source_sha": source_sha, "app": str(Path(app).resolve()), "harness_sha256": {}}
     sources = [_SCRIPT_DIR / name for name in (
         "windowserver-bench.py", "browser-idle-cost-live.py", "typing-frame-bench.py",
-        "windowserver_gpu.py", "windowserver_metrics.py", "perf-stress-session.py")]
+        "windowserver_gpu.py", "windowserver_metrics.py", "perf-stress-session.py", "bench_launch.py")]
     if vdisplay:
         helper = _SCRIPT_DIR.parent / "ci/frame-pacing"
         sources.extend(helper / name for name in ("vdisplay.m", "VDisplay-Info.plist"))

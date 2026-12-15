@@ -553,6 +553,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     self.assertEqual(probe.call_count, 2)
                     self.assertEqual(report["display"], {"size": "1920x1200", "requested_hz": 120})
                     self.assertIn("perf-stress-session.py", report["provenance"]["harness_sha256"])
+                    self.assertIn("bench_launch.py", report["provenance"]["harness_sha256"])
                     self.assertIn("vdisplay.m", report["provenance"]["harness_sha256"])
                 elif problem in ("probe", "probe io"):
                     self.assertEqual([failure["scenario"] for failure in report["failures"]], ["idle", "many-panes"])
