@@ -426,7 +426,7 @@ pub(super) fn mark_sent(file: &mut File, carried: &[Carried], prompt_id: &str) -
     }
     // Borrow keys from `carried` so space is strictly O(M) with zero intermediate String clones,
     // and only build a hash table when `carried` has multiple entries.
-    let mut index_by_id: HashMap<&str, Option<usize>> = if carried.len() > 1 {
+    let index_by_id: HashMap<&str, Option<usize>> = if carried.len() > 1 {
         let mut map = HashMap::with_capacity(carried.len());
         for thread in carried {
             map.entry(thread.id.as_str()).or_insert(None);
