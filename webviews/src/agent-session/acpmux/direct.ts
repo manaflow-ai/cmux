@@ -14431,7 +14431,9 @@ export class AcpmuxDirectClient {
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
   /// Recover the full prompt when its record predates the attached transcript page. A live record
   /// wins. For guest approvals, the read must also carry the current revision.
-  private queueTextReads = new Set<string>();
+  // In-flight requests coalesce. A failed read can retry on a later listing without
+  // asking on every streamed change when the daemon is unavailable.
+  private queueTextReads = new Map<string, number>();
   private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
@@ -14443,15 +14445,23 @@ export class AcpmuxDirectClient {
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
       const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
-      if (this.queueTextReads.has(key)) continue;
-      this.queueTextReads.add(key);
+      if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
+      this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
           if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
           else this.installQueueText(entry, record);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!current()) return;
+          const incomplete = this.queue.some(
+            (row) => row.id === entry.id && row.prompt === entry.prompt && (row.previewOnly || row.updating),
+          );
+          if (incomplete) this.queueTextReads.set(key, Date.now() + 1000);
+          else this.queueTextReads.delete(key);
+        });
     }
   }
   private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
