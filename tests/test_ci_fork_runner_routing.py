@@ -152,6 +152,12 @@ RELEASE_JOBS_FORK_GATED = {
     "(owner-only), on the nightly JIT runner behind the owner fork branch",
     "release-manual-nightly-next-source": "frees that manual lease after split publication; runs only when "
     "admit-manual-nightly-next-source reserved one, on the nightly JIT runner behind the owner fork branch",
+    "nightly-next-deltas-publish": "uploads the deltas nightly-next-deltas signed (#82119); *need-secret-runner, "
+    "behind the owner fork branch",
+    "upload-live-code-modules": "uploads the live code variant's modules off the signer (#82119); *need-secret-runner, "
+    "behind the owner fork branch",
+    "publish-live-code-variant": "publishes the signed live code variant off the signer (#82119); *need-secret-runner, "
+    "behind the owner fork branch",
 }
 
 
@@ -1744,17 +1750,17 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gate = "${{ " + SAME_REPOSITORY_GATE + " }}"
-            called = WORKFLOWS / "ci-infra-overlay.yml"
+            called = WORKFLOWS / "changed-tests.yml"
             gated = root / "gated.yml"
             gated.write_text("on:\n  pull_request_target:\njobs:\n  overlay:\n    if: " + gate + "\n"
-                             "    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+                             "    uses: ./.github/workflows/changed-tests.yml\n"
                              "  other:\n    if: github.event_name != 'pull_request_target'\n"
                              "    runs-on: ubuntu-24.04\n", encoding="utf-8")
             self.assertNotIn(called, fork_exercised_workflows([gated], skip_same_repository_calls=True))
             self.assertIn(called, fork_exercised_workflows([gated]))
             both = root / "both.yml"
             both.write_text(gated.read_text(encoding="utf-8")
-                            + "  again:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n", encoding="utf-8")
+                            + "  again:\n    uses: ./.github/workflows/changed-tests.yml\n", encoding="utf-8")
             self.assertIn(called, fork_exercised_workflows([both], skip_same_repository_calls=True))
         owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(OUTSIDER_JIT_LINE.match(
