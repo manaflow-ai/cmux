@@ -123,8 +123,16 @@ root = "cmux-tui/crates/acpmux/fuzz"
 skip = "cargo-fuzz targets (nightly, libFuzzer) for acpmux fast paths, run on the fleet by hand and by the scheduled fuzz job; acpmux's own tests run the same properties (proptests and the fuzz_regressions replay)"
 
 [[workspace]]
+root = "cmux-tui/crates/cmux-terminal-projection/fuzz"
+skip = "cargo-fuzz target (nightly libFuzzer) for the row-at-a-time feed; the same differential property runs as proptests in cmux-terminal-projection, which cmux-tui CI tests, and the scheduled fleet fuzz job runs this target"
+
+[[workspace]]
 root = "cmux-tui/crates/cmux-codecs"
 skip = "VP9 and AV1 screen-share adapters and codec-bench, run by hand on the fleet (`cmux-ci test`); builds libvpx from source, not linked into the app"
+
+[[workspace]]
+root = "cmux-tui/crates/cmux-git/fuzz"
+skip = "cargo-fuzz targets (libFuzzer, built with cargo fuzz on the fleet); each asserts the differential property that cmux-git's own cargo test runs as proptests and as a replay of tests/fuzz_regressions"
 
 # cmux NEXT on Linux, developer preview (cmux#330): a WebKitGTK window, so the Linux
 # leg installs WebKitGTK and GTK to build and test it with its default window feature.

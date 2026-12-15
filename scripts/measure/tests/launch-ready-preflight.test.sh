@@ -5,6 +5,7 @@
 # top and sysctl are stubs on PATH. Run: bash scripts/measure/tests/launch-ready-preflight.test.sh
 set -euo pipefail
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/launch-ready-preflight.sh"
+here="$(dirname "$script")"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 printf '#!/bin/sh\necho "{ 12.40 9.10 6.00 }"\n' >"$tmp/bin/sysctl"
@@ -60,6 +61,48 @@ run() { set +e; out="$(env -u CMUX_CI_HOST_NOISY PATH="$tmp/bin:$PATH" LR_TEST_T
 
 run empty.txt
 check '[ $status -eq 0 ] && [[ "$out" == "LR-PREFLIGHT unread"* ]]' "no samples from top passes as unread"
+
+# launch-ready.sh retries a hot indexer, but cmux-ci's host_noisy=1 mark is immutable for this step and must fail
+# without entering the 15-minute retry loop. Source the helper and replace sleep so this regression stays quick.
+# shellcheck source=../launch-ready.sh
+source "$here/launch-ready.sh"
+sleep() { :; }
+
+noisy_script="$tmp/noisy-preflight.sh"
+cat >"$noisy_script" <<'EOF'
+#!/bin/sh
+echo "LR-HOT-HOST none (threshold 30%) host_noisy=1 load_1m=12.40"
+echo "LR-HOT-HOST top5 rustc=370.0"
+exit 1
+EOF
+chmod +x "$noisy_script"
+set +e
+out="$(preflight_host "$noisy_script" 30 900 2>&1)"; status=$?
+set -e
+check '[ $status -eq 5 ]' "an immutable noisy host fails promptly"
+check '[[ "$out" == *"host_noisy=1"* && "$out" == *"LR-FAIL noisy host"* ]]' "the noisy rejection keeps preflight diagnostics"
+check '[[ "$out" != *"LR-PREFLIGHT waited"* ]]' "a noisy host is not retried"
+
+transient_state="$tmp/transient.count"
+transient_script="$tmp/transient-preflight.sh"
+cat >"$transient_script" <<EOF
+#!/bin/sh
+count=0
+[ -f "$transient_state" ] && count=\$(cat "$transient_state")
+count=\$((count + 1))
+printf '%s\\n' "\$count" >"$transient_state"
+if [ "\$count" -eq 1 ]; then
+  echo "LR-HOT-HOST mediaanalysisd=120.0 (threshold 30%) host_noisy=0 load_1m=12.40"
+  exit 1
+fi
+echo "LR-PREFLIGHT ok host_noisy=0 load_1m=12.40 top=rustc=370.0"
+EOF
+chmod +x "$transient_script"
+set +e
+out="$(preflight_host "$transient_script" 30 60 2>&1)"; status=$?
+set -e
+check '[ $status -eq 0 ] && [[ "$out" == *"LR-PREFLIGHT waited 60 s"* && "$out" == *"LR-PREFLIGHT ok"* ]]' "a transient indexer failure still retries"
+check '[[ "$(cat "$transient_state")" == 2 ]]' "the transient retry runs the preflight twice"
 
 [ "$fail" = 0 ] && echo "launch-ready-preflight.test.sh: all checks passed"
 exit "$fail"
