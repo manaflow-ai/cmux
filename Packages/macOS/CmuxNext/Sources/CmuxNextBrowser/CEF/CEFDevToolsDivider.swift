@@ -69,12 +69,7 @@ final class CEFDevToolsDivider: NSView {
     /// the screen's one area gives its hover and resize cursor (RESIZE MAIN BUDGET).
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        guard !isServedByPanePointerArea else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeAlways], enabled: !isServedByPanePointerArea)
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
