@@ -150,7 +150,10 @@ final class AgentWidgetsUITests: XCTestCase {
                 Self.pause(1.2)
                 shot("home-edit-widget-picked")
             }
-            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+            // Close the configuration: a tap on the blurred Home Screen below it, then leave edit mode.
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
+            Self.pause(2)
+            if button("Done").waitForExistence(timeout: 2) { button("Done").tap() }
             Self.pause(3)
         } else {
             shot("home-miss-edit-widget")
