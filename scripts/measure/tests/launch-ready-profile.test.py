@@ -90,7 +90,8 @@ class ProcessIdentityTests(unittest.TestCase):
             <row><thread fmt="Main Thread (other, pid: 1)"/></row>
             <row><thread fmt="worker (cmux, pid: 42)"/></row>
             <row><thread fmt="Main Thread (cmux, pid: 42)"/></row>
-            <row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time><backtrace/></row>
+            <row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time>
+            <backtrace/><unknown-stack fmt="private">secret</unknown-stack></row>
         </root>"""
         buf = io.StringIO()
         with mock.patch.object(module.sys, "argv", ["profile", "test.trace", '{"pid":42}', "head"]), \
@@ -99,7 +100,8 @@ class ProcessIdentityTests(unittest.TestCase):
             module.main()
         self.assertEqual(exit_code.exception.code, 0)
         self.assertEqual(buf.getvalue().strip(), "LR-PROFILE head no main-thread samples for pid 42 "
-                         "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0")
+                         "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0 "
+                         "columns=thread:1,sample-time:1,backtrace:1,unknown-stack:1")
 
 
 class SavedSamplesTests(unittest.TestCase):
