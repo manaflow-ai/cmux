@@ -238,3 +238,45 @@ fn inputs_and_effects_speak_json() {
         serde_json::json!({"effect": "emit", "event": {"kind": "viewer_ended", "reason": "x"}})
     );
 }
+
+#[test]
+fn an_app_pane_offer_starts_serve_on_its_window_and_the_answer_lists_the_windows() {
+    let mut host = Host::new(session());
+    let offer = RdDocument { key: "ab".repeat(32), window: Some(4242), ..RdDocument::default() };
+    host.apply(HostInput::Offer { text: offer.text() });
+    let fx = host.apply(HostInput::ServeStarted { error: None });
+    let setup = fx
+        .iter()
+        .find_map(|e| match e {
+            HostEffect::ProcessSend { line } => line.get("window").cloned(),
+            _ => None,
+        })
+        .expect("the setup line names the window");
+    assert_eq!(setup, serde_json::json!(4242));
+    host.apply(line(|l| {
+        l.key = Some("cd".repeat(32));
+        l.displays = Some(vec![(100, 50)]);
+        l.windows = Some(vec![cmux_rd_proto::app_line::LineWindow {
+            id: 4242,
+            title: "Doom (Freedoom)".into(),
+            width: 1280,
+            height: 800,
+        }]);
+    }));
+    let fx = host.apply(line(|l| l.candidates_done = true));
+    let [HostEffect::CancelAnswerDeadline, HostEffect::SendAnswer { text }] = fx.as_slice() else {
+        panic!("{fx:?}")
+    };
+    let answer = RdDocument::parse(text).unwrap();
+    assert_eq!(
+        answer.windows,
+        [DocWindow { id: 4242, width: 1280, height: 800, title: "Doom (Freedoom)".into() }]
+    );
+}
+
+#[test]
+fn a_display_offer_names_no_window() {
+    let setup = setup(&session(), &RdDocument { key: "ab".repeat(32), ..RdDocument::default() });
+    assert_eq!(setup.window, None);
+    assert!(serde_json::to_value(&setup).unwrap().get("window").is_none());
+}
