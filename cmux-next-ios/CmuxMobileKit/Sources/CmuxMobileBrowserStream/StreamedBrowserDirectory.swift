@@ -54,16 +54,15 @@ public final class StreamedBrowserDirectory {
 
     public var isLive: Bool { opener != nil || macOpener != nil }
 
-    /// Native browser tabs' `localhost:<port>` pages, forwarded to their Mac's loopback.
-    /// A page that asks while the Mac's link is not up yet (a tab restored at launch, a
-    /// redial) waits for it, up to ``localhostLinkWait``, instead of failing at once with
-    /// nothing to retry it.
-    public private(set) lazy var localhost = LocalhostForwarder { [weak self] macID, port in
+    /// Native browser tabs' `localhost:<port>` pages, forwarded to their Mac's loopback,
+    /// or through it to the owner's Cloud machine the tab is on.
+    public private(set) lazy var localhost = LocalhostForwarder(openOn: { [weak self] macID, host, machine, port in
         guard let link = await self?.linkWhenUp(macID: macID) else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
         }
-        return try await link.openLocalhost(port: port)
-    }
+        if let machine { return try await link.openLocalhost(port: port, machine: machine) }
+        return try await link.openLocalhost(port: port, host: host)
+    })
 
     /// How long a `localhost` connection waits for its Mac's link.
     public var localhostLinkWait: Duration = .seconds(15)
@@ -78,7 +77,6 @@ public final class StreamedBrowserDirectory {
         if let link = await link(macID: macID) { return link }
         let deadline = ContinuousClock.now.advanced(by: localhostLinkWait)
         while ContinuousClock.now < deadline, !Task.isCancelled {
-            // A link that came up while the last look was in flight: look again at once.
             if seen == linksCameUp { await nextLink(until: deadline) }
             seen = linksCameUp
             if let link = await link(macID: macID) { return link }
@@ -86,11 +84,10 @@ public final class StreamedBrowserDirectory {
         return nil
     }
 
-    /// Returns at the next new link (``linkChanged(macID:)``, a new opener) or at `deadline`.
+    /// Returns at the next new link or at `deadline`.
     private func nextLink(until deadline: ContinuousClock.Instant) async {
         linkWaiterCount += 1
         let id = linkWaiterCount
-        // task-owner: this wait's deadline; the wait ends either way, once
         let timer = Task { @MainActor [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
             self?.linkWaiters.removeValue(forKey: id)?.resume()
@@ -107,10 +104,14 @@ public final class StreamedBrowserDirectory {
         for waiter in waiting.values { waiter.resume() }
     }
 
-    /// The Mac's one-shot hand-off of browser tab `tab`'s cookies and local storage for `url`'s
-    /// site (`site-data`, PROTOCOL.md): its one frame, or nil (not linked, refused, or nothing
-    /// sent). Called only after the person allowed it on this iPhone; the frame is never logged.
-    public func siteData(macID: String, tab: String, url: String, trigger: String) async -> Data? {
+    /// The Mac's one-shot hand-off of browser tab `tab`'s cookies and local storage
+    /// for `url`'s site (`site-data`, PROTOCOL.md): its one frame, or nil (not linked,
+    /// refused, or nothing sent). Only Open on iPhone calls it.
+    public func siteData(macID: String?, tab: String, url: String) async -> Data? {
+        await siteData(macID: macID, tab: tab, url: url, trigger: "open_on_iphone")
+    }
+
+    public func siteData(macID: String?, tab: String, url: String, trigger: String) async -> Data? {
         guard let link = await link(macID: macID) else { return nil }
         let channel: any LinkChannel
         do {
@@ -139,7 +140,6 @@ public final class StreamedBrowserDirectory {
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
     /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
     /// the last list opens where Settings → Browser → Open New Pages says.
-    /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
     public var browserTabsListed: (@MainActor (_ macID: String, _ tabs: [(id: String, url: URL?)], _ resources: [String: String]) -> Void)?
 
     /// One Mac listed its workspaces (`tabs`: its browser tabs, in list order).
@@ -198,7 +198,6 @@ public final class StreamedBrowserDirectory {
             guard let link else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             return try await link.openSurface(tab: tab, sink: sink)
         }
-        model.streamKind = .simulator
         model.openedHidden = { [weak self] in
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }
@@ -298,12 +297,12 @@ public final class StreamedBrowserDirectory {
     public func linkChanged(macID: String? = nil) {
         for (key, model) in models where model.isShown {
             let owner = Self.parts(key).macID
-            if macID == nil || owner == nil || owner == macID { model.linkCameUp() }
+            if macID == nil || owner == nil || owner == macID { model.reconnect() }
         }
         lastWarm = nil
         if !models.isEmpty { warmMedia() }
-        if appActive { localhost.resume() }
         linkCameUp()
+        if appActive { localhost.resume() }
     }
 
     /// The app went to the background (or came back): hidden pages let the
@@ -326,6 +325,5 @@ public final class StreamedBrowserDirectory {
         recheck = nil
         // No link: nothing to forward `localhost` pages to until it comes back.
         localhost.suspend()
-        linkCameUp()
     }
 }

@@ -202,7 +202,9 @@ the frontend renders, and null for a PTY. Frontend browsers also report
 `browser_profile_id`, and report null `browser_status`/`browser_error`. Their
 `url` and `title` are the values the frontend last recorded. Servers advertising
 `frontend-browser-owner-v1` also report `browser_owner`, the install id of the
-app that hosts the page (null when no app has claimed it).
+app that hosts the page (null when no app has claimed it). Servers advertising
+`frontend-browser-machine-v1` also report `browser_machine`, the Cloud machine
+whose pages the frontend browser shows (null when the tab is local).
 
 Servers advertising `remote-terminal-tabs-v1` report a tab that references a
 terminal on another session (`new-remote-terminal-tab`) as
@@ -2915,6 +2917,7 @@ Params:
 | `favicon_url` | string | optional | As `url` |
 | `profile_id` | string | optional | 1-128 printable ASCII characters; frontend profile (cookies, extensions) |
 | `owner` | string | optional | Install id of the hosting app, 1-128 ASCII letters, digits, `-`, `_`, `.`, `:`; capability `frontend-browser-owner-v1` |
+| `machine` | string | optional | 1-128 ASCII letters, digits, `-`, `_`; Cloud machine whose pages the frontend browser shows; capability `frontend-browser-machine-v1` |
 | `idempotency_key` | string | optional | 1-128 bytes, not blank, no control characters; capability `frontend-browser-tab-keys-v1` |
 | `cols`, `rows` | uint16 | optional, together | Initial size hint |
 | `activate` | bool | default `true` | `false`: the tab joins the pane without becoming its active tab (an automation's background tab); capability `frontend-browser-activate-v1` |
@@ -2960,6 +2963,12 @@ malformed `split` (no `pane`, an unknown direction or field, a malformed id)
 is a bad request and creates nothing; a refused split (an agent chat dock
 holds one pane) creates no tab.
 
+With `frontend-browser-machine-v1`, `machine` selects the Cloud machine whose
+pages the frontend-rendered tab shows. This lets a phone or another frontend
+open a page served by `localhost` on that machine instead of its own loopback.
+The machine name is durable with the browser record and is returned as
+`browser_machine` in the tab tree.
+
 With `idempotency_key`, the key commits with the browser record before the
 tab commits, and keyed creations run one at a time, so a retry that arrives
 while the first request still runs waits for it. A retry with the same key
@@ -2972,7 +2981,8 @@ keeps its id as a tombstone, and the daemon refuses any creation that would
 bind a committed browser id to another tab
 (`error_code:"frontend_browser_bound"`) before it records a receipt. The same key with a different
 request (`url`, `engine`, `pane`, `split` and its ids, `title`, `favicon_url`, `profile_id`,
-`owner`; the size hint and `activate` do not count) fails with an `idempotency.conflict`
+`owner`, `machine`; the size hint and `activate` do not count) fails with an
+`idempotency.conflict`
 error and creates nothing. Without a key every request creates a tab and
 `replayed` is false.
 
