@@ -15,6 +15,9 @@ final class DiagnosticsSharingUITests: XCTestCase {
         app.passFirstRunSetup()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         reveal(choice, in: app)
+        let policy = app.descendants(matching: .any)["settings.diagnostics.policy"].firstMatch
+        XCTAssertTrue(policy.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["settings.diagnostics.notice"].exists)
         if choice.value as? String == "0" { toggle(choice, expecting: "1") }
         capture(app, "settings-enabled")
         toggle(choice, expecting: "0")
@@ -34,6 +37,7 @@ final class DiagnosticsSharingUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Help"].waitForExistence(timeout: 10))
         reveal(choice, in: app)
         XCTAssertEqual(choice.value as? String, "0")
+        XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.notice"].waitForExistence(timeout: 5))
         capture(app, "help-disabled")
         toggle(choice, expecting: "1")
         app.navigationBars["Help"].buttons.firstMatch.tap()
