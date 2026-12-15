@@ -31,7 +31,7 @@ import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Owned Mac labels and every variable or pool that can name one: the cmux-mac label, glaeda's labels, the overflow
 # and per-image Mac variables, and the macOS RUNNER_POOLS pools, which a picker may point at an owned label.
-OWNED_MAC_ROUTE = re.compile(r"'cmux-mac'|'glaeda-|vars\.CI_OVERFLOW_MAC\b|vars\.MACOS_RUNNER\w*|RUNNER_POOLS\)\.macos\w*")
+OWNED_MAC_ROUTE = re.compile(r"'cmux-mac'|'glaeda-|'mac-trusted-signing'|vars\.CI_OVERFLOW_MAC\b|vars\.MACOS_RUNNER\w*|RUNNER_POOLS\)\.macos\w*")
 SUDO = re.compile(r"(?<![\w./-])sudo(?![\w-])")
 # A repository file a step runs by path: `python3 tests/x.py`, `bash scripts/y.sh`, `./scripts/z.sh`.
 RUN_PATH = re.compile(r"(?<![\w./$-])(?:\./)?((?:scripts|tests|tools|Native|cmux-tui|webviews)/[\w./-]+\.(?:py|sh|ts|js|mjs|rb))\b")
@@ -175,7 +175,8 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
 
     def test_route_patterns(self) -> None:
         for runs_on in ("${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}", "${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-26.6".join("''")):
+                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-26.6".join("''"),
+                        "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-trusted-signing' }}"):
             self.assertTrue(reaches_owned_mac({"runs-on": runs_on}), runs_on)
         for runs_on in ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-15' }}",
                         "${{ fromJSON(vars.RUNNER_POOLS).linux_4 }}"):

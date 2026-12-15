@@ -14,6 +14,12 @@ from __future__ import annotations
 
 import sys
 import unittest
+import contextlib
+import io
+import os
+import threading
+import time
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +59,82 @@ class TempKeys(unittest.TestCase):
         self.assertEqual(checks.added("read /srv/tmpk3j_x9ab/a\n", "read /srv/tmpq81zzr0c/a\n"),
                          ["read /srv/tmpk3j_x9ab/a"])
 
+
+
+class ParallelBaseReruns(unittest.TestCase):
+    """Failing checks run their base comparisons in parallel and produce byte-identical output and
+    verdicts to serial execution (WEBVIEWS_CHECKS_JOBS=1)."""
+
+    def test_parallel_base_reruns_overlap_and_match_serial_output(self):
+        selected = [
+            "check:effect-cleanup",
+            "check:browser-lanes",
+            "check:fixed-waits",
+            "check:design-tokens",
+        ]
+        merge_outputs = {
+            "check:effect-cleanup": (1, "src/a.ts:10: base lint error\n"),
+            "check:browser-lanes": (1, "src/b.ts:20: base lane error\nsrc/b.ts:25: pr new error\n"),
+            "check:fixed-waits": (0, ""),
+            "check:design-tokens": (1, "src/c.ts:5: base token error\n"),
+        }
+        base_outputs = {
+            "check:effect-cleanup": (1, "src/a.ts:10: base lint error\n"),
+            "check:browser-lanes": (1, "src/b.ts:20: base lane error\n"),
+            "check:design-tokens": (1, "src/c.ts:5: base token error\n"),
+        }
+
+        def run_with(jobs: str, delay_s: float):
+            active = 0
+            max_base_active = 0
+            lock = threading.Lock()
+            base_root = Path("/tmp/fake-base-tree/webviews")
+
+            class FakeBase:
+                def __init__(self, repo, base):
+                    self.calls = 0
+
+                def webviews(self):
+                    self.calls += 1
+                    return base_root
+
+                def close(self):
+                    pass
+
+            def fake_run(webviews_dir: Path, check: str, fixit: bool = False):
+                nonlocal active, max_base_active
+                if webviews_dir == base_root:
+                    with lock:
+                        active += 1
+                        max_base_active = max(max_base_active, active)
+                    time.sleep(delay_s)
+                    with lock:
+                        active -= 1
+                    return base_outputs[check]
+                return merge_outputs[check]
+
+            buf = io.StringIO()
+            t0 = time.monotonic()
+            with mock.patch.dict(os.environ, {"WEBVIEWS_CHECKS_JOBS": jobs}), \
+                 mock.patch.object(checks, "BaseTree", FakeBase), \
+                 mock.patch.object(checks, "run_check", side_effect=fake_run), \
+                 mock.patch.object(checks, "crash_retried", side_effect=lambda w, c, rc, out, f=False: (rc, out, False)), \
+                 mock.patch.object(Path, "is_file", return_value=True), \
+                 contextlib.redirect_stdout(buf):
+                rc = checks.main(["--base", "deadbeefcafe0123456789", "--no-install",
+                                  *[arg for c in selected for arg in ("--only", c)]])
+            return rc, buf.getvalue(), time.monotonic() - t0, max_base_active
+
+        rc_serial, out_serial, dt_serial, conc_serial = run_with("1", 0.12)
+        rc_parallel, out_parallel, dt_parallel, conc_parallel = run_with("4", 0.12)
+
+        self.assertEqual(rc_serial, 1)
+        self.assertEqual(rc_parallel, rc_serial)
+        self.assertEqual(out_parallel, out_serial, "parallel base reruns must preserve exact stdout and verdict order")
+        self.assertEqual(conc_serial, 1)
+        self.assertGreaterEqual(conc_parallel, 2, "failing base checks must execute concurrently")
+        self.assertLess(dt_parallel, dt_serial * 0.7,
+                        f"expected parallel ({dt_parallel:.3f}s) faster than serial ({dt_serial:.3f}s)")
 
 if __name__ == "__main__":
     unittest.main()

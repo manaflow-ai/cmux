@@ -589,17 +589,47 @@ def main(argv: list[str] | None = None) -> int:
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
         jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+        base_pool: concurrent.futures.ThreadPoolExecutor | None = None
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
         # the others held; killed again, it is an infra red named as one, never compared as findings.
         done = {check: futures[check].result() for check in checks}
         pool.shutdown(wait=True)
+        merge_judged: dict[str, tuple[int, str, bool, str]] = {}
+        need_base: list[str] = []
         for check in checks:
-            code, output = done[check]
-            print(output, end="", flush=True)
-            code, output, killed = crash_retried(webviews, check, code, output, True)
-            if code and output is not done[check][1]:
-                print(output, end="", flush=True)
+            orig_code, orig_output = done[check]
+            code, output, killed = crash_retried(webviews, check, orig_code, orig_output, True)
+            retry_output = output if (code and output is not orig_output) else ""
+            merge_judged[check] = (code, output, killed, retry_output)
+            if not killed and code != 0 and base is not None:
+                need_base.append(check)
+        # Run every failing check's base comparison side by side too (same pool width and submit_order), then report
+        # and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
+        base_webviews = base.webviews() if (base is not None and need_base) else None
+        base_done: dict[str, tuple[int, str]] = {}
+        if base_webviews is not None:
+            base_to_run = []
+            for check in need_base:
+                script = NEW_CHECK_SCRIPTS.get(check)
+                if script and not (base_webviews / script).is_file():
+                    continue
+                if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
+                    continue
+                base_to_run.append(check)
+            if len(base_to_run) > 1 and jobs > 1:
+                base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(base_to_run)))
+                base_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(base_to_run)}
+                base_done = {c: base_futures[c].result() for c in base_to_run}
+                base_pool.shutdown(wait=True)
+            else:
+                base_done = {c: run_check(base_webviews, c) for c in submit_order(base_to_run)}
+        for check in checks:
+            orig_code, orig_output = done[check]
+            code, output, killed, retry_output = merge_judged[check]
+            print(orig_output, end="", flush=True)
+            if retry_output:
+                print(retry_output, end="", flush=True)
             if killed:
                 note = lint_module().crash_note(f"webviews {check} (on {'the merge' if base else 'this commit'})")
                 print(f"::error title=webviews {check} (infra)::{note}", flush=True)
@@ -608,7 +638,6 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if code == 0:
                 continue
-            base_webviews = base.webviews() if base else None
             if base_webviews is None:  # a push, or no base to compare with: the red is charged here
                 failed.append(check)
                 shown[check] = [line for _, line in findings(output, str(repo))]
@@ -624,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
             if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
                 print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
-            base_code, base_output = run_check(base_webviews, check)
+            base_code, base_output = base_done[check]
             base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
             if base_killed:
                 note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
@@ -660,6 +689,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        if base_pool is not None:
+            base_pool.shutdown(wait=True, cancel_futures=True)
         if base:
             base.close()
     where = "the pull request merged with its base" if args.base else "this commit"

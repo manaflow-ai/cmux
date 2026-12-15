@@ -346,9 +346,9 @@ done
 
 # release.yml must not trust the generator's exit status alone (bash 3.2 masks it).
 RELEASE_WORKFLOW="$ROOT_DIR/.github/workflows/release.yml"
-step="$(awk '/sparkle_generate_appcast.sh cmux-macos.dmg/{p=1} p{print} p&&/^      - name:/{exit}' "$RELEASE_WORKFLOW")"
-grep -q 'test -s appcast.xml' <<<"$step" || fail "release.yml must verify appcast.xml exists after generation"
-grep -q "grep -q 'sparkle:edSignature' appcast.xml" <<<"$step" || fail "release.yml must verify the appcast is signed after generation"
+step="$(awk '/sparkle_generate_appcast\.sh (cmux-macos\.dmg|"\$DMG_RELEASE")/{p=1} p{print} p&&/^      - name:/{exit}' "$RELEASE_WORKFLOW")"
+grep -Eq 'test -s (appcast\.xml|"\$APPCAST_OUT")' <<<"$step" || fail "release.yml must verify appcast.xml exists after generation"
+grep -Eq "grep -q 'sparkle:edSignature' (appcast\.xml|\"\\\$APPCAST_OUT\")" <<<"$step" || fail "release.yml must verify the appcast is signed after generation"
 
 echo "PASS: sparkle_generate_appcast.sh produces a signed appcast on the no-delta release path under every local bash"
 
