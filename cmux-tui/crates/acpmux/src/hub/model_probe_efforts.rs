@@ -313,3 +313,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_signed_out_tests.rs"]
 mod signed_out_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_picker_contract_tests.rs"]
+mod picker_contract_tests;
