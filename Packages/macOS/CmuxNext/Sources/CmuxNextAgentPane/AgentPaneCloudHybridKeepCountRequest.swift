@@ -100,7 +100,7 @@ public nonisolated struct AgentPaneCloudHybridKeepCountRequest: Equatable, Senda
 
     func reply() -> [String: Any] {
         guard let count = CloudStartCore().call("cloud_hybrid_keep_count", Input(plan: plan, kept: kept, on: on), as: Count.self) else {
-            return AgentPaneModel.unsupported(method)
+            return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: \(method)")
         }
         var value: [String: Any] = [
             "plan": count.plan?.rawValue ?? NSNull(),
