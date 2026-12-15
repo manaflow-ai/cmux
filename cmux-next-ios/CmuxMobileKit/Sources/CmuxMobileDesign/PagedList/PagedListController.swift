@@ -988,7 +988,57 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// states, as ``update(items:edge:newerEdge:)`` does for one: a section header or footer whose
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
+    ///
+    /// At most one snapshot reaches the data source a display frame: after one applies, the updates in
+    /// the rest of that frame wait, and the last of them shows on the next frame (each one
+    /// holds every section, so the last holds the ones before it). Under the sections stress load the
+    /// model flushed changes about 23 times a second, and the SwiftUI redraws around the list handed
+    /// it sections again between them: each apply diffed and laid out the whole list.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        if loaded, appliedThisFrame {
+            pendingUpdate = PendingUpdate(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+            deferredUpdates += 1
+            runFrameLink()
+            return
+        }
+        pendingUpdate = nil
+        show(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+    }
+
+    /// The update a frame's earlier one held back (``update(sections:edge:newerEdge:)``).
+    private struct PendingUpdate {
+        var sections: [PagedListSection<Item>]
+        var edge: PagedListEdge
+        var newerEdge: PagedListEdge
+    }
+    private var pendingUpdate: PendingUpdate?
+    /// A snapshot reached the data source since the last display frame.
+    private var appliedThisFrame = false
+    private var frameLink: CADisplayLink?
+    /// Updates held back to the next frame (tests).
+    private(set) var deferredUpdates = 0
+
+    private func runFrameLink() {
+        if let frameLink {
+            frameLink.isPaused = false
+            return
+        }
+        let link = CADisplayLink(target: PagedListFrameTick(self), selector: #selector(PagedListFrameTick.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+    }
+
+    /// A display frame: the update held back shows now; with none, the link rests until the next apply.
+    fileprivate func frameTick() {
+        appliedThisFrame = false
+        if let pending = pendingUpdate {
+            pendingUpdate = nil
+            show(sections: pending.sections, edge: pending.edge, newerEdge: pending.newerEdge)
+        }
+        if !appliedThisFrame { frameLink?.isPaused = true }
+    }
+
+    private func show(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge) {
         // SwiftUI hands the list its sections whenever the screen around it redraws, often with
         // nothing changed: compare them with the last ones first, without the tables below.
         let input = UpdateInput(edge: newEdge, newerEdge: newNewerEdge, listHeader: listHeader != nil,
@@ -1162,6 +1212,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             stale.removeAll()
             shown = showing
             shownKeys = keys
+            // A whole-list diff and layout ran: the next update with sections waits for the next frame.
+            appliedThisFrame = true
+            runFrameLink()
         }
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
@@ -2282,4 +2335,24 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return item
     }
 }
+/// Breaks the display link's retain of the controller (``PagedListController/update(sections:edge:newerEdge:)``).
+@MainActor
+private final class PagedListFrameTick: NSObject {
+    weak var controller: (any PagedListFrameTicking)?
+    init(_ controller: any PagedListFrameTicking) { self.controller = controller }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let controller else {
+            link.invalidate()
+            return
+        }
+        controller.frameTick()
+    }
+}
+
+@MainActor
+private protocol PagedListFrameTicking: AnyObject {
+    func frameTick()
+}
+
+extension PagedListController: PagedListFrameTicking {}
 #endif
