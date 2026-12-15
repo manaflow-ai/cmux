@@ -298,7 +298,6 @@ jobs:
           fi
           echo "github.com git fetches this job: 0 (preflight from $from)"; echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Nightly tooling-skew (every scripts/ci path and subcommand this commit runs, it has)
-        # Why: docs/ci/nightly-workflow-notes/2026-12-15-tooling-skew-preflight.md
         if: steps.preflight-src.outputs.mirror != ''
         timeout-minutes: 1
         env:

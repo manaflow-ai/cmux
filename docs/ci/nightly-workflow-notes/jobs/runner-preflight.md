@@ -8,3 +8,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `&ci-infra-scripts-local`, `timeout-minutes`: [2026-12-11-rc-no-cancel-zero-network-early-gates.md](../2026-12-11-rc-no-cancel-zero-network-early-gates.md)
 - step `&ci-infra-scripts-local`, `run`: [docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md](../../nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md)
 - step `Every routing label has an online runner`, `NIGHTLY_VM_POOL`: [2026-12-04-macos-matrix-pool.md](../2026-12-04-macos-matrix-pool.md)
+- step `Nightly tooling-skew (every scripts/ci path and subcommand this commit runs, it has)`: [2026-12-15-tooling-skew-preflight.md](../2026-12-15-tooling-skew-preflight.md)
