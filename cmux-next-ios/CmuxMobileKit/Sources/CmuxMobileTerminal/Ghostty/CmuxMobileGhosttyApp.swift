@@ -127,9 +127,15 @@ final class CmuxMobileGhosttyApp {
     }
 
     /// `base` with `theme` over every terminal theme key, at `fontSize`.
+    ///
+    /// `link-url = true` keeps the second finalize safe: finalize drops the first link (Ghostty's
+    /// URL matcher) whenever `link-url` is false, and `base`, already finalized, has no links
+    /// left, so a second cut sliced an empty list and `ghostty_surface_update_config` crashed on
+    /// it (every launch paired with a Mac that sends a theme). With it true the clone keeps its
+    /// empty link list: still no regex links.
     static func themedConfig(_ theme: CmuxMobileTerminalTheme, fontSize: Double, base: ghostty_config_t) -> ghostty_config_t? {
         guard let themed = ghostty_config_clone(base) else { return nil }
-        let text = theme.configText + "font-size = \(fontSize)\n"
+        let text = theme.configText + "font-size = \(fontSize)\nlink-url = true\n"
         text.withCString { ghostty_config_load_string(themed, $0, UInt(text.utf8.count), "cmux-mac-terminal-theme") }
         ghostty_config_finalize(themed)
         return themed
