@@ -14,7 +14,7 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private let swap: (LayoutPaneID, LayoutPaneID) -> Void
     /// A drop on a pane's edge, a column gap or a dock band: the whole pane moves there (RFD 0022 item 2).
     private let move: (DropTarget) -> Void
-    /// A tab of the pane keys the tab drag's hit test, which empties the pane (`removing:`).
+    /// A tab of the pane keys the tab drag's hit test, which empties the pane (`removing:`). Every caller names it.
     private let dragKey: () -> String?
     /// Where the press began (window coordinates), for the lift's offset.
     private var start: NSPoint = .zero
@@ -23,7 +23,7 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private var escapeMonitor: Any?
 
     public init(strip: TabStripView, pane: LayoutPaneID, layout: @escaping () -> LayoutRootView?,
-         dragKey: @escaping () -> String? = { nil }, move: @escaping (DropTarget) -> Void = { _ in },
+         dragKey: @escaping () -> String?, move: @escaping (DropTarget) -> Void = { _ in },
          swap: @escaping (LayoutPaneID, LayoutPaneID) -> Void) {
         self.dragKey = dragKey
         self.move = move
