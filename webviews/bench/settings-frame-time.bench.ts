@@ -4,6 +4,7 @@
 //   switch   ms from a category click to its frame painted, over every category in the list (p50, p95, max, worst 3);
 //   scroll   main-thread ms per frame while each section scrolls 24 px a frame (p50, p95, share over 8.3 ms, 120 Hz);
 //   split    main-thread ms per switch spent in script, style recalc and layout (CDP Performance metrics);
+//   dwell    main-thread ms per second and frames held up while the page sits on Appearance and General (DWELL);
 //   toggle   ms from a switch's click to its frame painted (p50, p95; two painted frames are its floor).
 // LOAD=perSecond,rooms (default 10,200) runs each pass again while the host pushes its lists that
 // often with that many rooms (a busy app); CPU=N (default 4) slows the page's CPU N times.
@@ -27,6 +28,10 @@ const SCROLL_SECTIONS = (process.env.SECTIONS ?? "general,appearance,agents,term
 const SCROLL_FRAMES = Number(process.env.FRAMES ?? 90);
 const ROUNDS = Number(process.env.ROUNDS ?? 2);
 const BUDGET = 1000 / 120;
+// The sections a dwell pass stays on, and for how long: main-thread busy time and frames over budget
+// while nothing is touched (idle: the page's own work; loaded: what each host push costs it).
+const DWELL_SECTIONS = (process.env.DWELL ?? "appearance,general").split(",").filter(Boolean);
+const DWELL_MS = Number(process.env.DWELL_MS ?? 3000);
 // PROFILE=1: an unminified production build, and one more round of switches under the CPU profiler,
 // printed as the top self time by function and by source file.
 const PROFILE = process.env.PROFILE === "1";
@@ -174,6 +179,45 @@ async function selectorSwitches(page: Page, sections: string[], label: string) {
   );
 }
 
+/** Frame intervals (ms) while the page sits for `ms` with nothing driven. */
+function dwellFrames(page: Page, ms: number) {
+  return page.evaluate(
+    (ms) =>
+      new Promise<number[]>((resolve) => {
+        const gaps: number[] = [];
+        const until = performance.now() + ms;
+        let last = 0;
+        const tick = (now: number) => {
+          if (last) gaps.push(now - last);
+          last = now;
+          if (now < until) requestAnimationFrame(tick);
+          else resolve(gaps);
+        };
+        requestAnimationFrame(tick);
+      }),
+    ms,
+  );
+}
+
+async function dwell(page: Page, cdp: Cdp, label: string) {
+  for (const section of DWELL_SECTIONS) {
+    await timedFrame(page, "hash", `#/settings/${section}`);
+    await settle(page);
+    const before = await metrics(cdp);
+    const gaps = await dwellFrames(page, DWELL_MS);
+    const after = await metrics(cdp);
+    const seconds = DWELL_MS / 1000;
+    const busy = (k: string) => f((((after[k] ?? 0) - (before[k] ?? 0)) * 1000) / seconds);
+    // A frame interval past two 60 Hz frames is a frame the page itself held up (headless draws at 60 Hz).
+    const long = gaps.filter((gap) => gap > 1000 / 60 + BUDGET).length;
+    console.log(
+      `settings-frame-time ${label} dwell ${section} busy=${busy("TaskDuration")}ms/s script=${busy("ScriptDuration")}ms/s ` +
+        `style=${busy("RecalcStyleDuration")}ms/s layout=${busy("LayoutDuration")}ms/s heldFrames=${long}/${gaps.length} ` +
+        `maxGap=${f(Math.max(0, ...gaps))}ms`,
+    );
+  }
+}
+
 async function run(page: Page, cdp: Cdp, label: string) {
   const sections = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLAnchorElement>("nav a[href*='/settings/']")]
@@ -205,6 +249,7 @@ async function run(page: Page, cdp: Cdp, label: string) {
   );
   // Each traced switch comes from General, so it mounts the whole section as a click on it would.
   const traced = (PROFILE_SECTIONS ?? sections).flatMap((section) => ["#/settings/general", section]);
+  await dwell(page, cdp, label);
   if (PROFILE) await profileSwitches(page, cdp, traced, label);
   if (SELECTORS) await selectorSwitches(page, traced, label);
   const per = (k: string) => f(split[k]! / Math.max(1, switches.length));
