@@ -218,7 +218,7 @@ struct SessionContentWidthSettingsFileStoreTests {
             .write(to: file, atomically: true, encoding: .utf8)
         let indicatorKey = catalog.sidebar.activeTabIndicatorStyle.userDefaultsKey
         let hooksKey = catalog.integrations.codexHooksEnabled.userDefaultsKey
-        let (updates, continuation) = AsyncStream<(String?, Bool)>.makeStream()
+        let (updates, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
         let store = KeyboardShortcutSettingsFileStore(
             primaryPath: file.path,
@@ -226,18 +226,16 @@ struct SessionContentWidthSettingsFileStoreTests {
             additionalFallbackPaths: [],
             userDefaults: defaults,
             startWatching: true,
-            onWatchedFileReload: { _ in
-                continuation.yield((defaults.string(forKey: indicatorKey), defaults.bool(forKey: hooksKey)))
-            }
+            onWatchedFileReload: { _ in continuation.yield() }
         )
         #expect(defaults.string(forKey: catalog.sidebar.activeTabIndicatorStyle.userDefaultsKey) == "leftRail")
         try #"{"workspaceColors":{"indicatorStyle":"leftRail"},"sidebar":{"activeTabIndicatorStyle":"solidFill"},"automation":{"codexIntegration":true},"integrations":{"codex":{"hooksEnabled":false}}}"#
             .write(to: file, atomically: true, encoding: .utf8)
-        var iterator = updates.makeAsyncIterator()
-        let update = await iterator.next()
-        #expect(update?.0 == "solidFill")
-        #expect(update?.1 == false)
-        #expect(defaults.string(forKey: catalog.sidebar.activeTabIndicatorStyle.userDefaultsKey) == "solidFill")
+        await waitForReload(updates) {
+            defaults.string(forKey: indicatorKey) == "solidFill" && !defaults.bool(forKey: hooksKey)
+        }
+        #expect(defaults.string(forKey: indicatorKey) == "solidFill")
+        #expect(!defaults.bool(forKey: hooksKey))
         #expect(store.configurationIssues.isEmpty)
         withExtendedLifetime(store) {}
     }
@@ -283,31 +281,34 @@ struct SessionContentWidthSettingsFileStoreTests {
                 diagnosticContinuation.yield(messages)
             }
         )
+        func fontSizesAre(sidebar: Double, tabBar: Double) -> Bool {
+            let config = GhosttyConfig.loadForCmux(useCache: false, defaults: defaults)
+            return abs(config.sidebarFontSize - sidebar) < 0.001 && abs(config.surfaceTabBarFontSize - tabBar) < 0.001
+        }
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).fontSize - 14.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).sidebarFontSize - 13.5) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).surfaceTabBarFontSize - 12.0) < 0.001)
         try #"{"sidebar":{"fontSize":15.0},"surfaceTabBar":{"fontSize":10.0}}"#
             .write(to: file, atomically: true, encoding: .utf8)
-        var iterator = updates.makeAsyncIterator()
-        _ = await iterator.next()
+        await waitForReload(updates) { fontSizesAre(sidebar: 15.0, tabBar: 10.0) }
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).fontSize - 14.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).sidebarFontSize - 15.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).surfaceTabBarFontSize - 10.0) < 0.001)
         try #"{"sidebar":{},"surfaceTabBar":{"fontSize":10.0}}"#
             .write(to: file, atomically: true, encoding: .utf8)
-        _ = await iterator.next()
+        await waitForReload(updates) { fontSizesAre(sidebar: 11.0, tabBar: 10.0) }
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).fontSize - 14.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).sidebarFontSize - 11.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).surfaceTabBarFontSize - 10.0) < 0.001)
         try #"{"sidebar":{"fontSize":14.0},"surfaceTabBar":{}}"#
             .write(to: file, atomically: true, encoding: .utf8)
-        _ = await iterator.next()
+        await waitForReload(updates) { fontSizesAre(sidebar: 14.0, tabBar: 9.0) }
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).fontSize - 14.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).sidebarFontSize - 14.0) < 0.001)
         #expect(abs(GhosttyConfig.loadForCmux(useCache: false, defaults: defaults).surfaceTabBarFontSize - 9.0) < 0.001)
         try #"{"sidebar":{"fontSize":999.0},"surfaceTabBar":{"fontSize":10.0}}"#
             .write(to: file, atomically: true, encoding: .utf8)
-        _ = await iterator.next()
+        await waitForReload(updates) { fontSizesAre(sidebar: 14.0, tabBar: 10.0) }
         var diagnosticIterator = diagnostics.makeAsyncIterator()
         while let messages = await diagnosticIterator.next() {
             if messages.contains(where: { $0.contains("sidebar.fontSize") }) {
@@ -361,6 +362,15 @@ struct SessionContentWidthSettingsFileStoreTests {
         withExtendedLifetime(store) {}
     }
 
+    /// Returns once a reload has left the settings as `loaded` describes.
+    ///
+    /// One save can reload the store more than once, because the watcher follows both the file and
+    /// its folder, and a reload can run before the new contents are in place. The next reload after
+    /// a save may therefore still show the settings from the save before it.
+    @MainActor
+    private func waitForReload(_ reloads: AsyncStream<Void>, until loaded: () -> Bool) async {
+        for await _ in reloads where loaded() { return }
+    }
 
     private func loadSettings(
         maxWidthJSON: String,
