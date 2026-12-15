@@ -228,6 +228,17 @@ test("a chat that went on in Cloud after the copy was made is not committed from
   await bringBack(client, threadId, { home: localHome }); // a fresh copy works
 });
 
+test("Bring Back is idempotent when begin and commit are retried", async () => {
+  await moveToCloud(client, threadId, { home: localHome });
+  const first = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  const second = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  expect(second.transferId).toBe(first.transferId);
+
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: first.transferId })).chat.place).toBe("local");
+  expect((await client.call<{ chat: { place: string } }>("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: second.transferId })).chat.place).toBe("local");
+  expect((await getChat(client, threadId)).chat.place).toBe("local");
+});
+
 test("a Bring Back that another mover of the chat finished first ends with the chat here, not a refusal", async () => {
   // Chat move readback runs 49103734711 and 49142754637 (2026-12-13): the chat's policy was auto on
   // an awake computer, so AutoCloud's handoff brought it back while the person's move did too. The

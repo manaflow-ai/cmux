@@ -231,3 +231,74 @@ fn workspace_create_drops_created_by_for_an_old_daemon() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// All four paths report the same status and envelope for a broken reply.
+#[test]
+fn malformed_replies_have_consistent_status_and_retryability() {
+    for (stage, args, expected_request) in [
+        ("required-capability", &["session", "current", "journal", "producer", "list"][..], "identify"),
+        ("optional-capability", &["tab", "list"][..], "set-client-info"),
+        ("operation", &["tab", "list"][..], "tab.list"),
+        ("selector", &["workspace", "group", "list", "--room", "Work"][..], "room.list"),
+    ] {
+        for (reply, code, retryable) in [
+            ("not JSON\n", "protocol.invalid", false),
+            ("{\"protocol\":\"cmux.protocol/2\",\"type\":\"response\"}\n", "protocol.invalid", false),
+            ("{\"partial\":", "transport.closed", true),
+            ("", "transport.closed", true),
+        ] {
+            for format in ["--json", "--jsonl"] {
+                let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+                let dir = std::env::temp_dir().join(format!("cmux-reply-{}-{stamp}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let socket = dir.join("mux.sock");
+                let listener = transport::listen(&socket).unwrap();
+                let worker = std::thread::spawn(move || {
+                    let mut stream = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut reader = BufReader::new(stream.try_clone_box().unwrap());
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        return false;
+                    }
+                    let mut request: Value = serde_json::from_str(&line).unwrap();
+                    if matches!(stage, "operation" | "selector") {
+                        assert_eq!(request["cmd"], "set-client-info");
+                        writeln!(stream, "{}", json!({"id":request["id"],"ok":true,"data":{}})).unwrap();
+                        stream.flush().unwrap();
+                        line.clear();
+                        reader.read_line(&mut line).unwrap();
+                        request = serde_json::from_str(&line).unwrap();
+                        assert_eq!(request["operation"], expected_request);
+                    } else {
+                        assert_eq!(request["cmd"], expected_request);
+                    }
+                    stream.write_all(reply.as_bytes()).unwrap();
+                    stream.flush().unwrap();
+                    true
+                });
+                let output = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+                    .args([format, "--socket"])
+                    .arg(&socket)
+                    .args(args)
+                    .env("CMUX_CLI_NO_RETRY", "1")
+                    .env_remove("CMUX_TUI_SOCKET")
+                    .output()
+                    .unwrap();
+                // Unblock a listener if command parsing regressed before connecting.
+                drop(transport::connect(&socket));
+                let saw_request = worker.join().unwrap();
+                std::fs::remove_dir_all(dir).unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(saw_request, "{stage} {format}: no request: {stderr}");
+                assert_eq!(output.status.code(), Some(3), "{stage} {format}: {stderr}");
+                assert!(output.stdout.is_empty(), "{stage} {format}: false success");
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], code, "{stage} {format}: {error}");
+                assert_eq!(error["retryable"], retryable, "{stage} {format}: {error}");
+                assert!(error["details"].is_object(), "{stage} {format}: {error}");
+                assert!(error["message"].is_string(), "{stage} {format}: {error}");
+            }
+        }
+    }
+}

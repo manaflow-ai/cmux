@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Ask main's nightly-next tick at notarization",
+  "nightly_only": "dispatches main's nightly-next-tick.yml right before notarization, so the next run sets up meanwhile (docs/ci/nightly-workflow-notes.md#note-26; tests/test_nightly_next_push_slot_at_build.py)"
+}

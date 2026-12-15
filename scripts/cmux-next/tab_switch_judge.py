@@ -23,8 +23,9 @@ switch must end on:
                   that ended in the wrong place and snapped)
 
 A frame lasts until the next one, so a picture that stayed for three display refreshes counts three frames.
-Comparisons quantize gray to 32 levels and count the share of pixels that differ; two pictures are the same when at
-most TOLERANCE of the area differs (a blinking terminal cursor is under it).
+Comparisons count the share of pixels that differ, and two pictures match when at most the allowed share differs.
+Most checks quantize gray to 32 levels. Matching content on returns captured through CuaDriver compares unquantized
+gray and counts differences of at least eight levels, so small video encoding changes across buckets do not count.
 
 Budgets (BUDGETS): the returning tab shows its last frame within one display frame, 0 blank frames, 0 wrong frames,
 0 px shift, the insert and the animation end right. Report schema: report() ("tab-switch/v1").
@@ -43,6 +44,7 @@ SHIFT_MATCH = 0.01
 # a little after a display frame boundary; 1 ms of slack on the one-frame budget.
 FRAME_SLACK_MS = 1.0
 QUANT = bytes(v >> 3 for v in range(256))
+VIDEO_LUMA_DELTA = 8
 SCHEMA = "tab-switch/v1"
 SCENARIOS = ("chat-long-return", "terminal-return", "chromium-return", "new-tab", "close-tab")
 # Beside the defaults (scenarios=all): a WebKit page's return, workspaces opened, switched and closed, and rapid
@@ -66,10 +68,11 @@ def read_segment(path, w, h):
     return frames
 
 
-def crop(frame, w, rect):
-    """The bytes of `rect` (x0, y0, x1, y1, pixels, end exclusive) of a w-wide gray frame, quantized."""
+def crop(frame, w, rect, *, quantized=True):
+    """The bytes of `rect` (x0, y0, x1, y1, pixels, end exclusive) of a w-wide gray frame."""
     x0, y0, x1, y1 = rect
-    return b"".join(frame[y * w + x0:y * w + x1] for y in range(y0, y1)).translate(QUANT)
+    pixels = b"".join(frame[y * w + x0:y * w + x1] for y in range(y0, y1))
+    return pixels.translate(QUANT) if quantized else pixels
 
 
 def diff_share(a, b):
@@ -81,6 +84,16 @@ def diff_share(a, b):
     return (n - x.to_bytes(n, "little").count(0)) / n
 
 
+def video_diff_share(a, b):
+    """The share of raw gray pixels differing by at least one quantization step."""
+    n = len(a)
+    if n == 0 or n != len(b):
+        return 1.0
+    if a == b:
+        return 0.0
+    return sum(1 for left, right in zip(a, b) if abs(left - right) >= VIDEO_LUMA_DELTA) / n
+
+
 def flatness(a):
     """The share of the most common value in a quantized crop."""
     if not a:
@@ -88,8 +101,10 @@ def flatness(a):
     return max(a.count(bytes([v])) for v in set(a[:: max(1, len(a) // 512)])) / len(a)
 
 
-def is_blank(a, before, end, tolerance=TOLERANCE):
-    return flatness(a) >= FLAT_SHARE and diff_share(a, before) > tolerance and diff_share(a, end) > tolerance
+def is_blank(a, before, end, tolerance=TOLERANCE, *, lossy_content=False):
+    diff = video_diff_share if lossy_content else diff_share
+    quantized = a.translate(QUANT) if lossy_content else a
+    return flatness(quantized) >= FLAT_SHARE and diff(a, before) > tolerance and diff(a, end) > tolerance
 
 
 def vertical_shift(a, b, row, max_rows):
@@ -114,7 +129,8 @@ def frames_covered(t, t_next, frame_ms):
     return max(1, int(math.ceil(((t_next - t) * 1000 - FRAME_SLACK_MS) / frame_ms)))
 
 
-def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None, px_per_point=1.0, tolerance=TOLERANCE):
+def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None, px_per_point=1.0,
+                 tolerance=TOLERANCE, *, lossy_content=False):
     """One switch from a segment's frames [(seconds, gray)] and its mark (seconds): the switch record (module doc).
     `content` and `strip` are pixel rects; `reference` is the expected end frame (full gray), else the last frame."""
     out = {"to_content_ms": None, "display_frame_ms": round(frame_ms, 3), "blank_frames": 0, "wrong_frames": 0,
@@ -126,17 +142,20 @@ def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None,
     after = [f for f in frames if f[0] > mark]
     before = (before_frames or frames[:1])[-1]
     end_full = reference if reference is not None else frames[-1][1]
-    cb, ce = crop(before[1], w, content), crop(end_full, w, content)
-    last = crop(frames[-1][1], w, content)
-    out["end_matches_reference"] = diff_share(last, ce) <= tolerance
+    quantized = not lossy_content
+    diff = video_diff_share if lossy_content else diff_share
+    cb = crop(before[1], w, content, quantized=quantized)
+    ce = crop(end_full, w, content, quantized=quantized)
+    last = crop(frames[-1][1], w, content, quantized=quantized)
+    out["end_matches_reference"] = diff(last, ce) <= tolerance
     out["frames_after"] = len(after)
     if not after:
         out["error"] = "no frame after the switch"
         return out
-    crops = [crop(f[1], w, content) for f in after]
+    crops = [crop(f[1], w, content, quantized=quantized) for f in after]
     # The run that equals the end frame to the end of the recording.
     settled = len(after)
-    while settled > 0 and diff_share(crops[settled - 1], ce) <= tolerance:
+    while settled > 0 and diff(crops[settled - 1], ce) <= tolerance:
         settled -= 1
     if settled < len(after):
         out["to_content_ms"] = round((after[settled][0] - mark) * 1000, 2)
@@ -145,10 +164,10 @@ def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None,
     first_content = None
     for i in range(settled):
         n = frames_covered(times[i], ends[i], frame_ms)
-        same_before = diff_share(crops[i], cb) <= tolerance
+        same_before = diff(crops[i], cb) <= tolerance
         if same_before:
             continue
-        if is_blank(crops[i], cb, ce, tolerance):
+        if is_blank(crops[i], cb, ce, tolerance, lossy_content=lossy_content):
             out["blank_frames"] += n
             out.setdefault("first_blank_frame", i)
             continue

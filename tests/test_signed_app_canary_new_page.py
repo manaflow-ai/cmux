@@ -67,9 +67,24 @@ exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bin
                        CMUX_NEXT_STATE_ROOT=tmp, CMUX_TUI_STATE_DIR=tmp,
                        GITHUB_TOKEN="fixture", CMUX_CLI_SMOKE_CANARY_SECONDS="0",
                        CMUX_CLI_SMOKE_SOCKET_TIMEOUT_SECONDS="3")
-            for flags in ([], ["--canary"]):
+            # A late writer left the private home nonempty after the journey passed (job 151235573630).
+            executable(root / "rm", """
+if [[ "${2:-}" == /tmp/cmux-cli-smoke.* && -d "$2/home" ]]; then
+  echo attempt >>"$TRACE.rm"
+  if [[ "${STUCK:-}" || ! -f "$2/home/late" ]]; then
+    touch "$2/home/late"
+    echo "Directory not empty" >&2
+    exit 1
+  fi
+fi
+exec /bin/rm "$@"
+""")
+            attempts = root / "trace.rm"
+            for flags, mode in (([], "plain"), (["--canary"], "retry"), (["--canary"], "stuck"), (["--canary"], "crash")):
+                attempts.write_text("")
                 trace.write_text("")
-                if flags:
+                env["STUCK"] = "1" if mode == "stuck" else ""
+                if mode == "crash":
                     env["REPORT"] = str(reports / "test.ips")
                 result = subprocess.run(["bash", smoke, app, *flags], env=env, text=True,
                                         capture_output=True, timeout=10)
@@ -83,9 +98,19 @@ exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bin
                     self.assertEqual(home, fixed)
                     self.assertNotEqual(scratch, tmp)
                     self.assertEqual(Path(home).parent, Path(scratch).parent)
+                    if Path(home).exists():
+                        self.assertRegex(home, r"^/tmp/cmux-cli-smoke\.[a-zA-Z0-9]{6}/home$")
+                        self.addCleanup(shutil.rmtree, Path(home).parent)
+                    if mode == "stuck":
+                        self.assertIn("Directory not empty", log)
+                        self.assertNotEqual(result.returncode, 0, log)
+                        self.assertEqual(len(attempts.read_text().splitlines()), 4)
+                        continue
+                    self.assertEqual(result.returncode, int(mode == "crash"), log)
+                    self.assertEqual(len(attempts.read_text().splitlines()), 2)
                     self.assertFalse(Path(home).exists())
-                    self.assertIn("a crash report was written", log)
-                    self.assertEqual(result.returncode, 1, log)
+                    if mode == "crash":
+                        self.assertIn("a crash report was written", log)
                 else:
                     self.assertEqual([home, fixed, scratch, state, owner], [tmp, "", tmp, tmp, tmp])
                     self.assertEqual(result.returncode, 0, log)

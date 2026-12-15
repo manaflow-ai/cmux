@@ -355,3 +355,60 @@ async fn the_first_inbox_read_after_a_start_restores_without_reentering_its_own_
     assert!(s.inbox_loaded.load(Ordering::Acquire));
     drop(hub);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closed_session_skips_eager_inbox_warmup_and_restores_lazily() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    for i in 0..3 {
+        message(&hub, &s, &format!("c{i}"));
+    }
+    s.meta.lock().unwrap().status = SessionStatus::Closed;
+    hub.save_meta(&s);
+    drop((hub, s));
+    let (hub, s) = store.start();
+    assert_eq!(s.status(), SessionStatus::Closed);
+    hub.load_session_log(&s);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!s.inbox_loaded.load(Ordering::Acquire), "closed chat stays lazy after log load");
+    let ids: Vec<String> = s.inbox().items.iter().map(|i| i.prompt_id.clone()).collect();
+    assert_eq!(ids, ["c0", "c1", "c2"], "lazy read still restores closed chat inbox");
+    assert!(s.inbox_loaded.load(Ordering::Acquire));
+    drop(hub);
+}
+
+#[test]
+fn streaming_archive_helpers_dedup_and_filter_threads() {
+    let dir = std::env::temp_dir().join(format!("acpmux-inbox-archive-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let lines: Vec<Value> = (0..500)
+        .map(|i| {
+            json!({
+                "promptId": format!("p{i}"),
+                "thread": format!("t{}", i % 5),
+                "at": 1000 + i,
+                "text": "a".repeat(256),
+            })
+        })
+        .collect();
+    super::super::fold::append_archive(&dir, &lines).unwrap();
+    // Re-appending overlapping promptIds skips existing ones and appends only new ones.
+    super::super::fold::append_archive(
+        &dir,
+        &[
+            lines[0].clone(),
+            json!({"promptId": "p_new", "thread": "t2", "at": 9999, "text": "fresh"}),
+        ],
+    )
+    .unwrap();
+    super::super::fold::mark_scanned(&dir, "t9").unwrap();
+    let (held, scanned) = super::super::fold::archive_threads(&dir);
+    assert_eq!(held.len(), 5);
+    assert!(scanned.contains("t9"));
+    let t2 = super::super::fold::archived_thread(&dir, "t2");
+    assert_eq!(t2.len(), 101);
+    assert_eq!(t2[0]["promptId"], "p_new");
+    assert!(t2[0].get("thread").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

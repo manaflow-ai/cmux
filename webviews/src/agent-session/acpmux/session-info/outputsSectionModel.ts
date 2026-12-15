@@ -1,6 +1,6 @@
 import { documentName, type Artifact } from "../conversation/artifactPreview";
 import { latestWrittenArtifacts } from "../conversation/writtenArtifactsModel";
-import { chatDocuments } from "../conversation/artifactVersions";
+import { finishedReplyDocuments } from "../conversation/artifactVersions";
 import { renderPages } from "../conversation/renderCall";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 import type { AcpmuxRow } from "../model";
@@ -19,12 +19,29 @@ export type OutputArtifact = {
   readonly artifact: Artifact;
 };
 
+// All three selectors retain their result when an unrelated tail update leaves their inputs
+// unchanged. Cache the combined list by those results, not the transcript snapshot. Weak keys
+// also avoid retaining the last closed chat (including chats with no finished documents).
+type OutputByWrites = WeakMap<ReturnType<typeof latestWrittenArtifacts>, OutputArtifact[]>;
+type OutputByDocuments = WeakMap<ReturnType<typeof finishedReplyDocuments>, OutputByWrites>;
+const artifactOutputs = new WeakMap<ReturnType<typeof renderPages>, OutputByDocuments>();
+
 /// The chat's artifacts, oldest first: each render card's latest page (renderCall.ts `renderPages`;
 /// its title, else its page's), then each document its finished replies drew, each text once.
 export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
+  const pages = renderPages(rows);
+  const documents = finishedReplyDocuments(rows);
+  const writes = latestWrittenArtifacts(rows);
+  let byDocuments = artifactOutputs.get(pages);
+  if (!byDocuments) artifactOutputs.set(pages, (byDocuments = new WeakMap()));
+  let byWrites = byDocuments.get(documents);
+  if (!byWrites) byDocuments.set(documents, (byWrites = new WeakMap()));
+  const kept = byWrites.get(writes);
+  if (kept) return kept;
+
   const found: OutputArtifact[] = [];
   const seen = new Set<string>();
-  for (const page of new Set(renderPages(rows).values())) {
+  for (const page of new Set(pages.values())) {
     const call = page.calls.at(-1)!;
     const artifact: Artifact = {
       kind: "html",
@@ -39,8 +56,8 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
       artifact,
     });
   }
-  // The finished replies' documents, each reply parsed once (artifactVersions.ts `finishedReplyDocuments`).
-  for (const artifact of chatDocuments(rows)) {
+  // The same seen set deduplicates finished documents against renders and each other.
+  for (const artifact of documents) {
     if (seen.has(artifact.code)) continue;
     seen.add(artifact.code);
     found.push({
@@ -50,12 +67,13 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
     });
   }
   // Each file once, as its last completed write (not the last row that wrote it).
-  for (const [path, { artifact }] of latestWrittenArtifacts(rows))
+  for (const [path, { artifact }] of writes)
     found.push({
       key: `file:${path}`,
       title: documentName(artifact) || path.split("/").pop(),
       artifact,
     });
+  byWrites.set(writes, found);
   return found;
 }
 
