@@ -32,15 +32,15 @@
     "mobile.diagnostics.notice": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files."}},
-        "de": {"stringUnit": {"state": "translated", "value": "cmux speichert Berichte zu Verbindungen, Leistung und Funktionsnutzung 30 Tage lang unter einer zufälligen Installations-ID. Unser Anbieter für Absturzberichte kann deine IP-Adresse speichern und damit deinen Standort schätzen. Terminalinhalte, Nachrichten und Dateien sind ausgeschlossen."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "cmux conserve les rapports de connexion, de performance et d’utilisation des fonctionnalités pendant 30 jours avec un identifiant d’installation aléatoire. Notre service de rapports de plantage peut conserver votre adresse IP et estimer votre position. Les rapports excluent le contenu du terminal, les messages et les fichiers."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يحتفظ cmux بتقارير الاتصال والأداء واستخدام الميزات لمدة 30 يومًا باستخدام معرّف تثبيت عشوائي. قد يحتفظ موفّر خدمة تقارير الأعطال بعنوان IP الخاص بك ويستخدمه لتقدير موقعك. لا تتضمن التقارير محتوى الطرفية أو الرسائل أو الملفات."}},
-        "es": {"stringUnit": {"state": "translated", "value": "cmux conserva los informes de conexión, rendimiento y uso de funciones durante 30 días con un identificador de instalación aleatorio. Nuestro proveedor de informes de fallos puede conservar tu dirección IP y usarla para estimar tu ubicación. Los informes excluyen el contenido del terminal, los mensajes y los archivos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 會以隨機安裝識別碼保存連線、效能與功能使用報告 30 天。當機報告服務供應商可能會保留你的 IP 位址並用來推估你的位置。報告不含終端機內容、訊息或檔案。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 会使用随机安装标识符将连接、性能和功能使用报告保留 30 天。崩溃报告服务提供商可能会保留你的 IP 地址并用它估算你的位置。报告不包含终端内容、消息或文件。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "cmux는 임의의 설치 ID로 연결, 성능 및 기능 사용 보고서를 30일 동안 보관합니다. 충돌 보고 서비스 제공업체는 IP 주소를 보관하고 이를 사용하여 위치를 추정할 수 있습니다. 보고서에는 터미널 내용, 메시지 및 파일이 포함되지 않습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "cmux はランダムなインストール ID で接続、パフォーマンス、機能の使用状況のレポートを 30 日間保存します。クラッシュレポートのサービス提供者が IP アドレスを保存し、位置を推定する場合があります。レポートにはターミナルの内容、メッセージ、ファイルは含まれません。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Reports stay 30 days under a random install ID, without terminal content, messages or files. Our crash provider may keep your IP to estimate location."}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "cmux speichert Berichte zu Verbindungen, Leistung und Funktionsnutzung 30 Tage lang unter einer zufälligen Installations-ID. Unser Anbieter für Absturzberichte kann deine IP-Adresse speichern und damit deinen Standort schätzen. Terminalinhalte, Nachrichten und Dateien sind ausgeschlossen."}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "cmux conserve les rapports de connexion, de performance et d’utilisation des fonctionnalités pendant 30 jours avec un identifiant d’installation aléatoire. Notre service de rapports de plantage peut conserver votre adresse IP et estimer votre position. Les rapports excluent le contenu du terminal, les messages et les fichiers."}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "يحتفظ cmux بتقارير الاتصال والأداء واستخدام الميزات لمدة 30 يومًا باستخدام معرّف تثبيت عشوائي. قد يحتفظ موفّر خدمة تقارير الأعطال بعنوان IP الخاص بك ويستخدمه لتقدير موقعك. لا تتضمن التقارير محتوى الطرفية أو الرسائل أو الملفات."}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "cmux conserva los informes de conexión, rendimiento y uso de funciones durante 30 días con un identificador de instalación aleatorio. Nuestro proveedor de informes de fallos puede conservar tu dirección IP y usarla para estimar tu ubicación. Los informes excluyen el contenido del terminal, los mensajes y los archivos."}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "cmux 會以隨機安裝識別碼保存連線、效能與功能使用報告 30 天。當機報告服務供應商可能會保留你的 IP 位址並用來推估你的位置。報告不含終端機內容、訊息或檔案。"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "cmux 会使用随机安装标识符将连接、性能和功能使用报告保留 30 天。崩溃报告服务提供商可能会保留你的 IP 地址并用它估算你的位置。报告不包含终端内容、消息或文件。"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "cmux는 임의의 설치 ID로 연결, 성능 및 기능 사용 보고서를 30일 동안 보관합니다. 충돌 보고 서비스 제공업체는 IP 주소를 보관하고 이를 사용하여 위치를 추정할 수 있습니다. 보고서에는 터미널 내용, 메시지 및 파일이 포함되지 않습니다."}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "cmux はランダムなインストール ID で接続、パフォーマンス、機能の使用状況のレポートを 30 日間保存します。クラッシュレポートのサービス提供者が IP アドレスを保存し、位置を推定する場合があります。レポートにはターミナルの内容、メッセージ、ファイルは含まれません。"}}
       }
     },
     "mobile.account.deleteAppStore.title": {
@@ -508,15 +508,15 @@
     "mobile.transport.tailscale.footerUp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Deine Macs werden über ihre Tailnet-Adressen erreicht. Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Vos Mac sont joints à leurs adresses tailnet. Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يتم الوصول إلى أجهزة Mac الخاصة بك عبر عناوين tailnet الخاصة بها. يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Se llega a tus Mac por sus direcciones de tailnet. Tailscale también debe estar en marcha en cada Mac. Con «Recurrir a la conexión integrada» activado, a un Mac que no está en tu tailnet se llega por la conexión integrada."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過 tailnet 位址連線到你的 Mac。每部 Mac 上也必須執行 Tailscale。開啟「退回使用內建連線」後，不在你 tailnet 上的 Mac 會改用內建連線。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过 tailnet 地址连接到你的 Mac。每台 Mac 上也必须运行 Tailscale。打开“回退到内置连接”后，不在你 tailnet 上的 Mac 会改用内置连接。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Mac에는 tailnet 주소로 연결됩니다. 각 Mac에서도 Tailscale이 실행 중이어야 합니다. ‘기본 제공 연결로 대체’를 켜면 tailnet에 없는 Mac에는 기본 제공 연결로 연결됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac には tailnet アドレスで接続します。各 Mac でも Tailscale が動作している必要があります。「ビルトインの接続にフォールバック」をオンにすると、tailnet 上にない Mac にはビルトインの接続で接続します。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac off your tailnet connects the built-in way."}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Deine Macs werden über ihre Tailnet-Adressen erreicht. Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Vos Mac sont joints à leurs adresses tailnet. Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "يتم الوصول إلى أجهزة Mac الخاصة بك عبر عناوين tailnet الخاصة بها. يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Se llega a tus Mac por sus direcciones de tailnet. Tailscale también debe estar en marcha en cada Mac. Con «Recurrir a la conexión integrada» activado, a un Mac que no está en tu tailnet se llega por la conexión integrada."}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "透過 tailnet 位址連線到你的 Mac。每部 Mac 上也必須執行 Tailscale。開啟「退回使用內建連線」後，不在你 tailnet 上的 Mac 會改用內建連線。"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "通过 tailnet 地址连接到你的 Mac。每台 Mac 上也必须运行 Tailscale。打开“回退到内置连接”后，不在你 tailnet 上的 Mac 会改用内置连接。"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "Mac에는 tailnet 주소로 연결됩니다. 각 Mac에서도 Tailscale이 실행 중이어야 합니다. ‘기본 제공 연결로 대체’를 켜면 tailnet에 없는 Mac에는 기본 제공 연결로 연결됩니다."}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "Mac には tailnet アドレスで接続します。各 Mac でも Tailscale が動作している必要があります。「ビルトインの接続にフォールバック」をオンにすると、tailnet 上にない Mac にはビルトインの接続で接続します。"}}
       }
     },
     "mobile.transport.tailscale.footerDown": {

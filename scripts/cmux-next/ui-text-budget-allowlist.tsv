@@ -168,8 +168,7 @@ webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.repeati
 webviews/src/agent-session/acpmux/Localizable.xcstrings	composer.cloudStartingPlaceholder	7	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelChecks	9	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelFailing	11	6
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepo	27	25
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	35	25
+webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	29	25
 webviews/src/pages/chief-views/Localizable.xcstrings	chiefViews.empty	11	10
 webviews/src/pages/cloud/Localizable.xcstrings	cleanup.policyRetained	32	25
 webviews/src/pages/cloud/Localizable.xcstrings	create.limitReached	30	25
