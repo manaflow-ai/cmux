@@ -52,6 +52,46 @@ import Testing
         #expect(ShimLog.tryCloses == 1)
     }
 
+    /// #74058, Leo 2026-12-04: "closing tabs is really slow ... waiting for a tab to load then closing instead of just
+    /// closing it". The fake shim never completes a `TryCloseBrowser` (a page whose load or beforeunload never ends), so a
+    /// close that waits on the page never finishes. A tab restoring its address (an active one, a hidden one) and a tab
+    /// never given a browser close at once: `pageDecidesUserClose()` is false, the shim is never asked, and the decision
+    /// takes well under a frame.
+    @Test func closingARestoringOrNeverLoadedTabNeverWaitsForItsLoad() throws {
+        let clock = ContinuousClock()
+        var rows: [String] = []
+        for hidden in [false, true] {
+            let rig = try Rig()
+            defer { rig.close() }
+            let tab = try rig.committedTab(at: "about:blank", restoring: "https://slow.example/")
+            if hidden { tab.container.removeFromSuperview() }
+            rig.runtime.handle(.loadEnd(browser: Rig.browser, httpStatus: 200))
+            ShimLog.tryCloses = 0
+            var waits = true
+            let took = clock.measure { waits = tab.pageDecidesUserClose() }
+            rows.append("\(hidden ? "background" : "active") restoring: waits=\(waits) tryCloses=\(ShimLog.tryCloses) took=\(took)")
+            #expect(!waits, "a tab restoring its address closes without waiting (\(hidden ? "background" : "active"))")
+            #expect(ShimLog.tryCloses == 0)
+            #expect(took < .milliseconds(50))
+        }
+        do {
+            let rig = try Rig()
+            defer { rig.close() }
+            let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: rig.runtime)
+            let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: rig.runtime)
+            host.add(tab)
+            tab.load(try #require(URL(string: "https://never.example/")))
+            ShimLog.tryCloses = 0
+            var waits = true
+            let took = clock.measure { waits = tab.pageDecidesUserClose() }
+            rows.append("never-loaded: waits=\(waits) tryCloses=\(ShimLog.tryCloses) took=\(took)")
+            #expect(!waits)
+            #expect(ShimLog.tryCloses == 0)
+            #expect(took < .milliseconds(50))
+        }
+        print("CLOSE-LATENCY " + rows.joined(separator: " | "))
+    }
+
     @Test func closingAnExplicitBlankPageStillAsksTheDocument() throws {
         let rig = try Rig()
         defer { rig.close() }
