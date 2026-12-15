@@ -449,6 +449,7 @@
     "readTheDocs": "ドキュメントを読む",
     "viewChangelog": "変更履歴を見る",
     "otherPlatforms": "その他のプラットフォーム",
+    "otherBuilds": "その他のビルド:",
     "copyCode": "コードをコピー",
     "copied": "コピーしました"
   },

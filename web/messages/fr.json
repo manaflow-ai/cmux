@@ -229,6 +229,7 @@
     "readTheDocs": "Lire la documentation",
     "viewChangelog": "Voir le changelog",
     "otherPlatforms": "Autres plateformes",
+    "otherBuilds": "Autres versions :",
     "copyCode": "Copier le code",
     "copied": "Copié"
   },

@@ -449,6 +449,7 @@
     "readTheDocs": "Read the Docs",
     "viewChangelog": "View Changelog",
     "otherPlatforms": "Other platforms",
+    "otherBuilds": "Other builds:",
     "copyCode": "Copy code",
     "copied": "Copied"
   },
