@@ -232,6 +232,32 @@ test("O8b: a row with its own entrance holds at no ink while a kept row slides t
   }
 });
 
+test("O8c: a composited live line waits at its drawn top for the reply to clear", () => {
+  const p = page();
+  p.draw("answer", "assistant", 320, 50);
+  p.draw(LIVE_THINKING, "thinking", 370, 22);
+  const capture = captureTurnEnd(p.thread, p.thread, [row("answer")], "chat")!;
+  p.thread.replaceChildren();
+  p.draw("answer", "assistant", 100, 50);
+  // TanStack places the next turn's live line with a transform. Its offsetTop stays zero.
+  const line = p.draw(LIVE_THINKING, "thinking", 0, 22, "acpmux-row--enter");
+  line.style.transform = "translateY(184.75px)";
+  const box = line.getBoundingClientRect();
+  line.getBoundingClientRect = () => ({ ...box, y: 184.75, top: 184.75, bottom: 206.75 });
+  const fold = playTurnEnd(p.thread, capture, "chat")!;
+  try {
+    const mine = p.played.filter((e) => e.node === line);
+    expect(translates(mine)).toHaveLength(0);
+    const hold = opacities(mine);
+    expect(hold).toHaveLength(1);
+    expect(hold[0]!.keyframes[0]!.opacity).toBe(0);
+    expect(hold[0]!.delay).toBeGreaterThan(0);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
 test("O9: a second turn end settles the first fold at once, then plays its own", () => {
   const p = page();
   const first = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
@@ -293,7 +319,7 @@ test("O10: a first frame that paints late re-arms the backstop from that frame; 
   }
 });
 
-test("O10b: pending row animations share the first paint with a later arrival", async () => {
+test("O10b: early and pending row animations share the first paint with a later arrival", async () => {
   const p = page();
   const timeline = { currentTime: 100 };
   Object.defineProperty(p.thread.ownerDocument, "timeline", { value: timeline });
@@ -301,8 +327,10 @@ test("O10b: pending row animations share the first paint with a later arrival", 
   try {
     // A long commit ends before the browser resolves the initial animations' pending play tasks.
     const initial = [...fold.animations];
-    expect(initial.length).toBeGreaterThan(0);
-    expect(initial.every((animation) => animation.startTime === null)).toBe(true);
+    expect(initial.length).toBeGreaterThan(1);
+    // The browser resolved one play task before a re-placement created the other moves.
+    initial[0]!.startTime = timeline.currentTime;
+    expect(initial.at(-1)!.startTime).toBeNull();
     timeline.currentTime = 230;
     p.runFrame();
     timeline.currentTime += 20;

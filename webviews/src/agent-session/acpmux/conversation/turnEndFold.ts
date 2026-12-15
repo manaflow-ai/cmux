@@ -1267,10 +1267,10 @@ export function playTurnEnd(
   const firstFrame = View?.requestAnimationFrame(() => {
     startedAt = now();
     movesAt = startedAt + lead;
-    // WebKit can still have pending play tasks here. A row mounted on the next pass uses this
-    // frame to decide when its text can appear, so its moving neighbours must start here too.
+    // Before this frame WebKit can start the fade but leave a replacement move pending. Both
+    // must count from here, the same origin later rows use to decide when the move clears them.
     for (const animation of fold.animations) {
-      if (animation.startTime === null) animation.startTime = startedAt;
+      if (animation.startTime !== startedAt) animation.startTime = startedAt;
     }
     // The fold's clock starts here, so its backstop does too: armed only at the swap, a late first frame
     // (busy main thread, 130 ms+: entranceClock.ts) let the timer finish the fold part way in one jump
@@ -1300,7 +1300,7 @@ export function playTurnEnd(
     const fill: FillMode | undefined =
       lead > 0 ? (timing.fill === "forwards" || timing.fill === "both" ? "both" : "backwards") : timing.fill;
     const animation = node.animate(keyframes, { duration: ms, easing, ...timing, delay, ...(fill && { fill }) });
-    // The first frame pins pending animations together. Pin later additions immediately so their
+    // The first frame pins the initial animations together. Pin later additions immediately so their
     // negative delays stay in step with the moves already running.
     if (startedAt !== undefined) animation.startTime = now();
     fold.animations.add(animation);
@@ -1442,11 +1442,14 @@ export function playTurnEnd(
     /// it is laid out. Read in the pass's read phase so it costs no layout; `restart` says why.
     const drawnTop = new Map<HTMLElement, number>();
     const preciseHeights = new Map<HTMLElement, number>();
-    for (const node of nodes) {
+    nodes.forEach((node, index) => {
       const box = node.getBoundingClientRect();
       drawnTop.set(node, box.top);
       preciseHeights.set(node, box.height);
-    }
+      // RowFrame places the new live line with translateY and top: 0. It only fades, so its
+      // drawn top is also its landing position. offsetTop would test clearance at the thread's top.
+      if (node.dataset.rowId === LIVE_LINE && !was.has(LIVE_LINE) && node.style.transform) tops[index] = box.top;
+    });
     for (const snapshot of snapshots.values()) drawnTop.set(snapshot, snapshot.getBoundingClientRect().top);
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
