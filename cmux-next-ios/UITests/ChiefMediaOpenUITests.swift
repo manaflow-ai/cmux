@@ -124,6 +124,88 @@ final class ChiefMediaOpenUITests: XCTestCase {
         }
     }
 
+    /// The viewer's buttons (Aziz, 2026-12-14, on the photo viewer of an iPhone on iOS 26: "the bottom
+    /// left quoted + button is unnecessary"): Reply at the bottom leading corner and Share across
+    /// from it, the same size at the same height, and no Tapback button. For a photo and a video,
+    /// light and dark, in iOS 26's viewer (`-cmux-conversation-photo-viewer-26`, so a run on a newer
+    /// simulator shows it); Reply closes the viewer into the reply. The system's own viewer style
+    /// (iOS 27: Close and Share in the top bar) has no Tapback button either.
+    @MainActor
+    func testViewerOffersReplyAndShareAndNoTapback() throws {
+        for scene in [Scene.photo, .video] {
+            for dark in [false, true] {
+                let name = "actions-\(scene == .photo ? "photo" : "video")-\(dark ? "dark" : "light")"
+                let app = launch(scene, dark: dark, extra: ["-cmux-conversation-photo-viewer-26", "YES"])
+                let viewer = try open(scene, in: app)
+                // iOS 26's viewer opens with its controls hidden: a tap brings them.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                let reply = app.buttons["conversation.photoViewer.reply"]
+                let share = app.buttons["conversation.photoViewer.share"]
+                try require(reply.waitForExistence(timeout: 5), "the Reply button", app)
+                try require(share.exists, "the Share button", app)
+                pause(0.6)
+                step(app, "\(name)-0-buttons")
+                try requireNoTapbackButton(app)
+                XCTAssertTrue(reply.isHittable && share.isHittable, "Reply and Share can be tapped")
+                let screen = app.windows.firstMatch.frame
+                XCTAssertEqual(reply.frame.width, share.frame.width, accuracy: 0.5, "Reply is as wide as Share: \(reply.frame) \(share.frame)")
+                XCTAssertEqual(reply.frame.height, share.frame.height, accuracy: 0.5, "Reply is as tall as Share: \(reply.frame) \(share.frame)")
+                XCTAssertEqual(reply.frame.midY, share.frame.midY, accuracy: 0.5, "Reply sits level with Share: \(reply.frame) \(share.frame)")
+                XCTAssertEqual(reply.frame.minX - screen.minX, screen.maxX - share.frame.maxX, accuracy: 0.5,
+                               "Reply is as far in from its side as Share: \(reply.frame) \(share.frame) in \(screen)")
+                // Reply still works alone: the viewer closes and the message's reply opens.
+                reply.tap()
+                try require(gone(viewer), "the viewer closed by Reply", app)
+                let thread = app.descendants(matching: .any).matching(identifier: "conversation.replyThread").firstMatch
+                try require(thread.waitForExistence(timeout: 10), "the reply to the message", app)
+                pause(0.6)
+                step(app, "\(name)-1-reply")
+                app.terminate()
+            }
+        }
+        // The system's own style for this simulator's iOS.
+        let app = launch(.photo, dark: false)
+        let viewer = try open(.photo, in: app)
+        let share = app.buttons["conversation.photoViewer.share"]
+        if !(share.exists && share.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        }
+        try require(share.waitForExistence(timeout: 5), "the Share button in the system's style", app)
+        pause(0.6)
+        step(app, "actions-photo-system-style")
+        try requireNoTapbackButton(app)
+        try require(viewer.exists, "the viewer", app)
+        app.terminate()
+    }
+
+    /// Opens the scene's photo or video in the viewer.
+    @MainActor
+    private func open(_ scene: Scene, in app: XCUIApplication) throws -> XCUIElement {
+        let row = app.cells["conversation.message.msg_local_10"]
+        let viewer = app.descendants(matching: .any).matching(identifier: "conversation.photoViewer").firstMatch
+        switch scene {
+        case .photo:
+            reveal(row, in: app)
+            try bubble(in: row, app).tap()
+            try require(viewer.waitForExistence(timeout: 10), "the photo viewer", app)
+        case .video:
+            pause(1.5)
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).tap()
+            let player = app.descendants(matching: .any).matching(identifier: "conversation.video.player").firstMatch
+            try require(player.waitForExistence(timeout: 20), "the video in the viewer", app)
+            try require(viewer.exists, "the viewer the video opened in", app)
+        }
+        pause(1.0)
+        return viewer
+    }
+
+    /// No Tapback button in the viewer, by its identifier or by its name.
+    @MainActor
+    private func requireNoTapbackButton(_ app: XCUIApplication) throws {
+        try require(!app.buttons["conversation.photoViewer.tapback"].exists, "no Tapback button (by identifier)", app)
+        try require(!app.buttons["Tapback"].exists, "no button named Tapback", app)
+    }
+
     /// A picture that has not arrived (`-cmux-conversation-media-load-delay`): its tile stands at
     /// its final size with a band sweeping across it, the picture then appears in the same frame;
     /// with Reduce Motion (`-cmux-conversation-reduce-motion`) the band does not move.

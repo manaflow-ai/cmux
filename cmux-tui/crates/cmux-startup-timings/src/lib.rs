@@ -22,6 +22,8 @@
 //! owner ([`process_mark`], `process.*` laps). A first start after a bump
 //! spent 1.5 s of a 1.5 s start before the owner's clock (2026-11-09).
 
+pub mod restore_progress;
+
 use std::borrow::Cow;
 use std::fs;
 use std::io::Write;

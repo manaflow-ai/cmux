@@ -10,7 +10,10 @@ paths really run with, so a change that leaves the slot path without an app goes
 """
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -86,6 +89,35 @@ def _first_stop_before(steps: list, index: int, context: dict):
 
 
 class NightlyStandaloneSignerBuildsAppTest(unittest.TestCase):
+    def test_only_the_prebuilt_signer_skips_the_tree_dispatch_mint(self):
+        jobs = workflow_jobs.jobs(WORKFLOW)
+        for name in (JOB, "nightly-next-build", "nightly-next-prebuild", "build-nightly-app"):
+            steps = {s.get("id"): s for s in jobs[name]["steps"] if isinstance(s, dict)}
+            for prebuilt in ("", "0", "1"):
+                with self.subTest(job=name, prebuilt=prebuilt):
+                    ctx = {**(ACTIONS_SIGNER if prebuilt == "1" else STANDALONE), "github.job": name,
+                           "vars.CMUX_BOT_APP_ID": "1", "env.CMUX_PREBUILT_APP": prebuilt,
+                           "steps.nightly-product.outputs.hit": "true" if prebuilt == "1" else ""}
+                    self.assertEqual(_runs(steps["tree-dispatch-token"], ctx), not (name == JOB and prebuilt == "1"))
+                    self.assertTrue(_runs(steps["install_client"], ctx))
+
+    def test_prebuilt_client_keeps_its_pin_without_dispatch_credentials(self):
+        bundle = next(s for s in _steps() if s.get("id") == "install_client")
+        script = "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
+        self.assertEqual(bundle["run"], f"bash {script}")
+        command = ["bash", str(ROOT / script)]
+        with tempfile.TemporaryDirectory() as tmp:
+            version = Path(tmp) / "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui.version"
+            version.parent.mkdir(parents=True)
+            output = Path(tmp) / "output"
+            env = {"PATH": os.defpath, "CMUX_PREBUILT_APP": "1", "GITHUB_OUTPUT": str(output)}
+            missing = subprocess.run(command, cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("the prebuilt app has no", missing.stderr)
+            version.write_text("commit=" + "a" * 40 + "\nkey=fixture\n")
+            subprocess.run(command, cwd=tmp, env=env, check=True, capture_output=True)
+            self.assertEqual(output.read_text(), "commit=" + "a" * 40 + "\nkey=fixture\ntree=exact\n")
+
     def test_the_slot_publisher_compiles_its_app(self):
         steps = _steps()
         ids = [step.get("id") for step in steps]

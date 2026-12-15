@@ -31,9 +31,22 @@ backup="$out/TitleRoll.swift.orig"
 # 2026-12-13: Xcode's own planning (SWBBuildService 39 s and xcodebuild 14 s of CPU a startup_loop round) is the
 # top cost now; these arms test it. An item that starts with '-' is an xcodebuild option
 # (CMUX_RELOAD_XCODEBUILD_FLAGS), any other a build setting.
-default_arms="base=;resolvedonly=-onlyUsePackageVersionsFromResolvedFile,-disableAutomaticPackageResolution,-skipPackageUpdates;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO;noexplicitall=SWIFT_ENABLE_EXPLICIT_MODULES=NO,CLANG_ENABLE_EXPLICIT_MODULES=NO"
+# 2026-12-15: reload.sh's Debug builds already turn explicit modules off (base below); a one-line private edit in
+# CmuxNextDesign still cost ~200 s. Arms: testability off (Debug's ENABLE_TESTABILITY=YES puts internal decls in
+# every swiftmodule, so a private edit may change what each importer of CmuxNextDesign sees and recompile them), and
+# explicit modules back on, the setting before reload.sh dropped it. Each build prints which targets re-ran
+# SwiftCompile (cascade.py tasks) and seconds per module from its activity log (cascade.py times).
+# 2026-12-15 step 4342a8a2 (bb16edd, M4 Pro): base, ENABLE_TESTABILITY=NO and explicit modules each rebuilt the same
+# 83 Swift targets, ~8,510 SwiftCompile tasks, for one private line in CmuxNextDesign: every file of every
+# importer. These arms test the swift-driver's view of an upstream module: content hashes instead of mtimes
+# (-enable-incremental-file-hashing), and cross-module incremental builds, which put each module's dependency
+# graph in its swiftmodule so an importer recompiles only the files that use what changed. An item that starts
+# with "swift:" is a Swift compiler flag (CMUX_RELOAD_SWIFT_FLAGS). Each edit round also prints whether
+# CmuxNextDesign's swiftmodule, swiftdoc, abi.json and swiftsourceinfo bytes changed (cascade.py hashes).
+default_arms="base=;hash=swift:-enable-incremental-file-hashing;hashxmod=swift:-enable-incremental-file-hashing,swift:-enable-experimental-cross-module-incremental-build;hashxmodnotest=swift:-enable-incremental-file-hashing,swift:-enable-experimental-cross-module-incremental-build,ENABLE_TESTABILITY=NO"
 arms="${DLC_LINK_ARMS:-$default_arms}"
-dd="$out/DerivedData"
+# Beside OUT, not in it: `cmux-ci run --artifact OUT` tars OUT's regular files, and a DerivedData is tens of GB.
+dd="$(dirname "$out")/$(basename "$out")-DerivedData"
 
 restore() {
   if [[ -f "$backup" ]]; then cp "$backup" "$edited" && rm -f "$backup"; fi
@@ -49,12 +62,15 @@ rows="$out/debug_link.rows"
 : >"$rows"
 
 build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
-  local arm="$1" settings="" flags="" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc word
+  local arm="$1" settings="" flags="" swiftflags="" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc word
   for word in $2; do
-    if [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
+    if [[ "$word" == swift:* ]]; then swiftflags+="${swiftflags:+ }${word#swift:}"
+    elif [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
   done
+  : >"$log.start"
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" hashes "$dd" CmuxNextDesign >"$log.hashes" 2>/dev/null || true
   t0=$(/usr/bin/python3 -c 'import time; print(time.time())')
-  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" \
+  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" CMUX_RELOAD_SWIFT_FLAGS="$swiftflags" \
     scripts/reload.sh --tag dlc-link --build-only --no-global-cli-links --derived-data "$dd" >"$log" 2>&1
   rc=$?
   t1=$(/usr/bin/python3 -c 'import time; print(time.time())')
@@ -67,6 +83,16 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
   echo "debug_link: $arm $label rc=$rc $(/usr/bin/python3 -c "print(round($t1 - $t0, 1))") s"
   # The split on stdout too: run as the step's own script, it reaches the step log even when no artifact comes back.
   /usr/bin/python3 -I "$here/debug_link/report.py" --categories "$out/debug_link-$arm-$label.xcodebuild.log" || true
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" tasks "$out/debug_link-$arm-$label.xcodebuild.log" || true
+  local alog
+  alog="$(ls -t "$dd"/Logs/Build/*.xcactivitylog 2>/dev/null | head -1)"
+  if [[ -n "$alog" && "$alog" -nt "$log.start" ]]; then
+    cp "$alog" "$out/debug_link-$arm-$label.xcactivitylog"
+    /usr/bin/python3 -I "$here/debug_link/cascade.py" times "$alog" 12 || true
+  fi
+  rm -f "$log.start"
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" hashes "$dd" CmuxNextDesign "$log.hashes" || true
+  rm -f "$log.hashes"
   return "$rc"
 }
 

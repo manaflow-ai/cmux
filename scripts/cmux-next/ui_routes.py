@@ -14,6 +14,8 @@ One table for the Rust command, the looks and the check: a route added there is 
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -65,6 +67,38 @@ def pick(table: dict, changed: list[str]) -> tuple[dict | None, list[str]]:
         if len(paths) > len(best_paths):
             best, best_paths = entry, paths
     return best, best_paths
+
+
+# Filename hints that narrow a Settings change from the default General tab to the section the change renders on.
+SETTINGS_VARIANT_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("sidebar", ("workspacerow", "sidebar")),
+    ("browser", ("choiceset", "toolbarbutton", "siteengine", "browser")),
+    ("appearance", ("visualchoice", "theme", "accent", "background", "wallpaper", "backdrop", "density", "textsize", "appearance")),
+    ("notifications", ("notification", "sound")),
+    ("tabs", ("tabbar", "chromestyle", "splitsizing")),
+    ("chat", ("chatroot", "composer")),
+    ("terminal", ("ghostty", "terminal")),
+    ("editor", ("codeeditor", "fontpicker", "fontpreview")),
+    ("agents", ("agentharness", "agenttool", "agentskill", "agenthook", "mcpserver", "worktreesetup")),
+    ("keyboard", ("keyboard", "shortcut")),
+)
+
+
+def pick_target(table: dict, changed: list[str]) -> tuple[dict | None, str | None, list[str]]:
+    """(route entry, ROUTE[/VARIANT] target, matched paths) for CHANGED. When the matched route is `settings`,
+    narrows to a section variant if the changed filenames name a specific Settings section."""
+    entry, paths = pick(table, changed)
+    if entry is None:
+        return None, None, []
+    target = entry["id"]
+    if target == "settings":
+        variants = entry.get("variants") or {}
+        names = [Path(p).name.lower() for p in paths]
+        for variant, hints in SETTINGS_VARIANT_HINTS:
+            if variant in variants and any(any(hint in name for hint in hints) for name in names):
+                target = f"settings/{variant}"
+                break
+    return entry, target, paths
 
 
 def touches_chief(table: dict, changed: list[str]) -> bool:
@@ -146,11 +180,132 @@ def expand(table: dict, target: str, debug: bool = False) -> tuple[str, list[dic
     return target, steps, skipped
 
 
+# ---------------------------------------------------------------- the Settings page a change shows
+# Leo, 2026-12-15, on cutting the gate's noise. A Settings change's look clicked Settings, landed on General, shot the same
+# pixels before and after and posted nothing (cmux#83006: thumbnail tiles on Appearance; cmux#83948: the cursor
+# picker on Terminal; cmux#84001: the Tabs and Panes preview). The page is read off the Settings page registry (the
+# schema export's `page`: each category's rows), never a hand list: the setting keys the change's lines name vote for
+# the category that holds them; a stylesheet goes with the file that imports it; a file that names no key is matched
+# by its name's words against the categories' ids and titles. The release socket's `settings.open {"setting": KEY}`
+# opens the page holding KEY with that row shown.
+SCHEMA = ROOT / "schemas/settings/settings-schema.json"
+SETTINGS_WEB = "webviews/src/pages/settings/"
+SETTINGS_KEY = re.compile(r"""["'`]([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)["'`]""")
+CSS_IMPORT = re.compile(r"""import\s+["']([^"']+\.css)["']""")
+# Words a settings file's name shares with every page: they name no page.
+NAME_NOISE = frozenset({"editor", "editors", "picker", "keys", "key", "preview", "card", "cards", "row", "rows",
+                        "settings", "setting", "page", "components", "component", "view", "panel", "kind", "face",
+                        "choice", "choices", "test", "gallery", "and", "the", "index", "types", "model", "look"})
+SURFACE_NEXT = "next step: add click-through steps (state64) or `Visual: none (WHY)`"
+
+
+def settings_registry(path: Path = SCHEMA) -> dict:
+    """{"order": [category ids], "titles": {id: text}, "homes": {row key: category id}, "rows": {row key: title}}
+    from the schema export's `page` (the categories the Settings page draws, webviews/src/pages/settings/categories.ts
+    reads the same)."""
+    try:
+        schema = json.loads(Path(path).read_text())
+        page = schema["page"]["categories"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RouteError(f"{path}: no Settings page registry ({error})") from error
+    sections = {s.get("id"): (s.get("title") or {}).get("text") for s in schema.get("sections") or []
+                if isinstance(s, dict)}
+    rows = {r["key"]: (r.get("title") or {}).get("text") or r["key"] for r in schema.get("rows") or []
+            if isinstance(r, dict) and isinstance(r.get("key"), str)}
+    order, titles, homes = [], {}, {}
+    for category in page:
+        cid = category.get("id")
+        if not isinstance(cid, str):
+            continue
+        order.append(cid)
+        title = category.get("title") or {}
+        titles[cid] = title.get("text") or sections.get(title.get("section")) or cid
+        for group in category.get("groups") or []:
+            for key in group.get("rows") or []:
+                homes.setdefault(key, cid)
+    return {"order": order, "titles": titles, "homes": homes, "rows": rows}
+
+
+def _words(name: str) -> list[str]:
+    stem = Path(name).name.split(".")[0]
+    return [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", stem)]
+
+
+def _owners(css: str, texts: dict) -> list[str]:
+    """The changed files whose lines import CSS (by its path from theirs)."""
+    found = []
+    for path, text in texts.items():
+        for spec in CSS_IMPORT.findall(text or ""):
+            if spec.startswith(".") and os.path.normpath(os.path.join(os.path.dirname(path), spec)) == css:
+                found.append(path)
+    return found
+
+
+def settings_surface(changed: list[str], read, registry: dict | None = None) -> dict:
+    """The Settings page CHANGED shows: {"category", "title", "setting", "row", "how", "votes"}, or
+    {"category": None, "why"} when no page can be named. READ(path) is the change's own lines of PATH (a new file's
+    whole text), None when unread."""
+    registry = registry or settings_registry()
+    homes, titles = registry["homes"], registry["titles"]
+    mine = [p for p in changed if p.startswith(SETTINGS_WEB) and not re.search(r"\.(test|gallery)\.", p)]
+    if not mine:
+        return {"category": None, "why": "no Settings page file is in the change"}
+    texts = {p: read(p) for p in mine}
+    votes: dict[str, int] = {}
+    first: dict[str, tuple[int, str]] = {}
+    seen = 0
+    for path in mine:
+        if path.endswith(".css"):
+            continue  # a stylesheet votes through the file that imports it (that file's own keys)
+        for key in SETTINGS_KEY.findall(texts.get(path) or ""):
+            home = homes.get(key)
+            if home is None:
+                continue
+            votes[home] = votes.get(home, 0) + 1
+            seen += 1
+            first.setdefault(home, (seen, key))
+    how = "the setting keys the change's lines name"
+    if not votes:
+        # No key: the file names' words against the pages' ids and titles. A stylesheet that a changed file imports
+        # goes by that file's name, so terminalCursor.css and TerminalCursorPicker.tsx name the same page.
+        how = "the changed file names against the Settings pages' names"
+        names = {}
+        for path in mine:
+            owners = _owners(path, texts) if path.endswith(".css") else []
+            names[path] = [w for p in (owners or [path]) for w in _words(p)]
+        for path, words in names.items():
+            for cid in registry["order"]:
+                page = set(_words(cid)) | {w.lower() for w in re.findall(r"[A-Za-z]+", titles.get(cid) or "")}
+                hit = [w for w in words if w not in NAME_NOISE and w in page]
+                if hit:
+                    votes[cid] = votes.get(cid, 0) + len(hit)
+                    first.setdefault(cid, (len(first), ""))
+    if not votes:
+        return {"category": None, "why": (f"none of {', '.join(Path(p).name for p in mine[:4])} names a setting key "
+                                          "or a Settings page")}
+    best = sorted(votes, key=lambda c: (-votes[c], first[c][0]))[0]
+    setting = first[best][1] or next((k for k, home in homes.items() if home == best), "")
+    if not setting:
+        return {"category": None, "why": f"Settings > {titles.get(best, best)} has no setting row to open"}
+    return {"category": best, "title": titles.get(best, best), "setting": setting,
+            "row": registry["rows"].get(setting, setting), "how": how, "votes": votes}
+
+
+def surface_steps(surface: dict) -> list[dict]:
+    """The release socket steps that open SURFACE's page with its row shown."""
+    return [{"rpc": "settings.open", "params": {"setting": surface["setting"]}, "wait": 3.0}]
+
+
+def surface_unreached(surface: str, why: str) -> str:
+    """The loud reason a look that could not get to SURFACE posts (ui_proof_verdict.py LOOK_FAILED's words)."""
+    return f"UI look could not run: could not reach {surface} ({why}); {SURFACE_NEXT}"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[0] == "pick":
         table = load()
-        entry, paths = pick(table, argv[1:])
-        print(json.dumps({"route": entry and entry["id"], "matched_paths": paths,
+        entry, target, paths = pick_target(table, argv[1:])
+        print(json.dumps({"route": entry and entry["id"], "target": target, "matched_paths": paths,
                           "touches_chief": touches_chief(table, argv[1:])}, indent=2))
         return 0
     if len(argv) == 2 and argv[0] == "steps":

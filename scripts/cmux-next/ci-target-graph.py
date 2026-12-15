@@ -28,8 +28,8 @@ manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run b
 Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --partition PLAN] [--dump FILE]
   --dump FILE  read dump-package JSON from FILE instead of running swift
   --reach     report potential reverse dependency reach as JSON, without writing the graph
-  --matrix    simulate every local target edit, including affected test targets, without compiling
-  --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
+  --matrix    simulate every local target edit and report forward test-build closures
+  --partition PLAN  compare hypothetical target changes, source moves and test-build closures
   --history BASE..TIP  derive the partition's edit sets from first-parent Git history
 
 The read-only reports include local build-tool plugin edges. Graph generation and
@@ -332,12 +332,13 @@ def reverse_reach(reverse: dict[str, set[str]], changed: str) -> set[str]:
     return reached
 
 
-def source_inventory(graph: dict, tracked_paths: list[str]) -> dict[str, set[str]]:
-    """Count tracked Swift sources in buildable target directories, once per path."""
+def source_inventory(graph: dict, tracked_paths: list[str], *,
+                     kinds: tuple[str, ...] = ("regular", "executable")) -> dict[str, set[str]]:
+    """Count tracked Swift sources in selected target directories, once per path."""
     swift = {path for path in tracked_paths if path.endswith(".swift")}
     inventory = {}
     for name, entry in graph["targets"].items():
-        if entry["kind"] not in ("regular", "executable"):
+        if entry["kind"] not in kinds:
             continue
         directory = entry["path"]
         if not directory:
@@ -378,6 +379,40 @@ def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
     }
 
 
+def test_build_closures(graph: dict, tracked_paths: list[str]) -> dict:
+    """Potential clean-build inputs for each individual local Swift test target."""
+    targets = graph["targets"]
+    forward = {name: set(entry["targets"]) for name, entry in targets.items()}
+    inventory = source_inventory(graph, tracked_paths, kinds=("regular", "executable", "test", "plugin"))
+    rows = {}
+    for name in sorted(targets):
+        if targets[name]["kind"] != "test":
+            continue
+        reached = reverse_reach(forward, name)
+        production = set().union(*(inventory[target] for target in reached
+                                   if targets[target]["kind"] in ("regular", "executable")))
+        tests = set().union(*(inventory[target] for target in reached if targets[target]["kind"] == "test"))
+        plugins = set().union(*(inventory[target] for target in reached if targets[target]["kind"] == "plugin"))
+        rows[name] = {
+            "local_targets": sorted(reached),
+            "production_and_tool_swift_files": len(production),
+            "test_swift_files": len(tests),
+            "plugin_swift_files": len(plugins),
+            "total_tracked_swift_files": len(production | tests | plugins),
+            "local_packages": sorted({package for target in reached for package in targets[target].get("packages", [])}),
+        }
+    return rows
+
+
+def test_build_closure_changes(before_graph: dict, after_graph: dict,
+                               before_paths: list[str], after_paths: list[str]) -> dict:
+    """Changed closure rows, including newly introduced test targets."""
+    before = test_build_closures(before_graph, before_paths)
+    after = test_build_closures(after_graph, after_paths)
+    return {name: {"before": before.get(name), "after": after.get(name)}
+            for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)}
+
+
 def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
     """Model every single local-target edit using the same edges as CI routing."""
     targets = graph["targets"]
@@ -398,8 +433,9 @@ def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
             "affected_swift_files": len(files),
         })
     return {
-        "scope": "potential local target reach; tracked regular/executable Swift source inventory only; not actual compiler work or full CI job routing",
+        "scope": "potential local target reach and forward test-build inputs; tracked Swift files only; not actual compiler work or full CI job routing",
         "cases": rows,
+        "test_build_closures": test_build_closures(graph, tracked_paths),
     }
 
 
@@ -507,7 +543,9 @@ def partition_report(graph: dict, tracked_paths: list[str], plan: dict) -> dict:
     return {"scope": "hypothetical target reach and tracked Swift source counts; not compiler work or measured time",
             "total_weight": total_weight, "weighted_swift_files_before": before_total,
             "weighted_swift_files_after": after_total, "weighted_swift_files_saved": before_total - after_total,
-            "cases": rows}
+            "cases": rows,
+            "test_build_closure_changes": test_build_closure_changes(
+                graph, candidate, tracked_paths, list(relocated.values()))}
 
 
 def history_edit_sets(graph: dict, tracked_paths: list[str], revision_range: str,

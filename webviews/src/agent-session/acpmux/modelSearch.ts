@@ -32,8 +32,14 @@ const HISTORY = 32;
 /// "opus-4" also finds an id that ends "4-opus" (Anthropic's older `claude-3-opus` order): the id's
 /// last two dash parts the other way round, as a field of its own.
 function reversedTail(id: string): string {
-  const parts = id.toLowerCase().split("/").at(-1)?.split("-") ?? [];
-  return parts.length >= 2 ? `${parts.at(-1)}-${parts.at(-2)}` : "";
+  const slash = id.lastIndexOf("/");
+  const start = slash + 1;
+  const lastDash = id.lastIndexOf("-");
+  if (lastDash < start) return "";
+  const prevDash = id.lastIndexOf("-", lastDash - 1);
+  const tail = id.slice(lastDash + 1).toLowerCase();
+  const prev = id.slice(prevDash < start ? start : prevDash + 1, lastDash).toLowerCase();
+  return `${tail}-${prev}`;
 }
 
 const MODEL_SEARCH: SearchConfig<SearchRow<QueryModel, unknown>> = {
@@ -64,7 +70,10 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   private readonly text: SearchIndex<SearchRow<M, E>>;
   private readonly own: (entry: E) => boolean;
   /** Whether a query's words name a harness, by harness name and words (one answer per query). */
-  private named = { words: "", byHarness: new Map<string, boolean>() };
+  private named: { ref?: readonly string[]; words: string; byHarness: Map<string, boolean> } = {
+    words: "",
+    byHarness: new Map<string, boolean>(),
+  };
   /** Recent answers by query, oldest first. */
   private history = new Map<string, Result<M, E>>();
 
@@ -119,8 +128,11 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   /** Where the row at `at` places its harness among a search's harnesses (`searchTier`). */
   tier(at: number, query: ParsedQuery): number {
     const row = this.rows[at]!;
-    const words = query.words.join("\u0000");
-    if (this.named.words !== words) this.named = { words, byHarness: new Map() };
+    if (this.named.ref !== query.words) {
+      const words = query.words.join("\u0000");
+      if (this.named.words !== words) this.named = { ref: query.words, words, byHarness: new Map() };
+      else this.named.ref = query.words;
+    }
     let named = this.named.byHarness.get(row.harness);
     if (named === undefined) this.named.byHarness.set(row.harness, (named = namesHarness(row.harness, query.words)));
     return searchTier(named, this.fit(at, query), this.own(row.entry));
@@ -158,33 +170,38 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     }
     const start = performance.now();
     const words = query.words;
-    const matched = this.text.filter(words.join(" "), strict);
+    const text = words.join(" ");
+    const { items: matched, held } = this.text.filterWithHolds(text, strict);
 
     // Each harness's tier (lower first), from its best match: a harness the query names, then what
     // its catalog lists for the effort, mode and Fast the query named.
     // Read from the rows that hold the typed words; a harness matched only by letters in order or a
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
-    const text = words.join(" ");
-    const exact = new WeakMap<SearchRow<M, E>, boolean>();
-    const holds = (row: SearchRow<M, E>) => {
-      let value = exact.get(row);
-      if (value === undefined) {
-        value = this.text.holdsWords(row.at, text);
-        exact.set(row, value);
-      }
-      return value;
-    };
     const tierOf = new Map<E, number>();
-    for (const row of matched) {
-      const tier = this.tier(row.at, query) + (holds(row) ? 0 : FUZZY_TIER);
+    let fuzzyRows: Set<number> | undefined;
+    let firstTier: number | undefined;
+    let multiTier = false;
+    for (let i = 0; i < matched.length; i += 1) {
+      const row = matched[i]!;
+      const holds = held === undefined || held[i] === 1;
+      if (!holds) (fuzzyRows ??= new Set()).add(row.at);
+      const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
       const was = tierOf.get(row.entry);
       if (was === undefined || tier < was) tierOf.set(row.entry, tier);
     }
-    const tiers = new Set(tierOf.values());
+    for (const tier of tierOf.values()) {
+      if (firstTier === undefined) firstTier = tier;
+      else if (tier !== firstTier) {
+        multiTier = true;
+        break;
+      }
+    }
     // One stable sort by harness tier (a harness's rows stay together, catalog order within a tier).
-    const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
+    const rows = multiTier ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
-    const strength = (row: SearchRow<M, E>) => (holds(row) ? matchStrength(row.model.name, words) : 4);
+    const strength = fuzzyRows
+      ? (row: SearchRow<M, E>) => (fuzzyRows.has(row.at) ? 4 : matchStrength(row.model.name, words))
+      : (row: SearchRow<M, E>) => matchStrength(row.model.name, words);
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,

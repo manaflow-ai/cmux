@@ -85,8 +85,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
 
     def test_shards_split_the_job_whole_and_disjoint(self) -> None:
         t = ci_steps.load()
-        # A step its own workflow runs (Step.workflow) is in no shard: ci/run never runs it.
-        names = {n for n, s in t.steps.items() if s.job == "linux" and not s.workflow}
+        names = {n for n, s in t.steps.items() if s.job == "linux"}
         owner = ci_steps.shard_of(t, "linux", 6)
         self.assertEqual(set(owner), names)
         self.assertEqual(set(owner.values()), set(range(1, 7)))

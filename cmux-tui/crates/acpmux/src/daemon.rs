@@ -18,13 +18,13 @@ mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
 #[cfg(unix)]
-pub(crate) use lock::live_holder_pid;
-#[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
     DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
     wait_for_lock_release_with_budget,
 };
+#[cfg(unix)]
+pub(crate) use lock::{holder_cgroup, live_holder_pid};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -879,6 +879,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         if memory_store { None } else { crate::place_pin::start(&home(), crate::store::now_ms()) };
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
+    }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
     }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.

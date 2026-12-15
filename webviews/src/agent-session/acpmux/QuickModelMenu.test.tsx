@@ -1291,7 +1291,7 @@ test("the symbols row draws one tab per family and the Account row switches its 
           current: "claude-sr2-m",
           onModel() {},
           harnessPlacement: "symbols",
-          families: { current: "claude-sr2", onPick() {}, onLaunch: (id) => launched.push(id), list: familyRail },
+          families: { current: "claude-sr2", onPick() {}, onLaunch: (id) => void launched.push(id), list: familyRail },
         }}
       >
         Model
