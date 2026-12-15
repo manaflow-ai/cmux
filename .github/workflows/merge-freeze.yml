@@ -275,6 +275,7 @@ jobs:
           GH_FALLBACK_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          set -o pipefail
           python3 scripts/ci/merge_freeze.py expire --repo "$REPO"
           python3 scripts/ci/merge_freeze.py list --repo "$REPO" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Read the cmux-bot budget after this job

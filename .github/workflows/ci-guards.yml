@@ -94,6 +94,26 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_ci_guard_check_isolation.py
 
+      # Leo, 2026-12-15: "accelerate our checks to fail fast and loud". A pipe without pipefail or an
+      # unannotated `|| true` on real work hides a failure (cmux#84498: the UI proof stale sweep crashed for a week
+      # behind `| tee`). Only what the change adds fails; the backlog never does
+      # (cmuxterm-hq docs/handbook/pipeline-hides-failure.md).
+      - name: Validate no new pipeline that hides a failure (pipeline-masks-failure)
+        if: ${{ matrix.group == 'preflight' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I tests/test_ci_pipeline_masks_failure.py
+          if [ -n "${BASE_SHA:-}" ]; then
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            python3 -I scripts/lint-pipeline-masks-failure.py --base "$BASE_SHA"
+          else
+            echo "No base revision for this event; pipeline-masks-failure diff skipped."
+          fi
+
       - name: Validate macOS runner guards
         if: ${{ matrix.group == 'preflight' }}
         run: ./tests/test_ci_self_hosted_guard.sh
