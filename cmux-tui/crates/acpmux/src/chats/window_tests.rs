@@ -308,7 +308,63 @@ fn two_windows_alternating_keep_their_own_installed_ranker() {
             ranked(query, two.clone(), None)
         );
     }
-    let held = kept.held.lock().unwrap();
-    assert_eq!(held["sidebar"].version, 0, "the sidebar's ranker was installed once");
-    assert_eq!(held["palette"].version, 0, "the palette's ranker was installed once");
+    assert_eq!(kept.version("sidebar"), Some(0), "the sidebar's ranker was installed once");
+    assert_eq!(kept.version("palette"), Some(0), "the palette's ranker was installed once");
+}
+
+/// A chat's rank entry read in place is the entry `rank_entry` builds, and differs from another
+/// chat's whenever a field does: a keystroke reuses the installed entries only when they are the
+/// same ones it would build.
+#[test]
+fn a_rank_view_matches_exactly_the_entry_rank_entry_builds() {
+    let mut views = Vec::new();
+    for title in [Some("Fix the build"), Some("New chat"), Some(""), None] {
+        for cwd in
+            [None, Some("/Users/me"), Some("/Users/me/cmux"), Some("/Users/meow"), Some("/srv")]
+        {
+            for home in [None, Some(""), Some("/Users/me")] {
+                for (harness, session_id) in [("codex", "a"), ("claude-code", "a"), ("codex", "b")]
+                {
+                    views.push(RankView {
+                        harness,
+                        session_id,
+                        title,
+                        untitled: "New chat",
+                        cwd,
+                        home,
+                    });
+                }
+            }
+        }
+    }
+    let entries: Vec<_> = views
+        .iter()
+        .map(|view| {
+            rank_entry(
+                &format!("{}:{}", view.harness, view.session_id),
+                view.title,
+                view.untitled,
+                view.cwd,
+                view.harness,
+                view.home,
+            )
+        })
+        .collect();
+    for (view, built) in views.iter().zip(&entries) {
+        assert!(same_entries(&[view.build()], std::slice::from_ref(built)));
+        for other in &entries {
+            assert_eq!(
+                view.is(other),
+                same_entries(std::slice::from_ref(built), std::slice::from_ref(other)),
+                "view {:?} {:?} {:?} {:?} against {:?} {:?} {:?}",
+                view.title,
+                view.cwd,
+                view.home,
+                view.session_id,
+                other.title,
+                other.subtitle,
+                other.frecency_key,
+            );
+        }
+    }
 }
