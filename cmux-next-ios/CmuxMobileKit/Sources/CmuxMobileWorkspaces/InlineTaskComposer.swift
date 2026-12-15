@@ -209,25 +209,50 @@ struct InlineTaskComposer: View {
 
     /// The capsule's leading mark: the agent that would run the task, a check just after a start,
     /// a warning while a refused draft waits.
-    @ViewBuilder private var leadingMark: some View {
-        Group {
-            if started != nil {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color.cmuxMobileSuccess)
-                    .font(.body.weight(.semibold))
-            } else if failure != nil {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.cmuxMobileWarning)
-                    .font(.body.weight(.semibold))
-            } else {
-                AgentBrandMark(agent: agentFamily, size: 18)
-                    .foregroundStyle(theme.colors.label2.color)
-            }
+    private enum LeadingMark: Hashable { case started, failed, agent(String?) }
+
+    private var leadingMarkKind: LeadingMark {
+        if started != nil { return .started }
+        if failure != nil { return .failed }
+        return .agent(agentFamily)
+    }
+
+    /// One mark at a time, never two: the old one shrinks away before the new one grows in, so a
+    /// swap (agent to warning, warning to check) never draws them over each other mid-animation.
+    private var leadingMark: some View {
+        ZStack {
+            leadingMarkImage(leadingMarkKind)
+                .id(leadingMarkKind)
+                .transition(Self.markSwap)
         }
         .frame(width: 22, height: 22)
-        .contentTransition(.symbolEffect(.replace))
+        .animation(reduceMotion ? nil : .default, value: leadingMarkKind)
         .accessibilityHidden(true)
     }
+
+    @ViewBuilder private func leadingMarkImage(_ kind: LeadingMark) -> some View {
+        switch kind {
+        case .started:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Color.cmuxMobileSuccess)
+                .font(.body.weight(.semibold))
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.cmuxMobileWarning)
+                .font(.body.weight(.semibold))
+        case .agent(let family):
+            AgentBrandMark(agent: family, size: 18)
+                .foregroundStyle(theme.colors.label2.color)
+        }
+    }
+
+    /// Out in 0.12 s, in after it: the two marks never share a frame.
+    static let markSwap = AnyTransition.asymmetric(
+        insertion: .scale(scale: 0.5).combined(with: .opacity)
+            .animation(.spring(response: 0.26, dampingFraction: 0.8).delay(0.12)),
+        removal: .scale(scale: 0.5).combined(with: .opacity)
+            .animation(.easeIn(duration: 0.12))
+    )
 
     private func failureLine(_ text: String) -> some View {
         Label {
