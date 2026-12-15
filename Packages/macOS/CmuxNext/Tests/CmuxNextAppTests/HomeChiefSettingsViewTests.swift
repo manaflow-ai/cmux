@@ -56,8 +56,9 @@ import Testing
         #expect(HomeEngineStrings.reply(text) == "\u{201C}Done.\u{201D} claude")
     }
 
-    /// The popover is the quick version (Leo 2026-10-20): its All Chief Settings link opens the
-    /// Settings page with every Chief setting, whichever brain the card shows.
+    /// The popover is the quick version (Leo 2026-10-20): its last card, More settings… (the V3
+    /// minimal control card, cmux#77080), opens the Settings page with every Chief setting,
+    /// whichever brain the card shows.
     @Test func allChiefSettingsOpensTheSettingsPage() throws {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: OfflineChief())
         var opened = 0
@@ -65,7 +66,7 @@ import Testing
         let link = try #require(Self.subviews(of: view).compactMap { $0 as? NSButton }
             .first { $0.accessibilityIdentifier() == "cmux.home.chief.allSettings" })
         #expect(!link.isHidden)
-        #expect(link.accessibilityLabel() == HomeEngineStrings.allChiefSettings)
+        #expect(link.accessibilityLabel() == HomeEngineStrings.moreSettings)
         link.performClick(nil)
         #expect(opened == 1)
     }
@@ -82,10 +83,12 @@ import Testing
         view.frame.size = view.fittingSize
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.width == HomeChiefSettingsView.width)
-        // The name field runs from beside the avatar to its group's trailing padding (``HomeChiefFormGroup``).
+        // The V3 header (cmux#77080) centers the name under the avatar: its field's box fills the
+        // inline editor's pill less the pill's 8-point sides, centered on the card.
         let box = try #require(fields.first?.superview)
-        let trailing = view.convert(box.bounds, from: box).maxX
-        #expect(abs(trailing - (HomeChiefSettingsView.width - HomeChiefSettingsView.inset - HomeChiefFormGroup.padding)) < 1)
+        let frame = view.convert(box.bounds, from: box)
+        #expect(abs(frame.midX - HomeChiefSettingsView.width / 2) < 1)
+        #expect(abs(frame.width - (HomeChiefNameControl.editorWidth - 2 * 8)) < 1)
     }
 
     @Test func leavingAnUnchangedNameRenamesNothing() async {
@@ -118,13 +121,21 @@ import Testing
         #expect(view.nameField.stringValue == "Ada")
     }
 
+    /// The V3 card (cmux#77080) takes switch rows only: a picker row (Bubble Style) stays in
+    /// Settings > Chief and leaves the card as it was; a switch row grows it and resizes the popover once.
     @Test func appearanceRowsGrowTheCard() {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: OfflineChief())
         var resized = 0
         view.onResize = { resized += 1 }
         view.layoutSubtreeIfNeeded()
         let before = view.fittingSize.height
-        view.addAppearanceRow("Bubble Style", control: NSPopUpButton(frame: .zero, pullsDown: false))
+        let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+        view.addAppearanceRow("Bubble Style", control: picker)
+        view.layoutSubtreeIfNeeded()
+        #expect(picker.superview == nil)
+        #expect(view.fittingSize.height == before)
+        #expect(resized == 0)
+        view.addAppearanceRow("Quick", control: NSSwitch())
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.height > before)
         #expect(resized == 1)
