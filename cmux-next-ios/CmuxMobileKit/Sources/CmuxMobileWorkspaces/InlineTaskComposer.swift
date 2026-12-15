@@ -87,7 +87,11 @@ struct InlineTaskComposer: View {
     private var hasDraft: Bool { !draft.trimmedPrompt.isEmpty }
     private var hasAttachments: Bool { !draft.images.isEmpty || !draft.files.isEmpty || loadingAttachments > 0 }
     /// A picker is up: it takes the keyboard, and the composer stays open under it.
-    private var picking: Bool { choosingPhotos || choosingFiles || usingCamera }
+    /// A picker or Browse Folders… (its first-use note, then the folder browser) is on screen.
+    private var picking: Bool {
+        choosingPhotos || choosingFiles || usingCamera
+            || creator.folders.browsing?.choosing == true || creator.folders.asking?.choosing == true
+    }
     private var attaching: InlineComposerAttaching { InlineComposerAttaching(creator: creator) }
 
     var body: some View {
@@ -414,17 +418,32 @@ struct InlineTaskComposer: View {
                     .accessibilityIdentifier("workspaces.inlineComposer.mac")
                 }
                 if let mac {
-                    let folders = creator.taskFolders(on: mac.id)
+                    // The Mac's recent folders, and Browse Folders… for any other one: its Use This
+                    // Folder button hands the folder back here (`MacFolderPrompts.choose`).
+                    let recent = creator.taskFolders(on: mac.id)
+                    let folders = (folder.map { recent.contains($0) ? [] : [$0] } ?? []) + recent
+                    let browses = creator.folders.offersBrowsing(on: mac.id)
                     Menu {
-                        Picker("Folder", selection: Binding(get: { folder ?? "" }, set: { creator.taskDraft.directory = $0 })) {
-                            ForEach(folders, id: \.self) { path in
-                                Text(WorkspaceComposeButton.folderName(path)).tag(path)
+                        if !folders.isEmpty {
+                            Picker("Folder", selection: Binding(get: { folder ?? "" },
+                                                                set: { creator.taskDraft.chooseFolder($0, on: mac.id) })) {
+                                ForEach(folders, id: \.self) { path in
+                                    Text(WorkspaceComposeButton.folderName(path)).tag(path)
+                                }
                             }
+                        }
+                        if browses {
+                            Divider()
+                            Button("Browse Folders…", systemImage: "folder.badge.plus") {
+                                creator.folders.browse(macID: mac.id, macName: sameNames.displayName(mac), choosing: true)
+                            }
+                            .accessibilityIdentifier("workspaces.inlineComposer.browseFolders")
                         }
                     } label: {
                         chip(folder.map(WorkspaceComposeButton.folderName) ?? "Choose a folder", systemImage: "folder")
                     }
-                    .disabled(folders.isEmpty)
+                    .menuOrder(.fixed)
+                    .disabled(folders.isEmpty && !browses)
                     .accessibilityLabel("Folder, \(folder.map(WorkspaceComposeButton.folderName) ?? "none")")
                     .accessibilityIdentifier("workspaces.inlineComposer.folder")
                 }
@@ -513,15 +532,20 @@ struct InlineTaskComposer: View {
                     .disabled(model.unavailableReason != nil)
                 }
             } label: {
-                Label {
-                    Text(harness.name)
-                    Text(harness.unavailableReason ?? (isShown ? shownModel?.displayName : nil) ?? "")
-                } icon: {
-                    if isShown { Image(systemName: "checkmark") }
-                }
+                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with an
+                // icon drops it), the model this agent starts on.
+                Text(harness.name)
+                if let subtitle = harness.unavailableReason ?? startModel(harness)?.displayName { Text(subtitle) }
             }
             .disabled(!harness.canStart)
         }
+    }
+
+    /// The model `harness` starts on: the one shown for the agent in use, else its settled default.
+    private func startModel(_ harness: AgentHarnessChoice) -> AgentModelChoice? {
+        if harness.id == shownHarness?.id { return shownModel }
+        guard let catalog else { return nil }
+        return harness.model(creator.settled(TaskAgentPick(harness: harness.id), harness: harness, catalog: catalog).model)
     }
 
     private func pick(_ harness: AgentHarnessChoice, model: String?) {

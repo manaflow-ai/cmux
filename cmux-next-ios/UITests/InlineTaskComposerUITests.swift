@@ -231,9 +231,11 @@ final class InlineTaskComposerUITests: XCTestCase {
             shoot(app, "\(mode)-15-model-chip")
 
             chip.tap()
-            let codex = app.buttons["Codex"].firstMatch
+            // A row's label may carry its subtitle (the model it starts on): match the agent's name.
+            let codex = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Codex'")).firstMatch
             XCTAssertTrue(codex.waitForExistence(timeout: 5), "each agent in the menu\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["Claude Code"].firstMatch.exists, "Claude Code in the menu")
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude Code'")).firstMatch.exists,
+                          "Claude Code in the menu")
             settle()
             shoot(app, "\(mode)-16-model-menu")
             codex.tap()
@@ -245,6 +247,52 @@ final class InlineTaskComposerUITests: XCTestCase {
             XCTAssertTrue(waitFor(chip, label: "Model, GPT-6 Astra"), "the picked model: \(chip.label)")
             settle()
             shoot(app, "\(mode)-18-model-picked")
+            app.terminate()
+        }
+    }
+
+    /// The folder chip lists the Mac's recent folders and Browse Folders…, which opens the Mac's
+    /// folders with one button, Use This Folder: the folder on screen becomes the task's, and the
+    /// composer is still open with the draft when the browser closes.
+    @MainActor
+    func testFolderChipBrowsesTheMacsFolders() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-choice", "allow"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            waitForField(app).typeText("Fix the flaky test")
+            let chip = app.buttons.matching(identifier: "workspaces.inlineComposer.folder").firstMatch
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "the folder chip\n\(app.debugDescription)")
+            chip.tap()
+            let browse = app.buttons.matching(identifier: "workspaces.inlineComposer.browseFolders").firstMatch
+            XCTAssertTrue(browse.waitForExistence(timeout: 5), "Browse Folders… in the folder menu\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-19-folder-menu")
+            browse.tap()
+
+            let developer = app.descendants(matching: .any).matching(identifier: "folders.row.Developer").firstMatch
+            XCTAssertTrue(developer.waitForExistence(timeout: 15), "the Mac's home folder\n\(app.debugDescription)")
+            let use = app.buttons.matching(identifier: "folders.choose").firstMatch
+            XCTAssertTrue(use.exists, "Use This Folder, not New Terminal")
+            XCTAssertFalse(app.buttons.matching(identifier: "folders.open").firstMatch.exists, "no New Terminal while choosing")
+            developer.tap()
+            let cmux = app.descendants(matching: .any).matching(identifier: "folders.row.cmux").firstMatch
+            XCTAssertTrue(cmux.waitForExistence(timeout: 10), "~/Developer\n\(app.debugDescription)")
+            cmux.tap()
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "folders.row.Packages").firstMatch.waitForExistence(timeout: 10),
+                          "~/Developer/cmux\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-20-folder-browser")
+            app.buttons.matching(identifier: "folders.choose").firstMatch.tap()
+
+            XCTAssertTrue(waitGone(app.descendants(matching: .any).matching(identifier: "folders.sheet").firstMatch, timeout: 10),
+                          "the browser closed")
+            XCTAssertTrue(waitFor(chip, label: "Folder, cmux"), "the chosen folder: \(chip.label)")
+            XCTAssertEqual(waitForField(app).value as? String, "Fix the flaky test", "the draft is still there")
+            settle()
+            shoot(app, "\(mode)-21-folder-chosen")
             app.terminate()
         }
     }

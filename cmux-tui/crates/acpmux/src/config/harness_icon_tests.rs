@@ -71,12 +71,12 @@ fn a_declared_icon_wins_and_a_broken_file_falls_back() {
     );
     assert_eq!(
         resolve("c", None, &p, "claude", Some(&declared(IconValue::Brand("codex".into())))),
-        IconSpec::Brand { brand: "openai".into(), source: IconSource::Profile }
+        IconSpec::Brand { brand: "codex".into(), source: IconSource::Profile }
     );
     // The file was missing: the profile still has an icon.
     assert_eq!(
         resolve("c", None, &p, "claude", Some(&declared(IconValue::File("gone.png".into())))),
-        IconSpec::Brand { brand: "claude".into(), source: IconSource::Command }
+        IconSpec::Brand { brand: "claudecode".into(), source: IconSource::Command }
     );
 }
 

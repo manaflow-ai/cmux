@@ -14,6 +14,8 @@ private let theme = CmuxMobileTheme.standard
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
     var startsAgents: (_ macID: String) -> Bool = { _ in false }
+    /// A folder chosen for a task (`Session.choosing`): the inline composer's folder chip.
+    var choose: (_ path: String, _ macID: String) -> Void = { _, _ in }
     let open: (_ path: String, _ macID: String, _ agent: Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -33,7 +35,7 @@ struct MacFolderPrompts: ViewModifier {
             .sheet(item: Binding(get: { folders.browsing }, set: { folders.browsing = $0 })) { session in
                 MacFolderBrowser(folders: folders, session: session, startsAgents: startsAgents(session.macID)) { path, agent in
                     folders.browsing = nil
-                    open(path, session.macID, agent)
+                    if session.choosing { choose(path, session.macID) } else { open(path, session.macID, agent) }
                 }
             }
     }
@@ -254,7 +256,33 @@ struct MacFolderPage: View {
     /// items, so there a bordered New Agent Chat drew a second fill inside the item's glass and was
     /// cut to "…", and at large text sizes New Terminal went into the bar's "…" overflow.
     /// `safeAreaBar` keeps the scroll edge effect under them.
-    private var openBar: some View {
+    @ViewBuilder private var openBar: some View {
+        if session.choosing { chooseBar } else { startBar }
+    }
+
+    /// Choosing a folder for a task: one button, Use This Folder, that hands the folder on screen
+    /// back to the composer (its task starts there when it is sent).
+    private var chooseBar: some View {
+        Button {
+            if let listing { open(listing.path, true) }
+        } label: {
+            Text(Self.useFolderTitle)
+                .multilineTextAlignment(.center)
+                .modifier(OnAccentInk())
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .tint(theme.colors.accent.color)
+        .disabled(listing == nil)
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("folders.choose")
+        .accessibilityHint(Text(Self.useFolderHint))
+    }
+
+    private var startBar: some View {
         ViewThatFits(in: .horizontal) {
             EqualButtons(axis: .horizontal, spacing: 12) {
                 if startsAgents { agentChatButton }
@@ -302,6 +330,14 @@ struct MacFolderPage: View {
         .disabled(listing == nil)
         .accessibilityIdentifier("folders.open")
         .accessibilityHint(Text(Self.newTerminalHint(session.macName)))
+    }
+
+    static var useFolderTitle: String {
+        String(localized: "mobile.folders.useFolder", defaultValue: "Use This Folder", bundle: .module)
+    }
+
+    static var useFolderHint: String {
+        String(localized: "mobile.folders.useFolder.hint", defaultValue: "The new task runs in this folder", bundle: .module)
     }
 
     static var newAgentChatTitle: String {
