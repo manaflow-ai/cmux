@@ -731,7 +731,7 @@ fn dispatch_command(
             keep_awake,
             mutation,
         ),
-        Command::ListPersonal => cmd_profiles::list_personal(mux),
+        Command::ListPersonal(params) => cmd_profiles::list_personal(mux, params.known.as_ref()),
         Command::CreateBrowserProfile(params) => browser_profiles::create(mux, params),
         Command::UpdateBrowserProfile(params) => browser_profiles::update(mux, params),
         Command::MoveBrowserProfile(params) => browser_profiles::move_to(mux, params),
