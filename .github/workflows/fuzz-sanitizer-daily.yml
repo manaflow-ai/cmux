@@ -311,13 +311,6 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-      # cmux-terminal-projection reaches ghostty-vt-sys, whose build script builds libghostty-vt natively.
-      - name: Init ghostty submodule
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-      - name: Install zig
-        run: ./scripts/install-zig-ci.sh
-      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
-        uses: ./.github/actions/ghostty-zig-packages
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
       - name: Install nightly Rust with Miri

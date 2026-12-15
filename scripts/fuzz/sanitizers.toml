@@ -6,7 +6,8 @@
 # tests/differential_*.rs and tests/fuzz_regression*.rs (found by name; a crate with none yet is skipped), plus
 # the in-crate tests whose name holds `lib_filter`. Miri is ~1000x slower than native, so proptest gets few cases.
 # ghostty-vt is left out: its fast paths call libghostty-vt (Zig) through FFI, which Miri cannot execute; the
-# ASan fuzz build covers it instead.
+# ASan fuzz build covers it instead. cmux-terminal-projection is left out for the same reason: its ascii fast path
+# is checked against ghostty-vt's parser, and under Miri that one test ran past 50 minutes (run 49537435017).
 #
 # [tsan]: the crates with threads, atomics or locks in the code tonight's fast paths touch. `args` picks the
 # test binaries (default --lib) and `filter` the test-name substring. `skip` (here or per crate) drops tests by name:
@@ -27,10 +28,6 @@ lib_filter = "simd"
 [[miri.crate]]
 name = "cmux-chat-markdown"
 lib_filter = "differential"
-
-[[miri.crate]]
-name = "cmux-terminal-projection"
-lib_filter = "ascii"
 
 [[miri.crate]]
 name = "acpmux"
