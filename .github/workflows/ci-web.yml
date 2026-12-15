@@ -3323,6 +3323,12 @@ jobs:
           pattern: webviews-test-history-shard*
           path: ${{ runner.temp }}/history-results
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       # The cached copy (Save the history to the cache, below): the history when the artifact list answers no.
       - name: Restore the cached history
         id: history-cache
@@ -3337,11 +3343,6 @@ jobs:
           key: webviews-test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: webviews-test-history-${{ github.ref_name }}-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The artifact first; when its list or download answers no (a 403 from the repository's spent token quota), wait
       # up to 25 min for its reset, then use the cached copy. When neither reads, a fresh history of this push alone goes
       # to the cache only (fresh=true): saving it as the artifact would replace the whole accumulated history with one
