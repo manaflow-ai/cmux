@@ -162,3 +162,188 @@ fn typing_a_said_word_searches_only_the_last_hits_at_200_and_5000_chats() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "manual opt-level-3 latency/allocation benchmark at 1k and 11k chats"]
+fn bench_keystroke_latency_and_allocations_at_scale() {
+    use crate::hub::peer_snapshot::{thread_allocations, thread_peak_bytes};
+    use std::time::Instant;
+
+    let home_prefix = dirs::home_dir()
+        .map(|h| h.to_string_lossy().trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| "/home/user".to_owned());
+
+    let percentile = |sorted: &[u128], num: usize, den: usize| -> u128 {
+        if sorted.is_empty() {
+            return 0;
+        }
+        let idx = ((sorted.len() - 1) * num) / den;
+        sorted[idx]
+    };
+
+    for chats in [1_000usize, 11_000usize] {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projects");
+        for i in 0..chats {
+            let file = projects
+                .join(format!("-work-p{}", i % 50))
+                .join(format!("{}.jsonl", session_id(i)));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let (h, m, s) = ((i / 3600) % 24, i / 60 % 60, i % 60);
+            let line = format!(
+                r#"{{"type":"user","isSidechain":false,"cwd":"{home_prefix}/work/repo-{}","sessionId":"{}","timestamp":"2026-10-01T{h:02}:{m:02}:{s:02}.000Z","message":{{"role":"user","content":"chat {i} about the build and parser pipeline"}}}}"#,
+                i % 50,
+                session_id(i),
+            );
+            std::fs::write(&file, format!("{line}\n")).unwrap();
+        }
+        let mut index = ChatIndex::new(vec![ChatRoot {
+            harness: AdapterKind::ClaudeCode,
+            path: projects.clone(),
+            real_path: projects.canonicalize().unwrap(),
+            source: RootSource::Default,
+            aliases: Vec::new(),
+            accounts: Vec::new(),
+        }]);
+        index.rescan_all();
+        let text = text_of(dir.path(), &index, chats);
+        let activity = ChatActivity::default();
+
+        // Cold install (first keystroke)
+        let cold_spec = WindowSpec::from_params(&json!({
+            "window": "bench",
+            "query": "b",
+            "limit": LIMIT,
+            "content": false,
+            "untitled": "New chat"
+        }))
+        .unwrap();
+        let t0 = Instant::now();
+        let ((cold_rows, cold_peak), cold_allocs) = thread_allocations(|| {
+            thread_peak_bytes(|| rows(&cold_spec, &index, &activity, Some(&text)))
+        });
+        let cold_us = t0.elapsed().as_micros();
+        std::hint::black_box(cold_rows);
+
+        // Warm title keystrokes (20 rounds x 5 keystrokes = 100 samples)
+        let queries = ["bu", "bui", "buil", "build", "buil"];
+        let specs: Vec<WindowSpec> = queries
+            .iter()
+            .map(|q| {
+                WindowSpec::from_params(&json!({
+                    "window": "bench",
+                    "query": q,
+                    "limit": LIMIT,
+                    "content": false,
+                    "untitled": "New chat"
+                }))
+                .unwrap()
+            })
+            .collect();
+        let mut warm_us = Vec::with_capacity(100);
+        let mut warm_allocs = Vec::with_capacity(100);
+        let mut warm_peaks = Vec::with_capacity(100);
+        for _ in 0..20 {
+            for spec in &specs {
+                let t = Instant::now();
+                let ((w, peak), allocs) = thread_allocations(|| {
+                    thread_peak_bytes(|| rows(spec, &index, &activity, Some(&text)))
+                });
+                let dt = t.elapsed().as_micros();
+                std::hint::black_box(w);
+                warm_us.push(dt);
+                warm_allocs.push(allocs as u128);
+                warm_peaks.push(peak as u128);
+            }
+        }
+        warm_us.sort_unstable();
+        warm_allocs.sort_unstable();
+        warm_peaks.sort_unstable();
+
+        // Warm content-search keystrokes (no content hits vs 3 content hits)
+        let content_specs: Vec<WindowSpec> = ["z", "ze", "zep", "zeph", "zephy", "zephyrine"]
+            .iter()
+            .map(|q| {
+                WindowSpec::from_params(&json!({
+                    "window": "bench",
+                    "query": q,
+                    "limit": LIMIT,
+                    "content": true,
+                    "untitled": "New chat"
+                }))
+                .unwrap()
+            })
+            .collect();
+        // Prime first query so content narrowing + title ranker are warm
+        let _ = rows(&content_specs[0], &index, &activity, Some(&text));
+        let mut content_us = Vec::new();
+        let mut content_allocs = Vec::new();
+        let mut content_peaks = Vec::new();
+        for _ in 0..10 {
+            for spec in &content_specs[1..] {
+                let t = Instant::now();
+                let ((w, peak), allocs) = thread_allocations(|| {
+                    thread_peak_bytes(|| rows(spec, &index, &activity, Some(&text)))
+                });
+                let dt = t.elapsed().as_micros();
+                std::hint::black_box(w);
+                content_us.push(dt);
+                content_allocs.push(allocs as u128);
+                content_peaks.push(peak as u128);
+            }
+        }
+        content_us.sort_unstable();
+        content_allocs.sort_unstable();
+        content_peaks.sort_unstable();
+
+        println!(
+            "BENCH chats={chats} cold: time={}us allocs={cold_allocs} peak={}B",
+            cold_us, cold_peak
+        );
+        println!(
+            "BENCH chats={chats} warm_title: p50={}us p95={}us p99={}us allocs_p50={} peak_p50={}B",
+            percentile(&warm_us, 50, 100),
+            percentile(&warm_us, 95, 100),
+            percentile(&warm_us, 99, 100),
+            percentile(&warm_allocs, 50, 100),
+            percentile(&warm_peaks, 50, 100),
+        );
+        println!(
+            "BENCH chats={chats} warm_content: p50={}us p95={}us p99={}us allocs_p50={} peak_p50={}B",
+            percentile(&content_us, 50, 100),
+            percentile(&content_us, 95, 100),
+            percentile(&content_us, 99, 100),
+            percentile(&content_allocs, 50, 100),
+            percentile(&content_peaks, 50, 100),
+        );
+    }
+}
+
+/// A title keystroke over chats the window's ranker already holds allocates for the rows it
+/// shows, not for every chat: it built a rank entry and a key per chat (about fifteen
+/// allocations) only to find them equal to the installed ones; at 11,000 chats 167,188
+/// allocations a keystroke.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_held_title_keystroke_allocates_per_row_shown_not_per_chat() {
+    use crate::hub::peer_snapshot::thread_allocations;
+    const CHATS: usize = 5_000;
+    let home = tempfile::tempdir().unwrap();
+    let index = index_of(home.path(), CHATS);
+    let text = text_of(home.path(), &index, CHATS);
+    let activity = ChatActivity::default();
+    let spec = |query: &str| {
+        WindowSpec::from_params(&json!({"window": "all", "query": query, "limit": LIMIT,
+            "untitled": "New chat"}))
+        .unwrap()
+    };
+    let (bu, build) = (spec("bu"), spec("build"));
+    rows(&bu, &index, &activity, Some(&text));
+    let (window, allocations) = thread_allocations(|| rows(&build, &index, &activity, Some(&text)));
+    assert_eq!(window.rows.len(), LIMIT, "a full page");
+    assert!(
+        allocations < CHATS,
+        "a keystroke over {CHATS} chats allocated {allocations} times; it shows {LIMIT} rows"
+    );
+}
