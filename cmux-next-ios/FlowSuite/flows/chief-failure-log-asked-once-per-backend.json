@@ -1,0 +1,15 @@
+{
+  "id": "chief-failure-log-asked-once-per-backend",
+  "title": "Chief's session asks its backend once whether it keeps failed turns, not on every store event: a failed turn is still offered for Try Again, and a new backend is asked again",
+  "source": [
+    "aziz:conversation-late-frames"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefFailedTurnBeforeAckTests"
+  ],
+  "ui": [],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift"
+  ]
+}

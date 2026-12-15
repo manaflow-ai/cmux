@@ -89,7 +89,7 @@ impl Io for Fake {
     fn ssh(&self, argv: &[String]) -> Ran {
         self.scripts.borrow_mut().push(argv.to_vec());
         let command = argv.last().map(String::as_str).unwrap_or("");
-        let unwrapped = crate::cli::hosts::script_of(command);
+        let unwrapped = crate::hosts::script_of(command);
         let script = unwrapped.as_deref().unwrap_or(command);
         if script.contains(BACK_OK) {
             match self.back {
@@ -136,7 +136,7 @@ impl Fake {
     fn mutated_there(&self) -> bool {
         self.scripts.borrow().iter().any(|argv| {
             argv.last()
-                .and_then(|s| crate::cli::hosts::script_of(s))
+                .and_then(|s| crate::hosts::script_of(s))
                 .is_some_and(|s| s.contains("host add"))
         })
     }
@@ -186,7 +186,7 @@ fn the_probe_is_a_fixed_script_with_the_destination_quoted() {
     );
     assert_eq!(argv[9], "huge-blue");
     assert_eq!(
-        crate::cli::hosts::script_of(&argv[10]).unwrap(),
+        crate::hosts::script_of(&argv[10]).unwrap(),
         format!(
             "if ssh -o BatchMode=yes -o ConnectTimeout=8 -- 'leo@cosmic-gray.tail9.ts.net' true </dev/null; then echo {BACK_OK}; else echo {BACK_FAILED}; fi"
         )
@@ -436,8 +436,9 @@ async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_it
     );
     assert_eq!(identity_with(&fake, &t).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
-    // The default port's target sees that peer as another url.
-    assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fail);
+    // Its daemon now listens on the default port: --fix points the peer there.
+    assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fixed);
+    assert_eq!(fake.peers.borrow()[0]["url"], format!("ssh://{}", target(None).host));
 
     // Missing: --fix adds it at its port, and it then passes.
     let fake = Fake::default();
@@ -498,4 +499,35 @@ fn a_peer_url_matches_its_user_exactly_and_its_host_in_any_case() {
     assert!(!same_ssh_url("ssh://Alice@host.example", "ssh://alice@host.example"));
     assert!(!same_ssh_url("ssh://alice@host.example", "ssh://host.example"));
     assert!(!same_ssh_url("ssh://alice@host.example:2222", "ssh://alice@host.example"));
+}
+
+/// Two peers named port 47811 while their daemons
+/// listened on 49254 and 56580, and `machine doctor --fix` named the mismatch and changed
+/// nothing. The check without --fix still changes nothing; with it the peer is repointed.
+#[tokio::test]
+async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
+    let listening = PeerTarget { port: 49254, host: "box", ..target(None) };
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://box:47900", "connected": false}));
+    let r = peer_with(&fake, &listening, false).await;
+    assert_eq!(r.state, StepState::Fail, "{r:?}");
+    assert!(r.fix.as_deref().unwrap_or("").contains("--fix"), "{r:?}");
+    assert!(!fake.mutated_here());
+    let r = peer_with(&fake, &listening, true).await;
+    assert_eq!(r.state, StepState::Fixed, "{r:?}");
+    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://box:49254");
+    // A peer whose URL names no port follows the machine's listener record: nothing to move.
+    let fake = Fake::default();
+    fake.peers.borrow_mut().push(json!({"name": "hb", "url": "ssh://box", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, false).await.state, StepState::Ok);
+    assert!(!fake.mutated_here());
+    // Another machine under that name is still never overwritten.
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://other-box:47900", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, true).await.state, StepState::Fail);
+    assert!(!fake.mutated_here());
 }

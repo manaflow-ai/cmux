@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 public import Foundation
 import os
@@ -368,6 +369,9 @@ nonisolated enum AcpmuxPathPolicy {
     /// normalization-insensitive and realpath keeps the typed spelling), then NFC. Off the main
     /// actor (``check(_:roots:)``): it touches the disk.
     public static func canonical(_ path: String) -> String? {
+        // A seam of the main-thread blocking detector: realpath and getattrlist wait on the disk, 1.1 s and
+        // 10.9 s on the main thread in Leo's NIGHTLY (https://github.com/manaflow-ai/cmux/issues/79960).
+        assertBlockingAllowed(.fileIO)
         guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
         let real = String(cString: resolved)
         free(resolved)
@@ -403,8 +407,20 @@ nonisolated enum AcpmuxPathPolicy {
     }
 
     static func isDirectory(_ path: String) -> Bool {
+        assertBlockingAllowed(.fileIO)
         var info = stat()
         return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// ``canonical(_:)`` of a folder the account names (``AccountFolders``: the home folder, the agent-home
+    /// anchors, the home folder's sensitive folders) from the launch's snapshot, read off the main thread
+    /// (``AgentHome/warmInBackground()``); any other path is read now. The main actor asks for these on every
+    /// New Tab page, reply link and chat root (``AgentHome/standard``, ``AgentPanePrimaryRoot/resolve()``, a
+    /// chat's roots), where the read waited up to 10.9 s on `getattrlist` under load
+    /// (https://github.com/manaflow-ai/cmux/issues/79960).
+    public static func stableCanonical(_ path: String) -> String? {
+        if let known = AccountFolders.current.canonical[path] { return known }
+        return canonical(path)
     }
 
     /// Whether canonical `path` is canonical `root` or under it, by components.
@@ -412,5 +428,33 @@ nonisolated enum AcpmuxPathPolicy {
         let rootParts = root.split(separator: "/", omittingEmptySubsequences: true)
         let pathParts = path.split(separator: "/", omittingEmptySubsequences: true)
         return pathParts.count >= rootParts.count && zip(rootParts, pathParts).allSatisfy { $0 == $1 }
+    }
+}
+
+/// The account's own folders in canonical form, read once per launch, off the main thread
+/// (``AgentHome/warmInBackground()`` touches ``current`` first): the home folder, the agent-home anchors
+/// (``AgentHome/anchors``) and the home folder's sensitive folders
+/// (``AgentPaneTransport/sensitiveHomeSubfolders``). They do not move while the app runs; a sensitive folder
+/// made after launch is still refused by its spelled path, and by its link target from the next launch.
+nonisolated struct AccountFolders: Sendable {
+    /// path as spelled -> its canonical form (nil: it does not exist).
+    let canonical: [String: String?]
+
+    static let current = AccountFolders(home: NSHomeDirectory(), anchors: AgentHome.anchors)
+
+    init(home: String, anchors: [String]) {
+        var canonical: [String: String?] = [:]
+        func read(_ path: String) -> String? {
+            if let known = canonical[path] { return known }
+            let found = AcpmuxPathPolicy.canonical(path)
+            canonical[path] = found
+            return found
+        }
+        for anchor in anchors { _ = read(anchor); _ = read((anchor as NSString).standardizingPath) }
+        let homes = [home, read(home)].compactMap { $0 }
+        for base in homes {
+            for relative in AgentPaneTransport.sensitiveHomeSubfolders { _ = read(base + "/" + relative) }
+        }
+        self.canonical = canonical
     }
 }

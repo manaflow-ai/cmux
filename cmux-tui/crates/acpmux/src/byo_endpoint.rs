@@ -1291,6 +1291,10 @@ pub(crate) fn clears(name: &str, profile_env: &BTreeMap<String, String>) -> bool
         && (name == OPENAI_KEY_ENV || (kind == Kind::Anthropic && cleared(name)))
 }
 
+#[path = "byo_endpoint_particle.rs"]
+mod particle;
+pub use particle::is_particle;
+
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "byo_endpoint_tests.rs"]
 mod tests;

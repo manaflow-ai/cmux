@@ -1,6 +1,6 @@
 title: Point at page elements for the agent
 category: new
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: annotations.overlay/editor-new
 
 Turn on design mode in a browser tab (Control-Option-Command-D) and click an element to comment on it. Each pick joins

@@ -90,7 +90,7 @@
             {"group": "settings.group.storage", "note": "Machine cleanup: agent worktrees and build caches on this Mac (acpmux hub/worktree_care.rs)."},
             {"group": "settings.group.picker"},
             {"group": "settings.group.tasks"},
-            {"group": "settings.group.announcements"},
+            {"group": "settings.group.announcements", "keys": ["updates.showFeatureTips"], "note": "With Show Feature Tips, moved from Updates (Leo 2026-12-08: \"agreed updates\")."},
             {"group": "settings.group.customizeChecklist"}
           ],
           "lead": ["textSize", "replayIntro"],
@@ -612,8 +612,14 @@
           "title": {"key": "settings.category.developer", "text": "Developer"},
           "symbol": "chevron.left.forwardslash.chevron.right",
           "note": "API tokens for scripts, CI and GitHub Actions (Leo 2026-11-25: \"Should we be offering tokens/api keys for people to be accessing our stuff with?\" and \"Convienient beats all. Just make good ui for it so people flow.\").",
-          "groups": [],
-          "lead": ["developerTokens"]
+          "groups": [
+            {"group": "settings.group.internalDeveloperMode", "note": "Debug commands in the Command Palette (DEV and NIGHTLY)."},
+            {"group": "settings.group.pointAtElement", "note": "Point at Element… in right-click menus, off by default (Leo 2026-12-10)."},
+            {"group": "settings.group.macScreen", "note": "Mac Screen's relay test, out of the retired Development page (Leo 2026-12-08: \"agree development/developer\"); the web page draws it, with the device hub, in an Internal card shown only while Internal Developer Mode is on (phase1Layout.json visibleWhen)."},
+            {"group": "settings.group.deviceHub"}
+          ],
+          "lead": ["developerTokens"],
+          "aliases": ["development"]
         },
         {
           "id": "import",
@@ -673,18 +679,6 @@
             ]},
             {"group": "settings.group.appearanceTuning"}
           ]
-        },
-        {
-          "id": "development",
-          "title": {"section": "development"},
-          "symbol": "hammer",
-          "groups": [
-            {"group": "settings.group.internalDeveloperMode", "note": "Debug commands in the Command Palette (DEV and NIGHTLY)."},
-            {"group": "settings.group.macScreen"},
-            {"group": "settings.group.deviceHub"}
-          ],
-          "aliases": ["development"],
-          "dev_only": true
         }
       ]
     }

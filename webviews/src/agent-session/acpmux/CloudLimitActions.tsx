@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { callNative } from "./callNative";
+import { seen } from "./cloudLimitSeen";
 import { useCloudPlan } from "./cloudMachines";
 import {
   cloudLimitAppHandlers,
@@ -41,17 +42,12 @@ import "./inferenceConsent.css";
 
 const appHandlers = cloudLimitAppHandlers();
 
-/// The limits whose dialog the person closed or answered, for this page's life.
-const seen = new Set<string>();
-/** Tests only: every limit opens its dialog again. */
-export const resetCloudLimitSheetsForTest = () => seen.clear();
-
 /** What the app's dialog shows, in the person's language: the two paying buttons it may offer, and Later. */
 export type NativeLimitAsk = { title: string; lines: string[]; upgrade?: string; credits?: string; later: string };
 export type NativeLimitAnswer = { answer: "upgrade" | "credits" | "later" };
 /** Asks in the app's dialog. Rejects when the app cannot (an older app, a pane not on screen). */
 export type NativeLimit = (ask: NativeLimitAsk) => Promise<NativeLimitAnswer>;
-export const askAppLimit: NativeLimit = (ask) => callNative<NativeLimitAnswer>("cloud.limit.ask", { ...ask });
+const askAppLimit: NativeLimit = (ask) => callNative<NativeLimitAnswer>("cloud.limit.ask", { ...ask });
 
 const LABEL = {
   "buy-credits": "cloudLimit.buyUsageCredits",

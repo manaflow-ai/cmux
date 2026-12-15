@@ -59,7 +59,7 @@ cmux workspace import-classic
 
 - Press Cmd+Shift+P for the command palette. Every action in the app is there, with its shortcut.
 - Open Home and ask Chief for what you want in plain words.
-- Press Cmd+, for Settings. Every setting is also a key in ~/.config/cmux/cmux-next.json.
+- Press Cmd+, for Settings. On macOS the default NEXT settings file is ~/.config/cmux-next/cmux-next.json; tagged builds can use a separate file.
 - Run cmux --help in a cmux terminal. The CLI can do everything the palette can.
 
 ## Next
@@ -811,6 +811,20 @@ cmux column width-half
 cmux column center
 ```
 
+## The Dock
+
+Press ⌥⌘B (View > Toggle Right Dock) to show or hide the Dock, a workspace on the right of the window that stays there when you switch workspaces. Importing from cmux Classic restores your Classic Dock into the right dock (hidden by default until you press ⌥⌘B). On a window with no right dock yet, it seeds from ~/.config/cmux-next/dock.json, falls back to Classic's ~/.config/cmux/dock.json or Classic's saved Dock session, or opens one terminal.
+
+```json
+{
+  "controls": [
+    { "id": "git", "title": "Git", "command": "lazygit", "cwd": "~/code/app", "height": 300 },
+    { "id": "tests", "command": "pnpm test --watch", "cwd": "~/code/app", "env": { "CI": "0" } },
+    { "id": "docs", "type": "browser", "url": "http://127.0.0.1:8877" }
+  ]
+}
+```
+
 - [Workspaces, panes, tabs, and groups](workspaces.md)
 - [Keyboard shortcuts](keyboard-shortcuts.md)
 
@@ -1256,13 +1270,20 @@ Default keyboard shortcuts in cmux-next.
 
 These are the default shortcuts. The list is generated from the action catalog, so it matches the app. Your own bindings are in Settings > Keyboard Shortcuts.
 
-Rebind any action by id in ~/.config/cmux/cmux-next.json under shortcuts.bindings:
+For a file edit, use keybindings.json beside the target build's settings file: ~/.config/cmux-next/keybindings.json on macOS and ~/.config/cmux/keybindings.json on Linux by default. CMUX_NEXT_CONFIG_FILE also changes this directory.
+
+Add an entry to the existing JSONC array, preserving unrelated entries. This example adds a chord for Focus Pane Left:
 
 ```json
-{
-  "shortcuts": { "bindings": { "commandPalette": "cmd+shift+p" } }
-}
+[
+  {
+    "key": "ctrl+k h",
+    "command": "focusLeft"
+  }
+]
 ```
+
+Before assigning a key, run cmux keybinding resolve "ctrl+k h" to check its current use. After saving, run cmux keybinding list --command focusLeft and resolve the keys again. Use --window ID with resolve to inspect another window.
 
 The full table is generated from the app's own catalog. In a cmux terminal, `cmux keybinding list` print it.
 
@@ -1414,7 +1435,7 @@ Open Settings with Cmd+, or edit ~/.config/cmux/cmux-next.json. The key below is
 
 This page is generated from the settings schema, so it matches the app.
 
-The full table is generated from the app's own catalog. In a cmux terminal, `cmux settings get` print it.
+Run `cmux settings list` to read effective values and defaults from the running session, or `cmux settings list --keys` to enumerate the installed build's setting keys without an app connection. `cmux settings schema` prints the JSON Schema without an app connection.
 
 ---
 

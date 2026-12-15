@@ -313,7 +313,7 @@ fn match_sets_conditions_the_platform_takes() {
         ]
     );
     let body = trigger_body(&p, "vm_fork");
-    assert_eq!(body["conditions"], Value::Array(p.conditions.clone()));
+    assert_eq!(body["conditions"], Value::Array(p.conditions));
     // No --match sends no conditions: the trigger starts on every event, as before.
     assert!(trigger_body(&base_plan(), "vm_fork").get("conditions").is_none());
 }
