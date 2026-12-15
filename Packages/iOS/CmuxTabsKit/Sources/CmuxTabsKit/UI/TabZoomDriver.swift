@@ -20,6 +20,12 @@ final class TabZoomDriver {
     /// the page's content is held for the flight, so what the page lands
     /// with (its toolbar insets) is set before it moves, not after it lands.
     @ObservationIgnored var onHeadingToPage: (() -> Void)?
+    /// A zoom that headed to the page was turned back to the grid (a tap on the tabs button, a
+    /// pinch released that way) before it landed.
+    @ObservationIgnored var onTurnedBackToOverview: (() -> Void)?
+    /// Reduce Motion: the zoom is about to be a cut. Called before the state changes, while the
+    /// screen still shows what it leaves.
+    @ObservationIgnored var onReducedMotionCut: (() -> Void)?
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private lazy var proxy = DisplayLinkProxy { [weak self] link in self?.tick(link) }
@@ -68,11 +74,14 @@ final class TabZoomDriver {
         let targetBefore = state.target
         change(&state)
         if state.target == 0, targetBefore == 1, state.phase == .animating { onHeadingToPage?() }
+        if state.target == 1, targetBefore == 0, state.phase == .animating, before != .page { onTurnedBackToOverview?() }
         if state.phase == .animating, state.curve != nil, curveBefore == nil, before == .page || before == .overview {
             buildFrame = true
             startHold = ZoomStartHold()
         }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
+            // Before the cut: the screen as it is now is what dissolves (`ScreenDissolve`).
+            onReducedMotionCut?()
             state.jump(toOverview: state.target == 1)
         }
         #if DEBUG

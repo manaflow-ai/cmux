@@ -15,6 +15,10 @@ import Foundation
 /// stays mounted, unseen: through a zoom that is turned back to the grid, and on the grid after
 /// it.
 struct LandingPage: Equatable, Sendable {
+    /// The card's fade over the live page that takes its place (seconds). Safari dissolves a
+    /// tab's snapshot into its page in 80 to 100 ms (iOS 27.2 simulator, 2026-12-14).
+    static let fade = 0.09
+
     /// The tab whose card is drawn in place of its live page.
     private(set) var landing: String?
     /// The tab whose live page stays mounted, unseen, until the zoom lands: the one the grid was

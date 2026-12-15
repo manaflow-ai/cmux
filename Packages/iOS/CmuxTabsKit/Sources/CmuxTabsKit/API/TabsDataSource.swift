@@ -62,6 +62,10 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// The tab grid is about to appear: refresh thumbnails now (once per
     /// opening; cards are not expected to update while the grid shows).
     func overviewWillAppear()
+    /// A zoom from the grid heads to a page (true), or was turned back to the grid before it
+    /// landed (false). Safari shows the live page again as it starts to grow: what a page holds
+    /// still for the grid can be let go here, in the zoom's first frame. Default: nothing.
+    func overviewLeavingChanged(_ leaving: Bool)
     /// The grid became visible (true) or was covered by a page (false):
     /// stop any card rendering while it is hidden. Default: nothing.
     func overviewVisibilityChanged(_ visible: Bool)
@@ -213,6 +217,7 @@ extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
     public func overviewWillAppear() {}
+    public func overviewLeavingChanged(_ leaving: Bool) {}
     public func overviewVisibilityChanged(_ visible: Bool) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func overviewIdleChanged(_ idle: Bool) {}

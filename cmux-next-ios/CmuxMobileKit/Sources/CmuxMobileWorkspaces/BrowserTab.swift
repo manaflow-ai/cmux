@@ -25,6 +25,12 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
+    /// Safari's still tab frame: the picture the page holds over its web view from the moment it
+    /// starts shrinking into its card, through the grid, until it grows back (`holdFrame`). A
+    /// playing video or a page that scrolls itself does not move inside the card. Nil while the
+    /// page is live, and until the picture asked for at the hold has come.
+    public private(set) var heldFrame: UIImage?
+    @ObservationIgnored private var holdsFrame = false
     /// The pages that show the web view (`SharedContentHomes`).
     @ObservationIgnored var pageHomes = SharedContentHomes<UIView>()
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
@@ -397,6 +403,26 @@ public final class BrowserTabModel: BrowserTabState {
         var components = URLComponents(string: "https://duckduckgo.com/")
         components?.queryItems = [URLQueryItem(name: "q", value: text)]
         return components?.url
+    }
+
+    /// Holds the page on the picture it shows now (true), or lets it go live again (false). The
+    /// picture is taken here, at the tap, and is the grid card's too. A page with no window (its
+    /// card was opened and the page is not built yet) has nothing to hold.
+    public func holdFrame(_ hold: Bool) {
+        guard hold != holdsFrame else { return }
+        holdsFrame = hold
+        guard hold else {
+            heldFrame = nil
+            return
+        }
+        guard webView.window != nil else { return }
+        webView.takeSnapshot(with: nil) { [weak self] image, _ in
+            MainActor.assumeIsolated {
+                guard let self, let image else { return }
+                self.snapshot = image
+                if self.holdsFrame { self.heldFrame = image }
+            }
+        }
     }
 
     /// Refreshes the grid card's snapshot of what is on screen.

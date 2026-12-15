@@ -1554,7 +1554,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // A streamed page holds still from the first shrinking frame; its snapshot
         // below is the held frame.
         freezeStreams(true)
-        if let tab = active, tab.kind == .browser { browser(tab).takeSnapshot() }
+        // A page opened on this iPhone takes its picture as it is held (`holdNativePage`).
+        if let tab = active, tab.kind == .browser, nativeBrowser(tab) == nil { browser(tab).takeSnapshot() }
         if let tab = active, tab.kind == .simulator, let model = simulator(tab) { model.takeSnapshot() }
         if let tab = workspaceTab(id), tab.kind == .terminal { terminal.overviewWillAppear(active: tab) }
     }
@@ -1572,6 +1573,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// card. The chat's equivalent is `holdActiveTranscript`.
     private func freezeStreams(_ freeze: Bool) {
         freezesStreams = freeze
+        holdNativePage(freeze)
         guard freeze else {
             for model in frozenStreams { model.freeze(false) }
             frozenStreams = []
@@ -1587,6 +1589,31 @@ public final class WorkspaceTabsSource: TabsDataSource {
               !frozenStreams.contains(where: { $0 === model }) else { return }
         model.freeze(true)
         frozenStreams.append(model)
+    }
+
+    /// The page opened on this iPhone that holds its frame while the grid shows.
+    @ObservationIgnored private var heldNativePage: BrowserTabModel?
+
+    /// The active tab's own web page holds the picture it shows (`BrowserTabModel.holdFrame`)
+    /// from the page's first shrinking frame and through the grid. Before, it was the one page
+    /// that stayed live as its card: a video kept playing inside the card on the grid.
+    private func holdNativePage(_ hold: Bool) {
+        let page = hold ? activeTabID.flatMap(workspaceTab).flatMap { $0.kind == .browser ? nativeBrowser($0) : nil } : nil
+        if let held = heldNativePage, held !== page { held.holdFrame(false) }
+        heldNativePage = page
+        page?.holdFrame(true)
+    }
+
+    /// A zoom heads from the grid to a page: the web page is live again as it starts to grow, as
+    /// Safari's is. Turned back to the grid, it holds a new picture. The streamed pages keep
+    /// theirs until a page has settled (`freezeStreams`).
+    public func overviewLeavingChanged(_ leaving: Bool) {
+        guard freezesStreams else { return }
+        if leaving {
+            heldNativePage?.holdFrame(false)
+        } else {
+            holdNativePage(true)
+        }
     }
 
     /// The tab's page streamed from the Mac (a browser tab not opened on this

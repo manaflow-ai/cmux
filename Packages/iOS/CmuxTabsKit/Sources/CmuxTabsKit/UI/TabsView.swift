@@ -580,8 +580,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 if phase == .page {
                     zoomTabId = nil
                     queuedOpen = nil
-                    // The zoom has landed: the tab's live page takes its card's place.
-                    landingPage.landed()
+                    // The zoom has landed: the tab's live page takes its card's place, and the
+                    // card dissolves into it.
+                    if landingPage != LandingPage() {
+                        withAnimation(theme.motion.resolve(.easeOut(duration: LandingPage.fade))) { landingPage.landed() }
+                    }
                     // Already expanded when the zoom turned to the page
                     // (`onHeadingToPage`); this covers a pinch from the page
                     // that springs back.
@@ -600,7 +603,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The page's toolbar comes back as the zoom turns toward the page,
             // so the page lands with the insets it keeps: expanding it after
             // landing moved the page's content under the finished zoom.
-            zoomDriver.onHeadingToPage = { chrome.expand(tap: true, theme) }
+            zoomDriver.onHeadingToPage = {
+                chrome.expand(tap: true, theme)
+                source.overviewLeavingChanged(true)
+            }
+            zoomDriver.onTurnedBackToOverview = { source.overviewLeavingChanged(false) }
+            // Reduce Motion: the screen as it was dissolves into the screen as it is.
+            zoomDriver.onReducedMotionCut = { ScreenDissolve.run(over: quickPreviews.screen) }
         }
         // Both closures hold this screen, and with it the `@State` that holds the driver: kept
         // past the screen, the driver, this screen's state (the dock's stills, its cards) and the
@@ -608,6 +617,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onDisappear {
             zoomDriver.onSettle = nil
             zoomDriver.onHeadingToPage = nil
+            zoomDriver.onTurnedBackToOverview = nil
+            zoomDriver.onReducedMotionCut = nil
         }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
@@ -795,33 +806,36 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // active tab changes, so landing on a page moves nothing in it.
             ForEach(pageLayerTabs, id: \.viewID) { tab in
                 let isActive = tab.id == activeID
+                // A card opened from the grid: its frozen card is the page until the zoom lands
+                // (`LandingPage`); the live page is not built in the flight.
+                let landing = landingPage.cardStandsIn(for: tab.id)
                 ZStack(alignment: .topLeading) {
-                    if landingPage.cardStandsIn(for: tab.id) {
-                        // A card opened from the grid: its frozen card is the page until the
-                        // zoom lands (`LandingPage`); the live page is not built in the flight.
-                        ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
-                            .allowsHitTesting(false)
-                    } else {
-                    // Held still while the zoom moves (`DormantGate`): it gets
-                    // the zoom's first context (not interactive) once, instead
-                    // of re-running its body on every frame of the zoom.
-                    DormantGate(dormant: phase == .animating || phase == .interactive) {
-                        source.content(for: tab, context: contentContext(for: tab.id))
-                    }
-                    .equatable()
+                    if !landing {
+                        // Held still while the zoom moves (`DormantGate`): it gets
+                        // the zoom's first context (not interactive) once, instead
+                        // of re-running its body on every frame of the zoom.
+                        DormantGate(dormant: phase == .animating || phase == .interactive) {
+                            source.content(for: tab, context: contentContext(for: tab.id))
+                        }
+                        .equatable()
                         .offset(y: -contentOffset)
                         .modifier(StripProbeMount(id: tab.viewID))
+                        // At the landing it is whole under its card at once: the card is what fades.
+                        .transition(.identity)
                     }
                     // Until the content is ready, and while a new tab grows from
                     // the screen's centre, its card stands in (a web view that
                     // was just created draws nothing for about 300 ms).
-                    if !landingPage.cardStandsIn(for: tab.id), isActive || !landingPage.keepsUnseen(tab.id, active: activeID),
-                       !source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page) {
+                    if landing || (!landingPage.keepsUnseen(tab.id, active: activeID)
+                                   && (!source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page))) {
                         ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
                             .allowsHitTesting(false)
                             // Safari's new start page sharpens as it grows.
                             .blur(radius: newTabZoomID == tab.id && newTabZoom.blurs && phase != .page
                                   ? 8 * min(1, max(0, zoomState.progress)) : 0)
+                            // The landing dissolves it into the live page (`LandingPage.fade`);
+                            // every other way out is a cut, as before.
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)

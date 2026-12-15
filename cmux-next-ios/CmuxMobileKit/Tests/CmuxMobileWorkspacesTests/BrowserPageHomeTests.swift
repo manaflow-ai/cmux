@@ -23,6 +23,49 @@ import UIKit
         return coordinator
     }
 
+    /// Safari's still tab frame (2026-12-14): the page holds the picture it showed from its
+    /// first shrinking frame and through the grid, and is live again when let go. Before, a web
+    /// page opened on the iPhone was the one page that stayed live as its card.
+    @Test func aHeldPageShowsTheFrameItHadUntilItIsLetGo() async throws {
+        let model = BrowserTabModel(url: nil)
+        let window = UIWindow(frame: model.webView.frame)
+        window.addSubview(model.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        #expect(model.heldFrame == nil)
+        model.holdFrame(true)
+        for _ in 0..<2000 where model.heldFrame == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let held = try #require(model.heldFrame, "the page holds the picture taken at the hold")
+        #expect(model.snapshot === held, "the grid card shows the same picture")
+        model.holdFrame(false)
+        #expect(model.heldFrame == nil, "let go, the page is live at once")
+        #expect(model.snapshot === held, "the card keeps the picture")
+    }
+
+    /// A picture that comes after the page was let go (a zoom turned back at once) is the card's
+    /// only: it never covers the live page.
+    @Test func aPictureThatComesAfterTheReleaseIsNotHeld() async throws {
+        let model = BrowserTabModel(url: nil)
+        let window = UIWindow(frame: model.webView.frame)
+        window.addSubview(model.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        model.holdFrame(true)
+        model.holdFrame(false)
+        for _ in 0..<2000 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.snapshot != nil)
+        #expect(model.heldFrame == nil)
+    }
+
+    /// A page with no window (its card was opened; the page is built at the landing) holds nothing.
+    @Test func aPageThatIsNotOnScreenHoldsNothing() {
+        let model = BrowserTabModel(url: nil)
+        model.holdFrame(true)
+        #expect(model.heldFrame == nil)
+        model.holdFrame(false)
+        #expect(model.heldFrame == nil)
+    }
+
     @Test func aPageDroppedAfterItsReplacementHandsTheWebViewBack() {
         let model = BrowserTabModel(url: nil)
         let kept = page(model)
