@@ -1712,7 +1712,8 @@ jobs:
         if: steps.source-pack.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
-        env: *artifact-upload-concurrency
+        env: &artifact-upload-concurrency
+          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
         uses: *a-upload
         with:
           name: ${{ steps.source-name.outputs.name }}
@@ -2151,8 +2152,7 @@ jobs:
         continue-on-error: true
         name: Upload prepared app for signing
         if: *prepare-here-if
-        env: &artifact-upload-concurrency
-          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *prepared-app-artifact
