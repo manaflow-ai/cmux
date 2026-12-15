@@ -60,7 +60,7 @@ public nonisolated struct AgentPaneCloudMcpServers: Equatable, Sendable {
     /// the signed-in account's connected MCP servers, read with the bundled `cmux mcp-servers catalog --json` (`run`) as
     /// Settings > Integrations > Connections reads them. Signed out, or no CLI, lists only cmux's own hosted tools.
     public static func reader(signedIn: @escaping @MainActor () -> Bool, cli: @escaping @MainActor () async -> URL?,
-                              run: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) -> @MainActor () async -> Self {
+                              run: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) -> @MainActor () async -> Self {
         {
             guard signedIn(), let cli = await cli() else { return Self(available: false, servers: []) }
             return await catalog(cli: cli, run: run)
@@ -69,7 +69,7 @@ public nonisolated struct AgentPaneCloudMcpServers: Equatable, Sendable {
 
     /// Runs `cmux mcp-servers catalog --json` and reads its answer off the main actor: the answer lists every server
     /// the account connected, so its parse grows with them.
-    @concurrent static func catalog(cli: URL, run: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> Self {
+    @concurrent static func catalog(cli: URL, run: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> Self {
         // A refusal prints `{"ok": false, ...}`, which lists none, like a failed run.
         guard let result = try? await run(cli, ["mcp-servers", "catalog", "--json"]) else { return Self(available: false, servers: []) }
         return fromCatalog(result.1)

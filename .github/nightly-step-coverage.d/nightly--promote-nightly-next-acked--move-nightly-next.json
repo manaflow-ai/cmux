@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "promote-nightly-next-acked",
+  "step": "Move nightly-next",
+  "nightly_only": "moves nightly-next with release token (logic tested by tests/test_nightly_next_promotion_queue.py)"
+}

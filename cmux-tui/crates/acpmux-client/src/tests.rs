@@ -1423,6 +1423,79 @@ fn caller_wanted_keys_have_priority_over_internal_parents() {
     assert!(all_caller.want("m", [extra]).is_err());
 }
 
+/// A parent with a pending read can be retained by the mirror, the caller, or both.
+fn parent_cleanup_fixture(internal: bool, caller: bool) -> (MirrorState, (String, String)) {
+    let mut mirror = MirrorState::default();
+    let key = ListKey {
+        last_activity: 1,
+        chat_id: "parent".into(),
+        origin: "local".into(),
+        past: false,
+    };
+    let parent = Client::<Value>::row_identity(&key);
+    mirror.parent_facts.insert(parent.clone(), ParentFacts::default());
+    mirror.wanted.insert(parent.clone(), key.clone());
+    Client::<Value>::queue_pending_wanted(&mut mirror, key);
+    if internal {
+        mirror.internal_wanted.insert(parent.clone());
+    }
+    if caller {
+        mirror.caller_wanted.insert(parent.clone());
+    }
+    (mirror, parent)
+}
+
+fn assert_parent_cleanup(mirror: &MirrorState, parent: &(String, String), caller: bool) {
+    assert!(!mirror.parent_children.contains_key(parent));
+    assert!(!mirror.parent_facts.contains_key(parent));
+    assert!(!mirror.internal_wanted.contains(parent));
+    assert_eq!(mirror.caller_wanted.contains(parent), caller);
+    assert_eq!(mirror.wanted.contains_key(parent), caller);
+    assert_eq!(mirror.pending_wanted_ids.contains(parent), caller);
+    // Cancellation keeps the lazy queue entry; pop_pending_wanted skips it if no longer wanted.
+    assert_eq!(mirror.pending_wanted.len(), 1);
+}
+
+#[test]
+fn mirror_last_child_release_preserves_caller_wanted_parent() {
+    for (internal, caller) in [(true, false), (true, true), (false, true)] {
+        let (mut mirror, parent) = parent_cleanup_fixture(internal, caller);
+        let first = ("local".to_owned(), "first".to_owned());
+        let second = ("local".to_owned(), "second".to_owned());
+        mirror.child_parent.insert(first.clone(), parent.clone());
+        mirror.child_parent.insert(second.clone(), parent.clone());
+        mirror.parent_children.insert(parent.clone(), HashSet::from([first.clone(), second.clone()]));
+
+        Client::<Value>::detach_child(&mut mirror, &first);
+        assert!(!mirror.child_parent.contains_key(&first));
+        assert!(mirror.parent_facts.contains_key(&parent));
+        assert!(mirror.wanted.contains_key(&parent));
+        assert!(mirror.pending_wanted_ids.contains(&parent));
+        assert_eq!(mirror.parent_children.get(&parent), Some(&HashSet::from([second.clone()])));
+
+        Client::<Value>::detach_child(&mut mirror, &second);
+        assert!(mirror.child_parent.is_empty());
+        assert_parent_cleanup(&mirror, &parent, caller);
+        Client::<Value>::detach_child(&mut mirror, &second);
+        assert_parent_cleanup(&mirror, &parent, caller);
+        assert_eq!(Client::<Value>::pop_pending_wanted(&mut mirror).is_some(), caller);
+    }
+}
+
+#[test]
+fn mirror_prune_empty_parent_preserves_caller_wants() {
+    for (internal, caller) in [(true, false), (true, true), (false, true)] {
+        let (mut mirror, parent) = parent_cleanup_fixture(internal, caller);
+        mirror.parent_children.insert(parent.clone(), HashSet::new());
+
+        Client::<Value>::prune_parent_tracking(&mut mirror);
+        assert_parent_cleanup(&mirror, &parent, caller);
+        Client::<Value>::prune_parent_tracking(&mut mirror);
+        assert_parent_cleanup(&mirror, &parent, caller);
+        assert_eq!(Client::<Value>::pop_pending_wanted(&mut mirror).is_some(), caller);
+    }
+}
+
 #[test]
 fn wanted_page_rest_is_requested_until_answered() {
     let mut client = Client::<Value>::connected_v2();

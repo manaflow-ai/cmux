@@ -3268,6 +3268,7 @@ CmuxNextApp	struct	DebugShortcutHintControl	0	PLATFORM	0	0	Packages/macOS/CmuxNe
 CmuxNextApp	struct	DebugSidebarGroupDrag	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugSidebarGroupDrag.swift	from struct DebugSidebarGroupDrag:11: DEBUG-only probe over AppKit/Core Animation/window state or bench harness
 CmuxNextApp	struct	DebugSidebarNestedFixture	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugSidebarNestedFixture.swift	from struct DebugSidebarNestedFixture:13: DEBUG-only probe over AppKit/Core Animation/window state or bench harness
 CmuxNextApp	struct	DeepLinkNavigator	0	MIXED	50	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/DeepLinks/DeepLinkNavigator.swift	from struct DeepLinkNavigator:24: deep link navigator: where a link target shows
+CmuxNextApp	struct	DevBuildMark	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/DevBuildMark.swift	the DEV build mark: one cmux_settings_call (dev_build_mark.render) that sends the bundle info, the clock, the locale and the time zone and reads two strings back; Rust owns the gate, the line and the time formatting
 CmuxNextApp	struct	DesyncReport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/DesyncReport.swift	DEBUG/verification tooling, not product state
 CmuxNextApp	struct	DesyncReportStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/DesyncReport.swift	from struct DesyncReport:9: DEBUG/verification tooling, not product state
 CmuxNextApp	struct	DockSectionRow	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/RightSidebar/DockSectionRow.swift	Value snapshot row
@@ -3680,8 +3681,6 @@ CmuxNextApps	extension	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources
 CmuxNextApps	extension	MediaAppOps.Command	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 5 branch lines, 0 funcs, 0 of 10 lines framework
 CmuxNextApps	extension	MediaAppOps.Track	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 7 lines framework
 CmuxNextApps	extension	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageReaderScript.swift	state/decision code: 60 branch lines, 0 funcs, 3 of 152 lines framework
-CmuxNextApps	let	starterManifest	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 20 lines framework
-CmuxNextApps	let	starterScript	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 3 branch lines, 0 funcs, 0 of 42 lines framework
 CmuxNextApps	protocol	AgentInventoryReader	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentInventoryReader.swift	protocol seam to daemon connection
 CmuxNextApps	protocol	AgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentMemoryIndex.swift	protocol seam
 CmuxNextApps	protocol	AppFeatureSettings	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/AppFeature.swift	from struct AppFeature:11: feature model: switch kinds, categories, setting key mapping
@@ -3764,7 +3763,6 @@ CmuxNextApps	struct	BundledAgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNe
 CmuxNextApps	struct	BundledAppResources	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/AppPlatformResources.swift	from enum AppPlatformResources:10: bundle resource URLs and manifest directory listing (Bundle.module, FileManager)
 CmuxNextApps	struct	CalendarAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 15 branch lines, 4 funcs, 0 of 58 lines framework
 CmuxNextApps	struct	CalendarEventRecord	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 23 lines framework
-CmuxNextApps	struct	CustomizeFolder	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 5 branch lines, 2 funcs, 1 of 29 lines framework
 CmuxNextApps	struct	MachineCatalogSource	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MachineCatalogSource.swift	catalog admission: dedupe ids, max 256 records, 128 KiB frame bound
 CmuxNextApps	struct	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps.swift	state/decision code: 21 branch lines, 2 funcs, 0 of 90 lines framework
 CmuxNextApps	struct	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageAppOps.swift	state/decision code: 41 branch lines, 13 funcs, 0 of 153 lines framework

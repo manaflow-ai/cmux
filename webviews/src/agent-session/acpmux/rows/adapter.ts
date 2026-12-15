@@ -29,6 +29,7 @@ export type ChatRowsContext = {
 /// The view's rows, queue and paging state from one snapshot.
 export type AdaptedChat = {
   rows: AcpmuxRow[];
+  tailTurnId?: string;
   queue: QueuedPrompt[];
   canLoadOlder: boolean;
 };
@@ -62,6 +63,7 @@ export class ChatAdapter {
     for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
     for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
     const rows: AcpmuxRow[] = [];
+    let tailTurnId: string | undefined;
     for (const entries of [snapshot.rows, snapshot.apart])
       for (const entry of entries) {
         const row = entry.row;
@@ -73,16 +75,18 @@ export class ChatAdapter {
           made = { group, rows: adaptRow(entry, held, this.context) };
           this.#made.set(row, made);
         }
+        if (made.rows.length) tailTurnId = row.turn === undefined ? undefined : String(row.turn);
         rows.push(...made.rows);
       }
     return {
       rows,
+      tailTurnId,
       // A cut entry's whole text is a `prompt:<id>` blob once read.
       queue: snapshot.queue.entries.map((entry) => {
         const whole = snapshot.bodies.get(`prompt:${entry.id}`);
         return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
       }),
-      canLoadOlder: snapshot.hasBefore,
+      canLoadOlder: snapshot.canLoadOlder,
     };
   }
 }

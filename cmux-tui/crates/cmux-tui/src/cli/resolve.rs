@@ -56,16 +56,7 @@ impl Failure {
             }
             Self::Resource(error) => print_operation_error(&error, output),
             Self::Local { error, exit } => print_local_error(&error, output, exit),
-            Self::Transport(message) => print_local_error(
-                &json!({
-                    "code": "transport.failed",
-                    "message": message,
-                    "details": {},
-                    "retryable": true,
-                }),
-                output,
-                3,
-            ),
+            Self::Transport(message) => super::wire::report_reply_failure(output, &message),
             Self::Refused => print_local_error(
                 &json!({
                     "code": "session.busy",
