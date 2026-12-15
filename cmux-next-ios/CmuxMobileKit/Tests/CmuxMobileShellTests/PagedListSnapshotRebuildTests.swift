@@ -124,6 +124,9 @@ import UIKit
                 case 5: if ids.count > 16 { ids.removeFirst(8) }
                 default: ids.shuffle(using: &rng)
                 }
+                // A page below the oldest row can bring one already shown: a source sends each row once.
+                var seenRows = Set<Int>()
+                ids = ids.filter { seenRows.insert($0).inserted }
                 // A row moved alone, or a shuffle, can leave the same key twice (the list shows the first).
                 var given = Self.grouped(ids)
                 var seen = Set<String>()
