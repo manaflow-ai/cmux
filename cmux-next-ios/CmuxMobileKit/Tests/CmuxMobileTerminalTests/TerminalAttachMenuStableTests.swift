@@ -43,7 +43,7 @@ import UIKit
         func sendVoicePrompt(_ text: String) -> String? { nil }
     }
 
-    struct Page {
+    @MainActor struct Page {
         let model: TerminalModel
         let tab: AgentTab
         let host: UIHostingController<TerminalComposer>

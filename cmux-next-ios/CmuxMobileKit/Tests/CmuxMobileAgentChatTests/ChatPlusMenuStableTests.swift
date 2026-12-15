@@ -16,7 +16,7 @@ import UIKit
         var focused = true
     }
 
-    struct Page {
+    @MainActor struct Page {
         let store: AgentChatStore
         let draft: Draft
         let host: UIHostingController<AnyView>
