@@ -139,7 +139,8 @@ final class AgentWidgetsUITests: XCTestCase {
             button("Edit Widget").tap()
             Self.pause(1.5)
             shot("home-edit-widget")
-            let picker = button("Running agents")
+            // The configuration's one parameter, "Widget": a row that opens the list of saved widgets.
+            let picker = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Widget' OR label CONTAINS[c] 'Running agents'")).firstMatch
             if picker.waitForExistence(timeout: 4) {
                 picker.tap()
                 Self.pause(1.2)
