@@ -1149,28 +1149,22 @@ impl Pacer {
         let mut packet = connection.queue.pop_front()?;
         if on_guard {
             self.guard = self.guard.saturating_sub(packet.len() as u64);
+        } else if on_share {
+            self.transfers = self.transfers.saturating_sub(packet.len() as u64);
         } else if !interactive
             && holders.strict == Some(connection.rank)
             && connection.rank > ABSOLUTE_RANKS
         {
-            // What the holder sends banks the held strict ranks their part; with none
-            // waiting nothing is banked.
-            self.guard = if holders.strict_waits {
-                (self.guard + self.guard_share.banked(packet.len() as u64)).min(GUARD_MAX)
-            } else {
-                0
-            };
-        }
-        if on_share {
-            self.transfers = self.transfers.saturating_sub(packet.len() as u64);
-        } else if !interactive
-            && connection.rank <= STRICT_RANKS
-            && connection.rank > ABSOLUTE_RANKS
-        {
-            // What the strict ranks send banks the weighted ranks their part; with none
-            // waiting nothing is banked.
+            // What the holder sends banks the held strict ranks and the weighted ranks their
+            // parts, both out of its own; with none of a kind waiting nothing is banked for it.
+            let (guard, transfers) = ranks::banked(
+                packet.len() as u64,
+                holders.strict_waits.then_some(self.guard_share),
+                holders.weighted_waits.then_some(self.transfer_share),
+            );
+            self.guard = if holders.strict_waits { (self.guard + guard).min(GUARD_MAX) } else { 0 };
             self.transfers = if holders.weighted_waits {
-                (self.transfers + self.transfer_share.banked(packet.len() as u64)).min(GUARD_MAX)
+                (self.transfers + transfers).min(GUARD_MAX)
             } else {
                 0
             };

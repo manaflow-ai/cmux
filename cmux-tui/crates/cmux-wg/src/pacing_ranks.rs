@@ -11,8 +11,8 @@
 //!   rank slows what the user looks at and never stops it. The weighted
 //!   ranks get none of it.
 //! - The weighted ranks (transfers and everything that can wait) have a share of their own
-//!   under the same strict ranks: [`TRANSFER_SHARE_PERCENT`] of the bytes, split among them
-//!   by weight. A file never stops for as long as a chat or the list is busy. Under a rank
+//!   under the same strict ranks: [`TRANSFER_SHARE_PERCENT`] of the bytes, out of the holding
+//!   rank's part (the guard's share stays a share of the whole), split among them by weight. A file never stops for as long as a chat or the list is busy. Under a rank
 //!   up to [`ABSOLUTE_RANKS`] (keys) they get only the starve rule's packet.
 //! - Ranks past [`STRICT_RANKS`] share what the strict ones leave, by weight
 //!   ([`weight_of`]: 600 / rank, so ranks 100 and 200 share 6 : 3).
@@ -80,11 +80,20 @@ impl Default for GuardShare {
     }
 }
 
-impl GuardShare {
-    /// What `sent` bytes of the holding rank bank for the ranks it holds.
-    pub(super) fn banked(self, sent: u64) -> u64 {
-        sent * self.0 / (100 - self.0)
-    }
+/// What `sent` bytes of the holding strict rank bank for the strict ranks it holds (`guard`,
+/// when one waits) and for the weighted ranks (`transfers`, when one waits), in that order.
+/// Each share is a percent of the whole link and comes out of the holder's part: with both
+/// waiting at 20 and 5 the holder keeps 75, so the list's floor does not shrink when a
+/// transfer starts. Rounded up, so a share is never under its percent for the rounding.
+pub(super) fn banked(
+    sent: u64,
+    guard: Option<GuardShare>,
+    transfers: Option<TransferShare>,
+) -> (u64, u64) {
+    let (guard, transfers) =
+        (guard.map_or(0, |share| share.0), transfers.map_or(0, |share| share.0));
+    let holder = 100 - guard - transfers;
+    ((sent * guard).div_ceil(holder), (sent * transfers).div_ceil(holder))
 }
 /// The transfers' share: of the bytes the strict ranks past [`ABSOLUTE_RANKS`] and the weighted
 /// ranks they hold send together, the weighted ones' part in percent (Aziz, 2026-12-14: media
@@ -114,12 +123,6 @@ impl Default for TransferShare {
     }
 }
 
-impl TransferShare {
-    /// What `sent` bytes of the strict ranks bank for the weighted ranks they hold.
-    pub(super) fn banked(self, sent: u64) -> u64 {
-        sent * self.0 / (100 - self.0)
-    }
-}
 /// The most the guard banks: two full packets, so the held ranks' share leaves spread out.
 pub(super) const GUARD_MAX: u64 = 3000;
 /// Virtual time per byte at weight 1.
