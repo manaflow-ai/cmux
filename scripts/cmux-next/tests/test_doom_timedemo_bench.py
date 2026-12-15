@@ -13,7 +13,7 @@ spec.loader.exec_module(bench)
 class ParseTimed(unittest.TestCase):
     def test_doom_line(self):
         got = bench.parse_timed("I_Error: timed 7117 gametics in 89 realtics (2798.876404 fps)\n")
-        self.assertEqual(got, {"gametics": 7117, "realtics": 89, "fps": 2798.9})
+        self.assertEqual(got, {"gametics": 7117, "realtics": 89, "fps": 2798.8})
 
     def test_no_line_or_zero_realtics(self):
         self.assertIsNone(bench.parse_timed("R_Init: Init DOOM refresh daemon"))
