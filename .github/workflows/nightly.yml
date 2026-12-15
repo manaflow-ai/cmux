@@ -3350,7 +3350,6 @@ jobs:
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
@@ -3361,7 +3360,6 @@ jobs:
           overwrite: true
       - name: Upload signed app for the verify job (retry)
         if: "!cancelled() && steps.upload-signed-app-for-the-verify-job.outcome == 'failure' && (!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true')"
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *signed-app-artifact
@@ -3465,11 +3463,10 @@ jobs:
         id: upload-nightly-variant-artifacts
         continue-on-error: true
         if: *notary-pending-if
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
-          compression-level: 0
+          compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ steps.rc-dmg-alias.outputs.exclude }}
@@ -3480,7 +3477,6 @@ jobs:
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *rc-variant-upload
       - name: Upload fast arm64 dogfood artifact
@@ -6797,7 +6793,6 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
         continue-on-error: true
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &one-up-variant
           name: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && 'cmux-nightly-feed-files-arm64' || 'cmux-nightly-variant-arm64' }}
@@ -6805,13 +6800,11 @@ jobs:
             final-dmg/*
             !final-dmg/${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
             ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && '!final-dmg/*.dmg' || '' }}
-          compression-level: 0
           if-no-files-found: error
           retention-days: 3  # retention-class: report
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
-        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *one-up-variant
       - name: Upload tested DMG digests
