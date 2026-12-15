@@ -203,10 +203,12 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("within-baseline", ok.stdout)
         noise = self.check("1.5,1.4,1.10")  # one repeat inside 15%: noise, passes
         self.assertEqual(noise.returncode, 0, noise.stdout + noise.stderr)
+        # Over the nightly value with no base measured on this runner: a warning, not a red (the red needs the
+        # same-runner base: test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner).
         slow = self.check("1.3,1.25,1.2")
-        self.assertEqual(slow.returncode, 1, slow.stdout + slow.stderr)
-        self.assertIn("regressed", slow.stdout)
-        self.assertIn("by more than 15%", slow.stderr)
+        self.assertEqual(slow.returncode, 0, slow.stdout + slow.stderr)
+        self.assertIn("base-not-measured", slow.stdout)
+        self.assertIn("::warning title=Bench vs base::", slow.stderr)
 
     def test_missing_baseline_warns_and_passes(self):
         res = self.check("9,9,9")
