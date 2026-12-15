@@ -132,21 +132,22 @@ nonisolated struct CEFZoomSync: Equatable {
     }
 }
 
-extension CEFTab {
+extension CEFZoomSync {
     /// A main-frame document committed at `url`: reconcile against ``SiteZoomLevels`` synchronously
-    /// before Chromium hears the tab's level (``CEFZoomSync``), so background tabs, popups, and
-    /// cross-host commits never reset Chromium's `HostZoomMap` to a stale 100% or previous-site zoom.
-    func zoomDocumentCommitted(_ url: URL?, previousStateURL: URL? = nil) {
-        let next = CEFZoomSync.siteKey(url)
-        if !zoomSync.committed, CEFZoomSync.isInitialBlank(next) { return }
-        let levels = runtime.stores.siteZoom
+    /// before Chromium hears the tab's level, so background tabs, popups, and cross-host commits never
+    /// reset Chromium's `HostZoomMap` to a stale 100% or previous-site zoom.
+    @MainActor
+    static func documentCommitted(on tab: CEFTab, url: URL?, previousStateURL: URL? = nil) {
+        let next = siteKey(url)
+        if !tab.zoomSync.committed, isInitialBlank(next) { return }
+        let levels = tab.runtime.stores.siteZoom
         let host = url?.host()?.lowercased()
-        let stored = host.flatMap { levels.level(host: $0, profile: profileID) }
-        let loaded = levels.isLoaded(profileID)
-        let wasReset = host.map { levels.wasReset(host: $0, profile: profileID) } ?? false
-        guard let target = zoomSync.resolvedCommitZoom(
+        let stored = host.flatMap { levels.level(host: $0, profile: tab.profileID) }
+        let loaded = levels.isLoaded(tab.profileID)
+        let wasReset = host.map { levels.wasReset(host: $0, profile: tab.profileID) } ?? false
+        guard let target = tab.zoomSync.resolvedCommitZoom(
             for: url,
-            currentZoom: state.zoom,
+            currentZoom: tab.state.zoom,
             previousStateURL: previousStateURL,
             storedSiteZoom: stored,
             siteZoomLoaded: loaded,
@@ -154,72 +155,67 @@ extension CEFTab {
         ) else {
             // Persisted SiteZoom file is still loading from disk: wait for it rather than flashing 100%.
             let expectedSite = next
-            levels.whenLoaded(profileID) { [weak self] in
-                guard let self, !self.isClosed else { return }
-                let current = self.committedURL ?? self.state.url
-                guard CEFZoomSync.siteKey(current) == expectedSite else { return }
-                self.zoomDocumentCommitted(current, previousStateURL: self.state.url)
+            levels.whenLoaded(tab.profileID) { [weak tab] in
+                guard let tab, !tab.isClosed else { return }
+                let current = tab.committedURL ?? tab.state.url
+                guard siteKey(current) == expectedSite else { return }
+                documentCommitted(on: tab, url: current, previousStateURL: tab.state.url)
             }
             return
         }
-        if abs(state.zoom - target) > 0.001 { machine.apply(.zoomChanged(target)) }
-        guard let browserID, let level = zoomSync.documentCommitted(url, zoom: state.zoom) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
+        if abs(tab.state.zoom - target) > 0.001 { tab.machine.apply(.zoomChanged(target)) }
+        guard let browserID = tab.browserID, let level = tab.zoomSync.documentCommitted(url, zoom: tab.state.zoom) else { return }
+        tab.runtime.shim?.setZoomLevel(browserID, level)
     }
 
     /// Chromium's load ended: a zoom that waited for a commit that never came applies if the tab is back
     /// on the committed document's site, reconciled so a cancelled cross-host load's zoom never leaks.
-    func zoomLoadEnded() {
-        guard zoomSync.owed, zoomSync.committed else { return }
-        let back = CEFZoomSync.siteKey(state.url) == CEFZoomSync.siteKey(committedURL)
+    @MainActor
+    static func loadEnded(on tab: CEFTab) {
+        guard tab.zoomSync.owed, tab.zoomSync.committed else { return }
+        let back = siteKey(tab.state.url) == siteKey(tab.committedURL)
         guard back else { return }
-        if let host = committedURL?.host()?.lowercased() {
-            let levels = runtime.stores.siteZoom
-            let target = zoomSync.resolvedLoadEndZoom(
-                currentZoom: state.zoom,
-                storedSiteZoom: levels.level(host: host, profile: profileID),
-                siteZoomLoaded: levels.isLoaded(profileID),
-                siteZoomWasReset: levels.wasReset(host: host, profile: profileID)
+        if let host = tab.committedURL?.host()?.lowercased() {
+            let levels = tab.runtime.stores.siteZoom
+            let target = tab.zoomSync.resolvedLoadEndZoom(
+                currentZoom: tab.state.zoom,
+                storedSiteZoom: levels.level(host: host, profile: tab.profileID),
+                siteZoomLoaded: levels.isLoaded(tab.profileID),
+                siteZoomWasReset: levels.wasReset(host: host, profile: tab.profileID)
             )
-            if abs(state.zoom - target) > 0.001 { machine.apply(.zoomChanged(target)) }
+            if abs(tab.state.zoom - target) > 0.001 { tab.machine.apply(.zoomChanged(target)) }
         }
-        guard let browserID, let level = zoomSync.loadEnded(zoom: state.zoom, onCommittedSite: true) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
+        guard let browserID = tab.browserID, let level = tab.zoomSync.loadEnded(zoom: tab.state.zoom, onCommittedSite: true) else { return }
+        tab.runtime.shim?.setZoomLevel(browserID, level)
     }
 
-    /// Updates Swift state when another tab in the same profile already applied `zoom` to Chromium's
-    /// `HostZoomMap` for `host`, avoiding redundant `SetZoomLevel` IPCs.
-    func syncZoomStateFromSite(_ zoom: Double, host: String) {
-        if abs(state.zoom - zoom) > 0.001 { machine.apply(.zoomChanged(zoom)) }
-        zoomSync.noteAppliedBySibling(forHost: host)
-    }
-}
-
-extension CEFRuntime {
     /// Keeps every live Chromium tab (including hidden background tabs and popups without a
     /// ``BrowserChromeView``) in sync with ``SiteZoomLevels`` changes and resets.
-    func observeSiteZoom() {
-        let observed = stores
-        observed.siteZoom.observe { [weak self, weak observed] profile, host in
-            guard let self, let observed, self.stores === observed else { return false }
-            self.siteZoomDidChange(profile: profile, host: host, levels: observed.siteZoom)
+    @MainActor
+    static func observeSiteZoom(on runtime: CEFRuntime) {
+        let observed = runtime.stores
+        observed.siteZoom.observe { [weak runtime, weak observed] profile, host in
+            guard let runtime, let observed, runtime.stores === observed else { return false }
+            siteZoomDidChange(on: runtime, profile: profile, host: host, levels: observed.siteZoom)
             return true
         }
     }
 
-    func siteZoomDidChange(profile: BrowserProfileID, host: String, levels: SiteZoomLevels) {
+    @MainActor
+    static func siteZoomDidChange(on runtime: CEFRuntime, profile: BrowserProfileID, host: String, levels: SiteZoomLevels) {
         let target = levels.level(host: host, profile: profile) ?? 1
-        var appliedInChromium = tabsByBrowser.values.contains { tab in
+        var appliedInChromium = runtime.tabsByBrowser.values.contains { tab in
             !tab.isClosed && tab.profileID == profile && tab.zoomSync.committed && !tab.zoomSync.owed
                 && tab.zoomSync.site == host && abs(tab.state.zoom - target) <= 0.001
         }
         var seen: Set<ObjectIdentifier> = []
-        let allTabs = Array(tabsByBrowser.values) + hosts.values.flatMap(\.tabs)
+        let allTabs = Array(runtime.tabsByBrowser.values) + runtime.hosts.values.flatMap(\.tabs)
         for tab in allTabs where !tab.isClosed && tab.profileID == profile && seen.insert(ObjectIdentifier(tab)).inserted {
-            guard CEFZoomSync.siteKey(tab.state.url ?? tab.committedURL) == host else { continue }
+            guard siteKey(tab.state.url ?? tab.committedURL) == host else { continue }
             guard abs(tab.state.zoom - target) > 0.001 else { continue }
             if appliedInChromium {
-                tab.syncZoomStateFromSite(target, host: host)
+                tab.machine.apply(.zoomChanged(target))
+                tab.zoomSync.noteAppliedBySibling(forHost: host)
             } else {
                 tab.setZoom(target)
                 if tab.browserID != nil && tab.zoomSync.committed && !tab.zoomSync.owed && tab.zoomSync.site == host {
