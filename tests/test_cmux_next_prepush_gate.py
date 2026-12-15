@@ -4519,6 +4519,104 @@ class GodFileWarningTests(unittest.TestCase):
         self.assertEqual(self.warn(base, head)[0], [])
 
 
+
+class PrepushGateHardlinkAndSkipBaseTests(unittest.TestCase):
+    def _load_gate(self):
+        spec = importlib.util.spec_from_file_location("cmux_prepush_gate_perf_test", SOURCE / GATE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_build_trees_hardlinks_unchanged_blobs_and_isolates_mutable_trusted_baselines(self):
+        pg = self._load_gate()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True, env=env)
+            # Create >= HARDLINK_MIN_FILES files so build_trees activates OID-based hardlinking.
+            count = pg.HARDLINK_MIN_FILES + 6
+            paths = []
+            for idx in range(count):
+                rel = f"src/file_{idx:03d}.swift"
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f"let v{idx} = {idx}\n", encoding="utf-8")
+                paths.append(rel)
+            # Also include a baseline file so lower_ratchet_baselines tests isolation against trusted_scripts.
+            ratchet_rel = "scripts/cmux-next/state-roots-baseline.tsv"
+            (repo / ratchet_rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / ratchet_rel).write_text("foo.swift\t5\tkeep\treason\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "base"], check=True, env=env)
+            base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, env=env).strip()
+
+            # Mutate one source file and lower the ratchet baseline in head.
+            (repo / paths[0]).write_text("let v0 = 999\n", encoding="utf-8")
+            (repo / ratchet_rel).write_text("foo.swift\t2\tkeep\treason\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "head"], check=True, env=env)
+            head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, env=env).strip()
+
+            trusted = root / "trusted"
+            trusted.mkdir()
+            (trusted / "readonly-helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (trusted / "state-roots-baseline.tsv").write_text("foo.swift\t5\tkeep\treason\n", encoding="utf-8")
+
+            work = root / "work"
+            work.mkdir()
+            base_tree, head_tree = pg.build_trees(repo, base, head, paths, work, trusted_scripts=trusted, index=False)
+
+            # Changed file differs between base and head.
+            self.assertEqual((base_tree / paths[0]).read_text(encoding="utf-8"), "let v0 = 0\n")
+            self.assertEqual((head_tree / paths[0]).read_text(encoding="utf-8"), "let v0 = 999\n")
+            self.assertNotEqual(os.stat(base_tree / paths[0]).st_ino, os.stat(head_tree / paths[0]).st_ino)
+            # Unchanged files share the same inode via hardlink.
+            self.assertEqual(os.stat(base_tree / paths[1]).st_ino, os.stat(head_tree / paths[1]).st_ino)
+            # Read-only trusted helper is hardlinked; mutable baseline in trusted_scripts is untouched.
+            self.assertEqual(os.stat(trusted / "readonly-helper.py").st_ino,
+                             os.stat(head_tree / "scripts/cmux-next/readonly-helper.py").st_ino)
+            self.assertEqual((trusted / "state-roots-baseline.tsv").read_text(encoding="utf-8"),
+                             "foo.swift\t5\tkeep\treason\n")
+            self.assertEqual((head_tree / "scripts/cmux-next/state-roots-baseline.tsv").read_text(encoding="utf-8"),
+                             "foo.swift\t2\tkeep\treason\n")
+
+    def test_ui_font_skips_base_pass_when_head_has_zero_findings(self):
+        pg = self._load_gate()
+        calls = []
+
+        def fake_run(cmd, cwd, timeout=120, extra_env=None):
+            calls.append(cmd)
+            if "--inputs" in cmd:
+                return 0, "webviews/src/\n"
+            return 0, "ui font: ok\n"
+
+        with unittest.mock.patch.object(pg, "check_script", return_value=b"# stub\n"),                 unittest.mock.patch.object(pg, "git", return_value=b"webviews/src/a.tsx\0"),                 unittest.mock.patch.object(pg, "run", side_effect=fake_run):
+            res = pg.ui_font(Path("."), "base-sha", "head-sha")
+        self.assertEqual(res, [])
+        rev_calls = [c for c in calls if "--rev" in c]
+        self.assertEqual(len(rev_calls), 1, f"expected only head pass when clean, got {rev_calls}")
+        self.assertIn("head-sha", rev_calls[0])
+
+    def test_ui_font_still_runs_base_pass_when_head_reports_a_finding(self):
+        pg = self._load_gate()
+        calls = []
+
+        def fake_run(cmd, cwd, timeout=120, extra_env=None):
+            calls.append(cmd)
+            if "--inputs" in cmd:
+                return 0, "webviews/src/\n"
+            return 1, "webviews/src/a.tsx:1: bad font\nui font: 1 finding(s).\n"
+
+        with unittest.mock.patch.object(pg, "check_script", return_value=b"# stub\n"),                 unittest.mock.patch.object(pg, "git", return_value=b"webviews/src/a.tsx\0"),                 unittest.mock.patch.object(pg, "run", side_effect=fake_run):
+            res = pg.ui_font(Path("."), "base-sha", "head-sha")
+        self.assertEqual(res, [])
+        rev_calls = [c for c in calls if "--rev" in c]
+        self.assertEqual(len(rev_calls), 2, f"expected head and base passes on finding, got {rev_calls}")
+
 if __name__ == "__main__":
     # `--shard I/N`: the checks job runs this file as four pool commands (tests/unittest_shard.py).
     _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")

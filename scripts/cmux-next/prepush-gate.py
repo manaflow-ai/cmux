@@ -1022,20 +1022,110 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 
 # ---------------------------------------------------------------- trees
 
-def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
-    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
+# Files/folders in trusted_scripts that build_trees mutates per side (ratchet baselines, folded entry dirs,
+# crash allowlist/baseline). Everything else in trusted_scripts is read-only and hardlinked when on one filesystem.
+_MUTABLE_SCRIPT_NAMES = frozenset(RATCHET_BASELINES) | frozenset(LINE_BASELINES) | frozenset(
+    RATCHET_ENTRY_DIRS.values()) | {Path(CRASH_ALLOWLIST).name, Path(CRASH_BASELINE).name}
+# Above this file count per tree, resolve (path -> blob oid) once per rev so head hardlinks unchanged blobs from base.
+HARDLINK_MIN_FILES = 64
+
+
+def _link_or_copy(src: Path, dst: Path, can_link: list[bool]) -> None:
+    if can_link[0]:
+        try:
+            if dst.exists() or dst.is_symlink():
+                dst.unlink()
+            os.link(src, dst)
+            return
+        except OSError:
+            can_link[0] = False
+    shutil.copy2(src, dst)
+
+
+def _stage_trusted_scripts(src: Path, dst: Path) -> None:
+    """Populate DST with TRUSTED_SCRIPTS: hardlink read-only files, copy mutable baseline files/dirs."""
+    can_link = [True]
+    src_str = str(src)
+    dst.mkdir(parents=True, exist_ok=True)
+    for root, dirs, filenames in os.walk(src_str):
+        rel_root = os.path.relpath(root, src_str)
+        top = "" if rel_root == "." else rel_root.split(os.sep, 1)[0]
+        dst_dir = dst if rel_root == "." else dst / rel_root
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for name in filenames:
+            src_file = Path(root) / name
+            dst_file = dst_dir / name
+            if src_file.is_symlink():
+                if dst_file.exists() or dst_file.is_symlink():
+                    dst_file.unlink()
+                os.symlink(os.readlink(src_file), dst_file)
+            elif (top or name) in _MUTABLE_SCRIPT_NAMES:
+                shutil.copy2(src_file, dst_file)
+            else:
+                _link_or_copy(src_file, dst_file, can_link)
+
+
+def _tree_blob_ids(repo: Path, rev: str, wanted: set[str]) -> dict[str, str]:
+    """{path: blob_oid} for each path in WANTED present as a blob in REV, via one `git ls-tree -r -z`."""
+    out = git(repo, "ls-tree", "-r", "-z", rev)
+    found: dict[str, str] = {}
+    for entry in out.split(b"\0"):
+        if not entry:
+            continue
+        meta, sep, raw_path = entry.partition(b"\t")
+        if not sep:
+            continue
+        path = raw_path.decode("utf-8", "surrogateescape")
+        if path not in wanted:
+            continue
+        parts = meta.split(b" ")
+        if len(parts) == 3 and parts[1] == b"blob":
+            found[path] = parts[2].decode("ascii")
+    return found
+
+
+def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True,
+               reuse_from: tuple[Path, dict[str, str]] | None = None) -> None:
+    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs.
+    REUSE_FROM, when given, is (source_tree, {path: blob_oid}) of blobs already written with identical OIDs
+    that can be hardlinked directly into dest without re-reading them from Git."""
     paths = sorted(files)
     object_ids: dict[str, str] = {}
-    try:
-        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
-    except git_batch.GitError as error:
-        raise CannotDecide(f"prepush-gate: {error}")
+    reusable_root, reusable_oids = reuse_from if reuse_from is not None else (None, {})
+    to_fetch: list[str] = []
+    to_link: list[str] = []
     for path in paths:
+        if reusable_root is not None and path in reusable_oids and (reusable_root / path).is_file():
+            to_link.append(path)
+            if index:
+                object_ids[f"{files[path]}:{path}"] = reusable_oids[path]
+        else:
+            to_fetch.append(path)
+    blobs: dict[str, bytes | None] = {}
+    if to_fetch:
+        try:
+            blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in to_fetch], ids=object_ids if index else None)
+        except git_batch.GitError as error:
+            raise CannotDecide(f"prepush-gate: {error}")
+    made_dirs: set[Path] = set()
+
+    def ensure_parent(target: Path) -> None:
+        parent = target.parent
+        if parent not in made_dirs:
+            parent.mkdir(parents=True, exist_ok=True)
+            made_dirs.add(parent)
+
+    can_link = [True]
+    for path in to_link:
+        target = dest / path
+        ensure_parent(target)
+        _link_or_copy(reusable_root / path, target, can_link)
+    for path in to_fetch:
         blob = blobs[f"{files[path]}:{path}"]
         if blob is None:
             continue  # missing at this rev (added or deleted file)
         target = dest / path
-        target.parent.mkdir(parents=True, exist_ok=True)
+        ensure_parent(target)
         target.write_bytes(blob)
         if path.endswith(".sh"):
             target.chmod(0o755)
@@ -1079,14 +1169,24 @@ def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
 
 
 def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path,
-                trusted_scripts: Path | None = None, index: bool = True) -> tuple[Path, Path]:
+                trusted_scripts: Path | None = None, index: bool = True,
+                moved: dict[str, str] | None = None) -> tuple[Path, Path]:
     # The check scripts and their data sit at the top of scripts/cmux-next (plus lint/); its test,
     # release and harness subfolders are not read by any check and would only slow the copy.
     scripts = [] if trusted_scripts else [p for p in ls_tree(repo, head, SCRIPTS + "/")
                                           if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
-    base_data = set(ls_tree(repo, base, SCRIPTS + "/"))
-    moved = baseline_moves(repo, base, head, trusted_scripts) if trusted_scripts else {}
-    trees = []
+    base_data = set() if trusted_scripts else set(ls_tree(repo, base, SCRIPTS + "/"))
+    if moved is None:
+        moved = baseline_moves(repo, base, head, trusted_scripts) if trusted_scripts else {}
+    if trusted_scripts:
+        # The hook never takes check code from the push: an install without the masker the push's head has
+        # refuses, never falls back to the pushed scripts/swift_source_mask.py.
+        missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
+                   and blob_at(repo, head, p) is not None]
+        if missing:
+            raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
+
+    side_files: dict[str, dict[str, str]] = {}
     for side, rev in (("base", base), ("head", head)):
         files = {p: head for p in scripts}  # the check code is the head's on both sides
         for p in scripts:
@@ -1098,16 +1198,33 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
             files[p] = head  # a hook run reads the installed copy's, beside the checks (below)
         for p in changed:
             files[p] = rev
-        dest = work / side
-        write_tree(repo, dest, files, index)
-        if trusted_scripts:
-            # The hook never takes check code from the push: an install without the masker the push's head has
-            # refuses, never falls back to the pushed scripts/swift_source_mask.py.
-            missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
-                       and blob_at(repo, head, p) is not None]
-            if missing:
-                raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
-            shutil.copytree(trusted_scripts, dest / SCRIPTS, dirs_exist_ok=True)
+        side_files[side] = files
+
+    shared_oids: dict[str, str] = {}
+    if len(side_files["head"]) >= HARDLINK_MIN_FILES:
+        wanted = set(side_files["base"]) & set(side_files["head"])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as oid_pool:
+            f_base = oid_pool.submit(_tree_blob_ids, repo, base, wanted)
+            f_head = oid_pool.submit(_tree_blob_ids, repo, head, wanted)
+            base_oids, head_oids = f_base.result(), f_head.result()
+        for p in wanted:
+            if side_files["base"][p] == side_files["head"][p]:
+                oid = head_oids.get(p) if side_files["head"][p] == head else base_oids.get(p)
+                if oid:
+                    shared_oids[p] = oid
+            elif side_files["base"][p] == base and side_files["head"][p] == head:
+                b_oid = base_oids.get(p)
+                if b_oid and b_oid == head_oids.get(p):
+                    shared_oids[p] = b_oid
+
+    base_dest = work / "base"
+    head_dest = work / "head"
+    write_tree(repo, base_dest, side_files["base"], index)
+    write_tree(repo, head_dest, side_files["head"], index,
+               reuse_from=(base_dest, shared_oids) if shared_oids else None)
+    if trusted_scripts:
+        for side, rev, dest in (("base", base, base_dest), ("head", head, head_dest)):
+            _stage_trusted_scripts(trusted_scripts, dest / SCRIPTS)
             lowered = lower_ratchet_baselines(repo, rev, dest / SCRIPTS, moved if side == "head" else None)
             if lowered and side == "head":
                 log("prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):\n  " + "\n  ".join(lowered))
@@ -1120,9 +1237,7 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
                 if carried:
                     log("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
                         + "\n  ".join(carried))
-        trees.append(dest)
-    return trees[0], trees[1]
-
+    return base_dest, head_dest
 
 
 def _literal(node: ast.AST, names: dict[str, str] | None = None):
@@ -2118,8 +2233,11 @@ def add_blobs(repo: Path, tree: Path, rev: str, paths: list[str]) -> None:
     for path in wanted:
         blob = blobs[f"{rev}:{path}"]
         if blob is not None:
-            (tree / path).parent.mkdir(parents=True, exist_ok=True)
-            (tree / path).write_bytes(blob)
+            target = tree / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            target.write_bytes(blob)
 
 
 def carry_crash_moves(repo: Path, base: str, head: str, moved: dict[str, str], scripts_dir: Path,
@@ -2329,6 +2447,8 @@ def reserved_keys(repo: Path, base: str, head: str, trusted_scripts: Path | None
             return lines, no_verdict(code, out, (0, 1)) or unread_findings(code, lines, RESERVED_FINDING)
 
         head_lines, head_stopped = findings(head, blob(base, RESERVED_LIST)) or ([], None)
+        if not head_stopped and not head_lines:
+            return []
         base_lines, base_stopped = findings(base, None) or ([], None)
     if head_stopped:
         return [NoVerdict(f"{RESERVED_SCRIPT} {head_stopped} at the pushed head instead of judging it, so the push is "
@@ -2456,6 +2576,9 @@ def ui_font(repo: Path, base: str, head: str, trusted_scripts: Path | None = Non
         stopped = [line for line in head_lines if UI_FONT_GUARD in line]
         if stopped:
             return stopped
+        # When head has zero findings and a clean verdict, base subtraction can only yield [].
+        if not head_stopped and not head_lines:
+            return []
         # A crash or a timeout is the same class: both passes can print it alike, so it refuses on its own too.
         base_lines, base_stopped = findings("--rev", base)
         if head_stopped:
@@ -3954,137 +4077,95 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
     def want(name: str) -> bool:
         return name not in DEFERRED_CHECKS and (checks is None or name in checks)
 
-    reserved: list[tuple[str, list[str]]] = []
+    pre_jobs: list[tuple[str, object, bool]] = []
     if (only is None or "reserved" in only) and want(RESERVED_CHECK):
-        fresh = reserved_keys(repo, base, head, trusted_scripts)
-        reserved = [(RESERVED_CHECK, fresh)] if fresh else []
+        pre_jobs.append((RESERVED_CHECK, lambda: reserved_keys(repo, base, head, trusted_scripts), False))
     if (only is None or "ui-font" in only) and want(UI_FONT_CHECK):
-        fresh = ui_font(repo, base, head, trusted_scripts)
-        reserved += [(UI_FONT_CHECK, fresh)] if fresh else []
+        pre_jobs.append((UI_FONT_CHECK, lambda: ui_font(repo, base, head, trusted_scripts), False))
     if (only is None or "conflicts" in only) and want(CONFLICT_CHECK):
-        markers = conflict_markers(repo, base, head)
-        if markers:
-            reserved.append((CONFLICT_CHECK, markers))
-    # Every run, CI's too: git objects only, and only the manifests the range changes.
+        pre_jobs.append((CONFLICT_CHECK, lambda: conflict_markers(repo, base, head), False))
     if (only is None or "cargo-manifests" in only) and want(CARGO_MANIFEST_CHECK):
-        unparsable = cargo_manifest_problems(repo, base, head, restrict)
-        if unparsable:
-            reserved.append((CARGO_MANIFEST_CHECK, unparsable))
-    # Every run, CI's too: git objects only, under a second, and only when the range adds a file.
+        pre_jobs.append((CARGO_MANIFEST_CHECK, lambda: cargo_manifest_problems(repo, base, head, restrict), False))
     if (only is None or "generated-files" in only) and want(GENERATED_CHECK):
-        generated = new_generated_files(repo, base, head, trusted_scripts)
-        if generated:
-            reserved.append((GENERATED_CHECK, generated))
-    # Local only (a hook run or a plain run): CI's generated drift job judges every pull request after the push.
-    # Cheap: only when the push changes a committed generator's generator, inputs or outputs.
+        pre_jobs.append((GENERATED_CHECK, lambda: new_generated_files(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "generated-fresh" in only) and want(GENERATED_FRESH_CHECK):
-        stale = generated_freshness(repo, base, head, trusted_scripts)
-        if stale:
-            reserved.append((GENERATED_FRESH_CHECK, stale))
-    # Local only, like the highlights (the 2026-10-23 no-new-CI rule, since lifted): CI's "Lint every workflow" step (actionlint, on
-    # every pull request and every feat-cmux-next and main push) is the backstop. Here it meets a direct commit first.
+        pre_jobs.append((GENERATED_FRESH_CHECK, lambda: generated_freshness(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "workflows" in only) and want(WORKFLOW_CHECK):
-        broken = workflow_problems(repo, base, head, restrict)
-        if broken:
-            reserved.append((WORKFLOW_CHECK, broken))
-    # Local only, like the workflow parse (the 2026-10-23 no-new-CI rule, since lifted): ci-guards.yml runs the checker --advisory.
+        pre_jobs.append((WORKFLOW_CHECK, lambda: workflow_problems(repo, base, head, restrict), False))
     if (highlights_layer if only is None else "single-host-fallbacks" in only) and restrict is None and want(FALLBACKS_CHECK):
-        undeclared = single_host_fallback_problems(repo, base, head, trusted_scripts)
-        if undeclared:
-            reserved.append((FALLBACKS_CHECK, undeclared))
-    # Local only, like SwiftFormat: CI's own --locked cargo steps stay the backstop. Not in gate_own's runs over the
-    # ranges a merge does not own (RESTRICT): the check reads only the checkout, never those ranges' heads.
+        pre_jobs.append((FALLBACKS_CHECK, lambda: single_host_fallback_problems(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "cargo-lock" in only) and restrict is None and want(CARGO_LOCK_CHECK):
-        drift = cargo_lock_drift(repo, base, head, trusted_scripts)
-        if drift:
-            reserved.append((CARGO_LOCK_CHECK, drift))
-    # Local only (the 2026-10-23 no-new-CI rule, since lifted): git objects only, seconds, and only when a Cargo.lock changes.
+        pre_jobs.append((CARGO_LOCK_CHECK, lambda: cargo_lock_drift(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "new-crate-versions" in only) and want(NEW_VERSIONS_CHECK):
-        added = new_crate_versions(repo, base, head, trusted_scripts)
-        if added:
-            reserved.append((NEW_VERSIONS_CHECK, added))
-    # Local only (the 2026-10-23 no-new-CI rule, since lifted): git objects only, keys only, and only when a settings file changes. Not
-    # in gate_own's runs over the ranges a merge does not own (RESTRICT): this is not a debt check, so those runs have
-    # nothing to take off. A merge push's own run already compares with the merged base's exports (#43022's shape).
+        pre_jobs.append((NEW_VERSIONS_CHECK, lambda: new_crate_versions(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "settings-export-keys" in only) and restrict is None and want(SETTINGS_KEYS_CHECK):
-        drift = settings_export_keys(repo, base, head, trusted_scripts)
-        if drift:
-            reserved.append((SETTINGS_KEYS_CHECK, drift))
-    # Local only, like SwiftFormat (the 2026-10-23 no-new-CI rule, since lifted).
+        pre_jobs.append((SETTINGS_KEYS_CHECK, lambda: settings_export_keys(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "redefinitions" in only) and want(REDEFINITION_CHECK):
-        redefined = test_redefinition_problems(repo, base, head, trusted_scripts, restrict)
-        if redefined:
-            reserved.append((REDEFINITION_CHECK, redefined))
-    # Local only, like the workflow parse (the 2026-10-23 no-new-CI rule, since lifted): the fast gates' --advisory pass warns.
+        pre_jobs.append((REDEFINITION_CHECK, lambda: test_redefinition_problems(repo, base, head, trusted_scripts, restrict), False))
     if (highlights_layer if only is None else "port-drift" in only) and restrict is None and want(PORT_DRIFT_CHECK):
-        drift = port_drift(repo, base, head, trusted_scripts)
-        if drift:
-            reserved.append((PORT_DRIFT_CHECK, drift))
-    # Local only, like the workflow parse (the 2026-10-23 no-new-CI rule, since lifted): hq's NOW names a standing difference.
+        pre_jobs.append((PORT_DRIFT_CHECK, lambda: port_drift(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "main-twin" in only) and restrict is None and want(MAIN_TWIN_CHECK):
-        drift = main_twin_drift(repo, base, head)
-        if drift:
-            reserved.append((MAIN_TWIN_CHECK, drift))
-    # Local only, like the twin check (the 2026-10-23 no-new-CI rule, since lifted).
+        pre_jobs.append((MAIN_TWIN_CHECK, lambda: main_twin_drift(repo, base, head), False))
     if (highlights_layer if only is None else "job-bounds" in only) and restrict is None and want(JOB_BOUNDS_CHECK):
-        unbounded = job_bounds_drift(repo, base, head)
-        if unbounded:
-            reserved.append((JOB_BOUNDS_CHECK, unbounded))
-    # Local only, like the job-bounds check.
+        pre_jobs.append((JOB_BOUNDS_CHECK, lambda: job_bounds_drift(repo, base, head), False))
     if (highlights_layer if only is None else "reusable-perms" in only) and restrict is None and want(REUSABLE_PERMS_CHECK):
-        rejected = reusable_perms_drift(repo, base, head)
-        if rejected:
-            reserved.append((REUSABLE_PERMS_CHECK, rejected))
+        pre_jobs.append((REUSABLE_PERMS_CHECK, lambda: reusable_perms_drift(repo, base, head), False))
     if (only is None or "sidebar" in only) and want(SIDEBAR_CHECK):
-        owner = sidebar_owner(repo, base, head, ack_rev)
-        if owner:
-            reserved.append((SIDEBAR_CHECK, owner))
+        pre_jobs.append((SIDEBAR_CHECK, lambda: sidebar_owner(repo, base, head, ack_rev), False))
     if (only is None or "chrome" in only) and want(CHROME_CHECK):
-        chrome = chrome_look(repo, base, head)
-        if chrome:
-            reserved.append((CHROME_CHECK, chrome))
+        pre_jobs.append((CHROME_CHECK, lambda: chrome_look(repo, base, head), False))
     if (only is None or "freeze" in only) and want(FREEZE_CHECK):
-        frozen = window_freezes(repo, base, head)
-        if frozen:
-            reserved.append((FREEZE_CHECK, frozen))
+        pre_jobs.append((FREEZE_CHECK, lambda: window_freezes(repo, base, head), False))
     if (only is None or "xcstrings" in only) and want(XCSTRINGS_CHECK):
-        rewritten = xcstrings_rewrites(repo, base, head, trusted_scripts)
-        if rewritten:
-            reserved.append((XCSTRINGS_CHECK, rewritten))
-    # Local only, like the Cargo.lock check: CI's Rust panic ratchet stays the backstop. Source text only, the
-    # changed Rust files at HEAD, milliseconds.
+        pre_jobs.append((XCSTRINGS_CHECK, lambda: xcstrings_rewrites(repo, base, head, trusted_scripts), False))
     if (highlights_layer if only is None else "panic-allow" in only) and restrict is None and want(PANIC_ALLOW_CHECK):
-        reasonless = panic_allow_reasons(repo, base, head, trusted_scripts)
-        if reasonless:
-            reserved.append((PANIC_ALLOW_CHECK, reasonless))
+        pre_jobs.append((PANIC_ALLOW_CHECK, lambda: panic_allow_reasons(repo, base, head, trusted_scripts), False))
     if (only is None or "crash-allow" in only) and want(CRASH_ALLOW_CHECK):
-        unreviewed = crash_allow_unreviewed(repo, base, head)
-        if unreviewed:
-            reserved.append((CRASH_ALLOW_CHECK, unreviewed))
-    # Local only, like SwiftFormat (the 2026-10-23 no-new-CI rule, since lifted): CI's release-notary test stays the backstop.
+        pre_jobs.append((CRASH_ALLOW_CHECK, lambda: crash_allow_unreviewed(repo, base, head), False))
     if (highlights_layer if only is None else "highlights" in only) and want(HIGHLIGHTS_CHECK):
-        t0 = time.monotonic()
-        bad = highlight_problems(repo, base, head, trusted_scripts, restrict)
-        if timings:
-            log(f"  {time.monotonic() - t0:5.2f}s  {HIGHLIGHTS_CHECK}")
-        if bad:
-            reserved.append((HIGHLIGHTS_CHECK, bad))
-    # Local only, like the highlights (the 2026-10-23 no-new-CI rule, since lifted): NOW's whats_new count is the backstop.
+        pre_jobs.append((HIGHLIGHTS_CHECK, lambda: highlight_problems(repo, base, head, trusted_scripts, restrict), True))
     if (highlights_layer if only is None else "pictures" in only) and want(PICTURES_CHECK):
-        missing = picture_problems(repo, base, head, restrict)
-        if missing:
-            reserved.append((PICTURES_CHECK, missing))
+        pre_jobs.append((PICTURES_CHECK, lambda: picture_problems(repo, base, head, restrict), False))
+
+    def _run_pre_job(fn, log_timing: bool):
+        t0 = time.monotonic()
+        res = fn()
+        return res, (time.monotonic() - t0 if log_timing else None)
+
+    def _collect_pre(futures_list) -> list[tuple[str, list[str]]]:
+        out: list[tuple[str, list[str]]] = []
+        for name, fut in futures_list:
+            res, elapsed = fut.result()
+            if elapsed is not None and timings:
+                log(f"  {elapsed:5.2f}s  {name}")
+            if res:
+                out.append((name, res))
+        return out
+
+    def _run_pre_only() -> list[tuple[str, list[str]]]:
+        if len(pre_jobs) <= 1:
+            out: list[tuple[str, list[str]]] = []
+            for name, fn, log_timing in pre_jobs:
+                res, elapsed = _run_pre_job(fn, log_timing)
+                if elapsed is not None and timings:
+                    log(f"  {elapsed:5.2f}s  {name}")
+                if res:
+                    out.append((name, res))
+            return out
+        with concurrent.futures.ThreadPoolExecutor(max_workers=side_workers()) as pre_pool:
+            futs = [(name, pre_pool.submit(_run_pre_job, fn, log_timing)) for name, fn, log_timing in pre_jobs]
+            return _collect_pre(futs)
+
     # The git-only checks above need no trees: a run of only those (CI's sidebar sweep) stops here.
     if only is not None and not only & {"scanners", "ast-grep", "swiftformat", "swiftlint", "rustfmt", "crash-ratchet"}:
-        return reserved
-    # So does a run whose CHECKS name no tree check: it builds no tree (on 2026-11-21 a merge push's upstream run built
-    # its dependency and surface material trees, about 13,000 and 10,000 files a side, for checks it never read).
+        return _run_pre_only()
+    # So does a run whose CHECKS name no tree check: it builds no tree.
     if checks is not None and not checks & TREE_CHECKS:
-        return reserved
+        return _run_pre_only()
     # And a run whose tree layers were all left to CI (DEFERRED_CHECKS: a loaded host's hook) builds none either.
     if (DEFERRED_CHECKS >= CI_LAYER_CHECKS and only is not None
             and not only & {"swiftformat", "rustfmt", "crash-ratchet"}):
-        return reserved
+        return _run_pre_only()
     changed = sorted(set(changed_files(repo, base, head)) | set(ratchet_row_files(repo, base, head)))
     deleted = deleted_package_swift(repo, base, head) if only is None or "scanners" in only else []
     if restrict is not None:
@@ -4100,15 +4181,17 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
                                       "--", *SURFACE_MATERIALS_SOURCES).decode().split("\0")
                        if n.endswith((".swift", ".tsx"))]
     if not changed and not dropped and not deleted and not materials_data:
-        return reserved
+        return _run_pre_only()
     swift = [p for p in changed if p.startswith(SWIFT_SCOPE) and p.endswith(".swift")]
     sources = [p for p in swift if p.startswith(PKG + "/Sources/")]
     # The push's renames ({new path: old path}): a moved file's findings are its old path's, not new ones.
     moved = baseline_moves(repo, base, head, trusted_scripts) if changed else {}
     started = time.monotonic()
-    found: list[tuple[str, list[str]]] = list(reserved)
-    with scratch_dir() as tmp:
-        base_tree, head_tree = build_trees(repo, base, head, changed + deleted, absolute(Path(tmp)), trusted_scripts)
+    found: list[tuple[str, list[str]]] = []
+    with scratch_dir() as tmp, concurrent.futures.ThreadPoolExecutor(max_workers=side_workers()) as pool:
+        pre_futures = [(name, pool.submit(_run_pre_job, fn, log_timing)) for name, fn, log_timing in pre_jobs]
+        base_tree, head_tree = build_trees(repo, base, head, changed + deleted, absolute(Path(tmp)), trusted_scripts,
+                                           moved=moved)
         # The tool rules and pins: on a hook run, only the installed reviewed copy's (head_tree/SCRIPTS is that copy);
         # a pin names a binary the gate downloads and runs, and its sha256 proves nothing when the same file names it.
         # An install without them refuses. A manual run reads the head's, else (a commit older than the gate) the
@@ -4137,31 +4220,30 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
             os.environ["CMUX_AST_GREP"] = str(ensure_tool(lock, "ast-grep"))
         if (dropped or deleted) and DEPS_CHECK not in jobs and has_package and want(DEPS_CHECK):
             jobs[DEPS_CHECK] = ("cmd", next(cmd for name, cmd, _ in SCANNERS if name == DEPS_CHECK))
+        extra_tree_futs: dict[str, concurrent.futures.Future] = {}
         if DEPS_CHECK in jobs and (MANIFEST in changed or dropped):
-            # Each side's own Swift files, so a finding both sides have still cancels out. Its own list: `sources` is
-            # ast-grep's, the changed production files only.
-            package = sorted({p for rev in (base, head) for prefix in MANIFEST_SOURCES
-                              for p in ls_tree(repo, rev, prefix) if p.endswith(".swift")} | {MANIFEST})
-            # Not indexed: the check reads files, never ls-files, and indexing 9,000 files twice was most of the cost.
-            trees_for[DEPS_CHECK] = build_trees(repo, base, head, package, absolute(Path(tmp)) / "deps", trusted_scripts,
-                                                index=False)
+            def _build_deps():
+                package = sorted({p for rev in (base, head) for prefix in MANIFEST_SOURCES
+                                  for p in ls_tree(repo, rev, prefix) if p.endswith(".swift")} | {MANIFEST})
+                return build_trees(repo, base, head, package, absolute(Path(tmp)) / "deps", trusted_scripts,
+                                   index=False, moved=moved)
+            extra_tree_futs[DEPS_CHECK] = pool.submit(_build_deps)
         if SURFACE_MATERIALS_CHECK in jobs:
-            # Each side's manifest and every file the check judges, so a finding both sides have cancels out and an
-            # entry for an untouched file never reads as stale.
-            judged = sorted({p for rev in (base, head) for prefix in SURFACE_MATERIALS_SOURCES
-                             for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
-                            | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
-            trees_for[SURFACE_MATERIALS_CHECK] = build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
-                                                             trusted_scripts, index=False)
+            def _build_materials():
+                judged = sorted({p for rev in (base, head) for prefix in SURFACE_MATERIALS_SOURCES
+                                 for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
+                                | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
+                return build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
+                                   trusted_scripts, index=False, moved=moved)
+            extra_tree_futs[SURFACE_MATERIALS_CHECK] = pool.submit(_build_materials)
         if APPKIT_INIT_TRAPS_CHECK in jobs and APPKIT_INIT_TRAPS_CHECKER in changed:
-            # A checker-only push needs every scanned Swift file on both sides (not only CONTEXT), so a
-            # rule edit is judged against the whole AppKit source scope (the checker's SCAN_ROOTS).
-            macos_swift = sorted({p for rev in (base, head)
-                                  for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
-                                  for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
-            trees_for[APPKIT_INIT_TRAPS_CHECK] = build_trees(repo, base, head, macos_swift,
-                                                             absolute(Path(tmp)) / "appkit-init-traps",
-                                                             trusted_scripts, index=False)
+            def _build_appkit():
+                macos_swift = sorted({p for rev in (base, head)
+                                      for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
+                                      for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
+                return build_trees(repo, base, head, macos_swift, absolute(Path(tmp)) / "appkit-init-traps",
+                                   trusted_scripts, index=False, moved=moved)
+            extra_tree_futs[APPKIT_INIT_TRAPS_CHECK] = pool.submit(_build_appkit)
         if not lock.is_file():
             sources, swift = [], []  # a checkout older than the pinned tools: scanners only
         if sources and (only is None or "ast-grep" in only) and want(AST_GREP_JOB):
@@ -4199,12 +4281,17 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         crates = [p for p in changed if p.startswith(RUST_CRATES) and p.endswith(".rs")]
         crash_layer = (bool(crates) and (highlights_layer if only is None else "crash-ratchet" in only)
                        and want(CRASH_RATCHET_CHECK))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=side_workers()) as pool:
-            futures = {(name, i): pool.submit(side, job, tree, i == 0)
-                       for name, job in jobs.items()
-                       for i, tree in enumerate(trees_for.get(name, (base_tree, head_tree)))}
-            prepared = (pool.submit(prepare_crash_ratchet, repo, base, head, head_tree, trusted_scripts, absolute(Path(tmp)))
-                        if crash_layer else None)
+        # Submit normal-tree scanners immediately while extra full-scope trees finish building.
+        futures = {(name, i): pool.submit(side, job, tree, i == 0)
+                   for name, job in jobs.items() if name not in extra_tree_futs
+                   for i, tree in enumerate((base_tree, head_tree))}
+        prepared = (pool.submit(prepare_crash_ratchet, repo, base, head, head_tree, trusted_scripts, absolute(Path(tmp)))
+                    if crash_layer else None)
+        for name, tree_fut in extra_tree_futs.items():
+            trees_for[name] = tree_fut.result()
+            for i, tree in enumerate(trees_for[name]):
+                futures[(name, i)] = pool.submit(side, jobs[name], tree, i == 0)
+        if True:
             for name in jobs:
                 name_base, name_head = trees_for.get(name, (base_tree, head_tree))
                 base_code, base_out, base_s = futures[(name, 0)].result()
@@ -4264,6 +4351,7 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
                     f"{ready[3]:.2f}s, ran next to them)")
             if fresh:
                 found.append((CRASH_RATCHET_CHECK, fresh))
+        found = _collect_pre(pre_futures) + found
     if timings:
         log(f"prepush-gate: {len(changed)} changed file(s), {time.monotonic() - started:.1f}s")
     return found
