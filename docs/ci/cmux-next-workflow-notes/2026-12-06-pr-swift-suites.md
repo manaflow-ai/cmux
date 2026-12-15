@@ -28,9 +28,10 @@ went red on the tip on 12-08 with about 130 other tests. A product file with no 
 on its pull request, and a diff naming more than 40 suites got no shard at all. Leo, 2026-12-14: "we canT ALWAYS BE
 ENCOUNTERING REDS IN THE FIRST PLACE".
 
-Now `cmux_next_route.dependent_suites` adds, after the changed suites, the suites of the selected test targets (the
-SwiftPM dependents of the changed targets) whose files name a top-level type a changed Swift file declares, or
+Now `scripts/ci/swift_dependent_suites.py` (called by the router, which R6 keeps from growing) adds, after the
+changed suites, the suites of the selected test targets (the SwiftPM dependents of the changed targets) whose files
+call a member a changed Swift file declares that few test files call, or name a top-level type it declares, or
 extends when the package declares it, and then, one hop, the suites that name a type one of those files declares (a
 shared harness). Direct users that name more changed types come first. The shard keeps at most 40 suites and 1000
-bytes of filter, the changed suites first, and the route's reasons name the suites left out. The tip suite still runs
-everything. Test: tests/test_cmux_next_route.py DependentSuites.
+bytes of filter, the changed suites first, and the route's reasons name the suites left out. The tip suite still
+runs everything. Test: tests/test_cmux_next_route.py DependentSuites.
