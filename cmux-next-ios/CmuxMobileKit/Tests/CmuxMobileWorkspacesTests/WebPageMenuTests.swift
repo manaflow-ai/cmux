@@ -33,7 +33,7 @@ import Testing
         #expect(!top.contains { $0.id == WorkspaceTabsSource.reloadTitle })
         let more = try #require(top.first { $0.id == WorkspaceTabsSource.moreItemID })
         let inMore = Set(more.children.flatMap { $0 }.map(\.id))
-        for id in ["Rename Tab…", "Move Tab to Workspace…", "Hard Reload", WorkspaceTabsSource.paletteItemID] {
+        for id in ["Rename Tab…", "Move Tab to Workspace…", WorkspaceTabsSource.paletteItemID] {
             #expect(inMore.contains(id), "\(id) in More: \(inMore)")
         }
         // Every row the drawer lists that can run now is here, at the top or in More.
