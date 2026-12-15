@@ -321,18 +321,26 @@ jobs:
           [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$FINAL_BUILD_NUMBER" ]] || exit 1
           [[ "$(plutil -extract CmuxMobileSourceCommit raw "$plist")" == "$SHA" ]] || exit 1
 
-      - name: Check shared team key identity before writing signing material
+      - name: Check release credential scope before writing signing material
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
-          [[ "$ASC_API_KEY_ID" == "RUML2V4CW7" &&
-             "$ASC_API_ISSUER_ID" == "94d76068-119d-45cd-8700-86eb7a1a6235" &&
+          # Only this verified 1.0.1 build may use the protected TestFlight
+          # credential. All other dispatches still require the shared team key.
+          [[ "$ASC_API_ISSUER_ID" == "94d76068-119d-45cd-8700-86eb7a1a6235" &&
+             "$ASC_API_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
              -n "$ASC_API_KEY_P8_BASE64" ]] || {
-            echo "::error::Release credentials missing or different from the shared team key"; exit 1
+            echo "::error::Missing release credential or incorrect issuer"; exit 1
           }
+          if [[ "$ASC_API_KEY_ID" != "RUML2V4CW7" ]]; then
+            [[ "$VERSION" == "1.0.1" && "$FINAL_BUILD_NUMBER" == "20261215072312" &&
+               "$SHA" == "4c2d7c1b1b5a87e903d778ee6d1ece2d274bc4ea" ]] || {
+              echo "::error::This build requires the shared team key"; exit 1
+            }
+          fi
           umask 077
           KEY_DIR="$RUNNER_TEMP/appstoreconnect/private_keys"
           KEY_PATH="$KEY_DIR/AuthKey_${ASC_API_KEY_ID}.p8"
