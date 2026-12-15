@@ -10,7 +10,8 @@ the launch has no such mark). Prints LR-PROFILE lines:
   total     the main thread's sampled ms in that span, and the span
   phase     sampled ms per span between the launch's marks (process start, main_start, main.run,
             did_finish_launching_start, dfl.home_history, launch_snapshot_shown, first_window_flushed, the window on
-            screen, first_window_frame_committed)
+            screen and the first frame's display, flush, run-loop passes and commit)
+  interval  the full gap between consecutive first-frame marks when another mark splits it into several phases
   span      per span of 5 ms or more, its heaviest leaf frames (`self`) and frames with what they call (`incl`)
   busy      the stretch of back-to-back main-thread samples that ends nearest the first frame: where it starts and
             ends and which spans it covers (a main thread with no gap from a mark to the frame is one stretch)
@@ -42,8 +43,12 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+FRAME_MARKS = (
+    "window.ordered_front", "window.display_done", "window.flush_done",
+    "frame.loop_1", "frame.loop_2", "frame.loop_3", "frame.loop_4", "first_window_frame_committed",
+)
 PHASE_MARKS = ("main_start", "main.run", "did_finish_launching_start", "dfl.home_history", "launch_snapshot_shown",
-               "first_window_flushed")
+               "first_window_flushed") + FRAME_MARKS[:-1]  # edges_of adds the commit separately
 # Two samples further apart than this are a gap in the main thread's work (the profiler samples every 1 ms).
 BUSY_GAP_NS = 3_000_000
 
@@ -273,8 +278,22 @@ def report(side, samples, t0, marks, on_screen, committed, others=()):
     print(f"LR-PROFILE {side} total {total / 1e6:.1f} ms sampled on the main thread, 0..{window:.0f} ms")
     for (a, start), (b, end) in spans:
         print(f"LR-PROFILE {side} phase {a}..{b} {phase[f'{a}..{b}'] / 1e6:.1f} ms of {end - start:.0f} ms wall")
-    for (a, _), (b, _) in spans:
+    # first_window_flushed follows window.flush_done, and the external window observation can land anywhere.
+    # Combine the split phases for the frame breakdown without counting their samples again in the totals.
+    positions = {name: i for i, (name, _) in enumerate(edges)}
+    for a, b in zip(FRAME_MARKS, FRAME_MARKS[1:]):
+        if a not in positions or b not in positions or positions[b] <= positions[a] + 1:
+            continue
+        start, end = positions[a], positions[b]
         key = f"{a}..{b}"
+        for (left, _), (right, _) in spans[start:end]:
+            part = f"{left}..{right}"
+            phase[key] += phase[part]
+            span_self[key].update(span_self[part])
+            span_incl[key].update(span_incl[part])
+        wall = edges[end][1] - edges[start][1]
+        print(f"LR-PROFILE {side} interval {key} {phase[key] / 1e6:.1f} ms of {wall:.0f} ms wall")
+    for key in phase:
         if phase[key] < 5_000_000:
             continue
         for name, w in span_self[key].most_common(15):
