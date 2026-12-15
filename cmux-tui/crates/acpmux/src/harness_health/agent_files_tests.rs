@@ -36,9 +36,17 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("antigravity", "agy_acp_server.par"),
         ("antigravity", "agy"),
         ("prime", "prime-agent"),
-        ("hermes", "hermes"),
     ] {
         assert_eq!(auth(family, program, &env), None, "{family}");
+    }
+    for (family, program) in [
+        ("muse", "muse-acp"),
+        ("muse", "muse"),
+        ("muse-code", "muse"),
+        ("deepseek", "dsh"),
+        ("hermes", "hermes"),
+    ] {
+        assert_eq!(auth(family, program, &env), Some(Auth::SignedOut), "{family}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -67,8 +75,11 @@ fn a_key_in_the_environment_is_a_sign_in_and_its_value_is_never_answered() {
     }
     assert_eq!(
         auth("muse", "muse-acp", &env(&dir, &[("META_API_KEY", "  ")])),
-        Some(Auth::SignedOut),
-        "a blank key is no sign-in"
+        Some(Auth::SignedOut)
+    );
+    assert_eq!(
+        auth("muse-code", "muse", &env(&dir, &[("META_API_KEY", "sk-secret-value")])),
+        Some(Auth::SignedIn)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -215,12 +226,16 @@ fn hermes_signs_in_by_its_active_provider() {
     let env = env(&dir, &[]);
     let file = dir.join(".hermes/auth.json");
     write(&file, r#"{"version":1,"providers":{},"active_provider":"nous"}"#);
-    assert_eq!(auth("hermes", "hermes", &env), None, "an active provider with no entry");
+    assert_eq!(
+        auth("hermes", "hermes", &env),
+        Some(Auth::SignedOut),
+        "an active provider with no entry"
+    );
     write(
         &file,
         r#"{"version":1,"providers":{"nous":{"access_token":"x"}},"active_provider":null}"#,
     );
-    assert_eq!(auth("hermes", "hermes", &env), None, "an entry nothing selects");
+    assert_eq!(auth("hermes", "hermes", &env), Some(Auth::SignedOut), "an entry nothing selects");
     write(
         &file,
         r#"{"version":1,"providers":{"nous":{"access_token":"x"}},"active_provider":"nous"}"#,
@@ -301,15 +316,20 @@ fn a_muse_login_file_is_a_sign_in_and_watched_for_the_next_probe() {
     let dir = home("muse-login");
     let plain = env(&dir, &[]);
     let file = dir.join(".config/muse/auth.json");
-    let watched = auth_file_paths("muse", &plain);
-    assert!(watched.contains(&file), "{watched:?}");
+    for family in ["muse", "muse-code"] {
+        let watched = auth_file_paths(family, &plain);
+        assert!(watched.contains(&file), "{family}: {watched:?}");
+    }
     write(&file, r#"{"schema_version": 1, "providers": {}}"#);
-    assert_eq!(auth("muse", "muse", &plain), Some(Auth::SignedOut), "no provider is no sign-in");
+    assert_eq!(auth("muse", "muse", &plain), Some(Auth::SignedOut), "no provider is signed out");
+    assert_eq!(auth("muse-code", "muse", &plain), Some(Auth::SignedOut), "muse-code signed out");
     write(&file, r#"{"schema_version": 1, "providers": {"meta": {"kind": "oauth"}}}"#);
     assert_eq!(auth("muse", "muse", &plain), Some(Auth::SignedIn));
+    assert_eq!(auth("muse-code", "muse", &plain), Some(Auth::SignedIn));
     let named = dir.join("elsewhere/muse.json");
     let moved = env(&dir, &[("MUSE_AUTH_PATH", named.to_str().unwrap())]);
     assert_eq!(auth_file_paths("muse", &moved), vec![named.clone()]);
+    // The CLI itself still reads the default file, which signs in: not signed out.
     assert_eq!(auth("muse", "muse", &moved), None);
     write(&named, r#"{"providers": {"meta": {}}}"#);
     assert_eq!(auth("muse", "muse", &moved), Some(Auth::SignedIn));

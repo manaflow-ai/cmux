@@ -52,9 +52,9 @@ pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -
 /// the same way (only its edit-approval and reasoning options, scratch HOME 2026-12-14): its
 /// `hermes model` is owed. Prime Agent (prime-agent 0.4, scratch HOME 2026-12-14) with no provider
 /// lists one model, Prime Inference's default, whose every prompt is refused: with no Prime sign-in
-/// on file (`signed_in_on_file`, its own `prime-agent` only) and nothing but Prime Inference listed, its `/login` is owed
-/// (another provider's key in its environment lists that provider's models too). Only these three:
-/// another agent may list its models later or not at all.
+/// on file (`signed_in_on_file`, its own `prime-agent` only) and nothing but Prime Inference
+/// listed, its `/login` is owed (another provider's key in its environment lists that provider's
+/// models too). Only these and Muse: another agent may list its models later or not at all.
 pub(super) fn no_provider_refusal(
     family: &str,
     session_new: &Value,
@@ -71,11 +71,16 @@ pub(super) fn no_provider_refusal(
     let refusal = match family {
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
+        "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
         _ => return None,
     };
     let options = session_new.get("configOptions").and_then(Value::as_array);
-    let has_model_option = options
-        .is_some_and(|o| o.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+    let has_model_option = options.is_some_and(|o| {
+        o.iter().any(|o| {
+            o.get("id").and_then(Value::as_str) == Some("model")
+                && !crate::model_catalog::choices(o).is_empty()
+        })
+    });
     let has_models = session_new
         .get("models")
         .and_then(|m| m.get("availableModels"))
@@ -163,10 +168,17 @@ pub(super) fn setup_owed_refusal(
         "copilot" | "github-copilot-cli" => {
             "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`."
         }
-        // Muse and DeepSeek keep every sign-in where `file_auth` reads it (its module docs).
-        "muse" => "Authentication required: Muse Code is not signed in. Run `muse login`.",
+        // Muse, DeepSeek and Hermes keep every sign-in where `file_auth` reads it (its module
+        // docs). Prime Agent does not (another provider's key lists its models): its probe answer
+        // decides (`no_provider_refusal`).
+        "muse" | "muse-code" => {
+            "Authentication required: Muse Code is not signed in. Run `muse login`."
+        }
         "deepseek" => {
             "Authentication required: DeepSeek is not signed in. Run `dsh web` and sign in."
+        }
+        "hermes" => {
+            "Authentication required: Hermes has no model provider set up. Run `hermes model`."
         }
         _ => return None,
     };
@@ -261,9 +273,7 @@ pub(super) async fn cursor_catalog(
     parse_cursor_catalog(&answer)
 }
 
-fn parse_cursor_catalog(
-    response: &Value,
-) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+fn parse_cursor_catalog(response: &Value) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
     let Some(models) = response.get("models").and_then(Value::as_array) else {
         return Default::default();
     };

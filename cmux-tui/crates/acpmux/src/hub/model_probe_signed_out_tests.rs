@@ -126,3 +126,15 @@ fn muse_and_deepseek_with_no_sign_in_are_refused_before_the_probe() {
     let wrapper = std::path::Path::new("/opt/bin/prime-wrapper");
     assert_eq!(signed_in_on_file("prime", Some(wrapper), &env), None);
 }
+
+/// Prime Agent with no Prime sign-in but another provider's key lists that provider's models
+/// (`OPENAI_API_KEY`: 48, `ANTHROPIC_API_KEY`: 18, prime-agent 0.4, scratch HOME 2026-12-14), so
+/// its files never refuse its probe: a key the daemon does not know about must not read signed out.
+#[test]
+fn prime_with_no_prime_sign_in_is_still_probed() {
+    let home = tempfile::tempdir().unwrap();
+    let env = scratch_env(home.path());
+    let program = std::path::Path::new("/opt/bin/prime-agent");
+    assert!(setup_owed_refusal("prime", Some(program), &env).is_none());
+    assert_eq!(signed_in_on_file("prime", Some(program), &env), Some(false));
+}

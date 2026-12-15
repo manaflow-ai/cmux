@@ -13,7 +13,7 @@
 //! its sign-in stays unknown. A missing file is never signed out either
 //! (the module docs of `harness_health`): the CLI may sign in another way.
 //! The exceptions are the CLIs whose every sign-in is read here (Copilot,
-//! OpenCode's Copilot and OpenRouter, OpenClaw's setup, Muse, DeepSeek):
+//! OpenCode's Copilot and OpenRouter, OpenClaw's setup, Muse, DeepSeek, Hermes):
 //! with none present they report `SignedOut`, so the picker offers their
 //! login instead of an empty or unusable model list.
 //!
@@ -162,7 +162,7 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             };
             vec![folder.join(".env"), folder.join("auth.json")]
         }
-        "muse" => vec![muse_auth_file(env, &home)],
+        "muse" | "muse-code" => vec![muse_auth_file(env, &home)],
         "openclaw" => vec![openclaw_config(env, &home)],
         "claude" => vec![dir("CLAUDE_CONFIG_DIR", home.join(".claude")).join(".credentials.json")],
         "codex" => vec![dir("CODEX_HOME", home.join(".codex")).join("auth.json")],
@@ -346,6 +346,23 @@ pub(crate) fn auth_fingerprint(
                 push_env(&mut stamps, key, var(key));
             }
         }
+        "muse" | "muse-code" => {
+            push_env(&mut stamps, "META_API_KEY", var("META_API_KEY"));
+        }
+        "prime" => {
+            push_env(&mut stamps, "PRIME_API_KEY", var("PRIME_API_KEY"));
+        }
+        "hermes" => {
+            for key in [
+                "OPENROUTER_API_KEY",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_TOKEN",
+                "OPENAI_BASE_URL",
+            ] {
+                push_env(&mut stamps, key, var(key));
+            }
+        }
         _ => {}
     }
     Some(stamps)
@@ -364,7 +381,7 @@ pub(crate) fn own_program(family: &str, program: &str) -> bool {
         "cursor" => &["cursor-agent", "agent"],
         "copilot" | "github-copilot-cli" => &["copilot"],
         "grok" => &["grok"],
-        "muse" => &["muse", "muse-acp"],
+        "muse" | "muse-code" => &["muse", "muse-acp"],
         "antigravity" => &["agy", "agy_acp_server.par"],
         "deepseek" => &["dsh"],
         "prime" => &["prime-agent"],
@@ -523,6 +540,9 @@ pub(crate) fn file_auth(
                     ))
                 })
         }),
+        // No `SignedOut` here: another provider's key in its environment (`OPENAI_API_KEY`,
+        // `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`...) lists that provider's models (prime-agent
+        // 0.4, scratch HOME 2026-12-14). Its probe answer decides (`no_provider_refusal`).
         "prime" => set(&["PRIME_API_KEY"]).or_else(|| {
             let file =
                 dir("PRIME_AGENT_CODING_AGENT_DIR", home.join(".prime/agent")).join("auth.json");
@@ -537,14 +557,14 @@ pub(crate) fn file_auth(
                 "ANTHROPIC_TOKEN",
                 "OPENAI_BASE_URL",
             ];
-            set(KEYS).or_else(|| {
-                let suffix = env.get("HERMES_DATA_DIR_SUFFIX").map(String::as_str).unwrap_or("");
-                let folder =
-                    match env.get("HERMES_HOME").map(|v| v.trim()).filter(|v| !v.is_empty()) {
-                        Some(named) => Some(PathBuf::from(named)).filter(|p| p.is_absolute())?,
-                        None => home.join(format!(".hermes{suffix}")),
-                    };
-                dotenv_sets(&folder.join(".env"), KEYS).or_else(|| {
+            let suffix = env.get("HERMES_DATA_DIR_SUFFIX").map(String::as_str).unwrap_or("");
+            let folder = match env.get("HERMES_HOME").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                Some(named) => Some(PathBuf::from(named)).filter(|p| p.is_absolute())?,
+                None => home.join(format!(".hermes{suffix}")),
+            };
+            set(KEYS)
+                .or_else(|| dotenv_sets(&folder.join(".env"), KEYS))
+                .or_else(|| {
                     let file = folder.join("auth.json");
                     let store = read_json(&file)?;
                     let active = store.get("active_provider").and_then(Value::as_str)?.trim();
@@ -553,7 +573,12 @@ pub(crate) fn file_auth(
                         signed_in(format!("{} signs in its active provider", file.display()))
                     })
                 })
-            })
+                .or_else(|| {
+                    Some((
+                        Auth::SignedOut,
+                        Some(format!("no Hermes sign-in in {}", folder.display())),
+                    ))
+                })
         }
         // OpenClaw's ACP command only bridges to its local Gateway, which `openclaw onboard` sets
         // up and writes `openclaw.json` for. A fresh install has no such file and its `openclaw
@@ -571,7 +596,7 @@ pub(crate) fn file_auth(
                 )
             })
         }
-        "muse" => set(&["META_API_KEY"]).or_else(|| {
+        "muse" | "muse-code" => set(&["META_API_KEY"]).or_else(|| {
             let file = muse_auth_file(env, &home);
             if muse_providers(&file) == Some(true) {
                 return Some(signed_in(format!("{} signs in a provider", file.display())));
