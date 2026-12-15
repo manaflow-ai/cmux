@@ -62,6 +62,6 @@ pub fn with_verdicts(rows: &[HarnessHealth]) -> Vec<Value> {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "verdict_tests.rs"]
 mod tests;

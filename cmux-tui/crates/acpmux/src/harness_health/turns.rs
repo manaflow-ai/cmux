@@ -71,6 +71,6 @@ impl Program {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "turns_tests.rs"]
 mod tests;

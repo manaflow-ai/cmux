@@ -355,7 +355,7 @@ impl HealthService {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, acpmux_tests_harness, unix))]
 mod owner_only_tests {
     use super::*;
 

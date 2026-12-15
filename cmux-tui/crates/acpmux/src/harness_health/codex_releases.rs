@@ -191,6 +191,6 @@ pub(super) async fn fill_from(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "codex_releases_tests.rs"]
 mod tests;

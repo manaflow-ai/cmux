@@ -246,6 +246,6 @@ pub fn fixture(cell: &str) -> Result<Fixture, String> {
     Ok(fixture)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "matrix_tests.rs"]
 mod tests;

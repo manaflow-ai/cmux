@@ -17,6 +17,10 @@
 // helpers the other shards use are unused there.
 #![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "../test_shard_flags.rs"]
+mod test_shard_flags;
+
 /// This crate's directory, read when the code runs rather than when it compiles.
 ///
 /// Cargo and nextest set `CARGO_MANIFEST_DIR` for every test, bench and `cargo run`
