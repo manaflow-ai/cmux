@@ -53,7 +53,23 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // sign-in, so no value reaches a server the account lacks. Validated as a
     // comma list of ids.
     crate::hosted_mcp_select::SESSION_SERVERS_ENV,
+    // A Chief subagent's task, written to a file by the Chief host
+    // (optchat-chief subagents.rs `write_task_file`), so the tools it runs
+    // (`wt new`'s task-needs placement) read what the task must reach before
+    // the work starts. A path to data the agent reads, never one it runs or
+    // connects to. Validated as an absolute path with no `..` part.
+    TASK_FILE,
 ];
+
+/// The [`ALLOWED_KEYS`] entry naming a subagent's task file.
+pub const TASK_FILE: &str = "CMUX_TASK_FILE";
+
+/// An absolute path with no `..` part.
+fn is_task_file(value: &str) -> bool {
+    let path = std::path::Path::new(value);
+    path.is_absolute()
+        && path.components().all(|c| !matches!(c, std::path::Component::ParentDir))
+}
 
 /// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
 /// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
@@ -217,6 +233,13 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
             return Err(refusal(
                 "env.value_refused",
                 format!("env.{key} must be 64 hex digits"),
+                Some(key),
+            ));
+        }
+        if key == TASK_FILE && !is_task_file(value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be an absolute path with no `..`"),
                 Some(key),
             ));
         }

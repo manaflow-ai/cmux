@@ -73,7 +73,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`session_env.rs`). Per-session acpmux values
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
-pub(crate) const TURN_SCOPED_ENV: [&str; 18] = [
+pub(crate) const TURN_SCOPED_ENV: [&str; 19] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
     "SUBROUTER_SESSION_KEY",
     // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
@@ -88,6 +88,9 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 18] = [
     "CMUX_CHIEF_PARTICIPANT",
     // A Cloud chat's hosted MCP pick (session_env.rs, hosted_mcp_select.rs): that chat's alone.
     "CMUX_HOSTED_MCP_SERVERS",
+    // A Chief subagent's task file (session_env.rs): that subagent's alone, so a daemon its shell
+    // started never hands its task to every agent it runs.
+    "CMUX_TASK_FILE",
     // A coding agent's mark for the commands its tools run.
     "AI_AGENT",
     // A terminal agent's answer to cmux's tools (the `claude` shim): a daemon its shell started

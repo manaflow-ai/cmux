@@ -56,6 +56,26 @@ pub const MAX_TASKS: usize = 24;
 /// How many of one spawn's subagents start at once (`in_order`).
 pub const START_WORKERS: usize = 4;
 
+/// The session env key naming a local subagent's task file (acpmux
+/// session_env.rs ALLOWED_KEYS; cmux-infra wt_cli.py `TASK_FILE_ENV`).
+pub const TASK_FILE_ENV: &str = "CMUX_TASK_FILE";
+/// Longest session env value acpmux takes (session_env.rs MAX_VALUE_BYTES).
+const TASK_FILE_MAX_PATH: usize = 256;
+
+/// Writes `task` to `<folder>/.tasks/<name>.md`, the host's own subagent
+/// folder (never a user's spawn cwd), and answers its path for the session env.
+fn write_task_file(folder: &Path, name: &str, task: &str) -> Result<String, String> {
+    let dir = folder.join(".tasks");
+    let path = dir.join(format!("{name}.md"));
+    let shown = path.to_str().ok_or_else(|| format!("{} is not UTF-8", path.display()))?;
+    if !path.is_absolute() || shown.len() > TASK_FILE_MAX_PATH {
+        return Err(format!("{shown} is not an absolute path of at most {TASK_FILE_MAX_PATH} bytes"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::write(&path, task).map_err(|e| format!("{shown}: {e}"))?;
+    Ok(shown.to_owned())
+}
+
 /// `f` for each of `0..n` on up to `workers` threads, its results in index
 /// order; one at a time when there is one.
 pub fn in_order<T: Send>(n: usize, workers: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -1276,6 +1296,21 @@ impl Spawner {
             (goal && admitted.family == crate::acpmux::Family::Claude)
                 .then(|| crate::goal::MODEL.to_owned())
         });
+        // The task as a file the session names (CMUX_TASK_FILE), so the tools it
+        // runs place its work by what the task needs before the work starts:
+        // `wt new` reads it and refuses or re-places a host that cannot reach a
+        // fleet origin, gh or a host the task names (cmux-infra wt_cli.py
+        // `task_needs`). 2026-12-14, a109: its checkout went to a lane host with
+        // no fleet key and no working gh, and the run was wasted. Local only, like
+        // the rest of the session env.
+        let task_file = peer
+            .is_none()
+            .then(|| write_task_file(&self.settings.cwd, &format!("{}-{id}", s.prefix), task))
+            .and_then(|written| {
+                written
+                    .map_err(|e| (self.log)(&format!("the task file of {id}: {e}")))
+                    .ok()
+            });
         let spec = SessionSpec {
             name: format!("{}-{id}", s.prefix),
             cwd: s.cwd.clone(),
@@ -1301,6 +1336,7 @@ impl Spawner {
                 .iter()
                 .filter(|_| peer.is_none())
                 .map(|k| ("CMUX_WORKSPACE_ID".to_owned(), crate::workspaces::env_id(k)))
+                .chain(task_file.map(|f| (TASK_FILE_ENV.to_owned(), f)))
                 .collect(),
             fast: false,
             peer: peer.clone(),
