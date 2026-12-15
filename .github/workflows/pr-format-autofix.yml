@@ -1,21 +1,37 @@
 name: PR Format Autofix
 
-# Opt-in, fast, changed-files-only formatter for hookless/MCP-only agents (e.g., GitHub MCP
-# connectors without local pre-commit hooks or rustfmt/vp tooling).
+# Changed-files-only formatter, on for every pull request (Leo, 2026-12-01: "this is not an experiment.
+# dont do off by default"). It formats only the files the pull request changes: rustfmt on
+# `cmux-tui/**/*.rs` and `Native/OptChat/**/*.rs`, and the webviews formatter on changed webviews files
+# when the runner has one.
 #
-# Triggers ONLY when opted in:
-#   1. Applying the `autofix` label on a PR (read-only format job -> emits exact unified patch
-#      inside the `pr-format-autofix` Check Run + artifact, zero push secrets on pull_request).
-#   2. Dispatching this workflow manually or via GitHub MCP (`workflow_dispatch` with `pr=<N>`),
-#      which formats ONLY the PR's changed files and, when `push=true` on a same-repo PR with
-#      autofix App credentials available, pushes one clean formatting commit back to the PR branch.
+# How it runs:
+#   1. Every pull_request push (opened, synchronize, reopened, ready_for_review) into feat-cmux-next or main
+#      that touches those paths runs the read-only `format` job. It emits the exact unified patch in the
+#      `pr-format-autofix` Check Run and an artifact, with no secrets and a read-only token.
+#   2. When that patch is non-empty and the pull request's branch is in this repository, `dispatch-push`
+#      dispatches this workflow from the base branch (workflow_dispatch, `pr=<N>`, `push=true`,
+#      `head_sha=<the head it formatted>`). That run uses the base branch's copy of this file, formats again,
+#      re-checks the patch against the pull request's file list from the API, and pushes one formatting
+#      commit with the PR autofix App. Fork pull requests get the patch only: nothing pushes to a fork.
+#   3. Anyone can dispatch it by hand or via GitHub MCP with `pr=<N>`.
+#
+# Opt out: the `no-format-autofix` label on a pull request skips it (an edge case, such as a branch whose
+# formatting must stay byte-for-byte). vars.CMUX_PR_FORMAT_AUTOFIX_PUSH=0 keeps the patch but stops the
+# dispatch that pushes it, for every pull request.
 #
 # Security boundary:
 #   - All scripts come strictly from the base branch (`base/`), never the PR tree.
-#   - `push` NEVER runs on `pull_request` events (`github.event_name == 'workflow_dispatch'`).
+#   - `push` NEVER runs on `pull_request` events (`github.event_name == 'workflow_dispatch'`); the
+#     pull_request run's only write is `actions: write` on the one dispatch job, which reads no PR file.
+#   - `push` never writes main or feat-cmux-next, and only a same-repository pull request's branch.
 #   - `verify-patch` refuses any file outside the PR's own diff, any manifest/lockfile/.github/
 #     path, any symlink, rename, or file mode change.
-#   - Loop-proof: skips heads that already carry an `Autofix-Format-Run:` commit trailer.
+# No loop:
+#   - a head that carries an `Autofix-Format-Run:` commit trailer (every commit this workflow pushes) is
+#     skipped, so the push's own synchronize run formats nothing and dispatches nothing;
+#   - a dispatched run whose pull request moved past `head_sha` stops: the newer head's own run formats it;
+#   - the formatters are idempotent, so a formatted head yields an empty patch and no dispatch.
 on:
   workflow_dispatch:
     inputs:
@@ -28,9 +44,14 @@ on:
         required: false
         default: true
         type: boolean
+      head_sha:
+        description: Format only if the pull request's head is still this commit (set by dispatch-push)
+        required: false
+        default: ""
+        type: string
   pull_request:
     branches: [feat-cmux-next, main]
-    types: [labeled]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "cmux-tui/**/*.rs"
       - "Native/OptChat/**/*.rs"
@@ -40,7 +61,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: pr-format-autofix-${{ github.event.pull_request.number || inputs.pr || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'autofix' && format('-label-{0}', github.run_id) || '' }}
+  group: pr-format-autofix-${{ github.event.pull_request.number || inputs.pr || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -50,8 +71,8 @@ env:
 jobs:
   format:
     name: format changed files
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'autofix') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: opt-in formatter runs hosted on PR label for fast response
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'no-format-autofix')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: the per-PR formatter runs hosted for a fast response and its preinstalled rustfmt
     timeout-minutes: 10
     permissions:
       contents: read
@@ -85,6 +106,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_INPUT: ${{ inputs.pr }}
+          EXPECT_HEAD: ${{ inputs.head_sha }}
           PR_EVENT: ${{ github.event.pull_request.number }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -113,10 +135,19 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           else
             [[ "$PR_INPUT" =~ ^[0-9]+$ ]] || { echo "::error::inputs.pr must be a numeric pull request number"; exit 2; }
+            [[ -z "$EXPECT_HEAD" || "$EXPECT_HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::inputs.head_sha must be a full commit SHA"; exit 2; }
+            meta="$RUNNER_TEMP/pr-format-autofix-meta.txt"
             python3 -I base/scripts/cmux-next/pr_format_autofix.py resolve \
               --repo-slug "$GITHUB_REPOSITORY" \
               --pr "$PR_INPUT" \
-              --github-output "$GITHUB_OUTPUT"
+              --github-output "$meta"
+            head="$(sed -n 's/^head_sha=//p' "$meta")"
+            if [ -n "$EXPECT_HEAD" ] && [ -n "$head" ] && [ "$head" != "$EXPECT_HEAD" ]; then
+              # dispatch-push asked for the head it formatted; a newer push has its own pull_request run.
+              echo "::notice::PR #$PR_INPUT moved from ${EXPECT_HEAD:0:12} to ${head:0:12}; the newer head's run formats it."
+              sed -i 's/^already_autofix=.*/already_autofix=true/' "$meta"
+            fi
+            cat "$meta" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout PR head read-only
@@ -206,6 +237,35 @@ jobs:
           path: ${{ runner.temp }}/pr-format-autofix
           retention-days: 3  # retention-class: report
 
+  # Hands a same-repository pull request's patch to a trusted run: a workflow_dispatch of this file on the base
+  # branch, whose `push` job holds the App credentials. A dispatch is the one GITHUB_TOKEN event that starts
+  # a run. This job reads no file of the pull request and holds no secret; its only write is actions: write
+  # for the dispatch. vars.CMUX_PR_FORMAT_AUTOFIX_PUSH=0 turns it off.
+  dispatch-push:
+    name: dispatch format push
+    needs: [format]
+    if: ${{ github.event_name == 'pull_request' && !cancelled() && (vars.CMUX_PR_FORMAT_AUTOFIX_PUSH || '1') != '0' && needs.format.result == 'success' && needs.format.outputs.has_patch == 'true' && needs.format.outputs.same_repo == 'true' && needs.format.outputs.already_autofix != 'true' && needs.format.outputs.head_ref != 'main' && needs.format.outputs.head_ref != 'feat-cmux-next' }}
+    runs-on: ubuntu-24.04 # github-hosted-required: one REST call right after the hosted format job
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the trusted format push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ needs.format.outputs.pr }}
+          BASE_REF: ${{ needs.format.outputs.base_ref }}
+          HEAD_SHA: ${{ needs.format.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/pr-format-autofix.yml/dispatches" \
+              -f ref="$BASE_REF" -f "inputs[pr]=$PR_NUM" -f "inputs[push]=true" -f "inputs[head_sha]=$HEAD_SHA"; then
+            echo "Dispatched the format push for #$PR_NUM at ${HEAD_SHA:0:12} on $BASE_REF." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # A base without this workflow, or a transient API error: the patch stays in the Check Run.
+            echo "::notice::Could not dispatch the format push for #$PR_NUM; the patch is in the pr-format-autofix Check Run."
+          fi
+
   push:
     name: push format commit
     environment:
@@ -213,7 +273,7 @@ jobs:
       deployment: false
     needs: [format]
     # Strict token boundary: push ONLY runs on explicit workflow_dispatch, never on pull_request.
-    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && inputs.push && needs.format.result == 'success' && needs.format.outputs.has_patch == 'true' && needs.format.outputs.same_repo == 'true' && needs.format.outputs.already_autofix != 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && inputs.push && needs.format.result == 'success' && needs.format.outputs.has_patch == 'true' && needs.format.outputs.same_repo == 'true' && needs.format.outputs.already_autofix != 'true' && needs.format.outputs.head_ref != 'main' && needs.format.outputs.head_ref != 'feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted autofix App push credentials
     timeout-minutes: 5
     permissions:
