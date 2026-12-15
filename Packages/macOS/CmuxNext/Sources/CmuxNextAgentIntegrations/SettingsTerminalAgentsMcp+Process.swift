@@ -5,7 +5,7 @@ public import Foundation
 // `JSONValue`, and this file needs only the process runner and the login PATH.
 extension SettingsTerminalAgentsMcp {
     /// The env keys the agents read their config folder from (cmux-tui `mcp_install.rs` `Env`).
-    static let configKeys: Set<String> = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME"]
+    nonisolated static let configKeys: Set<String> = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME"]
 
     /// Runs the bundled CLI off the main actor with the login `PATH` a terminal has, so it finds the
     /// `claude`, `codex`, `opencode`, `gemini`, `cursor-agent` and `qwen` a terminal finds (an
