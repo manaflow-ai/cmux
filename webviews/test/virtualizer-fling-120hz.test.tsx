@@ -15,6 +15,9 @@ import { importWithDom } from "./support/importWithDom";
 
 // Loaded with a document in place (test/import-order-lint.test.ts): this file installs its own DOM per test.
 const { useChatVirtualizer } = await importWithDom(() => import("../src/ui/useChatVirtualizer"));
+const { writeScrollTop } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/scrollController"),
+);
 
 setDefaultTimeout(30_000);
 
@@ -235,4 +238,41 @@ test("useChatVirtualizer: large single-tick jump and bottom end-zone transitions
   expect(probe.current!.handle.scrollOffset).toBe(maxScroll);
   items = probe.current!.handle.virtualItems;
   expect(items[items.length - 1]!.index).toBe(ROW_COUNT - 1);
+});
+
+test("useChatVirtualizer: a programmatic glide (Jump to latest) forwards every offset, coalescing only the reader's own scroll", () => {
+  const { win, doc } = mountDom();
+  const probe: { current: Probe | null } = { current: null };
+  root = createRoot(doc.getElementById("root")!);
+  act(() => root!.render(<FlingHarness probe={probe} />));
+
+  const scroller = probe.current!.scroller!;
+  const totalSize = probe.current!.handle.totalSize;
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: VIEWPORT_HEIGHT });
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: totalSize });
+
+  // The reader wheels to the middle (native scroll events, which the cushion may coalesce)...
+  let offset = 6000;
+  act(() => {
+    scroller.scrollTop = offset;
+    scroller.dispatchEvent(new win.Event("scroll"));
+  });
+  for (let tick = 0; tick < 4; tick += 1) {
+    offset += 60;
+    act(() => {
+      scroller.scrollTop = offset;
+      scroller.dispatchEvent(new win.Event("scroll"));
+    });
+  }
+  // ...then Jump to latest glides through the transcript's one scroll writer in small steps (jumpWiring.ts
+  // rideToLatest, scrollMotion.ts animateScroll). The virtualizer must see each of them, or it keeps a stale
+  // offset through the glide and lands it late (chat-felt-scroll "jump to bottom" while streaming, PR #82751).
+  for (let step = 0; step < 12; step += 1) {
+    offset += 60;
+    act(() => {
+      writeScrollTop(scroller, offset, "glide");
+      scroller.dispatchEvent(new win.Event("scroll"));
+    });
+    expect(probe.current!.handle.scrollOffset).toBe(offset);
+  }
 });
