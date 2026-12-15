@@ -20,8 +20,17 @@ import QuartzCore
 /// - **Following.** How far the page is behind the newest row while it follows, and whether it
 ///   rests on the last row once the output stops.
 ///
+/// - **A mirror rebuilt under the page.** A reset and its replay (older rows fetched, a resize,
+///   a reattach) rebuild every row. The frames that pass meanwhile are counted: under a still
+///   of the page as it was (`heldFrames`), or with nothing over the rows being rebuilt
+///   (`bareFrames`, and `bareBlankFrames` of them mostly empty: what a person sees as a blink).
+/// - **Empty rows where the document has rows.** `emptyFrames`: over half of the rows a person
+///   reads are background; `leadingEmptyRowsMax`: the longest run of them from the top of the
+///   page; `topGapMaxPt`: how far below the top bar the document's first row rested.
+///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
-/// while a finger or a fling owned the page.
+/// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
+/// (a fetch asked, a reset, a replay parsed, a place restored), in the report's `timeline`.
 @MainActor
 public final class TerminalScrollProbe {
     public static var shared: TerminalScrollProbe?
@@ -51,6 +60,12 @@ public final class TerminalScrollProbe {
         public var signatures: [UInt64]?
         /// The screen's own state for the frames around a blank one (`trace`).
         public var note = ""
+        /// A reset's replay is being parsed (the layout waits for it).
+        public var replaying = false
+        /// A still of the page as it was stands over the rows.
+        public var held = false
+        /// The document's height in content points (its first row is at 0).
+        public var contentHeight: CGFloat = 0
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -92,11 +107,23 @@ public final class TerminalScrollProbe {
         var followBack = 0
         var followBackMaxPt = 0.0
         var compared = 0
+        var empty = 0
+        var leadingEmptyMax = 0
+        var topGapFrames = 0
+        var topGapMaxPt = 0.0
         /// CPU time of the whole process and of the main thread over the bucket's frames.
         var processCPU = 0.0
         var mainCPU = 0.0
     }
 
+    /// Frames while a mirror was rebuilt under the page.
+    private struct Swap {
+        var frames = 0, heldFrames = 0, bareFrames = 0, bareBlankFrames = 0
+        var ms = 0.0, bareMs = 0.0, longestBareMs = 0.0, bareRunMs = 0.0
+    }
+    private var swap = Swap()
+    private var timeline: [String] = []
+    private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
     /// Frames while a finger or a fling owned the page, by the bench's step.
     private var gestures: [String: Bucket] = [:]
@@ -133,6 +160,7 @@ public final class TerminalScrollProbe {
 
     public func start() {
         guard token == nil else { return }
+        startedAt = CACurrentMediaTime()
         token = FrameClock.shared.subscribe { [weak self] tick in self?.tick(tick) }
         // After the surface's own present handling (1_999_000) and before Core Animation's
         // commit (2_000_000): the frame and its place are the ones this commit shows.
@@ -151,6 +179,12 @@ public final class TerminalScrollProbe {
         observer = nil
         for waiter in settleWaiters { waiter.resume() }
         settleWaiters.removeAll()
+    }
+
+    /// Something the screen did, for the report's timeline (seconds since the probe started).
+    public func note(_ text: String) {
+        guard timeline.count < 600 else { return }
+        timeline.append(String(format: "%.3f %@%@ %@", CACurrentMediaTime() - startedAt, flooding ? "F" : "-", step.isEmpty ? "" : " [\(step)]", text))
     }
 
     /// Returns once the page is committed with no finger, fling or glide on it.
@@ -197,6 +231,23 @@ public final class TerminalScrollProbe {
             let waiters = settleWaiters
             settleWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
+        }
+        if let sample, sample.replaying || sample.held {
+            let ms = frame.interval * 1000
+            swap.frames += 1
+            swap.ms += ms
+            if sample.held {
+                swap.heldFrames += 1
+                swap.bareRunMs = 0
+            } else {
+                swap.bareFrames += 1
+                swap.bareMs += ms
+                swap.bareRunMs += ms
+                swap.longestBareMs = max(swap.longestBareMs, swap.bareRunMs)
+                if let empty = Self.emptyRows(sample), empty.rows > 0, empty.empty * 2 > empty.rows { swap.bareBlankFrames += 1 }
+            }
+        } else {
+            swap.bareRunMs = 0
         }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
@@ -260,6 +311,15 @@ public final class TerminalScrollProbe {
         }
         if sample.phase == .following {
             bucket.followLagRows.append(Double(max(0, sample.bottomY - sample.offsetY) / sample.cellHeight))
+        }
+        // Background where the document has rows, and the document's first row resting below the top bar.
+        if let empty = Self.emptyRows(sample), empty.rows > 0 {
+            if empty.empty * 2 > empty.rows { bucket.empty += 1 }
+            bucket.leadingEmptyMax = max(bucket.leadingEmptyMax, empty.leading)
+        }
+        if sample.phase != .interacting, -sample.legibleTop > 1.5 * sample.cellHeight {
+            bucket.topGapFrames += 1
+            bucket.topGapMaxPt = max(bucket.topGapMaxPt, Double(-sample.legibleTop))
         }
         // A page that follows only goes down: its top edge is on the last frame's row or a newer one
         // (a Jump to bottom that ended short of the newest rows went back up by the composer's height).
@@ -326,6 +386,28 @@ public final class TerminalScrollProbe {
         }
     }
 
+    /// Of the legible rows inside the document: how many, how many show only background, and the
+    /// run of those from the top. Nil without a pixel read.
+    private static func emptyRows(_ sample: Sample) -> (rows: Int, empty: Int, leading: Int)? {
+        guard let signatures = sample.signatures, sample.cellHeight > 0 else { return nil }
+        let top = max(sample.legibleTop, 0), bottom = min(sample.legibleBottom, sample.contentHeight)
+        let first = max(0, Int(ceil((top - sample.surfaceMinY) / sample.cellHeight)))
+        let last = min(signatures.count, Int(floor((bottom - sample.surfaceMinY) / sample.cellHeight)))
+        guard last > first else { return (0, 0, 0) }
+        let read = signatures[first..<last].filter { $0 != TerminalPresentMatch.unread }
+        guard read.count >= 6 else { return (0, 0, 0) }
+        let background = mostCommon(signatures[first..<last])
+        let empty = read.filter { $0 == background }.count
+        // One row alone is the most common of rows that all differ: not background.
+        guard empty > 1 else { return (read.count, 0, 0) }
+        var leading = 0
+        for signature in signatures[first..<last] {
+            guard signature == background else { break }
+            leading += 1
+        }
+        return (read.count, empty, leading)
+    }
+
     /// CPU seconds used so far by the process and by the calling (main) thread.
     private static func cpuSeconds() -> (process: Double, main: Double) {
         var usage = rusage()
@@ -367,6 +449,10 @@ public final class TerminalScrollProbe {
                 "misplacedFrames": bucket.misplaced,
                 "rowsCompared": bucket.compared,
                 "blankFrames": bucket.blank,
+                "emptyFrames": bucket.empty,
+                "leadingEmptyRowsMax": bucket.leadingEmptyMax,
+                "topGapFrames": bucket.topGapFrames,
+                "topGapMaxPt": round1(bucket.topGapMaxPt),
                 "processCPUmsPerS": bucket.seconds > 0 ? round1(bucket.processCPU * 1000 / bucket.seconds) : 0,
                 "mainCPUmsPerS": bucket.seconds > 0 ? round1(bucket.mainCPU * 1000 / bucket.seconds) : 0,
             ]
@@ -395,7 +481,13 @@ public final class TerminalScrollProbe {
                 "blankFrames": bucket.blank,
             ] as [String: Any]
         }
+        let rebuilt: [String: Any] = [
+            "frames": swap.frames, "heldFrames": swap.heldFrames, "bareFrames": swap.bareFrames,
+            "bareBlankFrames": swap.bareBlankFrames, "ms": swap.ms.rounded(), "bareMs": swap.bareMs.rounded(),
+            "longestBareMs": swap.longestBareMs.rounded(),
+        ]
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
+                "rebuilt": rebuilt, "timeline": timeline,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }

@@ -46,6 +46,14 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
 /// - `-CmuxMobileFloodBenchHost tab`: host the terminal as a workspace tab does (`TerminalTabPage`),
 ///   not on the DEBUG screen under a navigation bar.
+/// - `-CmuxMobileFloodBenchHistoryRows 9000` (agent): a session that was long before the phone
+///   opened it. The fake Mac holds that many rows of scrollback and answers as the real daemon
+///   does (`attach-replay-history-rows-v1`): the first attach gets the screen alone, each older
+///   fetch a second attach whose replay holds the rows asked for, and a resize a replay of the
+///   whole history (or of the window, for a phone that declares
+///   `attach-replay-history-window-v1`). The summary gets `history`: every attach and resize
+///   the fake answered. `-CmuxMobileFloodBenchLinkMs 25`: each answer waits this long (a link's
+///   round trip).
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -169,14 +177,16 @@ final class TerminalFloodBench {
             topline: topline,
             agentLiveRows: isAgent ? (liveRows > 0 ? liveRows : 24) : 0,
             agentLines: defaults.integer(forKey: "CmuxMobileFloodBenchAgentLines"),
-            agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz")
+            agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz"),
+            historyRows: isAgent ? defaults.integer(forKey: "CmuxMobileFloodBenchHistoryRows") : 0,
+            linkDelay: defaults.double(forKey: "CmuxMobileFloodBenchLinkMs") / 1000
         )
         daemon.probe = probe
         let daemon = daemon
         let session = DaemonTerminalSession(
             surface: 1,
-            open: { DaemonClient(channel: daemon.main, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) },
-            openInput: { DaemonClient(channel: daemon.lane, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) }
+            open: { DaemonClient(channel: daemon.openAttach(), eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) },
+            openInput: { DaemonClient(channel: daemon.openLane(), eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) }
         )
         model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "flood bench")
     }
@@ -351,6 +361,7 @@ final class TerminalFloodBench {
         summary["frameLog"] = CommandLine.arguments.contains("-CmuxMobileFrameLog")
         summary["host"] = TerminalFloodBenchRoot.hostsAsTab ? "tab" : "screen"
         summary["channels"] = ["main": daemon.main.counts(), "lane": daemon.lane.counts()]
+        if daemon.historyRows > 0 { summary["history"] = daemon.historyLog() }
         summary["connection"] = String(describing: model.connectionState)
         if let frames = Self.streamingFrameStats() { summary["streamingFrames"] = frames }
         for phase in TerminalScrollProbe.Phase.allCases {
@@ -532,8 +543,20 @@ final class FloodDaemon: @unchecked Sendable {
     let chunk: Int
     let topline: Bool
     var probe: TerminalBenchProbe?
-    let main: FloodChannel
+    /// The attach channel output goes out on: the newest one the fake answered an attach on.
+    var main: FloodChannel { channelLock.withLock { attachChannel } }
+    private var attachChannel: FloodChannel
+    private let channelLock = NSLock()
+    /// Every attach channel opened (history mode opens one per attach, as the phone's link does).
+    private var opened: [FloodChannel] = []
     let lane: FloodChannel
+    /// Rows of scrollback the Mac held before the phone attached (0: none, and no history answers).
+    let historyRows: Int
+    /// How long each answer waits (a link's round trip), seconds.
+    let linkDelay: Double
+    private let link = DispatchQueue(label: "flood-bench.link")
+    private var history: [[String: Any]] = []
+    private let started = CACurrentMediaTime()
     private let lock = NSLock()
     private var emitted = 0
     private var corpusOffset = 0
@@ -554,18 +577,67 @@ final class FloodDaemon: @unchecked Sendable {
     var emittedTotal: Int { lock.withLock { emitted } }
 
     init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0, agentLines: Int = 0,
-         agentHz: Int = 0) {
+         agentHz: Int = 0, historyRows: Int = 0, linkDelay: Double = 0) {
+        self.historyRows = agentLiveRows > 0 ? max(0, historyRows) : 0
+        self.linkDelay = max(0, linkDelay)
         self.agentLiveRows = agentLiveRows
         self.agentHz = agentHz > 0 ? agentHz : 30
         self.corpus = corpus.isEmpty ? FloodDaemon.generatedCorpus() : corpus
         self.bytesPerSecond = bytesPerSecond
         self.chunk = chunk
         self.topline = topline
-        main = FloodChannel(id: 1)
+        let first = FloodChannel(id: 1)
+        attachChannel = first
         lane = FloodChannel(id: 2)
-        main.onSend = { [weak self] line in self?.request(line, on: self?.main) }
+        first.onSend = { [weak self, weak first] line in self?.request(line, on: first) }
         lane.onSend = { [weak self] line in self?.request(line, on: self?.lane) }
         agentScreen.linesPerRender = max(0, agentLines)
+        if self.historyRows > 0 {
+            // The session as it was before the phone opened it: its rows are the Mac's alone.
+            agentScreen.keepsHistory = true
+            agentScreen.write(lines: self.historyRows)
+            _ = agentScreen.redraw(rows: agentLiveRows)
+        }
+    }
+
+    /// The channel of the next attach. A fake with history opens one per attach, as the phone's
+    /// link does: an older fetch is a second attach beside the first, which closes once the new
+    /// one is answered. Without history, the one channel the bench always had.
+    func openAttach() -> FloodChannel {
+        guard historyRows > 0 else { return main }
+        let channel = FloodChannel(id: 1)
+        channel.onSend = { [weak self, weak channel] line in self?.request(line, on: channel) }
+        channelLock.withLock { opened.append(channel) }
+        return channel
+    }
+
+    /// The input lane of the next attach (its own channel per attach with history, as `openAttach`).
+    func openLane() -> FloodChannel {
+        guard historyRows > 0 else { return lane }
+        let channel = FloodChannel(id: 2)
+        channel.onSend = { [weak self, weak channel] line in self?.request(line, on: channel) }
+        channelLock.withLock { opened.append(channel) }
+        return channel
+    }
+
+    /// Every attach and resize the fake answered: seconds since launch, what was asked, what went back.
+    func historyLog() -> [[String: Any]] { channelLock.withLock { history } }
+
+    private func note(_ entry: [String: Any]) {
+        var entry = entry
+        entry["t"] = ((CACurrentMediaTime() - started) * 1000).rounded() / 1000
+        channelLock.withLock { history.append(entry) }
+    }
+
+    /// An answer on its way back: now, or after the link's round trip (in order).
+    private func answer(_ body: @escaping @Sendable () -> Void) {
+        if linkDelay > 0 { link.asyncAfter(deadline: .now() + linkDelay, execute: body) } else { link.async(execute: body) }
+    }
+
+    private static func jsonLine(_ object: [String: Any]) -> Data {
+        var data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+        data.append(0x0A)
+        return data
     }
 
     /// 999-column lines (the input-lane flood) and a colored build log.
@@ -599,6 +671,7 @@ final class FloodDaemon: @unchecked Sendable {
             data.append(0x0A)
             return data
         }
+        if historyRows > 0, historyRequest(cmd, object, on: channel, reply: reply()) { return }
         switch cmd {
         case "attach-surface":
             // The agent workload answers like a Mac that takes the phone's size (a pane the phone
@@ -655,6 +728,77 @@ final class FloodDaemon: @unchecked Sendable {
             channel.push([reply()])
         }
     }
+
+    /// The requests a Mac with history answers its own way (`historyRows` > 0); false for the rest.
+    private func historyRequest(_ cmd: String, _ object: [String: Any], on channel: FloodChannel, reply: Data) -> Bool {
+        switch cmd {
+        case "set-client-info":
+            // A phone that declares the window gets its resizes' replays cut to it.
+            if (object["capabilities"] as? [String] ?? []).contains("attach-replay-history-window-v1") {
+                agentLock.withLock { declaresWindow = true }
+            }
+            answer { channel.push([reply]) }
+        case "identify":
+            let id = object["id"] as? String ?? ""
+            let identified = Self.jsonLine(["id": id, "ok": true, "data": ["capabilities": [
+                "attach-initial-size", "attach-replay-history-rows-v1", "attach-replay-history-window-v1",
+            ]]])
+            answer { channel.push([identified]) }
+        case "attach-surface":
+            let asked = object["replay_history_rows"] as? Int
+            let grid = (object["cols"] as? Int).flatMap { cols in (object["rows"] as? Int).map { [cols, $0] } }
+            answer { [self] in
+                agentLock.withLock {
+                    if let grid {
+                        agentGridNow = grid
+                        agentScreen.columns = grid[0]
+                    }
+                    windowRows = asked
+                    let replay = agentScreen.replay(historyRows: asked, screenRows: agentGridNow[1], liveRows: agentLiveRows)
+                    let data = Data(replay.text.utf8)
+                    var state: [String: Any] = ["event": "vt-state", "surface": 1, "cols": agentGridNow[0], "rows": agentGridNow[1],
+                                                "data": data.base64EncodedString()]
+                    if asked != nil { state["history_rows_omitted"] = replay.omitted }
+                    lock.withLock { emitted += data.count }
+                    note(["cmd": "attach", "asked": asked ?? -1, "sentRows": replay.rows, "omitted": replay.omitted, "bytes": data.count,
+                          "sized": grid != nil])
+                    channel.push([Self.jsonLine(state), reply])
+                    // Output goes to the new attach from here on, behind its replay.
+                    channelLock.withLock { attachChannel = channel }
+                }
+            }
+        case "resize-surface":
+            let cols = object["cols"] as? Int, rows = object["rows"] as? Int
+            answer { [self] in
+                channel.push([reply])
+                guard let cols, let rows else { return }
+                agentLock.withLock {
+                    // The lease refresh claims the same size again: the PTY does not resize.
+                    guard agentGridNow != [cols, rows] else { return }
+                    agentGridNow = [cols, rows]
+                    agentScreen.columns = cols
+                    // The whole history, as the daemon replays a resize; the window for a phone that declared it.
+                    let window = declaresWindow ? windowRows : nil
+                    let replay = agentScreen.replay(historyRows: window, screenRows: rows, liveRows: agentLiveRows)
+                    let data = Data(replay.text.utf8)
+                    var resized: [String: Any] = ["event": "resized", "surface": 1, "cols": cols, "rows": rows,
+                                                  "replay": data.base64EncodedString()]
+                    if window != nil { resized["history_rows_omitted"] = replay.omitted }
+                    lock.withLock { emitted += data.count + 2 }
+                    note(["cmd": "resize", "cols": cols, "rows": rows, "sentRows": replay.rows, "omitted": replay.omitted,
+                          "bytes": data.count, "window": window ?? -1])
+                    main.push([Self.jsonLine(resized)])
+                }
+            }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// The phone declared `attach-replay-history-window-v1`, and the rows its last attach asked for.
+    private var declaresWindow = false
+    private var windowRows: Int?
 
     /// A long session's history: `rows` lines of the agent's tool output, as fast as the phone reads them.
     /// Returns the bytes it sent.
@@ -747,6 +891,23 @@ struct AgentScreen {
     var columns = 80
     private var linesDue = 0
     private var line = 0
+    /// The Mac's scrollback is kept (`FloodDaemon.historyRows`): every line written above the live area, oldest first.
+    var keepsHistory = false
+    private(set) var history: [String] = []
+
+    /// A replay from a reset: the newest `historyRows` rows above the screen (nil: all of them),
+    /// the rest of the screen's rows, then the live area. With the history rows it sent and left out.
+    mutating func replay(historyRows: Int?, screenRows: Int, liveRows: Int) -> (text: String, rows: Int, omitted: Int) {
+        forgetDrawn()
+        let screen = max(0, screenRows - liveRows - 1)
+        let kept = min(history.count, historyRows.map { $0 + screen } ?? history.count)
+        let omitted = history.count - kept
+        var out = history.suffix(kept).joined(separator: "\r\n")
+        if kept > 0 { out += "\r\n" }
+        out += redraw(rows: liveRows)
+        return (out, kept, omitted)
+    }
+
     /// Rows the cursor was left above the end of the last render (it waits in the input box,
     /// as Claude Code's does, with the box's bottom edge and the hint row below it).
     private var parkedAbove = 0
@@ -799,7 +960,9 @@ struct AgentScreen {
         if drawn > 0 { out += "\u{1B}[G" }
         if tick > 0, tick % 45 == 0, !reply.isEmpty {
             paragraph += 1
-            out += "\u{1B}[1m\u{25CF}\u{1B}[22m " + reply.joined(separator: "\r\n  ").replacingOccurrences(of: "`", with: "") + "\r\n\r\n"
+            let text = "\u{1B}[1m\u{25CF}\u{1B}[22m " + reply.joined(separator: "\r\n  ").replacingOccurrences(of: "`", with: "")
+            out += text + "\r\n\r\n"
+            if keepsHistory { history += text.components(separatedBy: "\r\n") + [""] }
             reply.removeAll()
         }
         // A busy agent's tool output (a diff, a build log): every line differs from its neighbours.
@@ -807,7 +970,9 @@ struct AgentScreen {
             linesDue -= 1
             line += 1
             let mark = line % 5 == 0 ? "\u{1B}[31m-\u{1B}[39m" : "\u{1B}[32m+\u{1B}[39m"
-            out += "\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))\r\n"
+            let text = "\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))"
+            out += text + "\r\n"
+            if keepsHistory { history.append(text) }
         }
         let spinner = ["\u{00B7}", "\u{2722}", "\u{2733}", "\u{2736}", "\u{273B}", "\u{273D}"][tick % 6]
         let status = String("(\(tick / 30)s \u{00B7} \u{2191} \(tick * 13) tokens \u{00B7} esc to interrupt)".prefix(max(0, columns - 13)))

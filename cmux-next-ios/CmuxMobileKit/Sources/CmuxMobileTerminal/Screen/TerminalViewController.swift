@@ -352,6 +352,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probe.count(name, phase: probePhase)
     }
 
+    /// Something the screen did, for the probe's timeline (nothing without one).
+    private func probeNote(_ text: @autoclosure () -> String) {
+        guard let probe = TerminalScrollProbe.shared else { return }
+        probe.note(text())
+    }
+
+    /// The text of the first row a person reads, for the probe's timeline: the same row before a
+    /// rebuild and after it means the reader kept their place.
+    private var probeTopRow: String {
+        guard !model.isTUI, cell.height > 0, document != nil else { return "-" }
+        let row = originRow + Int(ceil(max(0, scrollView.contentOffset.y + scrollView.contentInset.top) / cell.height))
+        let text = rowReader.text(TerminalAbsoluteRow(row)) ?? "?"
+        return "top row \(row) '\(text.trimmingCharacters(in: .whitespaces).prefix(24))'"
+    }
+
     /// How the frames since the last sample were placed.
     private var placeDebug = ""
 
@@ -382,8 +397,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             phase: probePhase, skip: skip, offsetY: offset, bottomY: maxOffsetY, cellHeight: cell.height,
             presentedTop: presentedTop, surfaceMinY: surface.frame.minY, legibleTop: legibleTop, legibleBottom: legibleBottom,
             immutableBelow: max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows)), blank: legibleRowsBlank,
-            signatures: skip || band.isEmpty || !readRows ? nil
+            // A mirror being rebuilt with no still over it is read too: what a person sees meanwhile.
+            signatures: model.isTUI || freezeView != nil || document == nil || band.isEmpty || !readRows ? nil
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
+        sample.replaying = replayGate.isReplaying
+        sample.held = freezeView != nil
+        sample.contentHeight = scrollView.contentSize.height
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
         if readRows {
             sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
@@ -398,6 +417,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
     private func probeCount(_ name: String) {}
+    private func probeNote(_ text: @autoclosure () -> String) {}
+    private var probeTopRow: String { "" }
     #endif
 
     /// The launch marks' first typed key and its echo on screen (`LaunchMarks`).
@@ -1727,11 +1748,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // TerminalReadingMark); otherwise to the prompt. A place
                 // waiting for older rows is placed by this reset's replay.
                 olderRowsAsked = false
+                #if DEBUG
+                let resetTopRow = TerminalScrollProbe.shared == nil ? "" : probeTopRow
+                #else
+                let resetTopRow = ""
+                #endif
                 markReadingPosition()
                 // Held for the keyboard: the frame is held when it is fed.
+                let stillBefore = freezeView != nil
                 if replayHold.arrived(event, isTUI: model.isTUI, heldRows: tuiGridHold.heldRows, pageRows: tuiRows).takeHeldFrame {
                     freezeLastFrame()
                 }
+                probeNote(String(format: "reset: %@%@ state=%@ off=%.0f of %.0f, %d rows; mark %@; still %@",
+                                 scrollView.isTracking ? "finger down" : "no finger", scrollView.isDecelerating ? ", decelerating" : "",
+                                 String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total,
+                                 readingMark != nil ? "kept" : pendingRestore != nil ? "pending" : "none",
+                                 freezeView == nil ? "NONE" : stillBefore ? "kept from before" : "taken") + "; " + resetTopRow)
                 // Held already (a second reset, D4): the frame that releases
                 // it is one placed after this reset's replay.
                 placedSinceHold = false
@@ -2148,7 +2180,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         pendingRestore = nil
         olderRowsAsked = false
         readingMarkAwaitsReport = false
-        guard var restore = pending, !model.isTUI, !scrollView.isTracking, !scrollView.isDecelerating else { return }
+        guard var restore = pending, !model.isTUI, !scrollView.isTracking, !scrollView.isDecelerating else {
+            if pending != nil { probeNote("place DROPPED: the replay landed \(scrollView.isTracking ? "under a finger" : "mid-deceleration") (state=\(scroll.state))") }
+            return
+        }
         let total = scrollbar.total
         let reader = rowReader
         // Every row of the replay, read once (the whole-screen read is not
@@ -2168,10 +2203,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             let fromEnd = restore.mark.rowsFromEnd
             let loads = restore.olderLoads
             sizingLog.notice("reading mark \(fromEnd, privacy: .public) rows from the end, above the \(total, privacy: .public) replayed: older rows asked (\(loads, privacy: .public))")
+            probeNote("place \(fromEnd) rows from the end is above the \(total) replayed: older rows asked again (\(loads))")
             return
         }
         let placed = restore.mark
         sizingLog.notice("reading mark restored row \(placed.row, privacy: .public) -> \(anchor.row, privacy: .public) of \(total, privacy: .public)")
+        probeNote("place restored: row \(placed.row) -> \(anchor.row) of \(total)")
         scroll.restoreReading(anchor)
         restoredMark = (placed, anchor)
     }
@@ -2269,6 +2306,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + TerminalReplayGate.deadline) { [weak self] in
             guard let self, self.replayGate.expireIfOverdue(at: CACurrentMediaTime()) else { return }
             sizingLog.notice("replay gate expired at its deadline")
+            self.probeNote("replay gate expired at its deadline (2 s)")
             self.model.mirrorPlaced()
             self.outputSinceProbe = true
             self.updateDocument()
@@ -2318,12 +2356,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             model.mirrorPlaced()
             if let started = replayStartedAt {
                 sizingLog.notice("replay done bytes=\(self.replayBytes, privacy: .public) ms=\(Int((CACurrentMediaTime() - started) * 1000), privacy: .public)")
+                probeNote("replay parsed: \(replayBytes) bytes, \(Int((CACurrentMediaTime() - started) * 1000)) ms after its reset (state=\(scroll.state))")
                 replayStartedAt = nil
             }
             outputSinceProbe = true
             // Ghostty's next scrollbar report has the replay's row count.
             if restoreDue { readingMarkAwaitsReport = true }
             updateDocument()
+            probeNote(String(format: "replay laid out: state=%@ off=%.0f of %.0f, %d rows, restore %@; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total, readingMarkAwaitsReport ? "at the next report" : "none", probeTopRow))
             // The mirror was reset and replayed: an open find searches the new rows.
             finder.rowsReplaced()
         }
@@ -2384,6 +2424,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if restoring { restoreReadingMark() }
         updateDocument()
         if restoring { applyScroll() }
+        if restoring { probeNote(String(format: "after the replay's report: state=%@ off=%.0f of %.0f, %d rows; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, total, probeTopRow)) }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm scrollbar %@", debugState) }
         #endif
@@ -2527,6 +2568,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The new grid is presented: the area takes its rows in this pass,
         // with the still's removal (one commit).
         if areaSwapPending { swapArea() }
+        if freezeView != nil { probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state))") }
         freezeView?.removeFromSuperview()
         freezeView = nil
         freezeBatches = 0
@@ -3378,7 +3420,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // (`olderRowsWanted`), since the replay's reset would stop it.
         if scrollView.contentOffset.y < -scrollView.contentInset.top + scrollView.bounds.height {
             if scrollView.isTracking {
-                model.session.loadOlderHistory()
+                if model.session.loadOlderHistory() {
+                    probeNote(String(format: "older rows asked under a finger (off=%.0f, %d rows held)", scrollView.contentOffset.y, scrollbar.total))
+                }
             } else if scrollView.isDecelerating || fling != nil {
                 olderRowsWanted = true
             }
@@ -3470,7 +3514,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         olderRowsWanted = false
         guard !model.isTUI, cell.height > 0 else { return }
         if olderWanted, scrollView.contentOffset.y < -scrollView.contentInset.top + scrollView.bounds.height {
-            model.session.loadOlderHistory()
+            if model.session.loadOlderHistory() {
+                probeNote(String(format: "older rows asked as a fling ended (off=%.0f, %d rows held)", scrollView.contentOffset.y, scrollbar.total))
+            }
         }
         scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
         if measureAfterGesture {
