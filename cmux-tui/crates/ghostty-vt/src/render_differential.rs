@@ -325,6 +325,29 @@ fn first_row_difference(
     None
 }
 
+/// The fresh-read comparison ignores one known libghostty dirty-tracking gap:
+/// overwriting a wrapped wide char turns the previous row's blank spacer head
+/// narrow without dirtying that row, so a long-lived render state keeps the
+/// `SpacerHead` width (both the fast and the reference path; a blank either
+/// way). Fixed in manaflow-ai/ghostty-next#105; drop this once the
+/// ghostty-next pin includes it and un-ignore
+/// `tests::stale_spacer_head_after_overwriting_a_wrapped_wide_char`.
+fn without_known_dirty_gaps(rows: &[crate::render::RenderRow]) -> Vec<Vec<Cell>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    let mut cell = cell.clone();
+                    if cell.width == crate::render::CellWidth::SpacerHead && cell.text.is_empty() {
+                        cell.width = crate::render::CellWidth::Narrow;
+                    }
+                    cell
+                })
+                .collect()
+        })
+        .collect()
+}
+
 fn compare_frames(
     fast: &RenderFrame,
     reference: &RenderFrame,
@@ -347,7 +370,11 @@ fn compare_frames(
     }
     first_row_difference("fast vs reference frame", fast.styled_rows(), reference.styled_rows())
         .or_else(|| {
-            first_row_difference("fast vs fresh full read", fast.styled_rows(), fresh.styled_rows())
+            first_row_difference(
+                "fast vs fresh full read",
+                &without_known_dirty_gaps(fast.styled_rows()),
+                &without_known_dirty_gaps(fresh.styled_rows()),
+            )
         })
 }
 
@@ -445,67 +472,71 @@ pub fn check_bytes(data: &[u8]) -> Result<(), String> {
     check_program(&decode_program(data))
 }
 
-/// Shrinks a failing program to a locally minimal one (delta debugging over
-/// steps, then over each write's bytes) for crash triage: the result still
-/// fails [`check_program`], and removing any one step or written byte makes
-/// it pass.
+/// Shrinks a failing program for crash triage (ddmin over steps, then over
+/// each write's bytes, at most `MINIMIZE_TRIALS` runs): the result still
+/// fails [`check_program`].
 pub fn minimize_program(program: &RenderProgram) -> RenderProgram {
-    let fails = |p: &RenderProgram| check_program(p).is_err();
+    let mut trials = 0usize;
+    let mut fails = |p: &RenderProgram| {
+        trials += 1;
+        trials <= MINIMIZE_TRIALS && check_program(p).is_err()
+    };
     let mut best = program.clone();
     if !fails(&best) {
         return best;
     }
-    loop {
-        let mut changed = false;
-        let mut chunk = best.steps.len().max(1);
-        while chunk >= 1 {
-            let mut start = 0;
-            while start < best.steps.len() {
-                let mut trial = best.clone();
-                let end = (start + chunk).min(trial.steps.len());
-                trial.steps.drain(start..end);
-                if fails(&trial) {
-                    best = trial;
-                    changed = true;
-                } else {
-                    start += chunk;
-                }
+    let steps = ddmin(best.steps.clone(), |steps| {
+        fails(&RenderProgram { steps: steps.to_vec(), ..best.clone() })
+    });
+    best.steps = steps;
+    for index in 0..best.steps.len() {
+        let Some(RenderStep::Write(bytes)) = best.steps.get(index).cloned() else { continue };
+        let shrunk = ddmin(bytes, |bytes| {
+            let mut trial = best.clone();
+            if let Some(step) = trial.steps.get_mut(index) {
+                *step = RenderStep::Write(bytes.to_vec());
             }
-            chunk /= 2;
-        }
-        for index in 0..best.steps.len() {
-            let mut at = 0;
-            loop {
-                let Some(RenderStep::Write(bytes)) = best.steps.get(index) else { break };
-                if at >= bytes.len() {
-                    break;
-                }
-                let mut trial = best.clone();
-                if let Some(RenderStep::Write(bytes)) = trial.steps.get_mut(index) {
-                    bytes.remove(at);
-                }
-                if fails(&trial) {
-                    best = trial;
-                    changed = true;
-                } else {
-                    at += 1;
-                }
-            }
-        }
-        for (cols, rows) in [
-            (best.cols.saturating_sub(1).max(1), best.rows),
-            (best.cols, best.rows.saturating_sub(1).max(1)),
-        ] {
-            let trial = RenderProgram { cols, rows, ..best.clone() };
-            if (cols, rows) != (best.cols, best.rows) && fails(&trial) {
-                best = trial;
-                changed = true;
-            }
-        }
-        if !changed {
-            return best;
+            fails(&trial)
+        });
+        if let Some(step) = best.steps.get_mut(index) {
+            *step = RenderStep::Write(shrunk);
         }
     }
+    best
+}
+
+const MINIMIZE_TRIALS: usize = 4000;
+
+/// Zeller's ddmin, complement-only: drop chunks while `fails` holds.
+fn ddmin<T: Clone>(mut items: Vec<T>, mut fails: impl FnMut(&[T]) -> bool) -> Vec<T> {
+    let mut chunks = 2usize;
+    while items.len() >= 2 {
+        let size = items.len().div_ceil(chunks);
+        let mut reduced = false;
+        let mut start = 0;
+        while start < items.len() {
+            let end = (start + size).min(items.len());
+            let mut trial = items.clone();
+            trial.drain(start..end);
+            if fails(&trial) {
+                items = trial;
+                chunks = (chunks - 1).max(2);
+                reduced = true;
+                break;
+            }
+            start = end;
+        }
+        if !reduced {
+            if chunks >= items.len() {
+                break;
+            }
+            chunks = (chunks * 2).min(items.len());
+        }
+    }
+    if items.len() == 1 && fails(&[]) {
+        items.clear();
+    }
+    items
 }
 
 /// The worst-case programs named in `scripts/measure/worst-case-inputs.md`.
@@ -598,6 +629,45 @@ mod tests {
             steps.push(RenderStep::Frame);
         }
         assert_ok(check_program(&RenderProgram { cols: 20, rows: 4, scrollback: 1 << 16, steps }));
+    }
+
+    /// Minimal case of the divergence `fast_frames_match_reference` found
+    /// (PROPTEST_CASES=20000): fast and reference agree, a fresh read differs.
+    #[test]
+    #[ignore = "libghostty dirty gap; un-ignore with the ghostty-next pin that has manaflow-ai/ghostty-next#105"]
+    fn stale_spacer_head_after_overwriting_a_wrapped_wide_char() {
+        let w = |s: &str| RenderStep::Write(s.as_bytes().to_vec());
+        let steps = vec![
+            w("\x1b[?1049h"),
+            RenderStep::Frame,
+            w("\x1b[K日本語日本語"),
+            RenderStep::Frame,
+            w("\x1b[5X\x1b[?7l"),
+            RenderStep::Frame,
+            w("\r "),
+            RenderStep::Frame,
+        ];
+        let program = RenderProgram { cols: 3, rows: 3, scrollback: 0, steps };
+        let mut term = configured_terminal(&program).unwrap();
+        let mut state = RenderState::new().unwrap();
+        for step in &program.steps {
+            apply_to_terminal(step, &mut term).unwrap();
+            if *step == RenderStep::Frame {
+                state.update(&mut term).unwrap();
+                let frame = state.build_frame().unwrap();
+                let mut fresh = RenderState::new().unwrap();
+                let mut twin = configured_terminal(&program).unwrap();
+                for s in &program.steps {
+                    apply_to_terminal(s, &mut twin).unwrap();
+                    if std::ptr::eq(s, step) {
+                        break;
+                    }
+                }
+                fresh.update(&mut twin).unwrap();
+                let want = fresh.build_frame().unwrap();
+                assert_eq!(frame.styled_rows(), want.styled_rows());
+            }
+        }
     }
 
     #[test]
