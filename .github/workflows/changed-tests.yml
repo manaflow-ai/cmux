@@ -265,4 +265,4 @@ jobs:
           done
           [ "${#files[@]}" -gt 0 ] || { echo "every nightly-layout test already ran as a changed test"; exit 0; }
           pinned="$(bash scripts/ci/car-guard-python.sh)"
-          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run "${files[@]}"
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run ${files[@]+"${files[@]}"}
