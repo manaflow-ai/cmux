@@ -194,6 +194,8 @@ class ScopeTests(unittest.TestCase):
                 self.assertIn("--test FILE", err)
         _, err = self.run_check("cargo test -p big hub::inbox::tests::")
         self.assertIn("`cargo test --lib -p big hub::inbox::tests::` for unit tests", err)
+        _, err = self.run_check("cargo nextest run -p big x")
+        self.assertIn("`cargo nextest run --lib -p big x` for unit tests", err)
 
     def test_a_target_selector_or_a_small_crate_passes(self) -> None:
         for command in ("cargo test -p big --lib x", "cargo test -p big --test t3", "cargo test -p big --test=t3",

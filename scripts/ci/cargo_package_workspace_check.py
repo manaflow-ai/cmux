@@ -311,6 +311,8 @@ def scope(command: str, directory: str, root: Path) -> list[str]:
             if count <= MAX_INTEGRATION_TESTS:
                 continue
             at = own.index(sub) + 1
+            if sub == "nextest" and "run" in own[at:]:  # `cargo nextest run --lib`, never `nextest --lib run`
+                at = own.index("run", at) + 1
             lib = shlex.join([words[0], *args[:at], "--lib", *args[at:]])
             refusals.append(
                 f"`{shlex.join(words)}` builds all {count} integration-test binaries of {name} (tests/*.rs) plus its "
