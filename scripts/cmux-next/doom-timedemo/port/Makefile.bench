@@ -1,0 +1,41 @@
+# doom-bench: three binaries from one doomgeneric tree (macOS arm64).
+#   make -f Makefile.bench            -> doom-null doom-kitty doom-window Doom.app
+CC      = clang
+CFLAGS  = -O2 -g -arch arm64 -mmacosx-version-min=13.0 -DNORMALUNIX -D_DEFAULT_SOURCE \
+          -Wno-everything
+LIBS    = -lm
+OBJDIR  = build-bench
+
+SRC_DOOM = dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_main d_mode d_net f_finale f_wipe g_game hu_lib hu_stuff info i_cdmus i_endoom i_joystick i_scale i_sound i_system i_timer memio m_argv m_bbox m_cheat m_config m_controls m_fixed m_menu m_misc m_random p_ceilng p_doors p_enemy p_floor p_inter p_lights p_map p_maputl p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric dg_bench
+OBJS = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(SRC_DOOM)))
+
+all: doom-null doom-kitty doom-window Doom.app
+
+$(OBJDIR):
+	mkdir -p $(OBJDIR)
+
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/%.o: %.m | $(OBJDIR)
+	$(CC) $(CFLAGS) -fobjc-arc -c $< -o $@
+
+doom-null: $(OBJS) $(OBJDIR)/doomgeneric_null.o
+	$(CC) $(CFLAGS) $^ -o $@ $(LIBS)
+
+doom-kitty: $(OBJS) $(OBJDIR)/doomgeneric_kitty.o
+	$(CC) $(CFLAGS) $^ -o $@ $(LIBS)
+
+doom-window: $(OBJS) $(OBJDIR)/doomgeneric_cocoa.o
+	$(CC) $(CFLAGS) $^ -o $@ $(LIBS) -framework Cocoa -framework QuartzCore
+
+Doom.app: doom-window Info.plist
+	mkdir -p Doom.app/Contents/MacOS
+	cp doom-window Doom.app/Contents/MacOS/doom-window
+	cp Info.plist Doom.app/Contents/Info.plist
+	codesign --force --sign - Doom.app
+
+clean:
+	rm -rf $(OBJDIR) doom-null doom-kitty doom-window Doom.app
+
+.PHONY: all clean

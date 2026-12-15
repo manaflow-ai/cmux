@@ -30,6 +30,67 @@ pub struct RdDocument {
     pub current_display: Option<usize>,
     /// Answer: each display's CGDirectDisplayID, in `displays` order (macOS hosts).
     pub display_ids: Vec<u32>,
+    /// Offer: one window to show instead of a display (a CGWindowID on macOS, an X window id on
+    /// Linux): the app pane. The host streams that window alone and drives its app in the
+    /// background (cmux-rd-host `mac/input.rs` `Route::Window`). A host that predates it shows
+    /// the display.
+    pub window: Option<u32>,
+    /// Answer: the windows the viewer may pick one of (the serve line's `windows`), one
+    /// `a=cmux-rd-window-offer:` line each. An older viewer ignores them.
+    pub windows: Vec<DocWindow>,
+}
+
+/// One window a viewer may pick: its id, its size in pixels and its title.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocWindow {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub title: String,
+}
+
+impl DocWindow {
+    /// `ID WxH TITLE`, the title percent-encoded (a line holds no CR, LF or `%` unescaped).
+    pub fn text(&self) -> String {
+        let mut title = String::with_capacity(self.title.len());
+        for c in self.title.chars() {
+            match c {
+                '%' | '\r' | '\n' => {
+                    let mut buf = [0u8; 4];
+                    for b in c.encode_utf8(&mut buf).bytes() {
+                        title.push_str(&format!("%{b:02X}"));
+                    }
+                }
+                c => title.push(c),
+            }
+        }
+        format!("{} {}x{} {}", self.id, self.width, self.height, title)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(3, ' ');
+        let id = parts.next()?.parse().ok()?;
+        let (w, h) = parts.next()?.split_once('x')?;
+        let raw = parts.next().unwrap_or("");
+        let mut bytes = Vec::with_capacity(raw.len());
+        let mut it = raw.bytes();
+        while let Some(b) = it.next() {
+            if b == b'%' {
+                let hi = it.next()?;
+                let lo = it.next()?;
+                let hex = [hi, lo];
+                bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            } else {
+                bytes.push(b);
+            }
+        }
+        Some(Self {
+            id,
+            width: w.parse().ok()?,
+            height: h.parse().ok()?,
+            title: String::from_utf8(bytes).ok()?,
+        })
+    }
 }
 
 impl RdDocument {
@@ -69,6 +130,10 @@ impl RdDocument {
         if let Some(c) = self.current_display {
             lines.push(format!("a=cmux-rd-current:{c}"));
         }
+        if let Some(w) = self.window {
+            lines.push(format!("a=cmux-rd-window:{w}"));
+        }
+        lines.extend(self.windows.iter().map(|w| format!("a=cmux-rd-window-offer:{}", w.text())));
         lines.join("\r\n") + "\r\n"
     }
 
@@ -103,6 +168,8 @@ impl RdDocument {
                 }
                 "cmux-rd-encode-profile" => doc.encode_profile = Some(value.to_owned()),
                 "cmux-rd-current" => doc.current_display = value.parse().ok(),
+                "cmux-rd-window" => doc.window = value.parse().ok().filter(|&id: &u32| id != 0),
+                "cmux-rd-window-offer" => doc.windows.extend(DocWindow::parse(value)),
                 "cmux-rd-displays" => {
                     doc.displays = value
                         .split(',')

@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Doom (Freedoom, WASM)</title>
+<style>
+ body{margin:0;background:#111;color:#ccc;font:13px monospace}
+ canvas{display:block;width:960px;max-width:100vw;image-rendering:pixelated;background:#000;margin:0 auto}
+ #hud{text-align:center;padding:4px}
+</style>
+<canvas id="c" width="320" height="200" tabindex="0"></canvas>
+<div id="hud">loading... | arrows move, Ctrl fire, Space use, Shift run, Enter/Esc menu | <span id="fps"></span></div>
+<script>var Module={noInitialRun:true};</script>
+<script src="doom.js"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var td = q.get("timedemo");
+  var canvas = document.getElementById("c");
+  Module.canvas = canvas;
+  window.__fps = 0;
+  // live rendered-frames/s counter (frames counted in DG_DrawFrame)
+  var lastF = 0, lastT = performance.now();
+  setInterval(function () {
+    var now = performance.now(), f = window.__frames | 0;
+    window.__fps = (f - lastF) * 1000 / (now - lastT);
+    lastF = f; lastT = now;
+    document.getElementById("fps").textContent = window.__fps.toFixed(1) + " fps";
+  }, 500);
+
+  var map = {Enter:13,Escape:27,Tab:9,ArrowLeft:0xac,ArrowRight:0xae,ArrowUp:0xad,ArrowDown:0xaf,
+    ControlLeft:0xa3,ControlRight:0xa3,Space:0xa2,ShiftLeft:0x80+0x36,ShiftRight:0x80+0x36,
+    AltLeft:0x80+0x38,AltRight:0x80+0x38,Backspace:0x7f,Pause:0xff,Equal:0x3d,Minus:0x2d,
+    Comma:0xa0,Period:0xa1};
+  for (var i = 1; i <= 10; i++) map["F"+i] = 0x80 + 0x3a + i;
+  map.F11 = 0x80+0x57; map.F12 = 0x80+0x58;
+  function code(e) {
+    if (map[e.code] !== undefined) return map[e.code];
+    if (/^Key[A-Z]$/.test(e.code)) return e.code.charCodeAt(3) + 32;
+    if (/^Digit[0-9]$/.test(e.code)) return e.code.charCodeAt(5);
+    return 0;
+  }
+  function onkey(down) { return function (e) {
+    var k = code(e); if (!k || !Module.__keys) return;
+    Module.__keys.push((down << 8) | k); e.preventDefault();
+  }; }
+  window.addEventListener("keydown", onkey(1));
+  window.addEventListener("keyup", onkey(0));
+  canvas.focus();
+
+  fetch("freedoom1.wad").then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+    Module.FS.writeFile("/freedoom1.wad", new Uint8Array(buf));
+    var args = ["-iwad", "/freedoom1.wad", "-nosound", "-nomusic", "-nosfx"];
+    if (td) args.push("-timedemo", td);
+    document.getElementById("hud").firstChild.textContent = td ? "timedemo " + td + " running | " : "";
+    Module.callMain(args);
+  });
+})();
+</script>

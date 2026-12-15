@@ -17,8 +17,6 @@ const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// Frames closer than this, in points, are the same (the window server reports whole points,
 /// a scaled display halves).
 const SAME_POINTS: f64 = 0.5;
-/// Bundle identifiers of cmux's own apps; their windows are never offered.
-const OWN_BUNDLE_PREFIX: &str = "com.cmuxterm.";
 
 /// One window a viewer may pick: its CGWindowID, title, and the size its stream gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,11 +41,15 @@ pub struct Candidate {
 /// Whether a viewer may pick `c`: on screen, the normal layer, titled, and not one of this
 /// process's or cmux's own windows (`own_pids`: this process and its parent, the app that ran it).
 pub fn offered(c: &Candidate, own_pids: &[i32]) -> bool {
-    c.on_screen
-        && c.layer == 0
-        && c.title.as_deref().is_some_and(|t| !t.trim().is_empty())
-        && !own_pids.contains(&c.pid)
-        && !c.bundle.as_deref().is_some_and(|b| b.starts_with(OWN_BUNDLE_PREFIX))
+    // The app pane's rule, shared with the app and `cmux app-pane list` (cmux-rd-proto `app_pane`).
+    cmux_rd_proto::app_pane::offered(
+        c.on_screen,
+        c.layer,
+        c.title.as_deref(),
+        c.pid,
+        c.bundle.as_deref(),
+        own_pids,
+    )
 }
 
 /// A window's frame as the window server reports it.
@@ -147,6 +149,53 @@ pub fn frame(id: u32) -> Option<Frame> {
         cf::CFRelease(list);
         found
     }
+}
+
+/// The process that owns window `id` (the window server's kCGWindowOwnerPID); None when the
+/// window is gone. A window session posts its viewer's input to it (input.rs `Route::Window`).
+pub fn owner_pid(id: u32) -> Option<i32> {
+    // SAFETY: as in `frame`: a +1 array (or NULL) released below, its values borrowed from it.
+    unsafe {
+        let list = cg::CGWindowListCopyWindowInfo(sys::WINDOW_LIST_INCLUDING_WINDOW, id);
+        if list.is_null() {
+            return None;
+        }
+        let mut pid = None;
+        if cf::CFArrayGetCount(list) > 0 {
+            let info = cf::CFArrayGetValueAtIndex(list, 0);
+            let number = cf::CFDictionaryGetValue(info, cg::kCGWindowOwnerPID());
+            let mut value: i32 = 0;
+            if !number.is_null()
+                && cf::CFNumberGetValue(number, sys::CF_NUMBER_SINT32, (&raw mut value).cast()) != 0
+                && value > 0
+            {
+                pid = Some(value);
+            }
+        }
+        cf::CFRelease(list);
+        pid
+    }
+}
+
+/// The front app's pid (`NSWorkspace.frontmostApplication`), read right before a press; None
+/// when AppKit is not loaded in this process (the press then goes as to a background app).
+pub fn front_pid() -> Option<i32> {
+    let workspace_class = sys::class(c"NSWorkspace");
+    if workspace_class.is_null() {
+        return None;
+    }
+    let workspace = sys::send_id(workspace_class.cast(), c"sharedWorkspace");
+    if workspace.is_null() {
+        return None;
+    }
+    let app = sys::send_id(workspace, c"frontmostApplication");
+    if app.is_null() {
+        return None;
+    }
+    // SAFETY: -[NSRunningApplication processIdentifier] returns a pid_t.
+    let pid =
+        unsafe { msg::<unsafe extern "C" fn(Id, Sel) -> i32>()(app, sel(c"processIdentifier")) };
+    (pid > 0).then_some(pid)
 }
 
 /// Pixels per point of the display under the middle of `bounds` (the main display when no

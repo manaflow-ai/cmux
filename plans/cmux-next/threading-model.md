@@ -205,7 +205,7 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   `cmux.cloud.machine-io.stdin` (one Worker machine exec or file call's request into the bundled cmux's stdin,
   one thread per call: its pipe write blocks only it; it ends when the child has read the request or closed its
   stdin, and a kill at the call's deadline or a cancel closes it, so it never outlives the child; CloudMachineIO),
-  `com.cmuxterm.next.remote-fetch`, `cmux.remote-view.render`, `cmux.remote-view.rd-transport`,
+  `com.cmuxterm.next.remote-fetch`, `cmux.remote-view.render`, `cmux.remote-view.display-link` (one app pane's Thread, user-interactive, running only its CAMetalDisplayLink's run loop: each refresh it waits at most until the refresh's deadline for a decoded frame and one YUV draw's encode on the render queue; it holds one frame (the latest-frame mailbox), pauses after 30 refreshes with no frame, and ends with its presenter), `cmux.remote-view.rd-transport`,
   `cmux.remote-view.decode` (one remote view's decode pipeline actor, user-interactive, serial: it blocks only on
   a synchronous VideoToolbox decode of one access unit, a few ms; the transport's stream to it is bounded
   `bufferingNewest(8)`, so a slow decoder loses units and asks for a keyframe instead of queueing),

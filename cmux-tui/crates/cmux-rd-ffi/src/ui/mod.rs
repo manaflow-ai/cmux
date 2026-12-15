@@ -10,6 +10,7 @@
 //! - `toolbar`, `buttons`, `pane`, `pages`: the viewer chrome's enable and
 //!   label rules and layout math (`MacScreenToolbar`, `MacScreenButtons`,
 //!   `MacScreenPane`, `MacScreenPages`).
+//! - `appPane`: the app pane's offered windows and `app-pane open`'s window (`MacScreenLocalHost`).
 //! - `actions`, `card`, `home_sharing`, `viewer_look`: `MacScreenActions`,
 //!   `MacScreenCardView`, `MacScreenHomeView+Sharing`, `MacScreenViewerLook+*`.
 //!
@@ -19,6 +20,7 @@
 
 mod actions;
 mod agents;
+mod app_pane;
 mod buttons;
 mod card;
 mod home_sharing;
@@ -58,6 +60,7 @@ pub fn call(request: &[u8]) -> Value {
         "pane" => pane::handle(name, &args),
         "pages" => pages::handle(name, &args),
         "actions" => actions::handle(name, &args),
+        "appPane" => app_pane::handle(name, &args),
         "card" => card::handle(name, &args),
         "homeSharing" => home_sharing::handle(name, &args),
         "viewerLook" => viewer_look::handle(name, &args),

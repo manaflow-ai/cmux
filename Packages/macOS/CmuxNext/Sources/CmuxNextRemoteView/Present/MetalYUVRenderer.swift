@@ -71,25 +71,39 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
     /// Draws `frame` and presents it at the next refresh. Returns whether it drew, plus the new
     /// pixel size only when the frame size changed from the last presented frame.
     func renderFrame(_ frame: RemoteDecodedFrame) -> (rendered: Bool, changedSize: CGSize?) {
+        prepareLayer(for: frame)
+        guard let drawable = layer.nextDrawable() else { return (false, nil) }
+        return renderFrame(frame, into: drawable)
+    }
+
+    /// Sizes the layer's drawables and sets its colour space for `frame`. True when either changed, so a
+    /// drawable taken before this call (a display link's) is the old size.
+    @discardableResult
+    func prepareLayer(for frame: RemoteDecodedFrame) -> Bool {
         let buffer = frame.pixelBuffer
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         let framePrimaries = Self.primariesKind(for: buffer)
-        if lastDrawableSize != size || primariesKind != framePrimaries {
-            // An explicit transaction: this thread has no run loop to commit an implicit one.
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if lastDrawableSize != size {
-                lastDrawableSize = size
-                layer.drawableSize = size
-            }
-            if primariesKind != framePrimaries {
-                primariesKind = framePrimaries
-                layer.colorspace = CGColorSpace(name: framePrimaries.colorSpaceName)
-            }
-            CATransaction.commit()
+        guard lastDrawableSize != size || primariesKind != framePrimaries else { return false }
+        // An explicit transaction: this thread has no run loop to commit an implicit one.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if lastDrawableSize != size {
+            lastDrawableSize = size
+            layer.drawableSize = size
         }
-        guard let drawable = layer.nextDrawable(),
-              let commands = commandQueue.makeCommandBuffer(),
+        if primariesKind != framePrimaries {
+            primariesKind = framePrimaries
+            layer.colorspace = CGColorSpace(name: framePrimaries.colorSpaceName)
+        }
+        CATransaction.commit()
+        return true
+    }
+
+    /// Draws `frame` into `drawable` (the layer's, sized by ``prepareLayer(for:)``) and presents it. Returns
+    /// whether it drew, plus the new pixel size only when the frame size changed from the last presented frame.
+    func renderFrame(_ frame: RemoteDecodedFrame, into drawable: any CAMetalDrawable) -> (rendered: Bool, changedSize: CGSize?) {
+        let buffer = frame.pixelBuffer
+        guard let commands = commandQueue.makeCommandBuffer(),
               encodeDraw(buffer, into: drawable.texture, commands: commands) else { return (false, nil) }
         if let onPresented = frame.onPresented {
             // The viewer's Present stage: when the picture reached the glass (host time in
@@ -103,6 +117,7 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         }
         commands.present(drawable)
         commands.commit()
+        let size = frame.pixelSize
         if size != lastReportedSize {
             lastReportedSize = size
             return (true, size)

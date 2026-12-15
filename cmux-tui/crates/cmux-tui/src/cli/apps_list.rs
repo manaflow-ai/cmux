@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 
 use super::{GlobalArgs, OutputMode};
 
+/// `cmux app-pane list|open` (app_pane.rs), read before the `apps` verbs.
+#[path = "app_pane.rs"]
+mod app_pane;
+
 const USAGE: &str = "usage: cmux apps list [--installed] [--query TEXT] [--json]\n       cmux apps info <app | HOST/OWNER/REPO[/PATH][@REF]> [--json]\n       cmux apps update <app | HOST/OWNER/REPO[/PATH]> [--json]\n\n  list: every app in the App Store with its tier and install state.\n  info: one app's listing, the machines a deployed app runs on, and the scopes it asks for, with their risk class.\n        For a git repository: the app at the commit an install would pin, and its source.\n  update: an app installed from a git repository, at its newest release (or the head of the branch it follows);\n        cmux shows you the consent card again with the new commit and scopes.\n  Install and remove with `cmux apps install <app | github.com/OWNER/REPO[@REF]>` and `cmux apps remove <app>`:\n  cmux shows you a consent card and changes nothing until you confirm.";
 
 /// What the user asked for.
@@ -191,6 +195,9 @@ pub(super) fn info_text(detail: &Value) -> String {
 
 /// `cmux [global options] apps list|info ...` when `args` names it.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = app_pane::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, command_args) = super::parse_globals(args).ok()?;
     let rest = command_args.strip_prefix(&["apps".to_string()][..])?;
     if matches!(rest, [verb, flag] if (verb == "list" || verb == "info") && matches!(flag.as_str(), "-h" | "--help"))
