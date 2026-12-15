@@ -34,6 +34,18 @@ _NO_FREEZES.close()
 os.environ["GH_MERGE_GREEN_FREEZE_ISSUES"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_FREEZE_EVENTS"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_TEST"] = "1"
+# gh-merge-green merges only through `cmux-gh land OWNER/REPO#N --sha HEAD` (GH_MERGE_GREEN_LANDER; on a host, the
+# cmux-gh on PATH). No helper run reaches the real land: this stand-in makes the land's merge as each fixture's fake gh
+# answers it, marked GH_MERGE_VIA_LAND=1 so a fixture can tell it from a direct `gh pr merge`.
+_LANDER_DIR = tempfile.mkdtemp(prefix="gh-merge-green-lander-")
+_LANDER = os.path.join(_LANDER_DIR, "cmux-gh-land")
+with open(_LANDER, "w", encoding="utf-8") as _handle:
+    _handle.write("#!/bin/sh\n"
+                  "[ \"$1\" = land ] || exit 1\n"
+                  "ref=$2; [ \"$3\" = --sha ] || exit 2\n"
+                  "GH_MERGE_VIA_LAND=1 exec gh pr merge \"${ref##*#}\" --repo \"${ref%#*}\" --match-head-commit \"$4\" --squash\n")
+os.chmod(_LANDER, 0o755)
+os.environ["GH_MERGE_GREEN_LANDER"] = _LANDER
 HEAD = "a" * 40
 # Under GH_MERGE_GREEN_TEST the review receipt check reads GH_MERGE_GREEN_REVIEWS, never the
 # pull request. Every run gets an independent review's SHIP receipt on HEAD unless a test
@@ -538,7 +550,7 @@ class InstalledHelperRegression(unittest.TestCase):
             "if [ \"$1 $2\" = 'pr view' ]; then touch \"$MERGE_MARKER.viewed\"; "
             "printf '%s\\n' '{\"headRefOid\":\"" + HEAD + "\",\"baseRefName\":\"" + base + "\",\"state\":\"OPEN\",\"isCrossRepository\":" + json.dumps(is_cross_repository) + ",\"labels\":" + json.dumps([{"name": label} for label in labels]) + "".join("," + json.dumps(k) + ":" + json.dumps(v) for k, v in (pr_fields or {}).items()).replace("'", "'\\''") + "}'; exit 0; fi\n"
             "if [ \"$1 $2\" = 'pr comment' ]; then printf '%s\\n' comment >> \"$EVENT_LOG\"; exit 0; fi\n"
-            "if [ \"$1 $2\" = 'pr merge' ]; then printf '%s\\n' \"$*\" >> \"$MERGE_ARGS_LOG\"; printf '%s\\n' merge >> \"$EVENT_LOG\"; touch \"$MERGE_MARKER\"; exit 0; fi\n"
+            "if [ \"$1 $2\" = 'pr merge' ]; then printf '%s via=%s\\n' \"$*\" \"${GH_MERGE_VIA_LAND:+land}\" >> \"$MERGE_ARGS_LOG\"; printf '%s\\n' merge >> \"$EVENT_LOG\"; touch \"$MERGE_MARKER\"; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/check-runs'; then "
             + ("if [ -e \"$MERGE_MARKER.waited\" ]; then "
                "printf '%s\\n' " + later_payload + "; exit 0; fi; " if checks_after is not None else "")
@@ -768,6 +780,19 @@ class InstalledHelperRegression(unittest.TestCase):
             merge_args = (Path(directory) / "merge-args").read_text()
             self.assertIn("pr merge 42 ", merge_args + " ")
             self.assertIn("manaflow-ai/cmux", merge_args)
+
+    def test_the_merge_goes_only_through_cmux_gh_land_pinned(self):
+        """Every merge goes through `cmux-gh land OWNER/REPO#N --sha HEAD` (land_judge plus the controller row check),
+        never GitHub's merge itself: no `gh pr merge` of its own, no REST merge PUT."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            merges = (Path(directory) / "merge-args").read_text().splitlines()
+            self.assertEqual(len(merges), 1, merges)
+            self.assertTrue(merges[0].endswith(" via=land"), f"gh-merge-green merged directly, not through cmux-gh land: {merges[0]}")
+            self.assertIn(f"--match-head-commit {HEAD}", merges[0])
 
     def test_a_repo_alone_still_refuses_without_merging(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1474,27 +1499,27 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertIn("react-apps-check", result.stderr)
 
-    def test_feat_next_refuses_a_head_with_no_review_receipt(self):
-        """2026-10-21: cmux#22899 merged before its re-review, which then found cmux#22988, and
-        #22911 merged before its green run. Into feat-cmux-next a head merges only with an
-        independent review's SHIP receipt for that exact head, as next-autoland requires."""
+    def test_a_head_with_no_review_receipt_merges_with_a_note(self):
+        """Leo, 2026-12-13: "stop ... needing reviews".
+        A CLEAN pull request was refused for a review read. Only a review that says wait refuses;
+        no receipt (none, or one for an older head) is a note, and GitHub's branch protection is the gate."""
         old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
         for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
-            for full in (False, True):
-                with self.subTest(receipt=name, full=full), tempfile.TemporaryDirectory() as directory:
-                    marker = Path(directory) / "merged"
-                    result = self.run_helper(directory, marker, full=full, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
-                                             reviews=reviews)
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertFalse(marker.exists())
-                    self.assertIn("no SHIP review receipt", result.stderr)
-                    self.assertIn(f"Review (subagent, correctness first): SHIP at {HEAD}", result.stderr)
+            # The fast gate: FAST_GREEN is every check it reads (--full also waits on checks this fixture never ran).
+            with self.subTest(receipt=name), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         reviews=reviews)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
+                self.assertIn("no review receipt needed", result.stderr)
 
-    def test_override_cannot_waive_the_review_receipt(self):
+    def test_override_cannot_waive_a_review_that_says_wait(self):
+        block = reviews_fixture((f"Independent review (codex): BLOCK at {HEAD[:12]}: drops a lock", "2026-10-21T06:00:00Z"))
         with tempfile.TemporaryDirectory() as directory:
             marker, events = Path(directory) / "merged", Path(directory) / "events"
             result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
-                                     extra_args=("--override", self.OVERRIDE), event_log=events, reviews=reviews_fixture())
+                                     extra_args=("--override", self.OVERRIDE), event_log=events, reviews=block)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("no SHIP review receipt", result.stderr)
@@ -1535,7 +1560,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("review receipt", result.stderr)
 
-    def test_every_base_needs_a_review_receipt(self):
+    def test_no_base_needs_a_review_receipt(self):
         """2026-12-12: cmux-infra#6626 merged into main at 73a12743 with no review verdict at all: its
         router-review got no reviewer slot, the chain went on, and the receipt gate ran only into
         feat-cmux-next. A head merges into any base only with an independent SHIP for that exact head."""
@@ -1545,9 +1570,9 @@ class InstalledHelperRegression(unittest.TestCase):
                 with self.subTest(base=base, receipt=name), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
                     result = self.run_helper(directory, marker, full=False, base=base, reviews=reviews)
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertFalse(marker.exists())
-                    self.assertIn("no SHIP review receipt", result.stderr)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(marker.exists())
+                    self.assertIn("no review receipt needed", result.stderr)
 
     def test_main_merges_on_a_receipt_for_the_head(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2686,6 +2711,11 @@ class MergedHeadChecksRegression(unittest.TestCase):
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
                   partial=False, no_local_git=False, broken_origin=False, **kwargs):
         global HEAD
+        check_list = (helper_kwargs or {}).get("check_paths")
+        if check_list is not None:
+            # The check-path gate reads the list from local git first: the fixture base carries the one the fake
+            # API answers, as feat-cmux-next carries scripts/ci/check-paths.txt.
+            kwargs["base_files"] = {**(kwargs.get("base_files") or {}), "scripts/ci/check-paths.txt": check_list}
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         lazy = os.environ.get("GIT_NO_LAZY_FETCH")
         xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -3436,7 +3466,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                    "  land-judge (note): run 1 / 'lint': the classifier names no failing test for it\n")
 
     def refusal_line(self, result):
-        lines = [line for line in result.stderr.splitlines() if line.startswith("not merged: gh pr merge refused")]
+        lines = [line for line in result.stderr.splitlines() if line.startswith("not merged: cmux-gh land refused")]
         self.assertTrue(lines, result.stderr)
         return lines[-1]
 
@@ -3882,13 +3912,12 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
             calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
             return result, calls
 
-    def test_quota_error_uses_rest_for_metadata_and_merge_at_exact_head(self):
-        result, calls = self.run_rest_fixture(merge_args=("--squash",))
+    def test_quota_error_uses_rest_for_metadata_and_merges_only_through_the_land(self):
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), merge_quota=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any("repos/example/repo/pulls/123" in call for call in calls))
-        self.assertTrue(any("repos/example/repo/pulls/123/merge" in call for call in calls))
-        self.assertTrue(any("sha=" + HEAD in call for call in calls))
-        self.assertTrue(any("merge_method=squash" in call for call in calls))
+        self.assertFalse(any("pulls/123/merge" in call for call in calls), calls)
+        self.assertTrue(any(call.startswith("pr merge 123 ") and f"--match-head-commit {HEAD}" in call for call in calls))
 
     def test_a_busy_gh_quota_slot_is_waited_out_not_refused(self):
         # gh-quota refuses a read when both of the host's login slots stay busy for 10 s. That is a wait, not an
@@ -3921,7 +3950,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
     def test_a_commit_with_no_status_contexts_reads_as_zero_through_the_graphql_fallback(self):
         # GitHub answers status: null for a commit that has check runs but no
         # legacy status contexts. That is zero contexts, not an unreadable head.
-        result, calls = self.run_rest_fixture(merge_args=("--squash",), statuses_rest_error=True)
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), statuses_rest_error=True, merge_quota=False)
         self.assertNotIn("cannot read status contexts", result.stderr)
         self.assertTrue(any(call.startswith("api graphql") for call in calls))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3956,10 +3985,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertNotIn("restore GitHub API access", result.stderr)
         self.assertFalse(any(call.startswith("pr merge") for call in calls))
 
-    def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
+    def test_a_rate_limited_land_never_falls_back_to_a_rest_merge(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unsupported", result.stderr.lower())
+        self.assertFalse([line for line in result.stderr.splitlines() if line.startswith("gh-merge-green: merged")])
         self.assertFalse(any("pulls/123/merge" in call for call in calls))
 
     def test_quota_error_with_wrong_explicit_head_fails_closed(self):
@@ -3971,12 +4000,6 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertIn("not the expected " + "b" * 40, result.stderr)
         self.assertFalse(any("pulls/123/merge" in call for call in calls))
 
-    def test_quota_error_with_rest_failure_refuses_without_claiming_merge(self):
-        result, calls = self.run_rest_fixture(merge_args=("--squash",), rest_merge_error=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("rest merge failed", result.stderr.lower())
-        self.assertTrue(any("pulls/123/merge" in call for call in calls))
-
     def test_quota_error_on_graphql_and_rest_refuses_as_rate_limited(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash",), rest_quota=True)
         self.assertEqual(result.returncode, 75, result.stderr)
@@ -3985,18 +4008,19 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
 
     def test_rest_fork_metadata_accepts_explicit_exact_head_trust(self):
         result, calls = self.run_rest_fixture(
-            merge_args=("--trust-fork-head", HEAD, "--squash"), fork=True
+            merge_args=("--trust-fork-head", HEAD, "--squash"), fork=True, merge_quota=False
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any("pulls/123" in call for call in calls))
         self.assertTrue(any("pr comment" in call for call in calls))
 
-    def test_successful_graphql_merge_keeps_standard_merge_flags(self):
+    def test_merge_flags_are_named_and_not_passed_to_the_land(self):
         result, calls = self.run_rest_fixture(
             merge_args=("--merge",), metadata_quota=False, merge_quota=False
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any(call.startswith("pr merge") and "--merge" in call for call in calls))
+        self.assertIn("merge flags (--merge) are not passed on", result.stderr)
+        self.assertFalse(any(call.startswith("pr merge") and "--merge" in call.split() for call in calls))
         self.assertFalse(any("pulls/123/merge" in call for call in calls))
 
     def test_non_quota_graphql_error_does_not_fallback_to_rest(self):
