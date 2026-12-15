@@ -1,9 +1,29 @@
 {
   "app": "iphone",
   "caption": "On iPhone, Settings > Widgets: Chief builds a scoreboard from a sentence, then it shows at every Home Screen and Lock Screen size.",
-  "launch_args": ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "widgets", "-cmux-mobile-widgets-demo", "YES"],
+  "launch_args": [
+    "-cmux-mobile-tab",
+    "settings",
+    "-cmux-mobile-settings-page",
+    "widgets",
+    "-cmux-mobile-widgets-demo",
+    "YES"
+  ],
   "steps": [
-    {"title": "The request is typed and Chief builds the scoreboard", "wait": 7},
-    {"title": "The scoreboard counts, then every size", "wait": 7, "clip": true}
+    {
+      "title": "The request is typed and Chief builds the scoreboard",
+      "wait": 7
+    },
+    {
+      "title": "The scoreboard counts, then every size",
+      "wait": 7,
+      "clip": true
+    }
+  ],
+  "crop": [
+    0,
+    0,
+    1,
+    1
   ]
 }
