@@ -142,7 +142,10 @@ class RatchetResult:
         return [f for f in self.new if rule_blocks(self.policy, f.rule_id)]
 
     def failed(self) -> bool:
-        return bool(self.blocking_new() or self.fixed)
+        # A fixed finding the baseline still lists never fails (RFD 0023 section 4: mechanical work is done by a
+        # tool, not asked of a person): another PR's fix would otherwise turn every later run red. The PR autofix
+        # and `--write-baseline` shrink it.
+        return bool(self.blocking_new())
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -222,12 +225,12 @@ def format_result(result: RatchetResult, changed: bool) -> str:
         lines.append(f"cmux-doctor: refused: {len(blocking)} new finding(s) of a blocking rule {scope}. "
                      "Fix them; the backlog never blocks.")
     if result.fixed:
-        lines.append(f"cmux-doctor: refused: {len(result.fixed)} finding(s) fixed (thank you): shrink the baseline with "
-                     "`python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline` and commit baseline.tsv.")
+        lines.append(f"cmux-doctor: note: {len(result.fixed)} finding(s) fixed (thank you); baseline.tsv still lists them "
+                     "(`python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline` shrinks it; never blocks).")
     if not lines:
         lines.append(f"cmux-doctor: ratchet ok (no new findings {scope}, baseline current)")
     elif not result.failed():
-        lines.append("cmux-doctor: ratchet ok (warn-only rules above do not block)")
+        lines.append("cmux-doctor: ratchet ok (the lines above do not block)")
     return "\n".join(lines)
 
 

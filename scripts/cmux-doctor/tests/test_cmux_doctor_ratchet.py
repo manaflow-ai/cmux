@@ -67,13 +67,15 @@ class CompareTests(unittest.TestCase):
         result = ratchet.compare([f1, f2], base, POLICY, None)
         self.assertEqual([f.line for f in result.new], [9])
 
-    def test_fixed_finding_fails_until_baseline_shrinks(self) -> None:
+    def test_fixed_finding_is_reported_never_blocks(self) -> None:
         f = finding("unbounded-module-map", "a.ts", 1, "m")
         base = ratchet.load_baseline(pathlib.Path("/nonexistent"))
         base[ratchet.finding_key(f)] += 1
-        self.assertTrue(ratchet.compare([], base, POLICY, None).failed())
+        result = ratchet.compare([], base, POLICY, None)
+        self.assertEqual(len(result.fixed), 1)
+        self.assertFalse(result.failed())
         # A --changed run judges only the files it scanned: an untouched file's backlog is not "fixed".
-        self.assertFalse(ratchet.compare([], base, POLICY, {"other.ts"}).failed())
+        self.assertEqual(ratchet.compare([], base, POLICY, {"other.ts"}).fixed, [])
 
     def test_rename_is_moved_not_new(self) -> None:
         old = finding("json-stringify-equality", "old.ts", 1, "x")
@@ -145,11 +147,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1, bad.stdout)
         self.assertIn("new [block] json-stringify-equality webviews/src/new.ts:1", bad.stdout)
         self.assertIn("OOPS: webviews/src/new.ts:1 adds json-stringify-equality; fix: ", bad.stdout)
-        # Fixing the backlog: refused until the baseline shrinks, then green.
+        # Fixing the backlog: reported, never refused; --write-baseline shrinks it.
         (self.root / "webviews" / "src" / "new.ts").unlink()
         (self.root / "webviews" / "src" / "old.ts").write_text("export const same = 1;\n", encoding="utf-8")
         fixed = self.run_cli("--ratchet", "--changed", "--base", "main")
-        self.assertEqual(fixed.returncode, 1, fixed.stdout)
+        self.assertEqual(fixed.returncode, 0, fixed.stdout)
         self.assertIn("fixed, still in baseline.tsv", fixed.stdout)
         self.assertEqual(self.run_cli("--write-baseline").returncode, 0)
         self.assertNotIn("json-stringify-equality", self.baseline.read_text())
