@@ -430,12 +430,13 @@ fn profile_menu_rows() {
     assert!(menu.get("chiefPetSetting").is_none(), "the Chief pet is removed");
 }
 
+fn reply(request: Value) -> Value {
+    serde_json::from_str(&call(request.to_string().as_bytes())).unwrap()
+}
+
 /// The C ABI's one JSON call answers each op.
 #[test]
 fn call_answers_each_op() {
-    let reply = |request: Value| -> Value {
-        serde_json::from_str(&call(request.to_string().as_bytes())).unwrap()
-    };
     let menu =
         reply(json!({ "op": "menu_bar_items", "state": {}, "bound": ["quit"], "locale": "" }));
     assert_eq!(menu, json!({ "items": [{ "action": { "id": "quit", "symbol": "power" } }] }));
@@ -539,6 +540,30 @@ fn quit_completely_follows_quit_only_when_offered() {
     assert!(!off.iter().any(|id| id == "quitCompletely"));
     let on = ids(&items(json!({ "quitCompletely": true })));
     assert_eq!(on[on.len() - 2..], ["quit", "quitCompletely"]);
+}
+
+#[test]
+fn quit_completely_is_advertised_and_requires_a_binding() {
+    // Swift asks for menu action ids first, then sends back only the ids it binds.
+    let catalog = reply(json!({ "op": "menu_bar_action_ids" }));
+    let bound = catalog["ids"].as_array().unwrap();
+    assert!(bound.iter().any(|id| id == "quitCompletely"));
+    let rows = |enabled: bool, bound: &[Value]| {
+        let menu = reply(json!({
+            "op": "menu_bar_items",
+            "state": { "quitCompletely": enabled },
+            "bound": bound,
+            "locale": "",
+        }));
+        ids(menu["items"].as_array().unwrap())
+    };
+    let off = rows(false, bound);
+    assert_eq!(off.last().map(String::as_str), Some("quit"));
+    assert!(!off.iter().any(|id| id == "quitCompletely"));
+    let mut expected = off;
+    expected.push("quitCompletely".into());
+    assert_eq!(rows(true, bound), expected);
+    assert_eq!(rows(true, &[json!("quit")]), ["quit"]);
 }
 
 // MARK: - Chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of the

@@ -68,13 +68,22 @@ struct BackgroundReadyOffTests {
     }
 
     /// The menu bar menu ends with Quit, as before; Quit Completely follows it only while the setting is on.
-    @Test func theMenuBarMenuKeepsQuitLastWithTheSettingOff() {
+    @Test func theMenuBarMenuKeepsQuitLastWithTheSettingOff() throws {
         let quitRows = { (state: MenuBarMenuState) in
             MenuBarMenuSpec().items(for: state, isBound: { _ in true }).compactMap { item -> String? in
                 if case .action(let id, _, _) = item, id.rawValue.hasPrefix("quit") { id.rawValue } else { nil }
             }
         }
-        #expect(quitRows(MenuBarMenuState()) == ["quit"])
-        #expect(quitRows(MenuBarMenuState(quitCompletely: true)) == ["quit", "quitCompletely"])
+        let off = MenuBarMenuState()
+        let on = MenuBarMenuState(quitCompletely: true)
+        #expect(off.json["quitCompletely"] as? Bool == false)
+        #expect(on.json["quitCompletely"] as? Bool == true)
+        #expect(quitRows(off) == ["quit"])
+
+        // SwiftPM can link a catalog that knows the action but predates its menu placement.
+        // The Rust status_menus tests require the source catalog to advertise and place it.
+        let ids = try #require(ActionCatalogRust.call(["op": "menu_bar_action_ids"])?["ids"] as? [String])
+        let expected = ids.contains("quitCompletely") ? ["quit", "quitCompletely"] : ["quit"]
+        #expect(quitRows(on) == expected)
     }
 }
