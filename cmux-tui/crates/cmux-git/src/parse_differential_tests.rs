@@ -467,3 +467,82 @@ fn fuzz_regressions_replay() {
         }
     }
 }
+
+// MARK: Worst-case inputs (scripts/measure/worst-case-inputs.md)
+
+/// One file whose hunk body is `body_lines` lines (the section scan must skip it without
+/// splitting lines), and `sections` tiny sections after it (per-section overhead).
+fn worst_patch(body_lines: usize, sections: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(
+        b"diff --git a/big.rs b/big.rs\nindex 1111111..2222222 100644\n--- a/big.rs\n+++ b/big.rs\n@@ -1,1 +1,1 @@\n",
+    );
+    for i in 0..body_lines {
+        out.extend_from_slice(
+            format!("+line {i} with some text in it, long enough to be real\n").as_bytes(),
+        );
+    }
+    for i in 0..sections {
+        out.extend_from_slice(
+            format!("diff --git a/f{i} b/f{i}\nindex 1111111..2222222 100644\n--- a/f{i}\n+++ b/f{i}\n@@ -1 +1 @@\n-a\n+b\n")
+                .as_bytes(),
+        );
+    }
+    out
+}
+
+/// `n` NUL records cycling through every token length 0..=17, so delimiters land in every
+/// SWAR lane and most tokens straddle an 8-byte word.
+fn worst_nul_records(n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..n {
+        out.extend_from_slice(b"M\0");
+        out.extend(std::iter::repeat_n(b'p', i % 18));
+        out.push(0);
+    }
+    out
+}
+
+#[test]
+fn worst_case_inputs_match_reference() {
+    assert_diff_sections_same(&worst_patch(2_000, 200));
+    assert_nul_records_same(&worst_nul_records(5_000));
+}
+
+/// Fast vs reference time on the worst-case inputs at full size:
+/// `cargo test --release -p cmux-git --lib worst_case_bench -- --ignored --nocapture`.
+#[test]
+#[ignore = "bench: run by hand with --ignored --nocapture"]
+fn worst_case_bench() {
+    use std::time::Instant;
+    fn time(f: impl Fn()) -> u128 {
+        let mut best = u128::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            f();
+            best = best.min(start.elapsed().as_micros());
+        }
+        best
+    }
+    let big = worst_patch(1_000_000, 0);
+    let many = worst_patch(0, 100_000);
+    let nul = worst_nul_records(1_000_000);
+    for (name, bytes) in [("50 MB hunk body", &big), ("100k sections", &many)] {
+        let fast =
+            time(|| drop(std::hint::black_box(crate::parse::patches_and_fingerprints(bytes))));
+        let old = time(|| {
+            drop(std::hint::black_box(super::parse_reference::patches(bytes)));
+            drop(std::hint::black_box(super::parse_reference::blob_fingerprints(bytes)));
+        });
+        println!(
+            "patches+fingerprints {name} ({} KiB): fast {fast} us, reference {old} us",
+            bytes.len() / 1024
+        );
+    }
+    let fast = time(|| drop(std::hint::black_box(crate::parse::name_status(&nul))));
+    let old = time(|| drop(std::hint::black_box(super::parse_reference::name_status(&nul))));
+    println!(
+        "name_status 1M records ({} KiB): fast {fast} us, reference {old} us",
+        nul.len() / 1024
+    );
+}
