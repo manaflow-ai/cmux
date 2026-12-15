@@ -68,6 +68,7 @@ import { useHiddenRelease } from "./transcript/useHiddenRelease";
 import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
+import { firstChangedRow } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
 import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
@@ -107,11 +108,13 @@ import {
 } from "./conversation/followChase";
 import { shareFrameBudget, type FrameBudget, rowsMoved } from "./conversation/frameBudget";
 import { chatRenderPipeline } from "./chatRenderPipeline.experiment";
+import { exactKeptPrefix } from "./conversation/prefixFlatMap";
 import { settledBefore } from "./conversation/settledRowSkip";
 import { followMotion } from "./conversation/followMotion.experiment";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
+import { disclosureRows } from "./conversation/disclosureRows";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
@@ -283,6 +286,7 @@ import {
   type QueueDrawn,
   noQueue,
   drawnHeightOf,
+  drawnHeightFromEntry,
   collapsingRow,
   type DrawnHeights,
 } from "./transcript/drawnHeight";
@@ -879,6 +883,9 @@ function TranscriptView({
   loadThrough?: (seq: number) => Promise<boolean>;
   /// Asks for the chat's prompt index (hover or click on a pending tick): true once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Holds the record a kept place (`openAt.seq`) was made by, read before a reopened chat draws so
+  /// it opens at the place (direct.ts `openAround`); true once held.
+  openAround?: (seq: number) => Promise<boolean>;
   /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
   loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
@@ -2583,8 +2590,7 @@ function TranscriptView({
   else if (knownFor.current !== rows) {
     // Rows before the first changed one were all there last time.
     const previous = knownFor.current ?? [];
-    let from = 0;
-    while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
+    const from = firstChangedRow(previous, rows);
     rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first already-present row (a date divider moves to the
     // page's first turn, so use the first known row): those rows never take a live entrance. They draw
@@ -2667,8 +2673,7 @@ function TranscriptView({
   const committedRows = useRef<{ drawn: ChatRows; rows: readonly AcpmuxRow[] } | undefined>(undefined);
   useLayoutEffect(() => {
     const last = committedRows.current?.drawn === chatRowsDrawn ? committedRows.current.rows : NO_ROWS;
-    let from = 0;
-    while (from < rows.length && from < last.length && rows[from] === last[from]) from += 1;
+    const from = firstChangedRow(last, rows, rowsChange.current);
     for (let index = from; index < rows.length; index += 1) chatRowsDrawn.add(drawnKey(rows[index]!));
     committedRows.current = { drawn: chatRowsDrawn, rows };
   }, [rows, chatRowsDrawn]);
@@ -2731,7 +2736,7 @@ function TranscriptView({
           acpmuxPerf.timed("row.measure", () => drawnHeightOf(node)),
           actions,
           status,
-          collapsingRow(node),
+          collapsingRow(node, row?.kind),
           row,
         );
       };
@@ -2905,20 +2910,20 @@ function TranscriptView({
   }, [anchorFlow, holdFlow]);
   /// Reports the height `target` (a drawn row) lays out at now.
   const reportRow = useCallback(
-    (target: HTMLElement) => {
+    (target: HTMLElement, premeasured?: ReadonlyMap<HTMLElement, number | undefined>) => {
       const shown = rowsRef.current;
       const index = Number(target.getAttribute("aria-posinset")) - 1;
       const row = shown[index];
       // With the frame's own flag: a height reported without it is taken for a stale one.
       if (row && row.id === target.dataset.rowId) {
-        const measured = drawnHeightOf(target);
+        const measured = premeasured?.has(target) ? premeasured.get(target) : drawnHeightOf(target);
         reportDrawn(
           row.id,
           row.version,
           measured,
           keepsReplyRoom(row, nextDrawnRow(shown, index)),
           statusEdge(row, nextDrawnRow(shown, index), prevDrawnRow(shown, index)),
-          collapsingRow(target),
+          collapsingRow(target, row.kind),
           row,
         );
         const estimate = estimatedLayoutRef.current?.heights[index];
@@ -3077,12 +3082,19 @@ function TranscriptView({
             // A flowing drag's rows rewrap every frame at an unplaced width: read heights once, when the width
             // holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
-            const targets = (entries ?? []).map((entry) => entry.target as HTMLElement);
-            const measuredTargets = new Set(targets);
-            const measure = () => {
-              for (const target of measuredTargets) if (target.isConnected) reportRow(target);
+            const targets: HTMLElement[] = [];
+            const measuredTargets = new Set<HTMLElement>();
+            const entryHeights = new Map<HTMLElement, number | undefined>();
+            for (const entry of entries ?? []) {
+              const target = entry.target as HTMLElement;
+              targets.push(target);
+              measuredTargets.add(target);
+              if (target.isConnected) entryHeights.set(target, drawnHeightFromEntry(entry));
+            }
+            const measure = (premeasured?: ReadonlyMap<HTMLElement, number | undefined>) => {
+              for (const target of measuredTargets) if (target.isConnected) reportRow(target, premeasured);
             };
-            measure();
+            measure(entryHeights);
             discardEstimatedReports();
             // A late size change (a font loading) must not paint a frame of overlap first. Sizes
             // that did not change render nothing: a synchronous render here for nothing was the
@@ -4071,8 +4083,7 @@ function TranscriptView({
       !last.partial &&
       drawn.size > 0
     ) {
-      const limit = Math.min(rows.length, last.rows.length);
-      while (kept < limit && rows[kept] === last.rows[kept]) kept += 1;
+      kept = exactKeptPrefix(last.rows, rows);
       // A row after the kept ones can give the last kept reply its own action row (a steer or message after
       // it), so that reply is placed again, as layoutConversation estimates it again.
       let reply = kept - 1;
@@ -4658,7 +4669,10 @@ function TranscriptView({
       ? heldWarmAnchor(layout, rows, heldWarmAt.current)
       : warmAnchor(layout, rows, liveWarmAt, warmStep);
   heldWarmAt.current = sessionSwitched ? undefined : warmAt;
-  flingMount.current = warmOutrun && !sessionSwitched;
+  // Defer commit-time `drawnHeightOf` reads to ResizeObserver on fast wheel/trackpad fling ticks
+  // (not only full warm-outrun jumps), avoiding forced synchronous layouts in `useLayoutEffect`.
+  const flingStep = warmOutrun || (height > 0 && Math.abs(unplacedScroll.delta) >= Math.max(160, height * 0.25));
+  flingMount.current = flingStep && !sessionSwitched;
   // A chat's first followed frame (cold open, at its latest row) mounts only the rows it shows;
   // history above and warm rows are stand-ins at estimated boxes until that frame paints, then mount
   // in full (effect below). Built in the first commit they were about 3/4 of its render and page
@@ -7080,11 +7094,7 @@ function TranscriptView({
         return row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : undefined;
       },
       scrollBy: () => {},
-      rowsAfter: (rowId) => {
-        const ids = rowsRef.current.map((row) => row.id);
-        const at = ids.indexOf(rowId);
-        return at < 0 ? [] : ids.slice(at + 1);
-      },
+      rowsAfter: (rowId) => disclosureRows(rowsRef.current, rowId),
       // Rows under a disclosure play from where they were drawn to where the list places them (rowFlip.ts), one `MOTION_MS.micro` clock, read before the change. A fold at the very bottom moves the rows above instead (`bottomStackFold`): nothing here moves.
       capture: (rowId, ids) => {
         endRowFlip(rowFlip.current);

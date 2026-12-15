@@ -74,6 +74,10 @@ APP_TOKEN_EXEMPT = {
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
     ),
+    "nightly-next-deltas-publish": (
+        "uploads the deltas nightly-next-deltas signed and gives the live feed item its deltas with the nightly-next "
+        "R2 keys; it writes nothing to a release and sends no github.token"
+    ),
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"

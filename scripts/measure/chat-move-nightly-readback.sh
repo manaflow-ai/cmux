@@ -3,8 +3,9 @@
 # NIGHTLY, on a fleet Mac. The NIGHTLY DMG is copied into a side instance (its own bundle id, data, daemon
 # and config folder; the Mac's own apps are untouched), signed in with the step's own agent session
 # (cmux-ci run --sign-in agent; cloud-mvp-nightly-readback.py prepare puts its refresh token in the copy's
-# own token store file, never argv, environment or logs), with experiments.cloudToggle and cloud.autoCloud
-# on in the copy's own settings only. scripts/measure/chat-move-nightly-readback.py then drives the copy's
+# own token store file, never argv, environment or logs), with the Settings > Machines enrollment and placement
+# gates on, plus experiments.cloudToggle for the full journey, in the copy's own settings only. The
+# scripts/measure/chat-move-nightly-readback.py driver then drives the copy's
 # bundled `cmux` CLI: one chat on a small git folder, moved L->C, C->A, A->L, L->A, A->C, C->L with
 # `cmux chat move SESSION --on PLACE --json`, each move timed to the point where the same move answers
 # `already` (the chat's row reads that place), and one move by the chat's own agent (`cmux chat move --on

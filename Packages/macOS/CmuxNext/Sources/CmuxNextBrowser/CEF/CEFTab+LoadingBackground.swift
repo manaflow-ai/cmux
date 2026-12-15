@@ -163,19 +163,19 @@ extension CEFTab {
     func applyPageBackground(to targetBrowser: Int32? = nil) {
         applyHostBackdrop()
         guard let browser = targetBrowser ?? browserID, let shim = runtime.shim else { return }
-        let clear = showsPaneGround
+        let clear = showsPaneGround, sameBrowser = sentBackgroundBrowser == browser, sentClear = sameBrowser && seeThroughSent
         // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
         // already see-through gets no color on a theme or window background change. (The old color that
         // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
-        if targetBrowser != nil || !clear || !seeThroughSent {
-            if let pageThemeSurface {
-                _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-            } else {
-                _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+        if targetBrowser != nil || !clear || !sentClear {
+            let argb = pageBackgroundARGB(base: pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB)
+            if targetBrowser != nil || !sameBrowser || sentBackgroundARGB != argb {
+                _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
         }
-        if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
-        seeThroughSent = clear
+        if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
+            _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
+        }
     }
 
     /// The shared host view under the page window takes this tab's page

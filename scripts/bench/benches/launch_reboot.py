@@ -11,6 +11,7 @@ import shlex
 from pathlib import Path
 
 from benchlib.bench import Bench, BenchError, Context
+from benchlib.launch_preread import validate_report
 
 
 class LaunchReboot(Bench):
@@ -31,7 +32,19 @@ class LaunchReboot(Bench):
         if any(line.startswith("LB-FAIL ") for line in text.splitlines()):
             raise BenchError("launch-reboot: failed phase; no measurement imported")
         found = False
+        reports = set()
         for line in text.splitlines():
+            if line.startswith("LB-PREREAD-REPORT "):
+                # Split only the prefix. The JSON may contain spaces and shell metacharacters.
+                try:
+                    _, reboot, arm, payload = line.split(maxsplit=3)
+                    if arm != "arm=preread" or not reboot.startswith("reboot=") or not reboot[7:].isdigit():
+                        raise ValueError("invalid pre-read labels")
+                    validate_report(payload)
+                except ValueError as error:
+                    raise BenchError(f"launch-reboot: invalid pre-read report: {error}") from error
+                reports.add(reboot[7:])
+                continue
             # Only benchmark rows are shell's space-delimited key/value format.  Ignore
             # helper output first so an unrelated quoted line cannot make shlex fail.
             if not line.startswith(("LB-READ ", "LB-PREREAD ", "LB-LAUNCH ")):
@@ -40,6 +53,12 @@ class LaunchReboot(Bench):
             if not fields:
                 continue
             values = dict(item.split("=", 1) for item in fields[1:] if "=" in item)
+            if fields[0] == "LB-PREREAD" or values.get("arm") == "preread":
+                reboot = values.get("reboot")
+                if values.get("arm") != "preread" or reboot not in reports:
+                    raise BenchError("launch-reboot: missing pre-read report for this reboot")
+                if fields[0] == "LB-LAUNCH":
+                    reports.remove(reboot)
             label_keys = ("arm", "reboot", "file") if fields[0] == "LB-READ" else ("arm", "reboot")
             labels = {key: values[key] for key in label_keys if key in values}
             if fields[0] == "LB-PREREAD":

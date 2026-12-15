@@ -263,4 +263,53 @@ fn chat_move_is_this_move_and_waits_for_it_to_land() {
     let own = read(&["--on", "cloud", "--wait"], Some("01a2-own")).unwrap();
     assert_eq!(own.sessions, strings(&["01a2-own"]));
     assert!(read(&["--on", "cloud"], None).is_err(), "no SESSION and no own chat");
+
+    // Peer Mac targets via --to, --from, --cwd must not mask the self-session default.
+    let peer = read(&["--to", "peer-mac", "--dry-run"], Some("01a2-own")).unwrap();
+    assert_eq!(peer.sessions, strings(&["01a2-own"]));
+    assert_eq!(peer.machine, "peer-mac");
+    assert_eq!(peer.options, strings(&["--dry-run"]));
+
+    let back =
+        read(&["--from", "peer-mac", "--to", "local", "--cwd", "/work"], Some("01a2-own")).unwrap();
+    assert_eq!(back.sessions, strings(&["01a2-own"]));
+    assert_eq!(back.machine, "local");
+    assert_eq!(back.options, strings(&["--from", "peer-mac", "--cwd", "/work"]));
+
+    let auto = read(&["--to", "auto", "--carry-changes"], Some("01a2-own")).unwrap();
+    assert_eq!(auto.sessions, strings(&["01a2-own"]));
+    assert_eq!(auto.machine, "auto");
+    assert_eq!(auto.options, strings(&["--carry-changes"]));
+}
+
+#[test]
+fn move_and_teleport_default_to_own_session_for_peer_macs() {
+    let global = super::super::parse_globals(&strings(&["move"])).expect("globals").0;
+    let moved = parse_request_with_own(
+        Verb::Move,
+        &global,
+        &strings(&["--to", "peer-mac", "--dry-run"]),
+        Some("self-chat"),
+    )
+    .unwrap();
+    assert_eq!(moved.sessions, strings(&["self-chat"]));
+    assert_eq!(moved.machine, "peer-mac");
+    assert_eq!(moved.options, strings(&["--dry-run"]));
+
+    let on_alias = parse_request_with_own(
+        Verb::Teleport,
+        &global,
+        &strings(&["--on", "peer-mac"]),
+        Some("self-chat"),
+    )
+    .unwrap();
+    assert_eq!(on_alias.sessions, strings(&["self-chat"]));
+    assert_eq!(on_alias.machine, "peer-mac");
+
+    // Evacuate with no named sessions still defaults to --all-idle even inside a chat.
+    let evac =
+        parse_request_with_own(Verb::Evacuate, &global, &strings(&[]), Some("self-chat")).unwrap();
+    assert!(evac.all_idle);
+    assert!(evac.sessions.is_empty());
+    assert_eq!(evac.machine, "auto");
 }

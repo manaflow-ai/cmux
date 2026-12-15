@@ -153,12 +153,21 @@ public enum TerminalConnectionState: Sendable, Equatable {
 
     /// The composer notice once keys typed into this terminal reached the Mac
     /// (``TerminalSessionEvent/inputSent(bytes:)``): "keys were not sent" goes,
-    /// since the terminal answers again and the person has read it. It outlives
+    /// since the terminal answers again, but not before it was on screen for
+    /// ``inputNotSentNoticeHold`` (`shownFor`: how long it has been). It outlives
     /// the link's return on purpose (the lost keys are still news then). A
     /// notice about the composer's own send stays for the composer to clear.
-    public static func noticeAfterInputSent(_ notice: String?) -> String? {
-        notice == inputNotSentNotice ? nil : notice
+    public static func noticeAfterInputSent(_ notice: String?, shownFor: TimeInterval) -> String? {
+        notice == inputNotSentNotice && shownFor >= inputNotSentNoticeHold ? nil : notice
     }
+
+    /// How long "keys were not sent" stays whatever arrives (seconds). The next key that reached
+    /// the Mac used to take it down at once: someone still typing lost a key and could never read
+    /// that it happened (pair run L2, 2026-12-13: 1 of 50 keys dropped at a daemon restart, the
+    /// notice gone with the following key). A loss nobody can read is a silent one. It still goes
+    /// by itself after this when keys arrive (Aziz, 2026-12-12: it sat over a terminal that had
+    /// been working for 6 minutes), and at once when the person dismisses it.
+    public static let inputNotSentNoticeHold: TimeInterval = 8
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
 }

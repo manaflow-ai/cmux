@@ -135,7 +135,14 @@ impl Subject {
             family,
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()).or(copilot),
+            login: auth.and_then(|a| a.login.clone()).or(copilot).or_else(|| {
+                let path = profile.argv.first()?;
+                (id == "cursor"
+                    && Path::new(path).is_absolute()
+                    && Path::new(path).file_name()? == "agent"
+                    && crate::config::cursor_agent_launcher(path))
+                .then(|| format!("{} login", crate::run_elsewhere::shell_quote(path)))
+            }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -196,12 +203,15 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "codex" => "codex login",
         "claude" => "claude auth login",
         "gemini" => "gemini",
-        "copilot" => "copilot login",
-        // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
-        // starts that CLI, so keep the same command available to both health
-        // cards and `cmux harness login muse`.
-        "muse" => "muse login",
+        "copilot" | "github-copilot-cli" => "copilot login",
+        // Muse's CLI owns its sign-in; the ACP adapter starts that CLI.
+        "muse" | "muse-code" => "muse login",
+        // Prime Agent names no login command: its own app's /login signs in.
+        "prime" => "prime-agent",
         "opencode" => "opencode auth login",
+        "opencode-v2" => "opencode2 auth login",
+        "grok" => "grok login --device-auth",
+        "pi" => "pi-acp --terminal-login",
         // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
         "cursor" => "cursor-agent login",
         "antigravity" => "agy acp --login",
@@ -209,6 +219,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "unii" => crate::uniichat_endpoint::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
+        "deepseek" => "dsh web --port 0",
         "kiro" => "kiro-cli login",
         // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
         // `docs/cli-reference.md`, `commands/login.ts`).
@@ -600,7 +611,7 @@ impl HealthService {
                 // A copy saved before this binary's version rules (a dev build's
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
-                row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.refresh_outdated();
             }
             self.replace_rows(rows);
         }
@@ -765,8 +776,7 @@ impl HealthService {
                 }
                 _ => {}
             }
-            row.outdated =
-                matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.refresh_outdated();
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
@@ -901,12 +911,6 @@ impl Versions {
     }
 }
 
-/// `local_with` with no other subject to share a `--version` answer with.
-#[cfg(test)]
-fn local(s: Subject, home: &Path) -> HarnessHealth {
-    local_with(s, home, &Versions::default())
-}
-
 /// The part of a check that runs here: where the program is, how it was
 /// installed, its version (`versions`: this check's answers so far), its sign-in,
 /// and its update and login commands.
@@ -917,11 +921,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             crate::codex_bundle::resolve_now(&[s.program.clone(), "app-server".into()]).health()
         })
         .flatten();
-    let mut found = if Path::new(&s.program).is_absolute() {
-        Path::new(&s.program).is_file().then(|| s.program.clone())
-    } else {
-        crate::config::which(&s.program)
-    };
+    let mut found = probe::installed_program(&s);
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;
@@ -968,6 +968,10 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         _ if builtin.as_ref().is_some_and(|(auth, _)| *auth != Auth::SignedOut) => {
             builtin.unwrap_or((Auth::Unknown, None))
         }
+        Some(e) if crate::recovery::openclaw_gateway_not_started(&s.family, e) => (
+            Auth::SignedOut,
+            Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
+        ),
         Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired => {
             (auth_failure(e), Some(e.clone()))
         }

@@ -6,6 +6,11 @@ use super::{channel, latest};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// `local_with` with no other subject to share a `--version` answer with.
+fn local(s: Subject, home: &std::path::Path) -> HarnessHealth {
+    super::local_with(s, home, &super::Versions::default())
+}
+
 /// Hermes keeps its provider and model in ~/.hermes: `hermes model` picks
 /// them (an API key or a provider sign-in), which is the sign-in a Chief on
 /// Hermes needs.
@@ -17,6 +22,11 @@ fn hermes_signs_in_with_hermes_model() {
 #[test]
 fn muse_signs_in_with_the_official_cli() {
     assert_eq!(super::builtin_login("muse"), Some("muse login"));
+}
+
+#[test]
+fn deepseek_opens_dsh_web_sign_in() {
+    assert_eq!(super::builtin_login("deepseek"), Some("dsh web --port 0"));
 }
 
 /// Cursor found on PATH (no profile) still shows a Sign In: its CLI's own login.
@@ -70,7 +80,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
             probe_error: None,
         };
     let home = std::path::Path::new("/nonexistent-home");
-    let login = |s| super::local(s, home).login;
+    let login = |s| local(s, home).login;
     assert_eq!(
         login(subject("codex-work", "codex", &[("CODEX_HOME", "/Users/me/.codex-work")], None)),
         Some("CODEX_HOME=/Users/me/.codex-work codex login".into())
@@ -451,6 +461,78 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+#[test]
+fn discovered_harnesses_have_terminal_sign_in_commands() {
+    for (family, command) in [
+        ("grok", "grok login --device-auth"),
+        ("pi", "pi-acp --terminal-login"),
+        ("opencode", "opencode auth login"),
+        ("opencode-v2", "opencode2 auth login"),
+        ("antigravity", "agy acp --login"),
+        ("kiro", "kiro-cli login"),
+        ("openclaw", "openclaw onboard"),
+        ("gemini", "gemini"),
+        ("copilot", "copilot login"),
+        // Prime Agent signs in from its own app's /login (it names no login command).
+        ("prime", "prime-agent"),
+    ] {
+        assert_eq!(super::builtin_login(family), Some(command), "{family}");
+    }
+    assert_eq!(super::builtin_login("github-copilot"), None);
+}
+
+#[test]
+fn an_update_needs_a_newer_version_on_the_rescan() {
+    let old = Some("1.2.3");
+    for after in [None, Some(""), Some("0.0.0"), Some("1.2.3"), Some("1.2.2")] {
+        assert!(!super::probe::advanced(old, after));
+    }
+    assert!(super::probe::advanced(old, Some("1.2.4")));
+}
+
+#[test]
+fn opencode_updates_stay_in_the_installed_generation() {
+    for package in ["opencode-ai", "@opencode/cli", "opencode"] {
+        assert!(!super::probe::compatible_update(Some(package), Some("1.19.6"), Some("2.5.1")));
+        assert!(super::probe::compatible_update(Some(package), Some("2.5.0"), Some("2.5.1")));
+    }
+    assert!(super::probe::compatible_update(Some("openclaw"), Some("1.9"), Some("2.0")));
+}
+
+#[cfg(unix)]
+#[test]
+fn cursor_login_uses_only_its_verified_agent_symlink() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    let target = temp.path().join("cursor-agent");
+    std::fs::write(&target, "").unwrap();
+    let profile = serde_json::from_value(json!({"argv": [agent, "acp"]})).unwrap();
+    assert_eq!(Subject::of("cursor", &profile, None).unwrap().login, None);
+    symlink(&target, &agent).unwrap();
+    let login = Subject::of("cursor", &profile, None).unwrap().login.unwrap();
+    assert_eq!(login, format!("'{}' login", agent.display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_checks_the_cli_behind_the_adapter() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let adapter = dir.join("pi-acp");
+    let cli = dir.join("pi");
+    for (file, script) in [(&adapter, "exit 1"), (&cli, "echo 1.10.0")] {
+        std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let profile = serde_json::from_value(json!({"argv": [adapter], "env":{"PATH":dir}})).unwrap();
+    let row = local(Subject::of("pi", &profile, None).unwrap(), dir);
+    assert_eq!(row.version.as_deref(), Some("1.10.0"));
+    assert_eq!(row.path.as_deref(), cli.to_str());
+    assert_eq!(row.program, adapter.to_string_lossy());
+}
+
 /// Official Codex standalone installs (`~/.codex/packages/standalone/...`, including when
 /// `~/.codex` symlinks to `~/.codex.noindex`) are detected as `Channel::Native`, query
 /// OpenAI's release channel (`channels/latest`), and plan `codex update`.
@@ -594,4 +676,60 @@ fn live_models_cache_version_and_version_change_detection() {
     );
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A fresh OpenClaw install cannot start a chat: `openclaw acp` only bridges to a local Gateway,
+/// which nothing starts until `openclaw onboard` runs, so it exits at once and logs `ACP bridge
+/// failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is setup the
+/// person still owes, not a broken install or a network drop: the row reads signed out and offers
+/// the onboarding.
+#[cfg(unix)]
+#[test]
+fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
+    let root = std::env::temp_dir().join(format!("cmux-openclaw-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["openclaw", "opencode"] {
+        let program = bin.join(name);
+        std::fs::write(&program, "#!/bin/sh\necho 2026.12.10\n").unwrap();
+        let mut perms = std::fs::metadata(&program).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&program, perms).unwrap();
+    }
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".openclaw/logs")).unwrap();
+    let subject = |family: &str, error: Option<&str>| Subject {
+        copilot_cli: false,
+        codex_cli: false,
+        id: family.into(),
+        program: bin.join(family).display().to_string(),
+        family: family.into(),
+        check: vec![],
+        env: BTreeMap::from([("HOME".to_owned(), home.display().to_string())]),
+        login: None,
+        unresolved: vec![],
+        probe_error: error.map(str::to_owned),
+    };
+    let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
+    // Fresh install: no openclaw.json yet. Signed out, whatever the probe said.
+    for error in [None, Some("the harness exited before it answered initialize")] {
+        let row = local(subject("openclaw", error), &home);
+        assert_eq!(row.auth, Auth::SignedOut, "{error:?}");
+        assert_eq!(row.login.as_deref(), Some("openclaw onboard"));
+        assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
+    }
+    // Onboarded, but its Gateway is not running (`onboard --skip-daemon`): the bridge's refusal.
+    std::fs::write(home.join(".openclaw/openclaw.json"), "{}").unwrap();
+    let row = local(subject("openclaw", Some(refused)), &home);
+    assert_eq!(row.auth, Auth::SignedOut);
+    assert!(row.auth_detail.as_deref().is_some_and(|d| d.contains("openclaw onboard")));
+    // Onboarded with no error: nothing says it is signed out.
+    assert_ne!(local(subject("openclaw", None), &home).auth, Auth::SignedOut);
+    // OpenClaw's own model provider refusing a turn is a provider failure, never setup.
+    let provider = "API Error: Connection refused (ECONNREFUSED)";
+    assert_ne!(local(subject("openclaw", Some(provider)), &home).auth, Auth::SignedOut);
+    // Another harness's refused connection is a network failure, never a sign-in.
+    assert_ne!(local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
+    let _ = std::fs::remove_dir_all(&root);
 }

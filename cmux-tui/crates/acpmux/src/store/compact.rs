@@ -406,7 +406,7 @@ impl LocalStore {
         };
         let mut marker = Marker { last_seq, at: now_ms(), complete: false, stats: staged.stats };
         {
-            let mut writers = self.writers.lock_or_recover();
+            let mut writers = self.lock_writers();
             // Closed first: a write in flight to it finishes, and none lands until the renames
             // are done (a write runs under its segment's lock, not this one:
             // `store/segment_writer.rs`). Its next append opens the compacted segment, not the

@@ -521,14 +521,36 @@ def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], l
     return read
 
 
-def artifact_consumer_skipped(repo: str, token: str, run_id: str, attempt: str, name: str) -> bool:
+def read_tokens(token: str, spares: Iterable[str] = ()) -> list[str]:
+    """Pool tokens (GH_TOKEN_SPARES) first, then GH_TOKEN last, deduplicated and non-empty."""
+    ordered: list[str] = []
+    for candidate in (*spares, token):
+        if candidate and candidate not in ordered:
+            ordered.append(candidate)
+    return ordered
+
+
+def artifact_consumer_skipped(repo: str, token: str, run_id: str, attempt: str, name: str, *,
+                              spares: Iterable[str] = ()) -> bool:
     """Skip the handoff only on one unambiguous terminal job from the exact attempt."""
     if not run_id.isdecimal() or not attempt.isdecimal() or int(attempt) < 1:
         return False
+    tokens = read_tokens(token, spares)
+    if not tokens:
+        return False
     path = f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
-    try:
-        data = api(path, token, timeout=5)
-    except Exception:  # noqa: BLE001 - an unknown job state keeps the upload
+    data = None
+    for index, candidate in enumerate(tokens):
+        try:
+            data = api(path, candidate, timeout=5)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403, 429) and index + 1 < len(tokens):
+                continue
+            return False
+        except Exception:  # noqa: BLE001 - an unknown job state keeps the upload
+            return False
+    if data is None:
         return False
     jobs = data.get("jobs") if isinstance(data, dict) else None
     # A later page can contain another row with the same name. Keep the upload if this one read is incomplete.
@@ -698,7 +720,8 @@ def main(argv: list[str]) -> int:
     elif args.command == "download-artifact":
         download_artifact(args.repo, token, args.id, args.out, args.digest)
     elif args.command == "artifact-consumer-skipped":
-        return 0 if artifact_consumer_skipped(args.repo, token, args.run_id, args.attempt, args.job) else 1
+        spares = (os.environ.get("GH_TOKEN_SPARES") or "").split()
+        return 0 if artifact_consumer_skipped(args.repo, token, args.run_id, args.attempt, args.job, spares=spares) else 1
     elif args.command == "job-done":
         try:
             job = newest(run_jobs(args.repo, token, args.run_id, args.attempt)(), args.job)

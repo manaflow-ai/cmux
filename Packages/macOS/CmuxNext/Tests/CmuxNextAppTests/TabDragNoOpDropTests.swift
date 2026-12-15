@@ -38,6 +38,83 @@ import Testing
         #expect((harness.strip.newTabButton.layer?.animationKeys() ?? []).isEmpty, "the drop moved the + button")
     }
 
+    /// Drive the strip's actual release state, independent of pointer
+    /// hysteresis. A model change during the drag can shift the live source
+    /// index while the preview still targets the original numerical slot.
+    @Test func releaseAfterClosingAnEarlierTabCommitsTheVisibleCandidate() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let strip = harness.strip
+        let id = TabID("t2")
+        let start = strip.convert(try harness.point("t2"), from: nil)
+        strip.beginDrag(TabStripPress(id: id, start: start))
+        try #require(strip.drag != nil)
+        harness.model.tabs = ["t1", "t2", "t3"].map { TabItem(id: TabID($0), title: $0) }
+        harness.model.selectedID = TabID("t1")
+        strip.syncFromModel()
+        strip.drag?.currentIndex = 2
+        strip.endDrag()
+        #expect(harness.order == ["t1", "t3", "t2"])
+        try #require(harness.reorders.count == 1)
+        if case .reorder(let moved, let from, let to) = harness.reorders.first {
+            #expect(moved == id && from == 1 && to == 2)
+        } else { Issue.record("expected the single live-index reorder") }
+    }
+
+    @Test func releaseAtTheLiveSlotAfterAnEarlierCloseIsANoOp() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let strip = harness.strip
+        let start = strip.convert(try harness.point("t2"), from: nil)
+        strip.beginDrag(TabStripPress(id: TabID("t2"), start: start))
+        try #require(strip.drag != nil)
+        harness.model.tabs = ["t1", "t2", "t3"].map { TabItem(id: TabID($0), title: $0) }
+        harness.model.selectedID = TabID("t1")
+        strip.syncFromModel()
+        strip.drag?.currentIndex = 1
+        strip.endDrag()
+        #expect(harness.order == ["t1", "t2", "t3"])
+        #expect(harness.reorders.isEmpty)
+        #expect(strip.orderOverride == nil)
+    }
+
+    @Test func releaseClampsAnIndexPastTheShortenedStrip() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let strip = harness.strip
+        let id = TabID("t1")
+        let start = strip.convert(try harness.point("t1"), from: nil)
+        strip.beginDrag(TabStripPress(id: id, start: start))
+        try #require(strip.drag != nil)
+        harness.model.tabs = ["t1", "t2"].map { TabItem(id: TabID($0), title: $0) }
+        harness.model.selectedID = id
+        strip.syncFromModel()
+        strip.drag?.currentIndex = 3
+        strip.endDrag()
+        #expect(harness.order == ["t2", "t1"])
+        try #require(harness.reorders.count == 1)
+        if case .reorder(let moved, let from, let to) = harness.reorders.first {
+            #expect(moved == id && from == 0 && to == 1)
+        } else { Issue.record("expected the clamped live-index reorder") }
+    }
+
+    @Test func escapeAfterTheLiveOrderChangesSendsNoReorder() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let strip = harness.strip
+        let start = strip.convert(try harness.point("t2"), from: nil)
+        strip.beginDrag(TabStripPress(id: TabID("t2"), start: start))
+        try #require(strip.drag != nil)
+        harness.model.tabs = ["t1", "t2", "t3"].map { TabItem(id: TabID($0), title: $0) }
+        harness.model.selectedID = TabID("t1")
+        strip.syncFromModel()
+        strip.drag?.currentIndex = 0
+        strip.cancelDrag()
+        #expect(harness.order == ["t1", "t2", "t3"])
+        #expect(harness.reorders.isEmpty)
+        #expect(strip.drag == nil)
+    }
+
     // MARK: Torn off and brought back (the App's session cancels; the strip restores)
 
     @Test(arguments: [0, 1, 2]) func aTornOffTabBroughtBackReturnsAtItsSlotWithNoOpening(_ index: Int) throws {

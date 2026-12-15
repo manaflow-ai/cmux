@@ -61,7 +61,8 @@ async fn send_as(
     input.send(Message::request(2, method::SESSION_PROMPT, params).to_line()).await.unwrap();
     let mut accepted = Vec::new();
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(600), outgoing.recv()).await;
+        // Past the longest wait a prompt may declare (10 min), so a capped wait ends on its own.
+        let line = tokio::time::timeout(Duration::from_secs(3600), outgoing.recv()).await;
         let reply: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
         if reply.get("method") == Some(&json!(method::MUX_PROMPT_ACCEPTED)) {
             accepted.push(reply["params"].clone());
@@ -202,6 +203,49 @@ async fn the_apps_prompt_waits_on_its_request_through_a_minute_long_outage() {
     let line = back.await.unwrap();
     assert_eq!(line.pointer("/params/_meta/acpmux/promptId"), Some(&json!("prompt-app-outage")));
     assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent twice");
+}
+
+/// (2d) `acpmux run`, which reads the reply under its own `--timeout`, says how long it waits
+/// (`_meta.acpmux.linkWaitMs`): its prompt waits for the link that long, not the 8 s a sender
+/// that keeps a refused send gets. The remote-ssh-reconnect probe (2026-12-14): after a 150 s
+/// ssh drop the chat sent at network back was refused at 8.0 s while the link came back at
+/// 12.3 s, and its `run --timeout 60` exited 1 with time to spare.
+#[tokio::test(start_paused = true)]
+async fn a_cli_run_waits_for_the_link_as_long_as_it_waits_for_the_reply() {
+    let (hub, peer) = hub_with_peer();
+    let back = link_back_after(&hub, &peer, Duration::from_secs(12));
+    let mut params = prompt("prompt-cli-run");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(60_000);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    let reply = reply.expect("refused while the link came back within the run's own wait");
+    assert_eq!(reply["stopReason"], "end_turn", "{reply}");
+    assert!(took >= Duration::from_secs(12) && took < Duration::from_secs(60), "{took:?}");
+    let line = back.await.unwrap();
+    assert_eq!(line.pointer("/params/_meta/acpmux/promptId"), Some(&json!("prompt-cli-run")));
+    assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent twice");
+}
+
+/// (2e) A declared wait still ends: a link that stays down past it refuses the run's prompt as
+/// unreachable at its end (retryable, nothing sent), and a wait longer than the cap is held to it.
+#[tokio::test(start_paused = true)]
+async fn a_cli_runs_declared_link_wait_ends_and_is_capped() {
+    let (hub, peer) = hub_with_peer();
+    let mut params = prompt("prompt-cli-run-down");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(20_000);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    let e = reply.expect_err("a link down past the declared wait took the prompt");
+    assert_eq!(reason(&e), Some("peer_unreachable"), "{e}");
+    assert_eq!(e.pointer("/data/retryable"), Some(&json!(true)), "{e}");
+    assert!(took >= Duration::from_secs(20) && took < Duration::from_secs(21), "{took:?}");
+    let mut params = prompt("prompt-cli-run-cap");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(u64::MAX);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    assert_eq!(reason(&reply.expect_err("took the prompt")), Some("peer_unreachable"));
+    let cap = Duration::from_secs(10 * 60);
+    assert!(took >= cap && took < cap + Duration::from_secs(1), "{took:?}");
+    link_up(&hub, &peer).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent after its refusal");
 }
 
 /// (3) A peer that is removed while a prompt waits for it refuses at once: no wait out.

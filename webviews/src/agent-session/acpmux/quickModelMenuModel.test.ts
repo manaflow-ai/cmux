@@ -53,3 +53,38 @@ test("uniqueHarnesses keeps gemini and antigravity separate when both share the 
   expect(isEffortOption({ id: "thinking_level" })).toBe(true);
   expect(isEffortOption({ id: "thought_level" })).toBe(true);
 });
+
+test("automation setModel routes effort through thinking_level even without thought_level category", async () => {
+  const { setModel } = await import("./automation");
+  const calls: Array<{ method: string; params: Record<string, unknown> | undefined }> = [];
+  const res = await setModel(
+    {
+      snapshot: () =>
+        ({
+          catalog: [
+            {
+              id: "antigravity",
+              name: "Antigravity",
+              models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
+            },
+          ],
+          summary: {
+            harness: "antigravity",
+            configOptions: [{ id: "thinking_level", currentValue: "medium", options: [{ value: "high" }] }],
+          },
+        }) as never,
+      call: async (method, params) => {
+        calls.push({ method, params });
+      },
+      selectSession() {},
+      openDiff() {},
+    },
+    "gemini-4-neon",
+    "high",
+  );
+  expect(res).toEqual({ model: "gemini-4-neon", effort: "high" });
+  expect(calls).toEqual([
+    { method: "chat.model", params: { modelId: "gemini-4-neon" } },
+    { method: "chat.effort", params: { configId: "thinking_level", value: "high" } },
+  ]);
+});

@@ -16,6 +16,7 @@ fn claims(permission: RelayPermission, role: RelayRole) -> RelayTicketClaims {
         expires_at_unix: 100,
         grant: None,
         region: None,
+        home: None,
     }
 }
 

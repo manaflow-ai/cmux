@@ -147,6 +147,11 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// up with it (false). While it reads, the chat shows what it already has (kept rows) or a
     /// loading state, never the empty new-chat screen (``AgentChatStore/isLoadingHistory``).
     case historyLoading(Bool)
+    /// The source's read of the chat from the Mac is failing on a link that is up (the words to
+    /// say), or is not failing any more (nil: it caught up, or the link dropped and the
+    /// connection's own line speaks). A state the source takes back, unlike ``clientError(_:)``,
+    /// which answers something the person did and stays until they dismiss it or send again.
+    case loadFailed(String?)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
     /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows

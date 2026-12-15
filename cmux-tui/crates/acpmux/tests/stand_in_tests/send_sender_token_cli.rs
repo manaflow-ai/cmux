@@ -47,7 +47,7 @@ fn cli_from(dir: &Path, args: &[&str], token: Option<&str>, from_env: Option<&st
     cmd.args(args)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(crate::daemon_env::chat_folder(&dir));
+        .current_dir(crate::daemon_env::chat_folder(dir));
     cmd.env_remove("ACPMUX_SENDER_TOKEN").env_remove("ACPMUX_FROM");
     if let Some(token) = token {
         cmd.env("ACPMUX_SENDER_TOKEN", token);

@@ -311,6 +311,46 @@ class ArtifactHandoffTest(unittest.TestCase):
                 self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
                 self.assertEqual(api.call_count, 1)
 
+    def test_cli_tries_pool_spares_before_job_token_and_falls_through_on_403(self) -> None:
+        seen = []
+        refusal = self.enterContext(urllib.error.HTTPError("", 403, "Forbidden", None, io.BytesIO()))
+
+        def fake_api(path: str, token: str, *, timeout: float = 30):
+            seen.append((path, token, timeout))
+            if token == "pool1":
+                raise refusal
+            return {"total_count": 1, "jobs": [self.skipped]}
+
+        with patch.dict("os.environ", {"GH_TOKEN": "job", "GH_TOKEN_SPARES": "pool1 pool2",
+                                       "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", side_effect=fake_api):
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        self.assertEqual(
+            seen,
+            [
+                ("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100", "pool1", 5),
+                ("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100", "pool2", 5),
+            ],
+        )
+
+    def test_cli_falls_back_to_job_token_when_all_spares_are_rate_limited(self) -> None:
+        seen = []
+        limit = self.enterContext(urllib.error.HTTPError("", 429, "Too Many Requests", None, io.BytesIO()))
+
+        def fake_api(_path: str, token: str, *, timeout: float = 30):
+            seen.append(token)
+            if token != "job":
+                raise limit
+            return {"total_count": 1, "jobs": [self.skipped]}
+
+        with patch.dict("os.environ", {"GH_TOKEN": "job", "GH_TOKEN_SPARES": "pool1 pool2",
+                                       "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", side_effect=fake_api):
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        self.assertEqual(seen, ["pool1", "pool2", "job"])
+
 
 class PoolDecisionsTest(unittest.TestCase):
     """The pool's retry route and aggregator (2026-12-04): a host problem moves a major to another host; a fail never
@@ -637,6 +677,7 @@ exit 0
         live.wait()
         # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
         # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        # short knob: 0 skips the slot wait: the dead holder slot is taken in the pass that frees it, no bound on a real call.
         run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)
@@ -712,7 +753,7 @@ exit 0
                 self.wfile.write(body)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.shutdown)
         runner_temp = self.dir / "runner-temp"
         runner_temp.mkdir(exist_ok=True)
