@@ -124,7 +124,8 @@ const TURN_GATED: [&str; 23] = [
 
 /// Section 9's subagent tools, answered by the host (subagents.rs).
 pub trait Orchestrator: Send + Sync {
-    /// Starts one subagent per task, in `cwd` when it exists on this host;
+    /// Starts one subagent per task, in `cwd` when it exists on this host
+    /// (a missing or empty `cwd` starts none and says how to make it);
     /// answers their ids, each one's workspace (or why it has none) and the
     /// directory they run in.
     fn spawn(&self, tasks: Vec<String>, cwd: Option<String>) -> Result<String, String>;
