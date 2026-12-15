@@ -12,6 +12,7 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
 import type { AcpmuxRow } from "../model";
+import { Tooltip } from "../../../ui/Tooltip";
 import { FollowArmOverride } from "./followArmOverride";
 import { followMotion, type FollowMotionArm } from "./followMotion.experiment";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, type ScriptedView } from "./scriptedTurn";
@@ -36,9 +37,11 @@ function ArmCell({ arm, run, view }: { arm: FollowMotionArm; run: number; view: 
           {label}
           {arm === followMotion.defaultArm ? " (ships today)" : ""}
         </span>
-        <span className="follow-motion-preview__note" title={description}>
-          {description}
-        </span>
+        <Tooltip label={description}>
+          <span className="follow-motion-preview__note" aria-label={description}>
+            {description}
+          </span>
+        </Tooltip>
       </figcaption>
       <FollowArmOverride.Provider value={arm}>
         <div className="acpmux-shell">
