@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49671905595",
+  "recorded_at": "2026-12-15T23:26:07Z",
+  "reason": "cmux-tui 6cabcbe7980e changes the image's cmux-tui (pinned f24825695818)",
+  "dry_run": false,
+  "cmux_tui": "6cabcbe7980e84b12a9f90886cc6b37fc02c10e5",
+  "fixes": [
+    {
+      "sha": "3a59d2bcbe5489fc68430d63aff6f494f02094e1",
+      "mergedAt": "2026-12-15T22:46:29Z",
+      "subject": "acpmux layers: twelve modules placed by their true files go to hub (base-up 178 -> 115) (#84877)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T23:26:07Z",
+    "snapshot_id": "sh-16f1fc68411c4c84ac9ee4e647efac57",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49671905595): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9eb5f72bc227a6bf191ca46012af6b0937ff1d01",
+    "image": "cloud-native-auto-6cabcbe7-49671905595-1",
+    "revision": "ci-49671905595-1",
+    "at": "2026-12-15T23:26:07Z"
+  },
+  "rolled_back": false
+}
