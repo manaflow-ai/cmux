@@ -157,13 +157,15 @@ import Testing
         session.macID = "mac-studio"
         let sync = ChiefHistorySync()
         session.historySync = sync
+        watchQuestions(session, counts)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief", keptBytes: kept, keptScope: scope)
+        session.use(backend)
+        // The session makes a new store for each backend: watched before `use`, the store
+        // watched was the one it replaced, and every count of changes read 0.
         _ = session.store.addObserver { change in
             counts.changes.append("\(change)".prefix(24).description)
             if case .live = change { counts.lives += 1 }
         }
-        watchQuestions(session, counts)
-        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief", keptBytes: kept, keptScope: scope)
-        session.use(backend)
         let key = try #require(session.chiefTarget)
         try await waitUntil("the newest page") { session.store.hasLoadedNewest }
         counts.changes = []
@@ -353,7 +355,8 @@ import Testing
             #expect(page.messages == 50)
             #expect(page.attachments == 10)
             #expect(page.changedMessages == 0, "a message with no bytes to read changed: \(page.differingFields)")
-            #expect(page.liveChanges <= page.attachments, "\(page.liveChanges) changes of the transcript for \(page.attachments) attachments read")
+            // One for each attachment read, and one for the Mac's copy of the page.
+            #expect(page.liveChanges <= page.attachments + 1, "\(page.liveChanges) changes of the transcript for \(page.attachments) attachments read")
             #expect(page.photosShown == 5, "every photo of the page shows once it is read")
             #expect(page.postersShown == 5, "every video of the page shows its poster once it is read")
         }
