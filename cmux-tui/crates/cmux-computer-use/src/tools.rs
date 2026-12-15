@@ -15,6 +15,8 @@ pub const TOOL_PREFIX: &str = "cu";
 /// (`CallContext::tag`). The bridge takes it out of the arguments and keeps it
 /// for the session's later calls.
 pub const CURSOR_TAG_ARG: &str = "cursor_tag";
+/// The acting calls' wait for a window another agent holds ([`crate::leases`]).
+pub const WAIT_ARG: &str = "wait_ms";
 
 /// An agent cursor tag fit to show the person: one line of at most
 /// [`crate::engine::LABEL_MAX_CHARS`] characters, as `safe_label` makes a
@@ -93,6 +95,12 @@ impl Tool {
                 "machine".into(),
                 json!({"type": "string", "description": "Run on another of your machines (a name or id from list_machines). Omit for this machine."}),
             );
+            if self.acts() && props.contains_key("window_id") {
+                props.insert(
+                    WAIT_ARG.into(),
+                    json!({"type": "integer", "minimum": 0, "maximum": crate::leases::MAX_WAIT.as_millis() as u64, "description": "When another agent holds the window (window_leased), wait up to this long for it instead of being refused at once; the call runs as soon as that agent's lease ends. Default 0: refused at once, naming the holder and when its lease expires."}),
+                );
+            }
             if self.acts() {
                 props.insert(
                     CURSOR_TAG_ARG.into(),
@@ -125,9 +133,8 @@ impl Tool {
 /// window and machine identity scoped to the enclosing batch.
 fn add_batch_action_properties(schema: &mut Value) {
     let settle = schema.pointer("/properties/settle").cloned();
-    let Some(fields) = schema
-        .pointer_mut("/properties/actions/items/properties")
-        .and_then(Value::as_object_mut)
+    let Some(fields) =
+        schema.pointer_mut("/properties/actions/items/properties").and_then(Value::as_object_mut)
     else {
         return;
     };

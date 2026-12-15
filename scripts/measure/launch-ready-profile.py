@@ -81,18 +81,30 @@ def sample_pid(byid, process, thread):
     return pids.pop() if len(pids) == 1 else None
 
 
+def sample_backtrace(byid, row):
+    """The first populated stack, resolving both the column and the backtrace it wraps."""
+    for tag in ("backtrace", "tagged-backtrace", "kperf-bt"):
+        column = resolve(byid, row.find(tag))
+        if column is None:
+            continue
+        stack = column if tag == "backtrace" else resolve(byid, column.find("backtrace"))
+        if stack is not None and stack.find("frame") is not None:
+            return stack
+    return None
+
+
 def parse(xml, pid, counts=None):
     """The pid's main-thread samples, every other process's samples, and the images the samples' frames name.
 
     Returns (samples, others, images): samples as (ns, weight, [(frame, binary, address), leaf first]) sorted by time,
-    others as (ns, weight, process), images as {binary: {"load": address, "uuid": UUID}}. A row's stack is a
-    `<backtrace>`, or a `<tagged-backtrace>` holding one: the xctrace on the fleet Macs writes the second form, and
-    reading only the first left every launch with no main-thread samples.
+    others as (ns, weight, process), images as {binary: {"load": address, "uuid": UUID}}.
+    Stack columns follow the same export formats as scripts/cmux-next/launch_time_profile.py.
     """
     root = ET.fromstring(xml)
     byid = {e.get("id"): e for e in root.iter() if e.get("id") is not None}
     samples, others, images = [], [], {}
     rows = pid_rows = main_rows = timed_main_rows = 0
+    missing_columns = collections.Counter()
     for row in root.iter("row"):
         rows += 1
         thread = resolve(byid, row.find("thread"))
@@ -115,11 +127,11 @@ def parse(xml, pid, counts=None):
                 others.append((int(time.text), w, process.get("fmt", "?")))
             continue
         timed_main_rows += 1
-        backtrace = resolve(byid, row.find("backtrace"))
+        backtrace = sample_backtrace(byid, row)
         if backtrace is None:
-            tagged = resolve(byid, row.find("tagged-backtrace"))
-            backtrace = resolve(byid, tagged.find("backtrace")) if tagged is not None else None
-        if backtrace is None:
+            # The report omits the all-process trace. Retain column names only, never row values.
+            if counts is not None:
+                missing_columns.update(child.tag for child in row)
             continue
         frames = []
         for frame in backtrace.findall("frame"):
@@ -134,6 +146,8 @@ def parse(xml, pid, counts=None):
     if counts is not None:
         counts.update(rows=rows, pid_rows=pid_rows, main_rows=main_rows, timed_main_rows=timed_main_rows,
                       stacks=len(samples))
+        if not samples and missing_columns:
+            counts["columns"] = ",".join(f"{tag}:{n}" for tag, n in missing_columns.most_common(16))
     samples.sort(key=lambda s: s[0])
     return samples, others, images
 

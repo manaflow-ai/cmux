@@ -165,6 +165,10 @@ extension BrowserChromeView {
         super.viewDidUnhide()
         // Shown during its pane's key hold (a tab switch): it follows the pane from this frame (FRAME OWNER S3).
         (superview as? PaneContentAreaView)?.followerDidShow()
+        // Its pane sized it while it was hidden (`BrowserChromeReveal.prepare`), so no layout of it follows this
+        // unhide: one more lays it out, and its page overlays sync there too, with its page shown. An import card
+        // that waited hidden in place stayed hidden after its tab showed again.
+        needsLayout = true
         guard window != nil else { return }
         syncToolbarChromeTheme(animated: false)
         updateColors()
