@@ -1866,18 +1866,22 @@ export function ModelPicker(given: ModelPickerProps) {
   /// An Account pick: the harness's other profile starts a chat there, or in a started chat is held
   /// as the next message's fork target. `id` is an acpmux profile; one a tab folded
   /// (pickerProfiles.ts) is no harness entry.
-  const pickProfile = (id: string) => {
+  /// False when the pick is refused (nothing launched or held), so the menu stays open on that route's tab.
+  const pickProfile = (id: string): boolean => {
     const state = cloudPickerState(cloudServed, id);
-    if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
-    if (state === "unsupported" || state === "disconnected") return;
+    if (id === harness) return true;
+    if (state === undefined && signedOut?.[id] !== undefined) return false;
+    if (state === "unsupported" || state === "disconnected") return false;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && (needsSetup(owner) || staleHere(owner))) return;
+    if (owner && (needsSetup(owner) || staleHere(owner))) return false;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
       const name = quickFamilies?.find((family) => family.id === id)?.name ?? owner?.name;
-      if (forkTargets.has(target)) fork?.hold(target, name);
+      if (!forkTargets.has(target)) return false;
+      fork?.hold(target, name);
     } else if (!harnessFixed) onHarness?.(target);
+    return true;
   };
   const addHarness = () => {
     close();

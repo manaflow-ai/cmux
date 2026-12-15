@@ -1,0 +1,33 @@
+diff --git a/doomgeneric/g_game.c b/doomgeneric/g_game.c
+index 9954d78..68ce686 100644
+--- a/doomgeneric/g_game.c
++++ b/doomgeneric/g_game.c
+@@ -111,6 +111,7 @@ boolean         usergame;               // ok to save / end game
+  
+ boolean         timingdemo;             // if true, exit with report on completion 
+ boolean         nodrawers;              // for comparative timing purposes 
++int             startms;
+ int             starttime;          	// for comparative timing purposes  	 
+  
+ boolean         viewactive; 
+@@ -2208,7 +2209,7 @@ void G_DoPlayDemo (void)
+     precache = false;
+     G_InitNew (skill, episode, map); 
+     precache = true; 
+-    starttime = I_GetTime (); 
++    starttime = I_GetTime (); startms = I_GetTimeMS();
+ 
+     usergame = false; 
+     demoplayback = true; 
+@@ -2262,6 +2263,11 @@ boolean G_CheckDemoStatus (void)
+         timingdemo = false;
+         demoplayback = false;
+ 
++#ifdef __EMSCRIPTEN__
++        { extern void DG_TimedemoDone(int,int,int);
++          DG_TimedemoDone(gametic, realtics, I_GetTimeMS() - startms);
++          return true; }
++#endif
+ 	I_Error ("timed %i gametics in %i realtics (%f fps)",
+                  gametic, realtics, fps);
+     } 
