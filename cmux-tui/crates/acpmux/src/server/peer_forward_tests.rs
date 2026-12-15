@@ -20,6 +20,7 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
         method::MUX_ATTACH,
         method::MUX_PERMISSION_GROUPS,
         method::MUX_PERMISSION_GROUP_RESPOND,
+        method::MUX_PERMISSION_CHAT_REVOKE,
     ] {
         let (route, to, _, moved) = demand_target(&hub, m, &params).unwrap();
         assert!(moved && Arc::ptr_eq(&peer, &route));
@@ -58,6 +59,7 @@ fn a_permission_group_read_uses_the_bounded_peer_read_wait() {
     // when the peer restarted while the read was in flight.
     assert!(peer_read_method(method::MUX_PERMISSION_GROUPS));
     assert!(!peer_read_method(method::MUX_PERMISSION_GROUP_RESPOND));
+    assert!(!peer_read_method(method::MUX_PERMISSION_CHAT_REVOKE));
 }
 
 #[tokio::test]

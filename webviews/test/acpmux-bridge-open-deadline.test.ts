@@ -203,8 +203,11 @@ test("a stalled permission refresh probes the local daemon on the chat-open dead
   const daemon = answeringSocket((method) => {
     if (method === "_acpmux/permission_groups") readAt = Date.now();
     if (readAt === undefined) return true;
-    if (method === "_acpmux/peers") probes.push(Date.now() - readAt);
-    return false;
+    if (method === "_acpmux/peers") {
+      probes.push(Date.now() - readAt);
+      return true;
+    }
+    return method !== "_acpmux/permission_groups";
   });
   const client = await AcpmuxDirectClient.connect(
     { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t" },
