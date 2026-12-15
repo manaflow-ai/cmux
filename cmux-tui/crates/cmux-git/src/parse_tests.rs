@@ -138,3 +138,12 @@ fn swar_find_byte_matches_position_at_every_lane() {
         assert_eq!(find_byte(&[], needle), None);
     }
 }
+
+#[test]
+fn numstat_counts_parse_like_str_parse() {
+    // `str::parse::<u64>`, which numstat used before the SWAR rewrite, takes one leading `+`.
+    let counts = numstat(b"+7\t+0\ta\0+\t1\tb\0++1\t1\tc\0");
+    assert_eq!(counts.get("a"), Some(&Some(LineCounts { additions: 7, deletions: 0 })));
+    assert_eq!(counts.get("b"), Some(&None));
+    assert_eq!(counts.get("c"), Some(&None));
+}
