@@ -24,6 +24,10 @@ from pathlib import Path
 
 WORLD = ("<world>",)
 VIS = r"(pub(?:\s*\(\s*(?:crate|self|super|in\s+[\w:]+)\s*\))?\s+)?"
+PATH_MODULE = re.compile(
+    r'^[ \t]*#\[\s*path\s*=\s*"(?P<path>[^"\\\n]+)"\s*\]\s*'
+    r'(?:#\[[^\]]*\]\s*)*' + VIS + r'mod\s+(?P<name>\w+)\s*;', re.M,
+)
 USE = re.compile(r"^\s*(" + r"pub(?:\s*\(\s*(?:crate|self|super|in\s+[\w:]+)\s*\))?" + r")\s+use\s+([^;]+);", re.M)
 ITEM_KINDS = r"(?:struct|enum|union|trait|type|fn|const|static|mod)"
 QUALIFIERS = r"(?:(?:const|async|unsafe|extern(?:\s+\"[^\"]*\")?)\s+)*"
@@ -52,28 +56,21 @@ def file_of(module: tuple[str, ...], src: Path) -> Path | None:
             if (src / name).exists():
                 return src / name
         return None
-    # A path attribute changes the source file Rust associates with a module.
-    # Resolve it before conventional child.rs / child/mod.rs locations, which
-    # may also exist in a larger crate. The path is relative to the declaring
-    # module's directory.
+    # A literal #[path] is relative to the file declaring the module. Even if
+    # the named file is unavailable, a conventional namesake is unrelated.
     parent = file_of(module[:-1], src)
     if parent is not None:
         text = strip_comments(parent.read_text(errors="replace"))
-        child = re.escape(module[-1])
-        path_attr = None
-        path_re = re.compile(r'#\[\s*path\s*=\s*["\']([^"\']+)["\']\s*\]')
-        mod_re = re.compile(rf'\s*(?:#\[[^\]]*\]\s*)*mod\s+{child}\s*;')
-        for attr in path_re.finditer(text):
-            if mod_re.match(text, attr.end()):
-                path_attr = attr
-                break
-        if path_attr:
-            candidate = parent.parent / path_attr.group(1)
-            if candidate.is_file():
-                return candidate
+        paths = [m["path"] for m in PATH_MODULE.finditer(text) if m["name"] == module[-1]
+                 and text.count("{", 0, m.start()) == text.count("}", 0, m.start())]
+        if paths:
+            if len(paths) != 1:  # conditional declarations, no single target
+                return None
+            candidate = (parent.parent / paths[0]).resolve()
+            return candidate if candidate.is_relative_to(src) and candidate.is_file() else None
     rel = Path(*module[1:])
     for candidate in (src / rel.with_suffix(".rs"), src / rel / "mod.rs"):
-        if candidate.exists():
+        if candidate.is_file():
             return candidate
     return None
 
