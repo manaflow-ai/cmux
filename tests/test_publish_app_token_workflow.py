@@ -24,7 +24,7 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
-    "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
+    "publish-nightly": "write", "keep-published-dsyms": "read",
     "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
@@ -39,6 +39,10 @@ RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "recover-nightly-next-notarization": (
+        "signs and notarizes the recovered build; it holds no GitHub token (RFD 0217): "
+        "find-nightly-next-recovery downloads its candidates and checks their lineage"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"

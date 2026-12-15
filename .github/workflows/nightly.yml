@@ -3868,6 +3868,7 @@ jobs:
       attempt: ${{ github.run_attempt }}
       found: ${{ steps.find.outputs.found }}
       candidates: ${{ steps.find.outputs.candidates }}
+      staged: ${{ steps.stage.outputs.staged }}
       scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
     steps:
       - *github-token-for-git
@@ -3918,6 +3919,27 @@ jobs:
         with:
           name: &rkit recovery-node-kit
           path: &rkdir ${{ runner.temp }}/live-code-variant
+          retention-days: 1  # retention-class: handoff
+      - name: Stage the pending notarizations for the signer
+        id: stage
+        if: *found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATES: ${{ steps.find.outputs.candidates }}
+          REQUIRED: *same-required-52
+          CHANNEL: ${{ needs.decide.outputs.channel }}
+          CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
+          STAGE_DIR: &rstage ${{ runner.temp }}/nightly-next-recovery
+        run: bash scripts/ci/nightly-steps/recover-stage-pending.sh
+      - name: Upload the staged notarizations
+        if: *found
+        uses: *a-upload
+        with:
+          name: &rstaged nightly-next-recovery-staged
+          path: *rstage
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
           retention-days: 1  # retention-class: handoff
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: *found
@@ -4011,35 +4033,20 @@ jobs:
       - &nightly-step-dup-8
         name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
-      - &gh-app-token-read
-        name: Mint the release App token for this job's gh calls
-        id: gh-app-token
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: *a-app-token
-        with:
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: read
-      - name: Send this job's gh calls as the release App, github.token as the fallback
-        env: &gh-app-env-c
-          GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }}
-          GH_FALLBACK_TOKEN: ${{ github.token }}
-        run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
-      - *wait-through-github-api-rate-l
       - name: Download create-dmg
         uses: *a-download
         with:
           name: *rkit
           path: *rkdir
+      - name: Download the staged notarizations
+        uses: *a-download
+        with:
+          name: *rstaged
+          path: recovery
       - name: Continue the newest accepted pending notarization
         id: continue
         env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATES: ${{ needs.find-nightly-next-recovery.outputs.candidates }}
-          REQUIRED: *same-required-52
+          CANDIDATES: ${{ needs.find-nightly-next-recovery.outputs.staged }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -4899,7 +4906,9 @@ jobs:
       - &gh-app-install-tooling
         name: Send this job's gh calls as the release App, github.token as the fallback
         if: ${{ !env.LEFT_SLOT }}
-        env: *gh-app-env-c
+        env:
+          GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
         run: if [ -f .publish-tooling/scripts/ci/gh_app_token.sh ]; then bash .publish-tooling/scripts/ci/gh_app_token.sh --install; fi
       - &wait-through-github-api-rate-l-2
         name: Wait through GitHub API rate limits in this job's gh calls
@@ -5550,7 +5559,18 @@ jobs:
         run: *nightly-scripts-unpack
       - *nightly-scripts-mirror
       - *pub-tooling-checkout
-      - *gh-app-token-read
+      - &gh-app-token-read
+        name: Mint the release App token for this job's gh calls
+        id: gh-app-token
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: *a-app-token
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
       - *gh-app-install-tooling
       - *wait-through-github-api-rate-l-2
       - name: Find the attempt that compiled the published build

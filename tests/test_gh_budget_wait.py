@@ -632,7 +632,7 @@ class WrapperTests(unittest.TestCase):
 # Jobs on the nightly publish path whose gh calls go through the wrapper.
 PUBLISH_PATH = (
     "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
-    "find-nightly-next-recovery", "recover-nightly-next-notarization", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
+    "find-nightly-next-recovery", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
     "generate-nightly-deltas", "republish-nightly-deltas", "published-in", "sign-release-notes",
     "publish-release-notes", "publish-nightly-reel", "build-nightly-app",
     # The dispatches: run 42726398544's dispatch failed on "HTTP 403: API rate limit exceeded for
@@ -721,6 +721,9 @@ SHARED_TOKEN_ONLY = {
     ("prepare-nightly-variant", "Download signing inputs (parallel)"),
     ("prepare-nightly-variant", "Verify shipped libintl has its source"),
     ("find-nightly-next-recovery", "List newer pending nightly-next notarizations"),
+    # RFD 0217: the signer's artifact downloads and lineage reads moved here, onto the finder's job token (its
+    # release secrets stay the routing App and cmux-bot); recover-nightly-next-notarization makes no gh call.
+    ("find-nightly-next-recovery", "Stage the pending notarizations for the signer"),
     # The tail's first job runs secret-free on the nightly's Linux label (no App keys there), so its two reads
     # go on github.token and wait through a refusal instead (tail run 45925996466 lost a build's notes on one).
     ("published-build", "Check the run that published"),
