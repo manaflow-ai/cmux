@@ -2605,7 +2605,7 @@ jobs:
           d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
           t="$d/inputs.tar"
           for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
-            git cat-file -e "$rev^{commit}" 2>/dev/null || git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
+            git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
           done
           # The license source facts read the build's pins and its ghostty-next gitlinks.
           git checkout --detach "$BUILD_SHA"
@@ -2625,7 +2625,18 @@ jobs:
           echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "path=$t" >> "$GITHUB_OUTPUT"
       - name: Upload signing inputs
+        id: upload-signing-inputs
         if: steps.signing-inputs.outcome == 'success'
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: nightly-signing-inputs-${{ github.sha }}
+          path: ${{ steps.signing-inputs.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1  # retention-class: handoff
+      - name: Upload signing inputs (retry)
+        if: "!cancelled() && steps.signing-inputs.outcome == 'success' && steps.upload-signing-inputs.outcome == 'failure'"
         uses: *a-upload
         with:
           name: nightly-signing-inputs-${{ github.sha }}
