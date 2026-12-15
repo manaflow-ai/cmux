@@ -38,17 +38,10 @@ import Testing
         func close() async {}
     }
 
-    @Test func withBodyRoutingOnChiefsBytesOpenOnTheBodyLane() async throws {
+    @Test func chiefsBytesOpenOnTheBodyLane() async throws {
         let link = Link()
-        let client = try await ChiefDaemonBackend.bytesChannel(on: link, routed: true)()
+        let client = try await ChiefDaemonBackend.bytesChannel(on: link)()
         await client.close()
         #expect(link.opens == ["body:chief"])
-    }
-
-    @Test func withBodyRoutingOffChiefsBytesStayOnTheMainStream() async throws {
-        let link = Link()
-        let client = try await ChiefDaemonBackend.bytesChannel(on: link, routed: false)()
-        await client.close()
-        #expect(link.opens == ["main:chief"])
     }
 }

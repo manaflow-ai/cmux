@@ -389,9 +389,9 @@ import Testing
         return WholeListSnapshotTests.ids(reply)
     }
 
-    /// With lane routing on, the list's pages are read on the list's own lane, not the input
+    /// The list's pages are read on the list's own lane, not the input
     /// lane: a keystroke then never waits behind a page.
-    @Test func withLaneRoutingOnThePagesAreReadOnTheListLane() async throws {
+    @Test func thePagesAreReadOnTheListLane() async throws {
         let daemon = Daemon(count: 40, perPage: 10)
         let laneChannel = Channel(id: 3, daemon: daemon)
         let link = Link(lane: laneChannel)
@@ -406,7 +406,7 @@ import Testing
     }
 
     /// A link with no list lane (an older Mac, a carrier without one) reads the pages on the
-    /// input lane, as before the lane; and with routing off they stay there on any link.
+    /// input lane, as before the lane; so does a lane a test builds with `ownLane` false.
     @Test func withoutAListLaneOrWithRoutingOffThePagesAreReadOnTheInputLane() async throws {
         for (hasListLane, ownLane) in [(false, true), (true, false)] {
             let daemon = Daemon(count: 40, perPage: 10)

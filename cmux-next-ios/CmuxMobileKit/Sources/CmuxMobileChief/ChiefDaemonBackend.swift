@@ -92,8 +92,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
     /// V9: Chief's picture on Bulk in both arms). Off, or a Mac without the lane: the main
     /// stream, as before.
-    public static func bytesChannel(on link: any MacLink, routed: Bool = BodyRouting.isOn) -> BytesChannel {
-        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs, routed: routed)) }
+    public static func bytesChannel(on link: any MacLink) -> BytesChannel {
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.
