@@ -424,15 +424,44 @@ pub(super) fn mark_sent(file: &mut File, carried: &[Carried], prompt_id: &str) -
     if carried.is_empty() {
         return marked;
     }
-    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(file.comments.len());
-    for (idx, comment) in file.comments.iter().enumerate() {
-        if let Some(id) = comment.get("id").and_then(Value::as_str) {
-            index_by_id.entry(id.to_owned()).or_insert(idx);
+    // Borrow keys from `carried` so space is strictly O(M) with zero intermediate String clones,
+    // and only build a hash table when `carried` has multiple entries.
+    let mut index_by_id: HashMap<&str, Option<usize>> = if carried.len() > 1 {
+        let mut map = HashMap::with_capacity(carried.len());
+        for thread in carried {
+            map.entry(thread.id.as_str()).or_insert(None);
         }
-    }
+        let mut found = 0usize;
+        let total = map.len();
+        for (idx, comment) in file.comments.iter().enumerate() {
+            if let Some(id) = comment.get("id").and_then(Value::as_str)
+                && let Some(slot) = map.get_mut(id)
+                && slot.is_none()
+            {
+                *slot = Some(idx);
+                found += 1;
+                if found == total {
+                    break;
+                }
+            }
+        }
+        map
+    } else {
+        HashMap::new()
+    };
     for thread in carried {
-        let Some(&idx) = index_by_id.get(thread.id.as_str()) else {
-            continue;
+        let idx = if carried.len() == 1 {
+            let Some(idx) = file.comments.iter().position(|comment| {
+                comment.get("id").and_then(Value::as_str) == Some(thread.id.as_str())
+            }) else {
+                continue;
+            };
+            idx
+        } else {
+            let Some(Some(idx)) = index_by_id.get(thread.id.as_str()).copied() else {
+                continue;
+            };
+            idx
         };
         let comment = &mut file.comments[idx];
         let mut changed = false;
