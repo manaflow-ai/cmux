@@ -24,10 +24,14 @@ trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/d
 # alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
 # hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
 # matrix is another job and runs on.
+# nightly tip-compile-red: the Release build moved to nightly-next-build (and its prebuild twin), where this alert
+# never fired (it named nightly-next-one only), so the CEF shim break of 2026-12-12 failed nine nightlies in a row with
+# no alert and no record. `red` also writes nightly-next/tip-compile-red on the commit, which the tick reads to hold
+# every descendant that has not touched the failing file (request-nightly-next.sh, red_ancestor_holds).
 nightly_fail_fast() { # LOG
-  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
-  python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
-  python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+  [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]] || return 0
+  case "${GITHUB_JOB:-}" in nightly-next-one|nightly-next-build|nightly-next-prebuild) ;; *) return 0 ;; esac
+  python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
     --log "$1" --source "nightly primary build" || true
 }
 kill_descendants() { # PID

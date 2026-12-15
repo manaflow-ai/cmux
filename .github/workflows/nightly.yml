@@ -1974,6 +1974,10 @@ jobs:
         name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
+        env: &chief-bundle-env
+          # A Chief compiler error on nightly-next records nightly-next/tip-compile-red (nightly_golden.py red).
+          GH_TOKEN: ${{ github.token }}
+          BUILD_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - &x35
         name: Read whether the OptChat Chief was rebuilt
@@ -6199,6 +6203,7 @@ jobs:
       actions: write
       pull-requests: read
       issues: write
+      statuses: write # a compiler error records nightly-next/tip-compile-red on the commit (nightly_golden.py red)
       attestations: write
       id-token: write
     outputs:
@@ -6536,6 +6541,7 @@ jobs:
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
+        env: *chief-bundle-env
         run: bash scripts/cmux-next/start-nightly-helpers.sh && bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - *x37
       - name: Finish the third-party notices
@@ -7033,9 +7039,11 @@ jobs:
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 45
-    permissions:
+    permissions: &prebuild-permissions
       contents: read
       actions: read
+      statuses: write # a compiler error records nightly-next/tip-compile-red on the commit (nightly_golden.py red)
+      issues: write # and opens or updates its nightly-fail-fast issue
     outputs: &prebuild-outputs
       app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
@@ -7233,9 +7241,7 @@ jobs:
     continue-on-error: true
     runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      actions: read
+    permissions: *prebuild-permissions
     outputs: *prebuild-outputs
     env: *one-env
     steps: *prebuild-steps
