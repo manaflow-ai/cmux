@@ -68,6 +68,7 @@ import { useHiddenRelease } from "./transcript/useHiddenRelease";
 import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
+import { firstChangedRow } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
 import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
@@ -2587,8 +2588,7 @@ function TranscriptView({
   else if (knownFor.current !== rows) {
     // Rows before the first changed one were all there last time.
     const previous = knownFor.current ?? [];
-    let from = 0;
-    while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
+    const from = firstChangedRow(previous, rows);
     rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first already-present row (a date divider moves to the
     // page's first turn, so use the first known row): those rows never take a live entrance. They draw
@@ -2671,8 +2671,7 @@ function TranscriptView({
   const committedRows = useRef<{ drawn: ChatRows; rows: readonly AcpmuxRow[] } | undefined>(undefined);
   useLayoutEffect(() => {
     const last = committedRows.current?.drawn === chatRowsDrawn ? committedRows.current.rows : NO_ROWS;
-    let from = 0;
-    while (from < rows.length && from < last.length && rows[from] === last[from]) from += 1;
+    const from = firstChangedRow(last, rows, rowsChange.current);
     for (let index = from; index < rows.length; index += 1) chatRowsDrawn.add(drawnKey(rows[index]!));
     committedRows.current = { drawn: chatRowsDrawn, rows };
   }, [rows, chatRowsDrawn]);
