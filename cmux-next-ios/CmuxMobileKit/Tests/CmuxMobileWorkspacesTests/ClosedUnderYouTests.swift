@@ -125,6 +125,26 @@ import SwiftUI
         #expect(rig.source.closeNotice?.text == "“zsh” is no longer on Aziz's Mac Studio")
     }
 
+    /// The line goes after its lifetime on the screen's clock (the hold's grace is counted on the
+    /// same one), not on the wall clock: a main thread held up for seconds by another test of the
+    /// process no longer takes it away before the test reads it (base red of 2026-12-15:
+    /// `closeNotice?.reason → nil` after the hold).
+    @Test func theGoneNoticeGoesAfterItsLifetimeOnTheScreensClock() async throws {
+        let rig = Self.rig()
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        await Self.settle()
+        rig.clock.advance(by: WorkspaceTabsSource.selectionHoldGrace)
+        await Self.settle()
+        let lifetime = try #require(rig.source.closeNotice?.lifetime)
+        rig.clock.advance(by: lifetime - .milliseconds(1))
+        await Self.settle()
+        #expect(rig.source.closeNotice?.reason == .gone, "still up just before its lifetime")
+        rig.clock.advance(by: .milliseconds(1))
+        await Self.settle()
+        #expect(rig.source.closeNotice == nil, "gone at its lifetime")
+    }
+
     @Test func aDisconnectIsNotAClose() async {
         let rig = Self.rig()
         rig.store.macConnection[Self.mac] = .failed("The Mac is asleep.")
