@@ -260,7 +260,8 @@ extension SettingsModels {
     /// is a network failure; an answered refusal without a reason is "failed", as `daemon(_:_:_:)`
     /// reads it. (A refused GitHub Copilot device code read as "Couldn't reach GitHub Copilot".)
     nonisolated static func personLineFailure(answered: Bool, reason: String?) -> String {
-        reason ?? "chatgpt.network"
+        if let reason, !reason.isEmpty { return reason }
+        return answered ? "failed" : "chatgpt.network"
     }
 
     nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
@@ -271,7 +272,7 @@ extension SettingsModels {
 
     private nonisolated static func chatGPTDeviceErrorCode(_ code: String?) -> String {
         switch code {
-        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server":
+        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server", "unsupported":
             code ?? "failed"
         case "expired": "expired_token"
         case "cli_missing", "not_installed": "not_installed"

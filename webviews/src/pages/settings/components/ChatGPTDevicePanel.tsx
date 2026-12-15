@@ -251,6 +251,9 @@ export function deviceFailure(provider: ModelDeviceProvider, state: Extract<Chat
     case "network":
       if (provider !== "chatgpt") return t("settingsWindow.models.device.network", providerNames[provider]);
       break;
+    case "unsupported":
+      // The daemon does not start this sign-in (a GitHub Copilot device code), which is no network failure.
+      return t("settingsWindow.models.device.unsupported", providerNames[provider]);
     case "storage":
       return t("settingsWindow.models.device.storage");
     case "port_busy":
