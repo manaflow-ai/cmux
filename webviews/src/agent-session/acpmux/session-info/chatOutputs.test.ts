@@ -51,6 +51,20 @@ test("a deliverable the file tools created is an output; an edit or a created co
   ]);
 });
 
+test("temporary deliverables linked after a shell command are outputs, not commands or project sources", () => {
+  const rows = [
+    reply("[Report](/tmp/report.html) `/tmp/plan.md` `/tmp/work/demo.tsx` `/tmp/plot.svg` `/var/tmp/data.csv`"),
+    reply("`open /tmp/other.html` `src/app.tsx` `README.md` `/tmp/code.ts` `/tmp/plan.md`", "r2"),
+  ];
+  expect(chatOutputs(rows, "/repo", []).map((output) => output.path)).toEqual([
+    "/tmp/report.html",
+    "/tmp/plan.md",
+    "/tmp/work/demo.tsx",
+    "/tmp/plot.svg",
+    "/var/tmp/data.csv",
+  ]);
+});
+
 test("a file both linked and created is listed once", () => {
   const rows = [reply("Done: [report.pdf](/Users/me/repo/report.pdf)")];
   expect(chatOutputs(rows, "/Users/me/repo", [file("/Users/me/repo/report.pdf", true)])).toHaveLength(1);

@@ -4,7 +4,7 @@
 import type { Translate } from "../../i18n";
 import type { Artifact } from "../../conversation/artifactPreview";
 import type { TurnFile } from "../../diff";
-import { OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
+import { filesWithoutPreview, OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
 import { producedLabel, type ProducedLink } from "../producedLinks";
@@ -38,7 +38,7 @@ export function outputsSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const {
-    files,
+    files: listedFiles,
     links,
     produced = [],
     artifacts,
@@ -48,6 +48,7 @@ export function outputsSection(
     onOpenDocument,
     onOpenUrl,
   } = input;
+  const files = onOpenDocument ? filesWithoutPreview(listedFiles, documents) : listedFiles;
   const openUrl = nativeExternalUrl(onOpenUrl);
   // As SessionInfo shows it: any file, link, gallery item, or document it can open.
   if (produced.length + files.length + links.length + artifacts + (onOpenDocument ? documents.length : 0) === 0)
