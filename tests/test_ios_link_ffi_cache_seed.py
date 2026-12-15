@@ -124,6 +124,11 @@ class CacheSeedMatchesRestores(unittest.TestCase):
             if name and name.startswith("Save "):
                 self.assertGreater(i, drift, name)
 
+    def test_mac_seed_uses_a_served_shared_mac_label(self):
+        runs_on = str(self.seed["jobs"]["mac"]["runs-on"])
+        self.assertIn("cmux-mac", runs_on)
+        self.assertNotIn("cmux-warm-ios-ffi", runs_on)
+
 
 R2_URL = "https://ci-cache-next.cmux.com"
 FLEET = "cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
