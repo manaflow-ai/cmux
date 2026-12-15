@@ -6,7 +6,11 @@
 // doom keys. Doom drives the loop; events are pumped from DG_DrawFrame and
 // DG_SleepMs, so -timedemo runs as fast as real drawing allows.
 //
-// Options: -fps, -fpsfile PATH (see dg_bench.h), -scale N (window scale, 1-4).
+// Options: -fps, -fpsfile PATH (see dg_bench.h), -scale N (window scale, 1-4),
+// -latencyprobe: a photodiode for scripts/cmux-next/app-pane-latency.py. The game is not
+// drawn; the window is black, and every key press flips it between black and white from the
+// key event itself (CATransaction flush), so the time from a key to a changed pixel is the
+// path's alone, not Doom's 35 Hz tics.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -24,6 +28,19 @@ static unsigned kq_w, kq_r;
 static NSWindow *window;
 static NSView *view;
 static CGColorSpaceRef colorspace;
+static int latency_probe;
+static int probe_white;
+
+static void probe_flip(void)
+{
+    probe_white = !probe_white;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    view.layer.contents = nil;
+    view.layer.backgroundColor = CGColorGetConstantColor(probe_white ? kCGColorWhite : kCGColorBlack);
+    [CATransaction commit];
+    [CATransaction flush];
+}
 
 static void push_key(int pressed, unsigned char key)
 {
@@ -91,6 +108,11 @@ static unsigned char map_keycode(unsigned short kc, NSString *chars)
     if ((e.modifierFlags & NSEventModifierFlagCommand) &&
         [e.charactersIgnoringModifiers isEqualToString:@"q"])
         exit(0);
+    if (latency_probe)
+    {
+        probe_flip();
+        return;
+    }
     push_key(1, map_keycode(e.keyCode, e.charactersIgnoringModifiers));
 }
 - (void)keyUp:(NSEvent *)e
@@ -160,6 +182,7 @@ void DG_Init(void)
         scale = atoi(myargv[p + 1]);
     if (scale < 1 || scale > 4)
         scale = 1;
+    latency_probe = M_CheckParm("-latencyprobe") > 0;
 
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -195,6 +218,12 @@ void DG_Init(void)
 
 void DG_DrawFrame(void)
 {
+    if (latency_probe)
+    {
+        dgb_frame();
+        pump_events([NSDate dateWithTimeIntervalSinceNow:0.002]);
+        return;
+    }
     @autoreleasepool
     {
         CFDataRef data = CFDataCreate(NULL, (const UInt8 *)DG_ScreenBuffer,

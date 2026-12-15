@@ -143,6 +143,11 @@ if "--suite=bench-smoke" in sys.argv:
 if "--suite=doom-timedemo" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doom-timedemo-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=doom-timedemo"])
+# `--suite=app-pane-latency`: a 120 fps movie through the app pane's viewer per presenter (decoded to the glass) and
+# key press to a changed pixel with Doom as the app (scripts/cmux-next/app-pane-latency.py).
+if "--suite=app-pane-latency" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app-pane-latency.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=app-pane-latency"])
 # `--suite=terminal-throughput`: one large output burst through a NEXT terminal and through standalone Ghostty, MB/s
 # each and their ratio (scripts/cmux-next/terminal-throughput-bench.py; the perf cron's throughput part).
 if "--suite=terminal-throughput" in sys.argv:

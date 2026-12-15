@@ -41,23 +41,35 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
     /// the frame could not be drawn (no drawable within the layer's timeout,
     /// or a plane that does not map to a texture).
     func render(_ frame: RemoteDecodedFrame) -> Bool {
+        prepareLayer(for: frame)
+        guard let drawable = layer.nextDrawable() else { return false }
+        return render(frame, into: drawable)
+    }
+
+    /// Sizes the layer's drawables and sets its colour space for `frame`. True when either changed, so a
+    /// drawable taken before this call (a display link's) is the old size.
+    @discardableResult
+    func prepareLayer(for frame: RemoteDecodedFrame) -> Bool {
         let buffer = frame.pixelBuffer
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         let framePrimaries = Self.attachment(buffer, kCVImageBufferColorPrimariesKey) ?? ""
-        if layer.drawableSize != size || primaries != framePrimaries {
-            // An explicit transaction: this thread has no run loop to commit an implicit one.
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.drawableSize = size
-            if primaries != framePrimaries {
-                primaries = framePrimaries
-                layer.colorspace = CGColorSpace(name: Self.colorSpaceName(primaries: framePrimaries))
-            }
-            CATransaction.commit()
+        guard layer.drawableSize != size || primaries != framePrimaries else { return false }
+        // An explicit transaction: this thread has no run loop to commit an implicit one.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.drawableSize = size
+        if primaries != framePrimaries {
+            primaries = framePrimaries
+            layer.colorspace = CGColorSpace(name: Self.colorSpaceName(primaries: framePrimaries))
         }
-        guard let drawable = layer.nextDrawable(),
-              let commands = commandQueue.makeCommandBuffer(),
-              encodeDraw(buffer, into: drawable.texture, commands: commands) else { return false }
+        CATransaction.commit()
+        return true
+    }
+
+    /// Draws `frame` into `drawable` (the layer's, already sized by ``prepareLayer(for:)``) and presents it.
+    func render(_ frame: RemoteDecodedFrame, into drawable: any CAMetalDrawable) -> Bool {
+        guard let commands = commandQueue.makeCommandBuffer(),
+              encodeDraw(frame.pixelBuffer, into: drawable.texture, commands: commands) else { return false }
         if let onPresented = frame.onPresented {
             // The viewer's Present stage: when the picture reached the glass (host time in
             // seconds, the `DispatchTime` uptime base), in microseconds. macOS reports 0 for a

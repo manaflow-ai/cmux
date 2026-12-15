@@ -44,7 +44,7 @@ import CmuxNextSettings
 extension MacScreenPages {
     /// The methods every build registers. The CLI's `app mac-screens` reads the first
     /// (`MAC_SCREENS_METHOD` in cmux-tui's cli/app.rs; a test holds the two equal).
-    /// The second, `mac_screen.replay` {path, tab?, loops?}, plays a recorded screen share into a Screen
+    /// The second, `mac_screen.replay` {path, tab?, loops?, presenter?}, plays a recorded screen share into a Screen
     /// Sharing tab with no peer (`cmux app mac-screen-replay`, ``replayAnswer(_:)``).
     nonisolated public static let releaseMethods = ["mac_screen.state", "mac_screen.replay"]
 
@@ -151,14 +151,18 @@ extension MacScreenPages {
             return ["error": .string("could not read \(url.lastPathComponent): \(error)")]
         }
         let key = tab.key
-        let pane = MacScreenPane(replay: source, name: url.lastPathComponent, preferences: defaultPreferences)
+        // `presenter` (metal, displayLinked, layerContents) picks the pane's presenter, the app pane's A/B
+        // (scripts/cmux-next/app-pane-latency.py); without it, the Screen Sharing pane's own (metal).
+        let presenter = params["presenter"]?.stringValue.flatMap(RemotePresenterKind.init(rawValue:)) ?? .metal
+        let pane = MacScreenPane(replay: source, name: url.lastPathComponent, preferences: defaultPreferences,
+                                 presenterKind: presenter)
         pane.handlers.closeTab = { [weak self] in self?.events.closeTab(key) }
         pane.handlers.openHome = { [weak self] in self?.replace(key, with: MacScreenRecord(macID: nil)) }
         tab.install(pane)
         events.titleChanged(key)
         return ["tab": .string(key), "store_tab": events.storeTabID(key).map(JSONValue.string) ?? .null,
                 "samples": .number(Double(source.samples.count)), "loops": .number(Double(source.loops)),
-                "frame": .string("\(source.width)x\(source.height)")]
+                "frame": .string("\(source.width)x\(source.height)"), "presenter": .string(pane.view.presenter.kind.rawValue)]
     }
 
     /// This Mac's device hub as `mac_screen.state` reads it (every build): whether it runs, and

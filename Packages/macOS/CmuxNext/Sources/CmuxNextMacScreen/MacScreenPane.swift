@@ -198,7 +198,9 @@ public final class MacScreenPane {
         localHost = local
         let sink = MacScreenInputSink(session: session)
         inputSink = sink
-        view = MacScreenPaneView(model: model)
+        // Paced to the display link (C): an app pane is this Mac's own window, so its frames come at the app's
+        // rate with no network jitter to absorb, and each refresh shows the newest one.
+        view = MacScreenPaneView(model: model, presenterKind: .appPane())
         view.input.sink = sink
         wire(session)
         Self.prepareLocal(session, window: window, model: model, view: view)
@@ -207,13 +209,14 @@ public final class MacScreenPane {
     /// A recorded screen share played through this pane's decoder and presenter with no peer
     /// (`mac_screen.replay`, goal screen-share-viewer-present): `mac_screen.state` reads its
     /// Decode and Present as it would a live stream's. No hub, no input, nothing reconnects.
-    init(replay source: RemoteMovieReplaySource, name: String, preferences: ScreenPreferences) {
+    init(replay source: RemoteMovieReplaySource, name: String, preferences: ScreenPreferences,
+         presenterKind: RemotePresenterKind = .metal) {
         let session = MacScreenSession(title: name, preferences: preferences, signaling: { nil })
         model = MacScreenPaneModel(session: session, name: name, gate: .open)
         inputSink = nil
         localHost = nil
         replaySource = source
-        view = MacScreenPaneView(model: model)
+        view = MacScreenPaneView(model: model, presenterKind: presenterKind)
         wire(session)
         session.beginReplay(width: source.width, height: source.height)
         startDecoding(source) { [weak session] in session?.endReplay() }
@@ -552,7 +555,7 @@ public final class MacScreenPane {
 public final class MacScreenPaneView: NSView {
     let video = RemoteVideoView()
     /// The remote view presenter the decoded frames go to.
-    let presenter = RemoteFramePresenters().make(.metal)
+    let presenter: any RemoteFramePresenter
     let input = RemoteInputSurface()
     var capture: NSView { input.view }
     /// One cursor: the local pointer wears the remote shape; the overlay only where they differ.
@@ -582,8 +585,9 @@ public final class MacScreenPaneView: NSView {
         }
     }
 
-    init(model: MacScreenPaneModel) {
+    init(model: MacScreenPaneModel, presenterKind: RemotePresenterKind = .metal) {
         self.model = model
+        presenter = RemoteFramePresenters().make(presenterKind)
         chrome = MacScreenChromeHost(model: model)
         super.init(frame: .zero)
         wantsLayer = true

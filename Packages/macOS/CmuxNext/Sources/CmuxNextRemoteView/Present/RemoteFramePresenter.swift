@@ -9,6 +9,15 @@ public nonisolated enum RemotePresenterKind: String, Sendable, CaseIterable {
     case layerContents
     /// B: `CAMetalLayer` with two drawables, a YUV shader, latest frame wins.
     case metal
+    /// C: B's layer and shader, each present paced by a `CAMetalDisplayLink` on the layer's display, the
+    /// newest frame latched just before the refresh's deadline (the app pane's).
+    case displayLinked
+
+    /// The app pane's presenter: C, unless `CMUX_APP_PANE_PRESENTER` names another kind (`metal`,
+    /// `layerContents`), the A/B switch of scripts/cmux-next/app-pane-latency.py.
+    public static func appPane(environment: [String: String] = ProcessInfo.processInfo.environment) -> Self {
+        environment["CMUX_APP_PANE_PRESENTER"].flatMap(Self.init(rawValue:)) ?? .displayLinked
+    }
 }
 
 /// Shows decoded frames in one layer. `present` is called off the main
@@ -36,6 +45,7 @@ public struct RemoteFramePresenters {
         switch kind {
         case .layerContents: return LayerContentsPresenter()
         case .metal: return MetalFramePresenter() ?? LayerContentsPresenter()
+        case .displayLinked: return DisplayLinkedMetalPresenter() ?? LayerContentsPresenter()
         }
     }
 }
