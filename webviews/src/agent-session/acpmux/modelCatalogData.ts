@@ -695,6 +695,14 @@ export function buildPickerCatalog({
   // launch id and its own variants, never another provider's default.
   const shared = acpmux.find((row) => row.id === "opencode" && !row.endpoint && !row.unavailable);
   acpmux = acpmux.map((row) => {
+    // Saved registry profiles infer the first word as their family. Discovery reports the
+    // full id. Match both without folding the separate legacy "kimi" CLI into Kimi Code.
+    if (
+      !row.endpoint &&
+      (row.id === "kimi-code" || row.id === "qwen-code" || row.id === "factory-droid") &&
+      (!row.family || row.family === row.id.split("-")[0])
+    )
+      return { ...row, family: row.id };
     if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
     const belongs = (id: string) => id.startsWith(row.id + "/");
     const live =

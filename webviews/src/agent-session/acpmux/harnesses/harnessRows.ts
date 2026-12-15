@@ -146,7 +146,8 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
   "kimi-code": "cmux harness add kimi-code --registry",
   "qwen-code": "cmux harness add qwen-code --registry",
-  "factory-droid": "cmux harness add factory-droid --registry",
+  // Factory signs in through its terminal UI, so it needs droid on PATH.
+  "factory-droid": nodeAgent("droid", "droid"),
   "github-copilot-cli": copilotInstall,
   copilot: copilotInstall,
   // Google ships Gemini CLI through npm (and Homebrew): Node from nodejs.org when npm is missing.
