@@ -64,6 +64,5 @@ extension DevSwitches {
         .workspacesOmitEmpty,
         .workspacesSlim,
         .terminalDeflateStream,
-        .onboardingMacArt,
     ]
 }

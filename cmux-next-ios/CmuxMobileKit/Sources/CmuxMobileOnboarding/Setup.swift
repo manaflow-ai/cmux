@@ -670,9 +670,9 @@ private struct CreateTeamPage: View {
 /// personal space it uses: live discovery moves the phone to that team. The
 /// page then asks every online Mac in the space to allow this iPhone, lists
 /// each one's answer, and offers Continue once one has allowed it, so the app
-/// is ready to use when setup ends. The welcome's art waits with it: a 1.5 s
-/// faint thread and dot every 2.4 s, then the ride and the chevron's bloom
-/// when a Mac allows the phone.
+/// is ready to use when setup ends. Its picture, a field of terminal cells,
+/// scans once every 2.4 s while it waits, and lights the cmux prompt when a
+/// Mac allows the phone.
 private struct PairMacStep: View {
     let email: String?
     let store: AppStore
@@ -693,22 +693,13 @@ private struct PairMacStep: View {
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The picture's style (`devswitch.onboarding.mac-art`): Line is `art(ready:)`, the others `ConnectMacArt`.
-    @AppStorage(DevSwitch.onboardingMacArt.key) private var artSwitch = DevSwitch.onboardingMacArt.defaultValue
-    private var artStyle: ConnectMacArtStyle { ConnectMacArtStyle(rawValue: artSwitch) ?? .mirror }
 
     var body: some View {
         // Read here, so the page follows each Mac's answer (live state is observable).
         let approvals = approvals()
         let ready = MacApproval.anyAllowed(approvals)
         SetupPage(title: "Connect your Mac") {
-            if artStyle == .line {
-                art(ready: ready)
-            } else {
-                // Ready once `onChange` has stamped `foundAt`, so the moment plays from its start (no settled frame first).
-                ConnectMacArt(style: artStyle, ready: ready && (foundAtStart || foundAt != nil), readyAt: foundAtStart ? nil : foundAt, since: waitingSince,
-                              macName: (approvals.first { $0.state == .allowed } ?? approvals.first)?.name)
-            }
+            art(ready: ready)
         } content: {
             ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
                             teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
@@ -751,7 +742,7 @@ private struct PairMacStep: View {
             // Stops the art's clock once the bloom has settled: a bounded
             // animation length, not synchronization.
             guard foundAt != nil else { return }
-            try? await Task.sleep(for: .seconds(WelcomeArt.introDuration - WelcomeArt.rideStart + 0.1))
+            try? await Task.sleep(for: .seconds(ConnectMacArt.readyDuration + 0.1))
             if !Task.isCancelled { riding = false }
         }
         #if DEBUG
@@ -769,29 +760,25 @@ private struct PairMacStep: View {
         }
     }
 
-    /// The settled devices while waiting (Reduce Motion: no pulses), then
-    /// the ride and the bloom from the welcome's intro.
+    /// The field of cells (`ConnectMacArt`): a scan every 2.4 s while waiting (Reduce Motion:
+    /// still), then the prompt lighting when a Mac allows the phone; settled when one already had.
     private func art(ready: Bool) -> some View {
         let settled = foundAtStart || (reduceMotion && ready)
         let waiting = !settled && foundAt == nil && !reduceMotion
-        // Frames only while something moves: every display frame during the
-        // ride, the 1.5 s pulse of each 2.4 s wait cycle (none in the 0.9 s
-        // gap), one frame when settled (S6, `ConnectMacArtSchedule`).
+        // Frames only while something moves: every display frame during the ready moment, the
+        // 1.5 s scan of each 2.4 s wait cycle (none in the 0.9 s gap), one frame when settled
+        // (S6, `ConnectMacArtSchedule`).
         let schedule = ConnectMacArtSchedule(mode: riding ? .riding
-            : waiting ? .pulses(since: waitingSince, period: 2.4, active: WelcomeArt.IdleStyle.waiting.duration)
+            : waiting ? .pulses(since: waitingSince, period: ConnectMacArt.waitPeriod, active: ConnectMacArt.pulseDuration)
             : .still)
         return TimelineView(schedule) { context in
-            let t: Double = {
-                if settled { return .infinity }
-                if let foundAt { return WelcomeArt.rideStart + context.date.timeIntervalSince(foundAt) }
-                return WelcomeArt.rideStart
-            }()
-            let idle: Double? = {
+            let moment: Double? = settled ? .infinity : foundAt.map { context.date.timeIntervalSince($0) }
+            let pulse: Double? = {
                 guard waiting else { return nil }
-                let u = context.date.timeIntervalSince(waitingSince).truncatingRemainder(dividingBy: 2.4)
-                return u < WelcomeArt.IdleStyle.waiting.duration ? u : nil
+                let u = context.date.timeIntervalSince(waitingSince).truncatingRemainder(dividingBy: ConnectMacArt.waitPeriod)
+                return u < ConnectMacArt.pulseDuration ? u : nil
             }()
-            WelcomeArt(t: t, idle: idle, idleStyle: .waiting, width: 200)
+            ConnectMacArt(pulse: pulse, ready: moment, still: reduceMotion)
         }
     }
 }

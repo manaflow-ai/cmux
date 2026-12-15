@@ -12,7 +12,6 @@ extension SettingsFeatureRows {
         .performance,
         .permissionsOnboarding,
         .sessionTimeline,
-        .connectMacArt,
     ]
 }
 #endif

@@ -464,51 +464,24 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         ])
     }
 
-    /// Connect your Mac's picture in every style (`devswitch.onboarding.mac-art`), waiting for the Mac
-    /// and ready, plus the recommended one at an accessibility text size (Aziz 2026-12-14).
+    /// Connect your Mac's picture, the field of cells: waiting and ready, the motion sampled
+    /// through the pair demo (a Mac appears about 4 s in and allows the phone 3.5 s later; frames
+    /// are launch-relative), and at an accessibility text size.
     @MainActor
     func testCaptureConnectYourMacArt() {
         let g = "C2 Connect your Mac art"
-        var scenes: [Scene] = []
-        for style in Self.artStyles {
-            let pick = ["-devswitch.onboarding.mac-art", style]
-            scenes.append(Scene(group: g, id: "art-\(style)-asking", args: Self.at("pairMac", Self.approval("asking") + pick),
-                                env: Self.mock, signedIn: false, settle: 4))
-            scenes.append(Scene(group: g, id: "art-\(style)-ready", args: Self.at("pairMac", Self.approval("allowed") + pick),
-                                env: Self.mock, signedIn: false, settle: 4))
-        }
-        // The motion, sampled: the wait's loop, the Mac asking, the ready moment, settled (the pair demo:
-        // a Mac appears about 4 s in and allows the phone 3.5 s later; frames are launch-relative).
-        for style in Self.artStyles {
-            scenes.append(Scene(group: g, id: "art-\(style)-motion",
-                                args: ["-cmux-mobile-setup-pair", "-devswitch.onboarding.mac-art", style] + Self.firstRun,
-                                env: Self.mock, signedIn: false, settle: 0,
-                                frames: [("art-\(style)-wait-a", 2.6), ("art-\(style)-wait-b", 3.4), ("art-\(style)-moment-a", 6.2),
-                                         ("art-\(style)-moment-b", 6.8), ("art-\(style)-moment-c", 7.4), ("art-\(style)-settled", 11)]))
-        }
-        scenes.append(Scene(group: g, id: "art-mirror-asking-ax-text",
-                            args: Self.at("pairMac", Self.approval("asking") + ["-devswitch.onboarding.mac-art", "mirror"] + Self.axText),
-                            env: Self.mock, signedIn: false, settle: 4))
-        capture(scenes)
-    }
-
-    private static let artStyles = ["mirror", "bridge", "beacon", "cells", "line"]
-
-    /// Each style plays the whole moment: the page waits, the Mac asks, then allows the phone (the pair
-    /// demo), and the picture settles. The run's video is the evidence; the check is that every style
-    /// reaches Continue.
-    @MainActor
-    func testFlowConnectYourMacArtPlaysEachStyle() {
-        for style in Self.artStyles {
-            let app = launch(["-cmux-mobile-setup-pair", "-devswitch.onboarding.mac-art", style] + Self.firstRun)
-            let cta = app.buttons["setup.pair-mac.cta"]
-            XCTAssertTrue(cta.waitForExistence(timeout: 20), "\(style): Connect your Mac\n\(app.debugDescription)")
-            XCTAssertTrue(C.label(app, contains: "is ready").waitForExistence(timeout: 20), "\(style): the Mac allowed the phone")
-            XCTAssertEqual(cta.label, "Continue", style)
-            // Leaves the settled picture on screen for the recording.
-            _ = app.staticTexts["never"].waitForExistence(timeout: 2.5)
-            app.terminate()
-        }
+        capture([
+            Scene(group: g, id: "art-asking", args: Self.at("pairMac", Self.approval("asking")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-motion", args: ["-cmux-mobile-setup-pair"] + Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 0,
+                  frames: [("art-scan-a", 2.6), ("art-scan-b", 3.1), ("art-gap", 4.4), ("art-moment-a", 6.2),
+                           ("art-moment-b", 6.8), ("art-moment-c", 7.4), ("art-settled", 11)]),
+            Scene(group: g, id: "art-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 4),
+        ])
     }
 
     @MainActor
