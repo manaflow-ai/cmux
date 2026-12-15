@@ -1,0 +1,212 @@
+#if os(iOS)
+import CmuxMobileAuth
+import CmuxMobileDesign
+import CmuxMobileModel
+import SwiftUI
+
+private let theme = CmuxMobileTheme.standard
+
+// The pages the Settings root's rows push, for the rows that used to sit in the root's own sections
+// (Aziz, 2026-12-15: "each section its own navigation push"). Every row keeps its control, binding and
+// accessibility identifier; only the page it sits on moved.
+
+/// Settings → General: how the app's lists and touch feel.
+struct GeneralPage: View {
+    let settings: SettingsStore
+    let context: SettingsRowContext
+    @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                // The Mac's Compact Workspace List: one line per workspace.
+                Toggle(isOn: $settings.compactWorkspaceList) {
+                    SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
+                }
+                .accessibilityIdentifier("settings.compactWorkspaceList")
+                // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
+                SettingsFeatureRowList(placement: .general, context: context)
+            } header: {
+                Text("Workspaces")
+            }
+            Section {
+                Toggle(isOn: $settings.hapticsEnabled) {
+                    SettingsLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("settings.haptics")
+                if UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) {
+                    NavigationLink(value: SettingsRoute.longPressMenus) {
+                        SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                    }
+                    .accessibilityIdentifier("settings.longPressMenus")
+                }
+            } header: {
+                Text("Touch")
+            }
+        }
+        .settingsPage("General")
+    }
+}
+
+/// Settings → Appearance: Light, Dark or System, and the accent.
+struct AppearancePage: View {
+    let settings: SettingsStore
+    let accents: CmuxMobileAccentTheme
+    @Bindable private var macTheme = CmuxMobileMacTheme.shared
+    @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
+                AppearanceCards(selection: $settings.appearance)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+            }
+            Section {
+                // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
+                // the app's own backgrounds stay the stock ones.
+                if UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) {
+                    Toggle(isOn: $macTheme.matchesMac) {
+                        SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                    }
+                    .accessibilityIdentifier("settings.matchMacTheme")
+                }
+                NavigationLink(value: SettingsRoute.accentColor) {
+                    SettingsLabel("Accent color", symbol: "paintpalette", value: AccentColorPage.title(accents))
+                }
+                .accessibilityIdentifier("settings.accentColor")
+            }
+        }
+        .settingsPage("Appearance")
+    }
+}
+
+/// Settings → Privacy & Security: the app lock, which Macs' folders this iPhone may browse, and (where the
+/// person has the choice) diagnostics sharing.
+struct PrivacyPage: View {
+    let settings: SettingsStore
+    let store: AppStore
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                Toggle(isOn: $settings.requireFaceID) {
+                    SettingsLabel("Require Face ID", symbol: "faceid")
+                }
+                .accessibilityIdentifier("settings.requireFaceID")
+            } footer: {
+                Text("Require Face ID or passcode to open cmux on this device.")
+            }
+            Section {
+                // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
+                NavigationLink(value: SettingsRoute.folderAccess) {
+                    SettingsLabel("Folders on Macs", symbol: "folder",
+                                  value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
+                }
+                .accessibilityIdentifier("settings.folderAccess")
+            }
+            if HelpPage.currentSharing == .choice {
+                Section {
+                    DiagnosticsSharingRow()
+                } footer: {
+                    DiagnosticsSharingPolicyLink()
+                }
+            }
+        }
+        .settingsPage("Privacy & Security")
+    }
+}
+
+/// Settings → Developer: DEBUG and Demo builds' developer rows; elsewhere only the Session Timeline, for an
+/// account the service granted it (``SessionTimelineDeveloperSection``).
+struct DeveloperPage: View {
+    let auth: CmuxMobileAuthModel
+    let store: AppStore
+    let context: SettingsRowContext
+
+    var body: some View {
+        List {
+            #if DEBUG
+            DeveloperSection(auth: auth, store: store, context: context)
+            #else
+            SessionTimelineDeveloperSection()
+            #endif
+        }
+        .settingsPage("Developer")
+    }
+
+    /// Whether the root shows the row: always in DEBUG, else only while the session timeline is granted.
+    @MainActor static var isAvailable: Bool {
+        #if DEBUG
+        return true
+        #else
+        return SessionTimelineSettings.shared.status.grant == .granted
+        #endif
+    }
+}
+
+/// Settings → About: the app's mark and version, the community links, the legal pages and Acknowledgements.
+struct AboutPage: View {
+    var body: some View {
+        List {
+            Section {
+                AboutHeader()
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            }
+            Section {
+                LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
+                LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
+                LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
+            } header: {
+                Text("Community")
+            }
+            Section {
+                LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
+                LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
+                NavigationLink(value: SettingsRoute.acknowledgements) {
+                    SettingsLabel("Acknowledgements", symbol: "info.circle")
+                }
+                .accessibilityIdentifier("settings.acknowledgements")
+            } header: {
+                Text("Legal")
+            }
+        }
+        .settingsPage("About")
+    }
+}
+
+/// The About page's top: the cmux mark on its tile, the name and the full version line.
+private struct AboutHeader: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var mark: CGFloat = 76
+
+    var body: some View {
+        let side = min(mark, 120)
+        VStack(spacing: 10) {
+            CmuxMark()
+                .fill(.white)
+                .frame(width: side * 0.34, height: side * 0.48)
+                .frame(width: side, height: side)
+                .background(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.06)], startPoint: .top, endPoint: .bottom),
+                            in: RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: side * 0.24, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                .accessibilityHidden(true)
+            Text(verbatim: "cmux")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(theme.colors.label)
+            Text(verbatim: VersionFooter.line)
+                .font(theme.type.meta)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("settings.about.header")
+    }
+}
+#endif

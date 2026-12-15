@@ -1,0 +1,137 @@
+#if os(iOS)
+import CmuxMobileDesign
+import SwiftUI
+
+private let theme = CmuxMobileTheme.standard
+
+/// The colors of the Settings root's icon tiles: each a soft top-to-bottom gradient, so a tile reads as a
+/// small lit object rather than a flat swatch. One per row family, never chosen by the person.
+enum SettingsTint: CaseIterable, Sendable {
+    case graphite, gray, blue, sky, indigo, purple, pink, red, orange, yellow, green, mint, teal
+
+    /// The tile's top (lighter) and bottom colors.
+    var stops: (top: Color, bottom: Color) {
+        switch self {
+        case .graphite: (Color(tile: 0x4A4A50), Color(tile: 0x1F1F23))
+        case .gray: (Color(tile: 0xA5A5AC), Color(tile: 0x7C7C84))
+        case .blue: (Color(tile: 0x4FA3FF), Color(tile: 0x1F6FEB))
+        case .sky: (Color(tile: 0x7CD3FF), Color(tile: 0x2FA6E6))
+        case .indigo: (Color(tile: 0x8C86FF), Color(tile: 0x5A4FE0))
+        case .purple: (Color(tile: 0xC78BFF), Color(tile: 0x9452E6))
+        case .pink: (Color(tile: 0xFF8AB8), Color(tile: 0xEC4F8F))
+        case .red: (Color(tile: 0xFF7A6E), Color(tile: 0xE9443A))
+        case .orange: (Color(tile: 0xFFB55C), Color(tile: 0xF5841F))
+        case .yellow: (Color(tile: 0xFFD861), Color(tile: 0xF0AE16))
+        case .green: (Color(tile: 0x5EDB7C), Color(tile: 0x29B04D))
+        case .mint: (Color(tile: 0x6EE6D0), Color(tile: 0x1FB89E))
+        case .teal: (Color(tile: 0x5CCFE6), Color(tile: 0x1D9BB8))
+        }
+    }
+}
+
+private extension Color {
+    init(tile hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+/// The root's icon column: a 30 pt tile at Large, growing with the text up to 44 pt, 14 pt to the title.
+enum SettingsTileMetrics {
+    static let tile: CGFloat = 30
+
+    static func side(_ size: DynamicTypeSize) -> CGFloat {
+        min(CmuxMobileListColumn.scaled(tile, size), 44)
+    }
+
+    static func column(_ size: DynamicTypeSize) -> CmuxMobileListColumn {
+        CmuxMobileListColumn(mark: side(size), gap: CmuxMobileListColumn.groupedGap)
+    }
+}
+
+/// A white SF Symbol on a rounded tile of one ``SettingsTint``: the Settings root's row icon.
+struct SettingsTile: View {
+    let symbol: String
+    let tint: SettingsTint
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let side = SettingsTileMetrics.side(typeSize)
+        let shape = RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: side * 0.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.18), radius: 0.5, y: 0.5)
+            .frame(width: side, height: side)
+            .background(LinearGradient(colors: [tint.stops.top, tint.stops.bottom], startPoint: .top, endPoint: .bottom),
+                        in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A Settings root row: tile, title, and on the trailing side a value or a count badge. At accessibility
+/// text sizes the value goes under the title, as ``SettingsLabel`` does, so the title never breaks mid-word.
+struct SettingsTileLabel: View {
+    let title: String
+    let symbol: String
+    let tint: SettingsTint
+    let value: String?
+    let badge: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ title: LocalizedStringResource, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
+        self.init(verbatim: String(localized: title), symbol: symbol, tint: tint, value: value, badge: badge)
+    }
+
+    init(verbatim title: String, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.tint = tint
+        self.value = value
+        self.badge = badge
+    }
+
+    var body: some View {
+        CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+            SettingsTile(symbol: symbol, tint: tint)
+        } content: {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    UnbrokenText(title).foregroundStyle(theme.colors.label)
+                    if let trailing = value ?? badge {
+                        UnbrokenText(trailing).foregroundStyle(theme.colors.label2)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let badge {
+                        SettingsCountBadge(text: badge)
+                    } else if let value {
+                        Text(verbatim: value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2).lineLimit(1)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A small count in a capsule, as Remote Hosts' count in other terminal apps: the Devices row's Macs.
+struct SettingsCountBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(theme.colors.label2)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .frame(minWidth: 26)
+            .background(theme.colors.label.color.opacity(0.08), in: .capsule)
+    }
+}
+#endif
