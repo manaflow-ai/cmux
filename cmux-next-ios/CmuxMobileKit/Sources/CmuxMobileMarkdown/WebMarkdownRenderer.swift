@@ -1546,6 +1546,13 @@ final class WebMarkdownPlaces {
         }
         guard !(gains.isEmpty && others.isEmpty) else { return false }
         guard frameTakes.count < Self.settleTakes else { return true }
+        #if DEBUG
+        // PROOF ONLY (stall twin, not for landing): a settle take that burns 200 ms of main-thread CPU.
+        if !gains.isEmpty {
+            let spinUntil = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + 200_000_000
+            while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) < spinUntil {}
+        }
+        #endif
         gains.sort { ($0.change.demand, -$0.top) > ($1.change.demand, -$1.top) }
         let order = gains.map(\.change) + others
         for (index, change) in order.enumerated() {
