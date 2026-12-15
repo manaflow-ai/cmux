@@ -132,12 +132,8 @@ final class AgentWidgetsUITests: XCTestCase {
         shot("home-agents")
 
         // Point one widget at another saved widget: the configuration intent's picker.
-        let widgets = springboard.otherElements.matching(NSPredicate(format: "label CONTAINS[c] 'Agent' OR identifier CONTAINS[c] 'widget'"))
-        if widgets.count > 0 {
-            widgets.element(boundBy: widgets.count - 1).press(forDuration: 1.5)
-        } else {
-            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 1.5)
-        }
+        // The last widget added (Large) sits at the top of the first page.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 1.5)
         Self.pause(1)
         if button("Edit Widget").waitForExistence(timeout: 4) {
             button("Edit Widget").tap()

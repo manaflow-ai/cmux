@@ -41,6 +41,12 @@ final class AgentWidgetsBridge {
             host.author = DemoWidgetAuthor()
             return
         }
+        #if DEBUG
+        if host.launchedForDemo {
+            host.author = DemoWidgetAuthor()
+            return
+        }
+        #endif
         let sources = ChiefSources.shared
         if sources.mac.isConnected {
             host.author = ChiefWidgetAuthor(session: sources.mac, name: sources.mac.identity.title)

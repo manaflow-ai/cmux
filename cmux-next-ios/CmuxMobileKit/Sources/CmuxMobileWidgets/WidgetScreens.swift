@@ -348,8 +348,8 @@ public struct AgentWidgetStudioScreen: View {
             sentInitial = true
             #if DEBUG
             if demo {
-                await WidgetStudioDemo.run(model: model, type: { message = $0 }, send: {
-                    model.send(message)
+                await WidgetStudioDemo.run(model: model, type: { message = $0 }, send: { text in
+                    model.send(text)
                     message = ""
                 }, add: {
                     model.save()

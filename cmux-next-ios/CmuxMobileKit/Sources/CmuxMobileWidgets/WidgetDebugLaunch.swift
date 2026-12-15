@@ -34,6 +34,10 @@ enum WidgetDebugLaunch {
 }
 
 extension AgentWidgetsHost {
+    /// A recorded demo or a studio screenshot launches without a signed-in Chief: it writes with
+    /// the canned demo author instead.
+    public var launchedForDemo: Bool { WidgetDebugLaunch.demo || WidgetDebugLaunch.studio != nil }
+
     /// `-cmux-mobile-widgets-seed YES`: saves every starter once, so the gallery and the widget
     /// extension have widgets to show.
     public func seedStartersIfAsked() {
@@ -118,7 +122,7 @@ struct AgentWidgetMatrixView: View {
 /// steps through every size, taps the scoreboard, asks for a change and adds the widget.
 @MainActor
 enum WidgetStudioDemo {
-    static func run(model: WidgetStudioModel, type: @escaping @MainActor (String) -> Void, send: @escaping @MainActor () -> Void, add: @escaping @MainActor () -> Void) async {
+    static func run(model: WidgetStudioModel, type: @escaping @MainActor (String) -> Void, send: @escaping @MainActor (String) -> Void, add: @escaping @MainActor () -> Void) async {
         func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) } // A demo's pacing, for the recording.
         await pause(1.2)
         let request = "Make me a retro scoreboard widget to track my pickleball wins and losses"
@@ -129,7 +133,9 @@ enum WidgetStudioDemo {
             await pause(0.02)
         }
         await pause(0.4)
-        send()
+        // The request itself, not the composer's text read back: a long-running task reading the
+        // view's state saw it empty, so nothing was sent.
+        send(request)
         while model.isWriting || model.draft == nil { await pause(0.2) }
         await pause(1.4)
         for _ in 0..<3 { model.perform(action: "wins.plus", value: nil); await pause(0.4) }
