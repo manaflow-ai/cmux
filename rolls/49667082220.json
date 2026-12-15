@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49667082220",
+  "recorded_at": "2026-12-15T22:58:21Z",
+  "reason": "cmux-tui 7d3cef21514d changes the image's cmux-tui (pinned 6fdc3dc3e059)",
+  "dry_run": false,
+  "cmux_tui": "7d3cef21514d1021b4c6a24ada787a6fdf4bf6ee",
+  "fixes": [
+    {
+      "sha": "8348a9d5efc554ad90beb37aaf1382d9edfb07ce",
+      "mergedAt": "2026-12-15T22:19:40Z",
+      "subject": "rd-ffi: the header test pins CmuxRdLine at 136 bytes now that it carries the window list (#84952)"
+    },
+    {
+      "sha": "83f4baa21693b2def23fd5e050f142aa16bc3569",
+      "mergedAt": "2026-12-15T14:18:29-08:00",
+      "subject": "daemon: a tab whose terminal is on its way after a restart lists its title and directory (#82917)"
+    },
+    {
+      "sha": "0520b8d1eaf1a223782563074a00f197b7c174ee",
+      "mergedAt": "2026-12-15T14:07:40-08:00",
+      "subject": "iOS Workspaces: follow the Mac's sidebar by its changed rows instead of rereading it per change (#83127)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T22:58:21Z",
+    "snapshot_id": "sh-2b20626e9c664fddba81b8886fb13527",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49667082220): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8c9fc0e0efa2705fe5b256b3d63fcab56428bb55",
+    "image": "cloud-native-auto-7d3cef21-49667082220-1",
+    "revision": "ci-49667082220-1",
+    "at": "2026-12-15T22:58:21Z"
+  },
+  "rolled_back": false
+}
