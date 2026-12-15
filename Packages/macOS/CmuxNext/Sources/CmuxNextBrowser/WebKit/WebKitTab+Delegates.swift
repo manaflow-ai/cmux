@@ -126,11 +126,11 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
-        restored.navigationCommitted(url: webView.url)
+        let previousHost = state.url?.host()?.lowercased(); restored.navigationCommitted(url: webView.url)
         formResubmissionCommitted()
         pageDidCommit()
         guard let id = navigationID(for: navigation, creating: false) else { return }
-        apply(.committed(id, url: webView.url))
+        apply(.committed(id, url: webView.url)); siteZoomLevels?.reconcileOnCommit(tab: self, url: webView.url, previousHost: previousHost)
         pageInfoActivity.documentCommitted(origin: webView.url.flatMap(PageInfoSite.origin(of:)))
         // The title can arrive before the commit (back/forward cache), and
         // the commit clears it, so read the authoritative value again.

@@ -10,7 +10,7 @@ import {
 } from "../summary/transcriptPullRequests";
 import { markOneRowChange } from "../rowChanges";
 import { BackgroundSpans } from "./backgroundSpans";
-import { noteKeptPrefix } from "../conversation/prefixFlatMap";
+import { noteKeptPrefix, noteKeptSuffix } from "../conversation/prefixFlatMap";
 import { RowUpdates } from "../rowUpdates";
 import { publishRowSeq, RowSeq } from "../rowSeq";
 
@@ -67,6 +67,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   private changedSlot: number | typeof MANY_SLOTS | undefined;
   /// First slot of `ordered` any change since `snapshot` could have touched (MANY_SLOTS when rebuilt or moved): the next snapshot reports rows before it as the last one's (prefixFlatMap.ts `noteKeptPrefix`), so per-snapshot passes (markRows, sessionEdits, startedNames, prefixFlatMap) start there without walking the chat. A tool call's start is a new end slot, its end an in-place write.
   private firstChanged: number | typeof MANY_SLOTS | undefined;
+  /// Trailing slots of `ordered` guaranteed identical to `published` after an older-page prepend: published via `noteKeptSuffix` so row-local passes skip the retained suffix.
+  private keptSuffix: number | undefined;
   /// Last snapshot handed out, which the next one's change is from.
   private published: AcpmuxRow[] | undefined;
   /// RowSeq published beside `published` (rowSeq.ts): the next copies only what changed.
@@ -115,7 +117,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (row.kind === "assistant") this.backgroundReplies.set(id, [...(this.backgroundReplies.get(id) ?? []), rowId]);
       super.set(rowId, tagged);
       const at = this.orderedIndex.get(rowId);
-      if (this.ordered && at !== undefined) this.ordered[at] = tagged;
+      if (this.ordered && at !== undefined) {
+        this.ordered[at] = tagged;
+        this.trimKeptSuffix(at, this.ordered.length);
+      } else this.keptSuffix = undefined;
       this.snapshot = undefined;
       this.changedSlot = MANY_SLOTS;
       this.changedFrom(this.ordered && at !== undefined ? at : MANY_SLOTS);
@@ -156,7 +161,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       const restored = owner === undefined ? untagged : { ...untagged, inBackground: owner };
       super.set(id, restored);
       const at = this.orderedIndex.get(id);
-      if (this.ordered && at !== undefined) this.ordered[at] = restored;
+      if (this.ordered && at !== undefined) {
+        this.ordered[at] = restored;
+        this.trimKeptSuffix(at, this.ordered.length);
+      } else this.keptSuffix = undefined;
       this.snapshot = undefined;
       this.changedSlot = MANY_SLOTS;
       this.changedFrom(this.ordered && at !== undefined ? at : MANY_SLOTS);
@@ -208,6 +216,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.snapshot = undefined;
       this.changedSlot = MANY_SLOTS;
       this.firstChanged = MANY_SLOTS;
+      this.keptSuffix = undefined;
     }
   }
 
@@ -387,9 +396,11 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       ordered[index] = row;
       this.changedSlot = this.changedSlot === undefined || this.changedSlot === index ? index : MANY_SLOTS;
       this.changedFrom(index);
+      this.trimKeptSuffix(index, ordered.length);
       return;
     }
     this.changedSlot = MANY_SLOTS;
+    this.keptSuffix = undefined;
     const last = ordered.at(-1);
     const order = this.order.get(id) ?? 0;
     const lastOrder = last ? (this.order.get(last.id) ?? 0) : -Infinity;
@@ -412,6 +423,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       index === MANY_SLOTS || first === MANY_SLOTS ? MANY_SLOTS : first === undefined ? index : Math.min(first, index);
   }
 
+  /// Shrinks `keptSuffix` so it never includes slot `at` (which was just rewritten in place).
+  private trimKeptSuffix(at: number, orderedLength: number): void {
+    if (this.keptSuffix === undefined) return;
+    const remaining = orderedLength - 1 - at;
+    this.keptSuffix = remaining > 0 ? Math.min(this.keptSuffix, remaining) : undefined;
+  }
+
   /// Whether the row at `index` sorts by its event alone, so a time change (the tie-break, moved by streamed deltas) cannot move it.
   private ownsSlot(index: number): boolean {
     const ordered = this.ordered!;
@@ -430,6 +448,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
     this.ordered = undefined;
+    this.keptSuffix = undefined;
     this.snapshot = undefined;
   }
 
@@ -478,12 +497,18 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.putOrder(row.id, place);
       this.local.delete(row.id);
       this.ordered = undefined;
+      this.keptSuffix = undefined;
       this.transcriptSummaryVersion = {};
     } else if (this.ordered) {
       // Same place, new content (a recap arrived or was dismissed): its slot of the kept order too.
       const at = this.orderedIndex.get(row.id);
-      if (at === undefined) this.ordered = undefined;
-      else this.ordered[at] = row;
+      if (at === undefined) {
+        this.ordered = undefined;
+        this.keptSuffix = undefined;
+      } else {
+        this.ordered[at] = row;
+        this.trimKeptSuffix(at, this.ordered.length);
+      }
     }
     super.set(row.id, row);
     this.snapshot = undefined;
@@ -613,6 +638,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
     this.ordered = undefined;
+    this.keptSuffix = undefined;
     this.snapshot = undefined;
     this.order.clear();
     this.highestOrder = Number.NEGATIVE_INFINITY;
@@ -650,6 +676,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       // An older page's row not yet merged: the merge leaves out what is gone.
       if (this.prepending && (this.order.get(id) ?? Infinity) < this.prepending.below) return;
       this.ordered = undefined;
+      this.keptSuffix = undefined;
       return;
     }
     // Removing a row shifts the rows after it up one: O(rows after it), which for a turn's few dropped
@@ -660,6 +687,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.changedSlot = MANY_SLOTS;
     // Rows from its slot on moved: the next snapshot keeps only those before it.
     this.changedFrom(at);
+    if (this.keptSuffix !== undefined) {
+      const remaining = ordered.length - at;
+      this.keptSuffix = remaining > 0 ? Math.min(this.keptSuffix, remaining) : undefined;
+    }
   }
 
   /// Oldest slot of the kept order deleted by a running ``retain``.
@@ -814,6 +845,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.snapshot = undefined;
       this.changedSlot = MANY_SLOTS;
       this.changedFrom(start);
+      this.keptSuffix = undefined;
     }
     // Change log: one splice removes the leaving records' writes (record order). No row spans the
     // caller's run, so no kept record wrote to a row that left.
@@ -854,6 +886,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
         }
         this.changedSlot = MANY_SLOTS;
         this.changedFrom(from);
+        this.keptSuffix = undefined;
       }
     }
     this.latest = 0;
@@ -870,7 +903,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
     // With no such rows the kept order stands.
-    if (this.local.size > 0) this.ordered = undefined;
+    if (this.local.size > 0) {
+      this.ordered = undefined;
+      this.keptSuffix = undefined;
+    }
     this.snapshot = undefined;
     const local = [...this.local].sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
     local.forEach((id, index) => {
@@ -902,6 +938,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     }
     this.putOrder(id, this.withinTurn(id, sent));
     this.ordered = undefined;
+    this.keptSuffix = undefined;
     this.snapshot = undefined;
   }
 
@@ -914,6 +951,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.latest = Math.max(this.latest, this.current);
     }
     this.ordered = undefined;
+    this.keptSuffix = undefined;
     this.snapshot = undefined;
   }
 
@@ -940,6 +978,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       OrderedRows.sorts += 1;
       this.changedSlot = MANY_SLOTS;
       this.firstChanged = MANY_SLOTS;
+      this.keptSuffix = undefined;
       this.ordered = [...this.values()].sort(
         (a, b) => (this.order.get(a.id) ?? 0) - (this.order.get(b.id) ?? 0) || a.at - b.at,
       );
@@ -959,6 +998,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   /// Starts an older page's fold above rows ordered from `below` on (`prepending`).
   beginPrepend(below: number): void {
     this.inOrder();
+    if (this.published && this.firstChanged === undefined && this.ordered) this.keptSuffix = this.ordered.length;
     this.prepending = { below, pending: [], made: [] };
   }
 
@@ -973,8 +1013,9 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return this.prepending?.made;
   }
 
-  /// Merges the folding page's rows into the kept order: sort the page, one pass over held rows,
-  /// O(held + page log page) per page, never a full sort.
+  /// Merges the folding page's rows into the kept order: sort the page, fast-concat when wholly
+  /// before the held head (avoiding O(held) comparator calls and Map lookups), else two-pointer
+  /// merge. Preserves `keptSuffix` for trailing rows untouched since the last published snapshot.
   private mergePrepended(): void {
     const prepend = this.prepending!;
     const ordered = this.ordered!;
@@ -988,21 +1029,39 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (row) page.push(row);
     }
     prepend.pending = [];
+    if (page.length === 0) return;
     page.sort((a, b) => key(a) - key(b) || a.at - b.at);
-    const merged: AcpmuxRow[] = [];
-    let left = 0;
-    let right = 0;
-    while (left < page.length && right < ordered.length) {
-      const a = page[left]!;
-      const b = ordered[right]!;
-      if (key(a) - key(b) < 0 || (key(a) === key(b) && a.at <= b.at)) merged.push(page[left++]!);
-      else merged.push(ordered[right++]!);
+    const prevSuffix = this.keptSuffix ?? 0;
+    let merged: AcpmuxRow[];
+    let untouchedTail: number;
+    const lastPage = page[page.length - 1]!;
+    const firstHeld = ordered[0];
+    if (
+      !firstHeld ||
+      key(lastPage) < key(firstHeld) ||
+      (key(lastPage) === key(firstHeld) && lastPage.at <= firstHeld.at)
+    ) {
+      merged = page.concat(ordered);
+      untouchedTail = ordered.length;
+    } else {
+      merged = [];
+      let left = 0;
+      let right = 0;
+      while (left < page.length && right < ordered.length) {
+        const a = page[left]!;
+        const b = ordered[right]!;
+        if (key(a) - key(b) < 0 || (key(a) === key(b) && a.at <= b.at)) merged.push(page[left++]!);
+        else merged.push(ordered[right++]!);
+      }
+      untouchedTail = left === page.length ? ordered.length - right : 0;
+      while (left < page.length) merged.push(page[left++]!);
+      while (right < ordered.length) merged.push(ordered[right++]!);
     }
-    while (left < page.length) merged.push(page[left++]!);
-    while (right < ordered.length) merged.push(ordered[right++]!);
     this.ordered = merged;
     this.orderedIndex = new Map();
     for (let index = 0; index < merged.length; index += 1) this.orderedIndex.set(merged[index]!.id, index);
+    const nextSuffix = Math.min(prevSuffix, untouchedTail);
+    this.keptSuffix = nextSuffix > 0 ? nextSuffix : undefined;
     this.changedSlot = MANY_SLOTS;
     this.firstChanged = MANY_SLOTS;
     this.snapshot = undefined;
@@ -1026,9 +1085,24 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
           Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length),
           true,
         );
+      else if (from && this.keptSuffix !== undefined && this.keptSuffix > 0) {
+        const suffix = Math.min(this.keptSuffix, from.length, this.snapshot.length);
+        if (suffix > 0) {
+          if (OrderedRows.verifyRowSeq) {
+            for (let offset = 1; offset <= suffix; offset += 1) {
+              if (this.snapshot[this.snapshot.length - offset] !== from[from.length - offset]) {
+                // l10n-allow: an internal invariant error, not shown
+                throw new Error(`keptSuffix differs from previous snapshot at tail offset ${offset}`);
+              }
+            }
+          }
+          noteKeptSuffix(this.snapshot, from, suffix, true);
+        }
+      }
       this.published = this.snapshot;
       this.changedSlot = undefined;
       this.firstChanged = undefined;
+      this.keptSuffix = undefined;
       this.artifactUpdates.publish(this.snapshot);
       markPullRequestActivityVersion(this.snapshot, this.pullRequestActivityVersion);
       markPullRequestCommandVersion(this.snapshot, this.pullRequestCommandVersion);
