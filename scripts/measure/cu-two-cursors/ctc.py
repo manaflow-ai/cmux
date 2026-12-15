@@ -214,9 +214,10 @@ def main():
                 break
             time.sleep(0.1)
     note(phase="setup", what="targets", log=open(LOG).read() if os.path.exists(LOG) else "", content=[cw, ch])
-    # The person's pointer, out of the way at the bottom middle, so the two drawn cursors are the agents'.
-    if screen.get("w"):
-        helper("park", float(screen["w"]) / 2, float(screen["h"]) - 20)
+    # The person's pointer, out of the way in the gap between the two windows. Never over the Dock:
+    # hovering it makes the Dock's window cover the whole screen at layer 20, and the overlay then
+    # counts every agent cursor as covered and hides it (the first runs: no cursor drawn at all).
+    helper("park", sw / 2, top + ch / 2)
 
     worker = Worker()
     worker.ready.wait(90)
