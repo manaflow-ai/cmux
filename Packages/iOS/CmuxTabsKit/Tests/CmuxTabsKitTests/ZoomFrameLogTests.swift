@@ -11,7 +11,9 @@ struct ZoomFrameLogTests {
         log.frame(at: 10.136)
         log.moved()
         log.frame(at: 10.136 + 1.0 / 60)
-        let summary = try #require(log.end(maxFPS: 60))
+        // `end` is mutating: called outside `#require`, whose expansion takes the value immutably.
+        let ended = log.end(maxFPS: 60)
+        let summary = try #require(ended)
         #expect(summary.frames == 2)
         #expect(abs(summary.firstFrameMs - 136) < 0.01)
         #expect(abs(summary.startMs - 136) < 0.01)

@@ -161,8 +161,9 @@ struct TabZoomStateTests {
         var s = TabZoomState()
         s.go(toOverview: true)
         run(&s, seconds: 0.1)
-        #expect(!s.arrivedAtOverview && !s.settleIfArrivedAtOverview())
-        #expect(s.phase == .animating)
+        // `settleIfArrivedAtOverview` is mutating: called outside `#expect`, whose expansion takes the value immutably.
+        let early = s.settleIfArrivedAtOverview()
+        #expect(!early && s.phase == .animating)
         var t = 0.1
         while !s.arrivedAtOverview, t < 1 {
             s.step(1.0 / 60)
@@ -170,7 +171,8 @@ struct TabZoomStateTests {
         }
         #expect(t > 0.2 && t < 0.35, "arrived after \(t) s")
         #expect(abs(1 - s.progress) <= TabZoomState.arrivedDistance)
-        #expect(s.settleIfArrivedAtOverview())
+        let settled = s.settleIfArrivedAtOverview()
+        #expect(settled)
         #expect(s.phase == .overview && s.progress == 1 && s.gridInteractive)
         // The grid is settled: the card opens with Safari's zoom in from rest.
         s.go(toOverview: false)
@@ -183,10 +185,12 @@ struct TabZoomStateTests {
         var s = TabZoomState(overview: true)
         s.go(toOverview: false)
         run(&s, seconds: 0.02)
-        #expect(!s.settleIfArrivedAtOverview() && s.phase == .animating)
+        let turnedBack = s.settleIfArrivedAtOverview()
+        #expect(!turnedBack && s.phase == .animating)
         var pinched = TabZoomState()
         pinched.beginInteraction()
         pinched.updateInteraction(progress: 0.995, velocity: 0)
-        #expect(!pinched.settleIfArrivedAtOverview() && pinched.phase == .interactive)
+        let held = pinched.settleIfArrivedAtOverview()
+        #expect(!held && pinched.phase == .interactive)
     }
 }
