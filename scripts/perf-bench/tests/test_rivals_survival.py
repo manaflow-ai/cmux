@@ -34,6 +34,7 @@ class Survival(unittest.TestCase):
         run = rivals.Run.__new__(rivals.Run)
         run.args = SimpleNamespace(soak=30, sample=10, settle_cut=0, trough_every=10 if pressure else 0)
         run.pressure = pressure
+        run.completed_soaks = set()
         with tempfile.TemporaryDirectory() as out, patch.object(rivals.time, "monotonic", lambda: now), \
                 patch.object(rivals, "memory_pressure", return_value=True) as signal, patch.object(rivals, "log"):
             run.samples_path = Path(out) / "samples.jsonl"
