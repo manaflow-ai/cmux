@@ -113,11 +113,11 @@ extension LiveCoordinator {
         return nil
     }
 
-    /// A Chief reply: Chief runs on the focused Mac's link, so the reply's Mac
-    /// becomes the focus first, then the message goes once Chief is connected.
+    /// A Chief reply: Chief runs on its own Mac's link (the picked Mac's), so the reply's Mac
+    /// is picked first, then the message goes once Chief is connected.
     private func deliverToChief(_ reply: PushReply, budget: Duration) async throws {
         guard case .text(let text, let names) = reply.action else { throw PushReplyFailure(reason: .refused("")) }
-        if focusedMacID != reply.mac { select(macID: reply.mac) }
+        if focusedMacID != reply.mac || chiefHome() != reply.mac { select(macID: reply.mac) }
         let chief = ChiefSession.shared
         let mac = reply.mac
         guard await waitUntil(within: budget, { [weak self] in self?.chiefMacID == mac && chief.isConnected }) else {

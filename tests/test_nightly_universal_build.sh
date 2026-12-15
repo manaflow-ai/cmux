@@ -367,7 +367,10 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "app" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_app_xcode=1 }
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
   job == "app" && /name: cmux-nightly-unsigned-app/ { saw_app_artifact=1 }
-  job == "app" && /tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app/ { saw_app_only_archive=1 }
+  # The bundled step compresses in tar. The published step streams just cmux.app
+  # to pigz with a gzip fallback. Require both branches to write the same artifact.
+  job == "app" && /^ +tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app$/ { direct_archive=1 }
+  job == "app" && /^ +tar -C "\$products" -cf - cmux\.app \| (pigz|gzip) -1 > "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz"$/ { compressor[$8]=1 }
   job == "app" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_app_dsym_upload=1 }
   job == "publish" && /build-nightly-ghostty-cli-helper/ { saw_publish_needs_helper=1 }
   job == "publish" && /build-nightly-app/ { saw_publish_needs_app=1 }
@@ -376,7 +379,14 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # an Xcode (#83428); it still pins the macOS 26 Xcode the app was built with.
   job == "publish" && /name: cmux-nightly-unsigned-app/ { saw_app_download=1 }
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
-  job == "publish" && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
+  job == "publish" && /^ +tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz$/ { direct_restore=1 }
+  job == "publish" && /^ +archive="nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz"$/ { app_archive=1 }
+  job == "publish" && app_archive && /^ +pigz -dc "\$archive" \| tar (--warning=no-unknown-keyword )?-C "\$products" -xf -$/ { piped_restore[/--warning=/ ? "linux" : "mac"]=1 }
+  job == "publish" && app_archive && /^ +tar (--warning=no-unknown-keyword )?-C "\$products" -xzf "\$archive"$/ { fallback_restore[/--warning=/ ? "linux" : "mac"]=1 }
+  END {
+    saw_app_only_archive = direct_archive || (compressor["pigz"] && compressor["gzip"])
+    saw_app_restore = direct_restore || (piped_restore["linux"] && piped_restore["mac"] && fallback_restore["linux"] && fallback_restore["mac"])
+  }
   job == "publish" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
   END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
@@ -481,7 +491,7 @@ if ! awk '
   /^  republish-nightly-deltas:/ { job="republish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   # The tail jobs read the published build from published-build (in the dispatched run on nightly-next).
-  job == "delta" && /needs: \[published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
+  job == "delta" && /needs: \[resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
   job == "delta" && /fail-fast: false/ { saw_matrix=1 }
   job == "republish" && /needs: \[published-build, generate-nightly-deltas\]/ { saw_delta_need=1 }
   # The tag itself: commits/<name> resolves a same-named branch (cx-urd.67).
@@ -584,7 +594,19 @@ ci_stable = [
     "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
     "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
 ]
-sys.exit(0 if all(b in lines for b in in_tree) or all(b in lines for b in ci_stable) else 1)
+# The dispatch selector maps RC variants to their feeds. Keep each complete layout
+# separate so a mixture of old and new decisions cannot satisfy the guard.
+dispatch = [
+    "const rcVariantMap = {\nall: ['arm64', 'x86_64', 'universal'],\nsplit: ['arm64', 'x86_64'],\narm64: ['arm64'],\nx86_64: ['x86_64'],\nuniversal: ['universal'],\n};",
+    "const variants = fastBuild\n? ['arm64']\n: track === 'nightly-next'\n? ['arm64', 'x86_64']\n: track === 'rc'\n? rcVariantMap[rcMode]\n: ['arm64'];",
+    "const optionalVariants = !fastBuild && track === 'nightly-next'\n? ['x86_64']\n: !fastBuild && track === 'rc' && !isRcDryRun && variants.length > 1\n? variants.filter((v) => v !== 'arm64')\n: [];",
+    "const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;",
+    "const feeds = track === 'nightly-next'\n? ['appcast-arm64.xml', 'appcast-x86_64.xml']\n: track === 'rc' && !fastBuild\n? variants.map((v) => (v === 'universal' ? 'appcast.xml' : `appcast-${v}.xml`))\n: ['appcast-arm64.xml'];",
+    *ci_stable[3:],
+    "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));",
+]
+layouts = (in_tree, ci_stable, dispatch)
+sys.exit(0 if any(all(b in lines for b in layout) for layout in layouts) else 1)
 NIGHTLY_VARIANTS
 then
   echo "FAIL: main NIGHTLY builds and publishes arm64 only, nightly-next adds only an optional Intel leg (arm64 on the one-Mac path), and only a full RC builds universal"
