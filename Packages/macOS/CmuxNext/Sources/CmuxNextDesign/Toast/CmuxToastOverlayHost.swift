@@ -386,7 +386,8 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     /// as a restack does (``CmuxToastAvoidance/avoidanceChanged(in:)`` calls it for its window).
     public func reanchor(in window: NSWindow) {
         guard let stack = stacks[ObjectIdentifier(window)], stack.window === window else { return }
-        // In a live resize the toasts follow the window frame by frame; a slide started every frame only lags them.
+        // In a live resize the toasts follow the window frame by frame (the geometry relayout places them too); a slide
+        // started every frame only lags them.
         relayout(stack, in: window, sizing: false, animated: !window.inLiveResize)
     }
 }
