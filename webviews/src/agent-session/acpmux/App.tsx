@@ -247,7 +247,13 @@ import {
 import type { BrowseRequest } from "./browseProject";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "./sourcePickerModel";
 import { noteHandedBack, onHandedBackRecorded, wasRecorded } from "./handedBack";
-import { handBackQuotes, quoteIntoComposer, replayHeldForComposer, restoreComposerDraft } from "./composerRestore";
+import {
+  handBackQuotes,
+  QueueReturns,
+  quoteIntoComposer,
+  replayHeldForComposer,
+  restoreComposerDraft,
+} from "./composerRestore";
 import {
   linkAttachment,
   linkItems,
@@ -371,7 +377,7 @@ import {
   callIds,
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
-import { SubagentTray } from "./subagents/SubagentTray";
+import { SubagentTray } from "./lazyScreens";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
@@ -512,8 +518,7 @@ import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
 import { pullRequestRef } from "./chips/pullRequestCardModel";
 import { ArtifactContext, type Artifact } from "./conversation/artifactPreview";
 import { artifactVersionsForSession, visibleArtifact, type OpenedArtifact } from "./conversation/artifactPin";
-import { uniqueArtifacts } from "./conversation/artifactDedupe";
-import { writtenArtifacts } from "./conversation/writtenArtifactsModel";
+import { writtenArtifactVersions } from "./conversation/writtenArtifactsModel";
 import { artifactVersions, finishedReplyDocuments } from "./conversation/artifactVersions";
 import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifactLive";
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
@@ -933,7 +938,7 @@ import {
 import { keepLeftoverChips, takeLeftoverChips } from "./composer/leftoverChips";
 import { stashTab } from "./composer/draftStash";
 import { postTyping, newChatDraft, postNewChatDraft, keptAttachments } from "./pane/draftHost";
-import { postScrollAnchor, fetchScrollAnchor } from "./pane/scrollAnchorHost";
+import { postScrollAnchor, fetchScrollAnchor, withRecord } from "./pane/scrollAnchorHost";
 import {
   beginCloudSendWith,
   sendHeldForPlanWith,
@@ -1825,7 +1830,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const current = liveArtifact ?? artifact;
     const scanned = artifactRows
       ? current.path
-        ? uniqueArtifacts(writtenArtifacts(artifactRows).filter((item) => item.path === current.path))
+        ? writtenArtifactVersions(artifactRows, current.path)
         : (renderVersions(pages, current) ?? artifactVersions(finishedReplyDocuments(artifactRows), current))
       : undefined;
     // The live source holds the opened fence's streamed slot; versions finished after opening (later rewrite, newly paged reply) still join.
@@ -7845,6 +7850,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the new chat shown leaves when its tab opens another chat (set below, cmux#32276).
   const newChatLeftover = useRef<() => { leave: () => void; cancel: () => void } | undefined>(() => undefined);
   const heldBack = useRef<{ text: string; attachments: ComposerAttachment[] }[] | undefined>(undefined);
+  const [queueReturns] = useState(() => new QueueReturns());
   /// A start an earlier page of this pane sent that failed (cloudStartResume.ts): its prompt returns to the
   /// composer once, as the sending page's failure puts it back, so Retry loses nothing.
   const resumedPromptBack = useRef<string | undefined>(undefined);
@@ -8203,11 +8209,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       steer: (promptId) => editQueued(promptId, { op: "send_now" }),
       remove: removeQueued,
       edit: async (promptId, text, images) => {
+        const chat = sessionIdRef.current;
+        if (!chat) return false;
         const attachments = await queuedAttachments(images, readQueuedImage);
         // An unreadable image would be lost with the prompt: it stays queued.
-        if (lacksImageBytes(attachments)) return false;
+        if (lacksImageBytes(attachments) || sessionIdRef.current !== chat) return false;
         const removed = await removeQueued(promptId);
-        if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
+        if (removed) queueReturns.put(chat, [{ text, attachments }]);
         return removed;
       },
       // The queue row's Move up/down: acpmux's `move` to a place in the whole queue.
@@ -8223,7 +8231,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           queueSideChatRef.current?.(promptId, text) ?? Promise.resolve(false),
       }),
     }),
-    [sideChatOffered, readQueuedImage, queueApproval],
+    [sideChatOffered, readQueuedImage, queueApproval, queueReturns],
   );
   // Read by the cards as they draw (TurnActions `queuedMessages`): set before the rows draw.
   queuedMessageActionsRef.current = queuedMessageActions;
@@ -8241,6 +8249,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           (untakenSends.current > 0 ||
           startingSends.busy ||
           trustHeldNow.current.holdsAny() ||
+          queueReturns.pending ||
           heldBack.current?.length ||
           heldQuotes.current?.length
             ? "composer.send-untaken"
@@ -8248,7 +8257,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // A Sandboxed send runs: the reload waits for it (sandboxRun.ts SandboxTab.busy, bounded).
           (sandbox.busy() ? "sandbox.running" : null),
       ),
-    [startingSends, sandbox],
+    [startingSends, sandbox, queueReturns],
   );
   /// What a released page's composer held (the handshake's `wake`), for the composer on mount.
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
@@ -11701,6 +11710,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                             Promise.resolve(false)
                                                                         : undefined
                                                                     }
+                                                                    openAround={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.openAround(seq) ??
+                                                                            Promise.resolve(false)
+                                                                        : undefined
+                                                                    }
                                                                     loadPromptIndex={
                                                                       !childRows
                                                                         ? () =>
@@ -11854,13 +11870,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     onFollowingAnchor={
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     expanded={folds}
                                                                     showMinimap={minimapVisible}
@@ -12771,6 +12801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     trustAsk,
     holdPrompt,
     holdRefused,
+    queueReturns,
     sessionIdRef,
     startInBackground,
     heldBack,

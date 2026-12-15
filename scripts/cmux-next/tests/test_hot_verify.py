@@ -120,6 +120,15 @@ class PlanTest(unittest.TestCase):
     def plan(self, head: str, base: str | None = None) -> dict:
         return hv.plan(self.fx.repo, f"sha:{head}", None, base or self.fx.base)
 
+    def test_exact_commit_plan_does_not_prepare_layer_rules(self):
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "rules_for",
+                                           side_effect=AssertionError("no layers need classification")):
+            planned = self.plan(self.fx.base)
+        self.assertEqual(planned["head"], self.fx.base)
+        self.assertEqual(planned["layers"], [])
+        self.assertFalse(planned["needs_build"])
+
     def test_web_only(self):
         planned = self.plan(self.fx.change({"webviews/src/app.tsx": "export const title = 'Home 2'\n"}))
         self.assertEqual(planned["layers"], ["web"])
@@ -1061,6 +1070,12 @@ class PlanTest(unittest.TestCase):
     def test_a_second_run_reuses_the_kept_copy(self):
         self.assert_run_app_case(swift=False, kept=True)
 
+    def test_a_second_run_replaces_the_previous_owner(self):
+        self.assert_run_app_case(swift=False, kept=True, owner_pid_env="4321", expected_owner_pid=4321)
+
+    def test_a_second_run_clears_an_invalid_owner(self):
+        self.assert_run_app_case(swift=False, kept=True, owner_pid_env="2147483648")
+
     def test_a_second_run_from_another_app_clones_afresh(self):
         self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
 
@@ -1170,7 +1185,8 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(launched, [])
         self.assertIn("no published daemon", text)
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
+                            owner_pid_env="", expected_owner_pid=None):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1195,7 +1211,7 @@ class PlanTest(unittest.TestCase):
 
             def state(self):
                 return {"try_from": kept_from or str(app), "try_app": hv.app_info(app), "try_label": "cmux try-test",
-                        "try_layers": layers}
+                        "try_layers": layers, "owner_pid": 9876}
 
             def run(self, *args, **kwargs):
                 calls.append(args)
@@ -1226,17 +1242,23 @@ class PlanTest(unittest.TestCase):
             scratch_paths.append(scratch)
             return {"how": "test overlay"}
 
-        with unittest.mock.patch.object(hv, "Side", FakeSide), \
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
-                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
                 unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        if nothing:
+            rules_for.assert_not_called()
+        else:
+            rules_for.assert_called()
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
@@ -1250,6 +1272,7 @@ class PlanTest(unittest.TestCase):
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
             self.assertEqual(calls[0][1]["try_layers"], layers)
+            self.assertEqual(calls[0][1]["owner_pid"], expected_owner_pid)
             self.assertEqual(apply_web.call_count, 0 if nothing else 1)
         elif kept:
             self.assertFalse(result["copy_reused"])
@@ -2833,6 +2856,98 @@ class BrowserEngineTest(unittest.TestCase):
             self.assertEqual(config.read_text(), "{ // a comment\n}")
 
 
+class SideRecordTest(unittest.TestCase):
+    def test_remember_publishes_a_complete_record_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / hv.STATE_FILE
+            record.write_text('{"owner_pid": 17, "try_head": "old"}')
+            side = hv.Side("try-record")
+            original_replace = os.replace
+
+            def inspect_replace(partial, target):
+                self.assertEqual(target, record)
+                self.assertEqual(json.loads(record.read_text()), {"owner_pid": 17, "try_head": "old"})
+                self.assertEqual(json.loads(Path(partial).read_text()), {"owner_pid": 17, "try_head": "new"})
+                original_replace(partial, target)
+
+            with unittest.mock.patch.object(side, "dir", return_value=root), \
+                    unittest.mock.patch.object(hv.os, "replace", side_effect=inspect_replace) as replace:
+                side.remember(try_head="new")
+                replace.assert_called_once()
+            self.assertEqual(json.loads(record.read_text()), {"owner_pid": 17, "try_head": "new"})
+            self.assertEqual(list(root.iterdir()), [record])
+
+    def test_failed_record_publish_preserves_previous_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / hv.STATE_FILE
+            record.write_text('{"try_head": "old"}')
+            side = hv.Side("try-record")
+            with unittest.mock.patch.object(side, "dir", return_value=root), \
+                    unittest.mock.patch.object(hv.os, "replace", side_effect=OSError("rename failed")):
+                with self.assertRaises(OSError):
+                    side.remember(try_head="new")
+            self.assertEqual(json.loads(record.read_text()), {"try_head": "old"})
+            self.assertEqual(list(root.iterdir()), [record])
+
+
+class InspectSideTest(unittest.TestCase):
+    def setUp(self):
+        self.side = unittest.mock.Mock()
+        self.side.name = "try-child"
+        self.side.exists.return_value = True
+        self.side.running_pid.return_value = 123
+        self.side.socket.return_value = "/tmp/try-child.sock"
+        platform = unittest.mock.patch.object(hv.sys, "platform", "darwin")
+        self.addCleanup(platform.stop)
+        platform.start()
+        rpc = unittest.mock.patch.object(hv, "rpc", return_value={"pid": 123})
+        self.addCleanup(rpc.stop)
+        self.rpc = rpc.start()
+        window = unittest.mock.patch.object(hv, "window_id", return_value=42)
+        self.addCleanup(window.stop)
+        self.window = window.start()
+
+    def test_missing_and_stopped_children_do_not_probe(self):
+        self.side.exists.return_value = False
+        self.assertEqual(hv.inspect_side(self.side)["state"], "unavailable")
+        self.side.exists.return_value = True
+        self.side.running_pid.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "stopped")
+        self.rpc.assert_not_called()
+        self.window.assert_not_called()
+
+    def test_waiting_for_named_control_endpoint(self):
+        self.side.socket.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_control")
+        self.rpc.assert_not_called()
+        self.side.socket.return_value = "/tmp/try-child.sock"
+        self.rpc.return_value = {"pid": 999}
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_control")
+        self.rpc.assert_called_once_with("/tmp/try-child.sock", "system.identify", timeout=2)
+        self.window.assert_not_called()
+
+    def test_control_can_answer_before_the_window_exists(self):
+        self.window.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_window")
+        self.window.return_value = 42
+        self.assertEqual(hv.inspect_side(self.side), {
+            "schema": 1, "side": "try-child", "state": "window_observed",
+        })
+        self.window.assert_called_with(123)
+
+    def test_relaunch_invalidates_the_observation(self):
+        self.side.running_pid.side_effect = [123, 456]
+        self.assertEqual(hv.inspect_side(self.side)["state"], "instance_changed")
+
+    def test_other_platform_never_queries_the_side(self):
+        with unittest.mock.patch.object(hv.sys, "platform", "linux"):
+            self.assertEqual(hv.inspect_side(self.side)["state"], "unsupported_platform")
+        self.side.exists.assert_not_called()
+        self.rpc.assert_not_called()
+
+
 class ControlSocketTest(unittest.TestCase):
     """The copy's socket is the one side-instance.sh named, asked once: no scan of every cmux socket (each a 5 s
     timeout) while it launches."""
@@ -3159,6 +3274,38 @@ class LookKitErrorTest(unittest.TestCase):
         self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
 
 
+class FlowCleanupTest(unittest.TestCase):
+    def run_flow(self, cleanup_results):
+        steps = [{"name": "interaction"}]
+        cleanup = [{"name": "close child"}, {"name": "read back"}]
+        main_results = [{"name": "interaction", "ok": True}]
+        kit = unittest.mock.Mock()
+        kit.validate.return_value = cleanup
+        info = {"errors": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ctx = {"out": root / "out", "scratch": root, "kit": kit, "pid": 123,
+                   "no_video": True, "sock": "/unused", "app": root / "copy.app",
+                   "env": {}, "prepared": None}
+            with unittest.mock.patch.object(hv, "run_kit_steps",
+                                            side_effect=[main_results, cleanup_results]):
+                self.assertEqual(hv.flow_pass("before", {"cleanup": cleanup}, steps, info, ctx), main_results)
+        return [error for error in info["errors"] if "cleanup" in error]
+
+    def test_cleanup_failure_is_reported(self):
+        errors = self.run_flow([{"name": "close child", "ok": False, "answer": "child still running"},
+                                {"name": "read back", "ok": True}])
+        self.assertEqual(errors, ["flow before cleanup step 0 (close child): child still running"])
+
+    def test_incomplete_cleanup_is_reported(self):
+        errors = self.run_flow([{"name": "close child", "ok": True}])
+        self.assertEqual(errors, ["flow before cleanup: 1 of 2 steps ran"])
+
+    def test_successful_cleanup_has_no_error(self):
+        self.assertEqual(self.run_flow([{"name": "close child", "ok": True},
+                                        {"name": "read back", "ok": True}]), [])
+
+
 class LookBeforeCopyTest(unittest.TestCase):
     def test_a_nightly_copy_that_cannot_be_driven_does_not_end_a_built_look(self):
         """cmux#78225's look (2026-12-10): NIGHTLY's copy never connected its settings writer, so the before
@@ -3192,15 +3339,20 @@ class LookBeforeCopyTest(unittest.TestCase):
             def stop(self):
                 return []
 
+        current_theme = "light"
+
         def shooter(kit):
             def shoot(pid, dest):
                 Path(dest).parent.mkdir(parents=True, exist_ok=True)
-                Path(dest).write_bytes(b"png")
+                # Model the successfully applied theme, as the pixel guard expects.
+                Path(dest).write_bytes(current_theme.encode())
             return shoot
 
         def theme(sock, mode, side=None, pid=None):
+            nonlocal current_theme
             if pid == 101:
                 raise hv.LookError("settings.set appearance.theme: unavailable (after 56 tries, 60.6 s)")
+            current_theme = mode
 
         args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x",
                                  "prebuilt_fleet_app": "/nonexistent/head.app", "head_app": None})()
@@ -3257,6 +3409,96 @@ class SetThemeTest(unittest.TestCase):
                                            return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
             with self.assertRaises(hv.LookError):
                 hv.set_theme("/tmp/s.sock", "dark")
+
+
+class ScreenshotFreshnessTest(unittest.TestCase):
+    def test_screencapture_success_without_new_file_refuses_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "window_id", return_value=123), \
+                    unittest.mock.patch.object(hv.subprocess, "run",
+                                               return_value=subprocess.CompletedProcess([], 0, "", "")):
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, path)
+            self.assertFalse(path.exists())
+
+    def test_missing_window_does_not_leave_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "window_id", return_value=None):
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, path)
+            self.assertFalse(path.exists())
+
+    def test_kit_success_without_new_file_refuses_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            kit = unittest.mock.Mock()
+            kit.window_shot.return_value = "kit"
+            with self.assertRaises(hv.LookError):
+                hv.Shooter(kit)(42, path)
+            self.assertFalse(path.exists())
+
+    def test_kit_accepts_fresh_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            kit = unittest.mock.Mock()
+
+            def capture(pids, dest):
+                dest.write_bytes(b"fresh shot")
+                return "kit"
+
+            kit.window_shot.side_effect = capture
+            self.assertEqual(hv.Shooter(kit)(42, path), "kit")
+            self.assertEqual(path.read_bytes(), b"fresh shot")
+
+    def test_screencapture_accepts_fresh_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+
+            def capture(*args, **kwargs):
+                path.write_bytes(b"fresh shot")
+                return subprocess.CompletedProcess([], 0, "", "")
+
+            with unittest.mock.patch.object(hv, "window_id", return_value=123), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=capture):
+                self.assertEqual(hv.Shooter()(42, path), "screencapture")
+            self.assertEqual(path.read_bytes(), b"fresh shot")
+
+    def test_failed_first_theme_leaves_no_previous_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stage = out / "after"
+            stage.mkdir()
+            for mode in ("light", "dark"):
+                (stage / f"{mode}.png").write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "set_theme", side_effect=hv.LookError("theme unavailable")):
+                with self.assertRaises(hv.LookError):
+                    hv.theme_pair("after", out, "/unused", 42, unittest.mock.Mock(),
+                                  unittest.mock.Mock(), {"errors": []})
+            self.assertEqual(list(stage.glob("*.png")), [])
+
+    def test_failed_second_theme_keeps_only_fresh_first_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stage = out / "after"
+            stage.mkdir()
+            for mode in ("light", "dark"):
+                (stage / f"{mode}.png").write_bytes(b"old shot")
+
+            def shoot(pid, dest):
+                dest.write_bytes(b"fresh shot")
+
+            with unittest.mock.patch.object(hv, "set_theme", side_effect=[[], hv.LookError("theme unavailable")]):
+                with self.assertRaises(hv.LookError):
+                    hv.theme_pair("after", out, "/unused", 42, unittest.mock.Mock(), shoot, {"errors": []})
+            self.assertEqual((stage / "light.png").read_bytes(), b"fresh shot")
+            self.assertFalse((stage / "dark.png").exists())
 
 
 class ShooterFallbackTest(unittest.TestCase):
@@ -3334,6 +3576,24 @@ class IsolatedHarnessTest(unittest.TestCase):
             with unittest.mock.patch.object(hv, "load_kit", return_value=kit):
                 self.assertIn("keychain was not restored", hv.Side.stop(side)[0])
             self.assertNotIn(unittest.mock.call(capture_kit=None), side.remember.call_args_list)
+
+    def test_failed_native_stop_preserves_worktree_for_retry(self):
+        for failure in (hv.LookError("stop failed"), subprocess.TimeoutExpired("side-instance.sh stop", 120)):
+            with self.subTest(failure=type(failure).__name__):
+                side = unittest.mock.Mock()
+                side.exists.return_value = True
+                side.state.return_value = {"worktree": "/scratch/child", "repo": "/repo"}
+                side.run.side_effect = [failure, ""]
+                with unittest.mock.patch.object(hv, "pooled_web_tree", return_value=False), \
+                        unittest.mock.patch.object(hv, "git") as git:
+                    self.assertEqual(hv.Side.stop(side), [str(failure)])
+                    git.assert_not_called()
+                    side.remember.assert_not_called()
+
+                    self.assertEqual(hv.Side.stop(side), [])
+                    git.assert_called_once_with(Path("/repo"), "worktree", "remove", "--force",
+                                                "/scratch/child", check=False)
+                    self.assertIsNone(side.remember.call_args.kwargs["worktree"])
 
     def test_failed_stop_does_not_remove_the_copy_or_its_cleanup_state(self):
         from types import SimpleNamespace

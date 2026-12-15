@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
 import { VirtualList } from "./ui/VirtualList";
+import { useHoverSubmenu } from "./ui/useHoverSubmenu";
 import { usePopupSettle } from "./ui/popupSettle";
 import "./ui/popupSurface.css";
 import type { DiffItem } from "./diff-stream";
@@ -142,7 +143,7 @@ export function SourceMenu({
   viewedProgress?: { viewed: number; total: number } | null;
 }) {
   const [open, setOpen] = useState(false);
-  const [committedOpen, setCommittedOpen] = useState(false);
+  const committedSubmenu = useHoverSubmenu();
   const submenuEdges = useScrollEdges();
   const submenuRef = usePopupSettle<HTMLElement>(focusFirstMenuItem);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -155,7 +156,7 @@ export function SourceMenu({
   const style = useAnchoredPopover(open, buttonRef, 230);
   const close = (refocus = true) => {
     setOpen(false);
-    setCommittedOpen(false);
+    committedSubmenu.closeNow();
     if (refocus) buttonRef.current?.focus();
   };
   useDismissOnOutsidePress(open, [buttonRef, menuRef], () => close(false));
@@ -234,22 +235,23 @@ export function SourceMenu({
                       <div
                         key={entry.id}
                         className="toolbar-submenu-anchor"
-                        onMouseEnter={() => setCommittedOpen(true)}
-                        onMouseLeave={() => setCommittedOpen(false)}
+                        data-submenu-open={committedSubmenu.open ? "" : undefined}
+                        onMouseEnter={committedSubmenu.onMouseEnter}
+                        onMouseLeave={committedSubmenu.onMouseLeave}
                       >
                         <button
                           type="button"
                           role="menuitem"
                           className="menu-item toolbar-menu-item"
                           aria-haspopup="menu"
-                          aria-expanded={committedOpen}
+                          aria-expanded={committedSubmenu.open}
                           data-checked={entry.checked}
-                          onClick={() => setCommittedOpen((value) => !value)}
+                          onClick={committedSubmenu.toggle}
                           onKeyDown={(event) => {
                             if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
                               event.stopPropagation();
-                              setCommittedOpen(true);
+                              committedSubmenu.openNow();
                             }
                           }}
                         >
@@ -258,7 +260,7 @@ export function SourceMenu({
                             <Icon name="chevronRight" />
                           </span>
                         </button>
-                        {committedOpen ? (
+                        {committedSubmenu.open ? (
                           <div
                             ref={submenuRef}
                             // The rows fade inside; the glass, rim and shadow stay whole (popupSurface.css).
@@ -271,7 +273,7 @@ export function SourceMenu({
                               if (event.key === "ArrowLeft") {
                                 event.preventDefault();
                                 event.stopPropagation();
-                                setCommittedOpen(false);
+                                committedSubmenu.closeNow();
                                 (event.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
                                 return;
                               }
@@ -724,11 +726,17 @@ export function ViewMenuSubmenu({
   id?: string;
   label: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const submenu = useHoverSubmenu();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const submenuRef = usePopupSettle<HTMLDivElement>(focusFirstMenuItem);
   return (
-    <div className="toolbar-submenu-anchor" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div
+      className="toolbar-submenu-anchor"
+      data-submenu-open={submenu.open ? "" : undefined}
+      data-submenu-side="left"
+      onMouseEnter={submenu.onMouseEnter}
+      onMouseLeave={submenu.onMouseLeave}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -736,13 +744,13 @@ export function ViewMenuSubmenu({
         className="menu-item toolbar-menu-item"
         data-option={id}
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        aria-expanded={submenu.open}
+        onClick={submenu.toggle}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
-            setOpen(true);
+            submenu.openNow();
           }
         }}
       >
@@ -752,7 +760,7 @@ export function ViewMenuSubmenu({
           <Icon name="chevronRight" />
         </span>
       </button>
-      {open ? (
+      {submenu.open ? (
         <div
           ref={submenuRef}
           // one-material-allow: a submenu is a floating menu of its own beside its parent, not a control on the parent's glass; the parent's tree holds it for hover and focus
@@ -764,12 +772,12 @@ export function ViewMenuSubmenu({
             if (event.key === "ArrowRight" || event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              setOpen(false);
+              submenu.closeNow();
               triggerRef.current?.focus();
               return;
             }
             onMenuKeyDown(event, () => {
-              setOpen(false);
+              submenu.closeNow();
               triggerRef.current?.focus();
             });
             event.stopPropagation();

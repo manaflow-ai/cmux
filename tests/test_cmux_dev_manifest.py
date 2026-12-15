@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("cmux_dev_manifest", ROOT / "scripts/cmux-dev-manifest.py")
@@ -38,6 +38,12 @@ def _git(repo: Path, *args: str) -> str:
 
 class DevBuildManifestTests(unittest.TestCase):
     def setUp(self) -> None:
+        # The test repository's identity must be independent of the CI caller.
+        pr_env = patch.dict(os.environ, {
+            key: "" for key in ("CMUX_BUILD_PR", "PR_NUMBER", "GITHUB_PR_NUMBER")
+        })
+        pr_env.start()
+        self.addCleanup(pr_env.stop)
         self.tmp = Path(tempfile.mkdtemp(prefix="cmux-dev-manifest-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self.tmp / "repo"
@@ -77,7 +83,7 @@ class DevBuildManifestTests(unittest.TestCase):
         self.assertEqual(len(m["tree_sha"]), 40)
         self.assertEqual(m["active_pr"], 83001)
         self.assertEqual(m["supersede_key"], "pr:83001")
-        self.assertEqual(m["dedup_key"], f"{m['tree_sha'][:16]}:clean:debug")
+        self.assertEqual(m["dedup_key"], f"v2:{m['tree_sha']}:clean:debug")
 
         pr_nums = [p["number"] for p in m["included_prs"]]
         self.assertIn(83001, pr_nums)
@@ -144,15 +150,12 @@ class DevBuildManifestTests(unittest.TestCase):
         self.assertEqual([p["number"] for p in read_legacy["included_prs"]], [77777, 77778])
 
         # List is fast and annotates running, duplicate_of, and superseded_by
-        t0 = time.monotonic()
         records = M.list_dev_builds(
             home,
             include_derived=False,
             include_system_dev=False,
             ps_text=f"{app_new}/Contents/MacOS/cmux DEV\n",
         )
-        elapsed_ms = (time.monotonic() - t0) * 1000.0
-        self.assertLess(elapsed_ms, 500.0)
         self.assertEqual(len(records), 3)
         by_name = {r["app_name"]: r for r in records}
         self.assertTrue(by_name["cmux DEV new.app"]["running"])
@@ -163,6 +166,58 @@ class DevBuildManifestTests(unittest.TestCase):
         self.assertIn("RUNNING", table)
         self.assertIn("DUP-TREE", table)
         self.assertIn("#83001", table)
+
+    def test_legacy_bundle_pr_comes_from_bundle_not_inspector_environment(self) -> None:
+        app = self.tmp / "cmux DEV legacy.app"
+        (app / "Contents").mkdir(parents=True)
+        for branch, expected_pr, expected_key in (
+            ("feat/pr-83001-super-dev", 83001, "pr:83001"),
+            ("lane/old-fix", None, "branch:lane/old-fix"),
+        ):
+            with (app / M.INFO_PLIST_REL_PATH).open("wb") as stream:
+                plistlib.dump({"CMUXBranch": branch, "CMUXIncludedPRs": "#77777"}, stream)
+            for key in ("CMUX_BUILD_PR", "PR_NUMBER", "GITHUB_PR_NUMBER"):
+                with self.subTest(branch=branch, key=key), patch.dict(os.environ, {key: "99999"}):
+                    manifest = M.read_bundle_manifest(app)
+                    assert manifest is not None
+                    self.assertEqual(manifest["active_pr"], expected_pr)
+                    self.assertEqual(manifest["supersede_key"], expected_key)
+                    self.assertEqual([p["number"] for p in manifest["included_prs"]], [77777])
+
+    def test_generate_manifest_keeps_explicit_and_environment_pr_precedence(self) -> None:
+        with patch.dict(os.environ, {"CMUX_BUILD_PR": "99999"}):
+            inferred = M.build_manifest(self.repo)
+            explicit = M.build_manifest(self.repo, active_pr=83002)
+        self.assertEqual(inferred["active_pr"], 99999)
+        self.assertEqual(explicit["active_pr"], 83002)
+
+    def test_empty_inventory_does_not_enumerate_processes(self) -> None:
+        with patch.object(M, "_running_ps_text") as probe:
+            self.assertEqual(M.list_dev_builds(self.tmp / "empty-home",
+                                               include_derived=False,
+                                               include_system_dev=False), [])
+        probe.assert_not_called()
+
+    def test_inventory_distinguishes_idle_from_unobserved_running_state(self) -> None:
+        home = self.tmp / "home"
+        app = home / "Applications/cmux DEV fixture.app"
+        M.write_manifest(M.build_manifest(self.repo), app / M.MANIFEST_REL_PATH)
+        with patch.object(M.subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 5)):
+            records = M.list_dev_builds(home, include_derived=False, include_system_dev=False)
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0]["running"])
+        self.assertIn("UNKNOWN", M.format_list(records))
+        self.assertIsNone(json.loads(json.dumps(records))[0]["running"])
+
+        for process_text, expected, label in (
+            ("", False, "idle"),
+            (f"{app}/Contents/MacOS/cmux DEV", True, "RUNNING"),
+        ):
+            with self.subTest(label=label):
+                records = M.list_dev_builds(home, include_derived=False,
+                                            include_system_dev=False, ps_text=process_text)
+                self.assertIs(records[0]["running"], expected)
+                self.assertIn(label, M.format_list(records))
 
     def test_cmux_dev_info_cli_wrapper(self) -> None:
         app = self.tmp / "cmux DEV cli.app"

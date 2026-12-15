@@ -61,16 +61,19 @@
 //!   `HERMES_HOME` gets no answer, as Hermes resolves it from its own folder.
 
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use serde_json::Value;
 
 use super::Auth;
 
-/// Lightweight metadata fingerprint for a harness's known sign-in files on disk:
-/// each candidate path paired with `Some((len, modified_ns))` when present, or `None` when absent.
-/// Never reads file contents or touches the OS keychain; used to detect sign-ins, account switches,
-/// or logouts so cached model lists revalidate immediately.
+/// Fingerprint for a harness's known sign-in files on disk: each candidate path paired with
+/// `Some((len, modified_ns))` (or `Some((0, identity_hash))` for refreshing Google/Antigravity
+/// JSON OAuth token files) when present, or `None` when absent. Never hashes secret tokens or
+/// touches the OS keychain; used to detect sign-ins, account switches, or logouts so cached model
+/// lists revalidate immediately without re-probing on routine OAuth access-token refreshes.
 pub(crate) type AuthFingerprint = Vec<(PathBuf, Option<(u64, u64)>)>;
 
 /// Known sign-in / credential file paths for harness `family` in `env`.
@@ -135,7 +138,87 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
     }
 }
 
-/// Metadata-only fingerprint of `auth_file_paths(family, env)` (no file reads, no keychain).
+/// Sentinel `len` component in [`AuthFingerprint`] for a JSON OAuth token file fingerprinted by
+/// its non-secret account identity (`auth_method` + account email/subject) rather than raw file
+/// metadata. Zero never collides with `(meta.len(), modified_ns)` for a non-empty token file.
+const OAUTH_IDENTITY_TAG: u64 = 0;
+
+/// Maximum JSON OAuth token file size read when extracting non-secret account identity.
+const MAX_OAUTH_TOKEN_BYTES: u64 = 64 * 1024;
+
+/// Non-secret account identifier from a JSON OAuth token file: `email` or `id_token_email`,
+/// else the unverified `email` or `sub` claim of `id_token` / `/token/id_token`.
+/// Never reads, returns, or hashes secret token values.
+fn oauth_token_identity(v: &Value) -> Option<String> {
+    let pick_email = |val: Option<&Value>| {
+        val.and_then(Value::as_str).map(str::trim).filter(|s| s.contains('@')).map(str::to_owned)
+    };
+    if let Some(email) = pick_email(v.get("email")).or_else(|| pick_email(v.get("id_token_email")))
+    {
+        return Some(email);
+    }
+    let jwt = v
+        .get("id_token")
+        .and_then(Value::as_str)
+        .or_else(|| v.pointer("/token/id_token").and_then(Value::as_str))?;
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    let claims = serde_json::from_slice::<Value>(&bytes).ok()?;
+    if let Some(email) = pick_email(claims.get("email")) {
+        return Some(email);
+    }
+    claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("sub:{s}"))
+}
+
+/// Stable account-identity stamp for JSON OAuth token files whose access tokens refresh on disk
+/// while sessions run (`antigravity-oauth-token`, `acp_token.json`, `oauth_creds.json`).
+/// Returns `None` for non-JSON, oversized, or identity-less files (including brief non-atomic
+/// partial writes) so callers fall back to `(meta.len(), modified_ns)`.
+fn oauth_account_stamp(path: &Path, len: u64) -> Option<(u64, u64)> {
+    if len == 0 || len > MAX_OAUTH_TOKEN_BYTES {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut raw = zeroize::Zeroizing::new(Vec::with_capacity(usize::try_from(len).unwrap_or(0)));
+    file.take(MAX_OAUTH_TOKEN_BYTES + 1).read_to_end(&mut raw).ok()?;
+    if raw.len() as u64 > MAX_OAUTH_TOKEN_BYTES {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&raw).ok()?;
+    let obj = v.as_object()?;
+    let account = oauth_token_identity(&v)?;
+    let auth_method = obj.get("auth_method").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in [auth_method.as_bytes(), &[0u8], account.as_bytes()] {
+        for &b in part {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    Some((OAUTH_IDENTITY_TAG, hash))
+}
+
+fn is_refreshing_oauth_token_file(family: &str, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    match family {
+        "antigravity" => matches!(name, "antigravity-oauth-token" | "acp_token.json"),
+        "gemini" => name == "oauth_creds.json",
+        _ => false,
+    }
+}
+
+/// Fingerprint of `auth_file_paths(family, env)` (no OS keychain access, never hashes secrets).
+/// For Google/Antigravity JSON OAuth token files, fingerprints non-secret account identity
+/// (`auth_method` + email/sub) so routine access-token refreshes do not re-probe or drain spares.
 /// Returns `None` when `family` has no known auth file paths.
 pub(crate) fn auth_fingerprint(
     family: &str,
@@ -149,6 +232,12 @@ pub(crate) fn auth_fingerprint(
         .into_iter()
         .map(|path| {
             let stamp = std::fs::metadata(&path).ok().and_then(|meta| {
+                if meta.is_file()
+                    && is_refreshing_oauth_token_file(family, &path)
+                    && let Some(identity) = oauth_account_stamp(&path, meta.len())
+                {
+                    return Some(identity);
+                }
                 let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
                 let modified_ns = u64::try_from(since.as_nanos()).ok()?;
                 Some((meta.len(), modified_ns))
@@ -180,6 +269,7 @@ pub(super) fn file_auth(
         "deepseek" => &["dsh"],
         "prime" => &["prime-agent"],
         "hermes" => &["hermes"],
+        "openclaw" => &["openclaw"],
         _ => return None,
     };
     // Windows names them `gemini.exe`, `opencode.cmd` (an npm shim).
@@ -280,6 +370,26 @@ pub(super) fn file_auth(
                         signed_in(format!("{} signs in its active provider", file.display()))
                     })
                 })
+            })
+        }
+        // OpenClaw's ACP command only bridges to its local Gateway, which `openclaw onboard` sets
+        // up and writes `openclaw.json` for. A fresh install has no such file and its `openclaw
+        // acp` exits at once (the refusal goes only to its log): setup owed, not a broken install.
+        // With the file present, the probe decides.
+        "openclaw" => {
+            let config =
+                env.get("OPENCLAW_CONFIG_PATH").filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+            let file = config.unwrap_or_else(|| {
+                dir("OPENCLAW_STATE_DIR", home.join(".openclaw")).join("openclaw.json")
+            });
+            (!file.exists()).then(|| {
+                (
+                    Auth::SignedOut,
+                    Some(format!(
+                        "OpenClaw is not set up yet: no {}; `openclaw onboard` sets it up",
+                        file.display()
+                    )),
+                )
             })
         }
         _ => set(&["META_API_KEY"]),
