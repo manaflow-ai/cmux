@@ -816,27 +816,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "15afe79253e3bf7f35fc773e12fd35ff199c3668",
-      "url": "https://files.cmux.com/cmux-tui/15afe79253e3bf7f35fc773e12fd35ff199c3668/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "b45b7bff9c3bf75a8752e02056257cc5857cb9a458f4e36b351203490ea6b821",
-      "size": 252178824,
+      "version": "834e4c53c52e90b7093c49e89fe76c9bf699ffb6",
+      "url": "https://files.cmux.com/cmux-tui/834e4c53c52e90b7093c49e89fe76c9bf699ffb6/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "0d50cb87e10761e21b82ab214435e086f09f7966b0a43e9d3d93dfd88980e865",
+      "size": 252180616,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/15afe79253e3bf7f35fc773e12fd35ff199c3668/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/49641192254; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/834e4c53c52e90b7093c49e89fe76c9bf699ffb6/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/49641666350; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "15afe79253e3bf7f35fc773e12fd35ff199c3668",
-      "url": "https://files.cmux.com/cmux-tui/15afe79253e3bf7f35fc773e12fd35ff199c3668/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "version": "834e4c53c52e90b7093c49e89fe76c9bf699ffb6",
+      "url": "https://files.cmux.com/cmux-tui/834e4c53c52e90b7093c49e89fe76c9bf699ffb6/cmux-tui-hook-x86_64-unknown-linux-musl",
       "sha256": "5e168e21aeed6ef64ed10798852b2a36c8d099e796b2a1d7b9e8b91da2345c7f",
       "size": 2878840,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/15afe79253e3bf7f35fc773e12fd35ff199c3668/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/49641192254; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/834e4c53c52e90b7093c49e89fe76c9bf699ffb6/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/49641666350; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
