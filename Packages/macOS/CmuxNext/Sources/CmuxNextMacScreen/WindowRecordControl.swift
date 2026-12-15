@@ -17,7 +17,8 @@ import CmuxNextSettings
 ///     cmux app call window.record '{"action": "start", "path": "/tmp/look.mov", "fps": 120, "seconds": 60}'
 ///     cmux app call window.record '{"action": "stop"}'
 ///     cmux app call window.record '{"action": "read"}'   # "written": true once the movie is closed
-public enum WindowRecordControl {
+public struct WindowRecordControl {
+    public init() {}
     public static let name = "window.record"
 
     /// The method; `windows` lists the app's windows (`window` in a start is an index into it).
