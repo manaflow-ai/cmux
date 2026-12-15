@@ -5,6 +5,19 @@ import Synchronization
 import UIKit
 import WebKit
 
+#if DEBUG
+/// PROBE ONLY: the main thread's CPU time (s) by part.
+@MainActor enum SettleProbe {
+    static var parts: [String: Double] = [:]
+    static var counts: [String: Int] = [:]
+    static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
+    static func add(_ key: String, since start: Double) {
+        parts[key, default: 0] += cpu() - start
+        counts[key, default: 0] += 1
+    }
+}
+#endif
+
 /// The Feed's markdown renderer (PLAN, SPEC 8.2): full GFM + TeX in a non-scrolling `WKWebView`. Each live
 /// `WKWebView` is its own `com.apple.WebKit.WebContent` process (130 to 300 MB resident each in the simulator,
 /// summed over its processes), so the renderer is the one owner of every web view and holds at most `engineCap`:
@@ -576,6 +589,10 @@ final class PooledWebView: UIView, WKNavigationDelegate {
 
     func handle(_ body: Any) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
+        #if DEBUG
+        let probeAt = SettleProbe.cpu()
+        defer { SettleProbe.add("msg." + type, since: probeAt) }
+        #endif
         switch type {
         case "ready":
             isReady = true
@@ -703,6 +720,11 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         }
     }
     static var paintCost = PaintCost()
+    #endif
+
+    #if DEBUG
+    // PROBE ONLY
+    var probeStart = 0.0
     #endif
 
     func reset() {
@@ -986,6 +1008,10 @@ public final class WebMarkdownUIView: UIView {
 
     /// The renderer hands this waiting host a web view that came free.
     func receive(_ view: PooledWebView) {
+        #if DEBUG
+        let probeAt = SettleProbe.cpu()
+        defer { SettleProbe.add("receive", since: probeAt) }
+        #endif
         attach(view)
         render()
     }
@@ -1045,6 +1071,10 @@ public final class WebMarkdownUIView: UIView {
 
     /// Renders the body into the web view it holds, when that view does not already show it.
     private func render() {
+        #if DEBUG
+        let probeRender = SettleProbe.cpu()
+        defer { SettleProbe.add("host.render", since: probeRender) }
+        #endif
         guard let markdown, let web else {
             fallback.isHidden = markdown == nil
             updateAccessibility()
@@ -1319,7 +1349,13 @@ final class WebMarkdownPlaces {
                 continue
             }
             held.remove(host)
+            #if DEBUG
+            let probeAt = SettleProbe.cpu()
+            #endif
             host.giveHeldHeight()
+            #if DEBUG
+            SettleProbe.add("flush.give", since: probeAt)
+            #endif
         }
         #if DEBUG
         if waiting.contains(where: { !held.contains($0) }) { cost.flushes += 1 }
@@ -1414,6 +1450,10 @@ final class WebMarkdownPlaces {
     /// Once per run-loop turn: nothing when no host's place can have changed, else every host placed.
     private func turn() {
         #if DEBUG
+        let probeTurn = SettleProbe.cpu()
+        defer { SettleProbe.add("turn.all", since: probeTurn) }
+        #endif
+        #if DEBUG
         var began = CACurrentMediaTime()
         var placed = false
         defer {
@@ -1436,7 +1476,13 @@ final class WebMarkdownPlaces {
         #if DEBUG
         let laying = CACurrentMediaTime()
         #endif
+        #if DEBUG
+        let probeLayout = SettleProbe.cpu()
+        #endif
         for entry in windows { entry.window?.layoutIfNeeded() }
+        #if DEBUG
+        SettleProbe.add("turn.layout", since: probeLayout)
+        #endif
         #if DEBUG
         // The turn's layout is Core Animation's commit's work, done earlier: not the observer's own.
         let laid = CACurrentMediaTime()
@@ -1550,9 +1596,15 @@ final class WebMarkdownPlaces {
         let order = gains.map(\.change) + others
         for (index, change) in order.enumerated() {
             let attaches = renderer.attaches
+            #if DEBUG
+            let probeAt = SettleProbe.cpu()
+            #endif
             // A host that may not take one is told what it needs first, then that it may take one.
             change.host.demand = change.demand
             change.host.mayTake = true
+            #if DEBUG
+            SettleProbe.add(renderer.attaches != attaches ? "settle.attach" : "settle.other", since: probeAt)
+            #endif
             frameTakes.count += renderer.attaches &- attaches
             if !change.host.isShowing, change.demand >= .near { change.host.mayTake = false }
             #if DEBUG

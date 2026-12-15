@@ -15,7 +15,40 @@ import UIKit
 /// transcript moves in changes the height of a row on screen or moves the rows the reader sees (a body measured while
 /// the reader scrolls waits for the rest, then all go in together). Scrolled up, back through the chat: a row that
 /// comes in at the top and changes height there pushes every row under it.
+/// PROBE ONLY: the main thread's CPU time by run-loop part (s).
+@MainActor final class RunLoopProbe {
+    var buckets: [String: Double] = [:]
+    private var last = SettleProbe.cpu()
+    private var phase = "events"
+    private var observers: [CFRunLoopObserver] = []
+    init() {
+        add(.afterWaiting, -1_000_000_000, next: "events")
+        add(.beforeWaiting, -1_000_000_000, next: "bw.early")
+        add(.beforeWaiting, 1_998_999, next: "bw.uikitPlaces")
+        add(.beforeWaiting, 1_999_001, next: "bw.caCommit")
+        add(.beforeWaiting, 2_000_001, next: "bw.after")
+    }
+    private func add(_ activity: CFRunLoopActivity, _ order: CFIndex, next: String) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activity.rawValue, true, order) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.mark(next) }
+        }!
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        observers.append(observer)
+    }
+    func mark(_ next: String) {
+        let now = SettleProbe.cpu()
+        buckets[phase, default: 0] += now - last
+        last = now
+        phase = next
+    }
+    func flush() { mark(phase) }
+    func stop() { observers.forEach(CFRunLoopObserverInvalidate) }
+}
+
 @MainActor @Suite(.serialized) struct ChatMathScrollFrameTests {
+    static var probeRows: [[String: Double]] = []
+    /// PROBE ONLY: the main thread at background QoS through the drive (a loaded host's efficiency cores).
+    static let probeSlowCores = false
     /// A turn whose answer has inline math and a display block, different for every `salt` (bodies the renderer
     /// has not measured).
     static func mathTurn(_ n: Int, salt: String) -> [AgentSessionEvent] {
@@ -266,9 +299,17 @@ import UIKit
             webHosts(in: scroll).forEach(seen.add)
             var lastHolding = Set(seen.allObjects.filter(\.isShowing).map(ObjectIdentifier.init))
             var lastStep: CGFloat = 0
+            let probe = RunLoopProbe()
+            var lastBuckets = probe.buckets
+            var lastParts = SettleProbe.parts
+            Self.probeRows = []
             var token: FrameClock.Token?
             token = FrameClock.shared.subscribe { frame in
                 let cpu = mainThreadCPUSeconds()
+                probe.flush()
+                var probeRow: [String: Double] = [:]
+                for (k, v) in probe.buckets { probeRow["rl." + k] = (v - (lastBuckets[k] ?? 0)) * 1000 }
+                for (k, v) in SettleProbe.parts { probeRow[k] = (v - (lastParts[k] ?? 0)) * 1000 }
                 let rows = rowFrames(scroll)
                 let heights = rows.mapValues(\.height)
                 let bodies = bodyHeights(rig)
@@ -293,6 +334,7 @@ import UIKit
                                           paintMs: paint.flatMap { now in lastPaint.map { (now.seconds - $0.seconds) * 1000 } },
                                           took: holding.subtracting(lastHolding).count, gave: lastHolding.subtracting(holding).count,
                                           live: WebMarkdownRenderer.shared.census.live, waitingOnScreen: shown.filter { !$0.isShowing }.count))
+                    Self.probeRows.append(probeRow)
                 }
                 lastHolding = holding
                 lastTimestamp = frame.timestamp
@@ -303,6 +345,7 @@ import UIKit
                 lastShown = Set(mathOnScreen(rig).map(ObjectIdentifier.init))
                 lastPaint = paint
                 guard recorded.count < frames else {
+                    probe.stop()
                     if let token { FrameClock.shared.unsubscribe(token) }
                     token = nil
                     return done.resume()
@@ -314,6 +357,9 @@ import UIKit
                 if lastStep != 0 { scroll.contentOffset.y = y }
                 // The frame's own bookkeeping is not the app's work.
                 lastCPU = mainThreadCPUSeconds()
+                probe.flush()
+                lastBuckets = probe.buckets
+                lastParts = SettleProbe.parts
             }
         }
         return recorded
@@ -456,6 +502,7 @@ import UIKit
         var rests: [(frames: Int, live: Int, waiting: Int, drawnOnScreen: Int, drawnHolders: Bool)] = []
         let total = (burst + 240) * pauses + burst
         var stopped = false
+        let qosSet = Self.probeSlowCores ? pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) : -1
         let frames = await Self.drive(rig, frames: total) {
             if stopped { return 0 }
             inPhase += 1
@@ -490,6 +537,8 @@ import UIKit
             inPhase = 1
             return -step
         }
+        if Self.probeSlowCores { _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) }
+        let probeRows = Self.probeRows
         await Self.settle(rig, seconds: 10)
         Attachment.record(Self.tsv(frames), named: "chatmath-dense-frames.tsv")
 
@@ -518,6 +567,25 @@ import UIKit
             + "takingMoving=\(takingMoving.prefix(4).map(describe)) overMoving=\(overBudgetMoving.prefix(4).map(describe)) overStill=\(overBudgetStill.prefix(4).map(describe))"
         print(line)
         Attachment.record(line, named: "chatmath-dense.txt")
+        // PROBE ONLY: where the frames' main-thread time goes.
+        func f2(_ v: Double) -> String { String(format: "%.2f", v) }
+        func mean(_ idx: [Int]) -> String {
+            guard !idx.isEmpty else { return "-" }
+            var sum: [String: Double] = [:]
+            for i in idx where i < probeRows.count { for (k, v) in probeRows[i] { sum[k, default: 0] += v } }
+            let cpu = idx.map { frames[$0].cpuMs }.reduce(0, +) / Double(idx.count)
+            return "n=\(idx.count) cpu=\(f2(cpu)) " + sum.sorted { $0.value > $1.value }.map { "\($0.key)=\(f2($0.value / Double(idx.count)))" }.joined(separator: " ")
+        }
+        let settleFrames = still.filter { $0.took > 0 }
+        let topSettle = settleFrames.sorted { $0.cpuMs > $1.cpuMs }.prefix(6).map { f -> String in
+            let parts = f.index < probeRows.count ? probeRows[f.index].filter { $0.value > 0.05 }.sorted { $0.value > $1.value }.map { "\($0.key)=\(f2($0.value))" }.joined(separator: " ") : ""
+            return "#\(f.index) cpu=\(f2(f.cpuMs)) took=\(f.took) bodiesResized=\(f.bodiesResized) resized=\(f.resized) reveals=\(f.reveals ?? -1) [\(parts)]"
+        }
+        let settleCPU = settleFrames.map(\.cpuMs)
+        let probeText = "PROBE qos=\(Self.probeSlowCores) set=\(qosSet) settleCPU p50=\(f2(Self.percentile(settleCPU, 0.5))) max=\(f2(settleCPU.max() ?? 0)) over=\(overBudgetSettle.count)"
+            + " || SETTLE \(mean(settleFrames.map(\.index))) || STILL \(mean(still.filter { $0.took == 0 }.map(\.index))) || MOVING \(mean(moving.map(\.index)))"
+            + " || TOP \(topSettle.joined(separator: " ; ")) || COUNTS \(SettleProbe.counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))"
+        Issue.record("\(probeText)")
         #expect(moving.count >= burst * (pauses + 1) - 2, "the transcript moved in \(moving.count) frames, not \(burst * (pauses + 1))")
         #expect(rests.count == pauses, "\(rests.count) rests, not \(pauses)")
         #expect(pressed.count >= burst, "only \(pressed.count) moving frames had all \(cap) web views alive and bodies on screen waiting")
