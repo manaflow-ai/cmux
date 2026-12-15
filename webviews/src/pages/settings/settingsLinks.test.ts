@@ -99,8 +99,26 @@ test("an unknown id is named, never a silent General", () => {
 
 test("existing links keep landing where they did", () => {
   expect(resolveSettingsLink("cloud", "cloud.claude")).toMatchObject({
-    section: "cloud",
+    section: "models",
     focus: "cloudModels.add.claude",
+    target: '[data-card="cloudModels"]',
+  });
+  expect(resolveSettingsLink("models", "card.cloudModels")).toMatchObject({
+    section: "models",
+    focus: "card.cloudModels",
+    card: "cloudModels",
+    target: '[data-card="cloudModels"]',
+  });
+  expect(resolveSettingsLink("cloud", "card.cloudModels")).toMatchObject({
+    section: "models",
+    focus: "card.cloudModels",
+    card: "cloudModels",
+    target: '[data-card="cloudModels"]',
+  });
+  expect(resolveSettingsLink("cloud", "cloudModels.add.openai")).toMatchObject({
+    section: "models",
+    focus: "cloudModels.add.openai",
+    target: '[data-card="cloudModels"]',
   });
   expect(resolveSettingsLink("machines", undefined)).toMatchObject({ section: "accounts", card: "machines" });
   expect(resolveSettingsLink("models", "models.add")).toMatchObject({

@@ -6,7 +6,7 @@
 // Models), not this Mac's install or login. Claude and
 // Codex both run once their family is connected for Cloud; a send on one that is not gets the Set up
 // Cloud card (cloudSetup.ts, `cloud_setup_required`), whose buttons connect it and start the chat again.
-// Its last row opens Settings > Cloud, where the person sets up more ways to reach models on Cloud.
+// Its last row opens Settings > Models > Cloud connections, where the person sets up more ways to reach models on Cloud.
 import type { AcpmuxSnapshot } from "./model";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import { CLOUD_MACHINE_AGENTS } from "./harnessModes";
@@ -66,7 +66,7 @@ export function cloudServedEntries(entries: readonly Entry[], served: CloudServe
   });
 }
 
-/** Opens Settings > Cloud: the app's Open Settings on its Cloud page (AgentPaneModel+Actions.swift
+/** Opens Settings > Models > Cloud connections: the app's Open Settings action (AgentPaneModel+Actions.swift
  *  `settingsActions`), on the person's click. */
 export function openCloudSettings(
   post: (method: string, params: Record<string, unknown>) => Promise<unknown> = postNative,

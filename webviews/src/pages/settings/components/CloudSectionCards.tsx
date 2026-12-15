@@ -1,8 +1,8 @@
 // Settings > Cloud (V1 Paged Card — Ultra-Lean Monochrome Phase 1):
-// Exact section order: Models -> GitHub -> Billing & Usage -> Defaults -> Machines.
-// Reuses shipped Settings components (CloudModelsCard, GitHubAccountsCard, DefaultMachineSizeEditor,
+// Exact section order: Billing & Usage -> GitHub -> Defaults -> Machines.
+// Reuses shipped Settings components (GitHubAccountsCard, DefaultMachineSizeEditor,
 // Switch, Select, Button) so Settings > Cloud matches shipped Settings 1:1.
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
@@ -32,7 +32,6 @@ import {
   useLocalGitHubAccountName,
 } from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
-import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
@@ -256,7 +255,7 @@ function cardSummary(summary: BillingSummary): string | null {
   return `${brand} •••• ${card.last4}`;
 }
 
-export function CloudSectionCards({ focus, reveal }: { focus: string | null; reveal: boolean }) {
+export function CloudSectionCards() {
   const store = useStore();
   const accounts = useSettingsSelector((state) => state.accounts);
   const signIn = useSettingsSignIn();
@@ -275,23 +274,20 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
   }, [store]);
 
   const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
-  const targetingModel = Boolean(focus && (focus.startsWith("cloudModels") || focus === "card.cloudModels"));
   const accountKey = accounts?.cmux?.detail || accounts?.cmux?.title || "signed-in";
 
   useEffect(() => {
     if (explicitlySignedOut) clearCloudCache();
   }, [explicitlySignedOut]);
 
-  if (explicitlySignedOut && !targetingModel) {
+  if (explicitlySignedOut) {
     return <CloudSignedOutCard busy={accounts?.cmux?.busy ?? false} />;
   }
 
+  const github = <GitHubAccountsCard signIn={signIn} hideCli footer={<ShareGitHubLoginRow />} />;
   return (
-    <>
-      <CloudModelsCard focus={focus} reveal={reveal} />
-      <GitHubAccountsCard signIn={signIn} hideCli footer={<ShareGitHubLoginRow />} />
-      {accounts && !explicitlySignedOut && <CloudFleetAndBilling accountKey={accountKey} />}
-    </>
+    // GitHub sits between Billing and Defaults; before accounts load there is no fleet to show.
+    accounts ? <CloudFleetAndBilling accountKey={accountKey} github={github} /> : github
   );
 }
 
@@ -435,7 +431,7 @@ function CloudDefaultsCard() {
   );
 }
 
-function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
+function CloudFleetAndBilling({ accountKey, github }: { accountKey: string; github: ReactNode }) {
   const store = useStore();
   const [liveMachines, setLiveMachines] = useState<CloudMachine[] | null>(null);
   const cached = useMemo(() => readCloudCache(accountKey), [accountKey]);
@@ -550,6 +546,7 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
           snapshotCount={machineSnapshots.length}
         />
       )}
+      {github}
       <CloudDefaultsCard />
       {machinesQuery.data !== null && (
         <CloudMachinesCard

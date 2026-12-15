@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "settingsWindow.cloud.models.title" : {
-      "comment" : "Settings > Cloud > Models for Cloud (CloudModelsCard.tsx): whether Cloud chats have a Claude, ChatGPT or API key connection. Cloud is the product feature; Claude, Claude Code, ChatGPT, Codex, Codex CLI, OpenAI and Anthropic are product names; claude setup-token is a command. Not translated. Keep each line under 60 characters.",
+      "comment" : "Settings > Models > Cloud connections (ModelsCard.tsx): whether Cloud chats have a Claude, ChatGPT or API key connection. Cloud is the product feature; Claude, Claude Code, ChatGPT, Codex, Codex CLI, OpenAI and Anthropic are product names; claude setup-token is a command. Not translated. Keep each line under 60 characters.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud models"
+            "value" : "Cloud connections"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "نماذج السحابة"
+            "value" : "اتصالات السحابة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modeli u oblaku"
+            "value" : "Cloud veze"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloudmodeller"
+            "value" : "Cloud-forbindelser"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-Modelle"
+            "value" : "Cloud-Verbindungen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modelos en la nube"
+            "value" : "Conexiones en la nube"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modèles cloud"
+            "value" : "Connexions cloud"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modelli cloud"
+            "value" : "Connessioni cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "クラウドモデル"
+            "value" : "クラウド接続"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ម៉ូដែលលើក្លោដ"
+            "value" : "ការតភ្ជាប់ Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "클라우드 모델"
+            "value" : "클라우드 연결"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skymodeller"
+            "value" : "Cloud-tilkoblinger"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modele w chmurze"
+            "value" : "Połączenia w chmurze"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modelos na nuvem"
+            "value" : "Conexões na nuvem"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Облачные модели"
+            "value" : "Облачные подключения"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "โมเดลบนคลาวด์"
+            "value" : "การเชื่อมต่อ Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bulut modelleri"
+            "value" : "Bulut bağlantıları"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Хмарні моделі"
+            "value" : "Хмарні підключення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mô hình đám mây"
+            "value" : "Kết nối đám mây"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "云端模型"
+            "value" : "云端连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "雲端模型"
+            "value" : "雲端連線"
           }
         }
       }

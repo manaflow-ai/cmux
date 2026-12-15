@@ -41,23 +41,52 @@ type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
 const skeletonRows = [0, 1, 2];
 
-export function ModelsCard({ focus }: { focus: string | null }) {
-  return <ModelConnectionsCard focus={focus} cloud={false} />;
+export function ModelsCard({ focus, reveal = false }: { focus: string | null; reveal?: boolean }) {
+  // Cloud connections are a cmux Cloud card, left out while its release flag is off.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  return (
+    <div className="models">
+      <ModelConnectionsCard focus={focus} cloud={false} />
+      {cloudOn && <CloudModelsCard focus={focus} reveal={reveal || focus === CLOUD_MODELS_FOCUS} cohosted />}
+    </div>
+  );
 }
 
-export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {
-  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} />;
+export function CloudModelsCard({
+  focus,
+  reveal,
+  cohosted = false,
+}: {
+  focus: string | null;
+  reveal: boolean;
+  cohosted?: boolean;
+}) {
+  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} cohosted={cohosted} />;
 }
 
-function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
+function ModelConnectionsCard({
+  focus,
+  cloud,
+  reveal,
+  cohosted = false,
+}: {
+  focus: string | null;
+  cloud: boolean;
+  reveal?: boolean;
+  cohosted?: boolean;
+}) {
   const { models, modelsSettled, harnesses } = useSettingsState();
   // Particle is left out while its release flag is off: the Included models section, and every connection
   // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
-  const fromSend = cloud && search.fromSend;
-  const family = cloud ? search.provider?.trim().toLowerCase() : undefined;
+  const isLocalFocus =
+    focus === MODELS_ADD_FOCUS ||
+    Boolean(focus?.startsWith(MODELS_ADD_FOCUS + ".")) ||
+    Boolean(focus?.startsWith("models.connection."));
+  const fromSend = cloud && !isLocalFocus && search.fromSend;
+  const family = cloud && !isLocalFocus ? search.provider?.trim().toLowerCase() : undefined;
   const machine = family === "claude" ? search.machine : undefined;
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
@@ -264,16 +293,17 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setOpenMenuKey(cloudOff ? menuKey(cloudOff) : null);
     setPickerOpen((focus === add && !family) || !!requestedDisabled);
     const resume = !family && (!focus || (cloud && focus === CLOUD_MODELS_FOCUS));
+    const resumeShared = resume && (!cloud || !cohosted || focus === CLOUD_MODELS_FOCUS);
     const id =
       !cloudOff && requested && !requestedDisabled && canAddProvider(requested, cloud)
         ? requested.id
-        : resume && devicePending && (!cloud || deviceProvider === "chatgpt")
+        : resumeShared && devicePending && (!cloud || deviceProvider === "chatgpt")
           ? devicePreset
           : resume && claudePending && claudeLogin
             ? "claude"
-            : resume && browserPending
+            : resumeShared && browserPending
               ? "chatgpt"
-              : resume && tokenPending
+              : resumeShared && tokenPending
                 ? "claude"
                 : undefined;
     const resumingDevice = id === devicePreset && devicePending;
@@ -499,7 +529,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     : dialogModels;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
-      <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
+      <section
+        className="group"
+        data-models-section={cloud ? "cloud" : "personal"}
+        tabIndex={reveal ? -1 : undefined}
+        ref={section}
+      >
         <GroupHeader
           title={t(cloud ? "settingsWindow.cloud.models.title" : "settingsWindow.models.personal.title")}
           help={t(cloud ? "settingsWindow.cloud.models.help" : "settingsWindow.models.personal.help")}

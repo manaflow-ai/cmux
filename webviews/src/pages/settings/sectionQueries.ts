@@ -358,7 +358,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
       revalidate: false,
       ...(cards.has("chiefs") ? { paintWhileLoading: true } : {}),
     });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub") || cards.has("chiefs"))
+  if (cards.has("models") || cards.has("integrationsHub") || cards.has("chiefs"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,

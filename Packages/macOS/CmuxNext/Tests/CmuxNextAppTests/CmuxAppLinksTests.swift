@@ -70,12 +70,12 @@ struct CmuxAppLinksTests {
             let link = try #require(URL(string: "cmux://settings/cloud/\(path)"))
             let route = try #require(DeepLink.settingsRoute(for: link, linkScheme: scheme))
             let url = try #require(URLComponents(string: String(route.dropFirst())))
-            #expect(url.path == "/settings/cloud")
+            #expect(url.path == "/settings/models")
             #expect(url.queryItems?.first { $0.name == "provider" }?.value == provider)
             #expect(url.queryItems?.first { $0.name == "open" }?.value.flatMap(UUID.init(uuidString:)) != nil)
         }
         let apiKey = try #require(URL(string: "\(scheme)://settings/cloud/api-key"))
-        #expect(DeepLink.settingsRoute(for: apiKey, linkScheme: scheme)?.hasPrefix("#/settings/cloud?focus=cloudModels.add") == true)
+        #expect(DeepLink.settingsRoute(for: apiKey, linkScheme: scheme)?.hasPrefix("#/settings/models?focus=cloudModels.add") == true)
     }
 
     @Test(arguments: ["/models", "/cloud", "/cloud/api-key", "/cloud/models", "/cloud/models/add"])
@@ -83,7 +83,7 @@ struct CmuxAppLinksTests {
         let link = try #require(URL(string: "cmux://settings\(path)?provider=openrouter"))
         let route = try #require(DeepLink.settingsRoute(for: link, linkScheme: scheme))
         let url = try #require(URLComponents(string: String(route.dropFirst())))
-        #expect(url.path == "/settings/cloud")
+        #expect(url.path == "/settings/models")
         #expect(url.queryItems?.first { $0.name == "provider" }?.value == "openrouter")
         #expect(url.queryItems?.first { $0.name == "open" }?.value.flatMap(UUID.init(uuidString:)) != nil)
     }
@@ -104,7 +104,7 @@ struct CmuxAppLinksTests {
         let cloud = try #require(URL(string: "cmux://settings/cloud/models"))
         let first = try #require(DeepLink.settingsRoute(for: cloud, linkScheme: scheme))
         let second = try #require(DeepLink.settingsRoute(for: cloud, linkScheme: scheme))
-        #expect(first.hasPrefix("#/settings/cloud?focus=card.cloudModels&open="))
+        #expect(first.hasPrefix("#/settings/models?focus=card.cloudModels&open="))
         #expect(first != second)
     }
 
@@ -112,11 +112,11 @@ struct CmuxAppLinksTests {
         for (focus, provider) in [("cloud.claude", "claude"), ("cloud.chatgpt", "chatgpt")] {
             let route = try #require(DeepLink.modelSettingsRoute(focus: focus))
             let url = try #require(URLComponents(string: String(route.dropFirst())))
-            #expect(url.path == "/settings/cloud")
+            #expect(url.path == "/settings/models")
             #expect(url.queryItems?.first { $0.name == "provider" }?.value == provider)
         }
-        #expect(DeepLink.modelSettingsRoute(focus: "cloud.apiKey")?.hasPrefix("#/settings/cloud?focus=cloudModels.add") == true)
-        #expect(DeepLink.modelSettingsRoute(focus: "card.cloudModels")?.hasPrefix("#/settings/cloud?focus=card.cloudModels&open=") == true)
+        #expect(DeepLink.modelSettingsRoute(focus: "cloud.apiKey")?.hasPrefix("#/settings/models?focus=cloudModels.add") == true)
+        #expect(DeepLink.modelSettingsRoute(focus: "card.cloudModels")?.hasPrefix("#/settings/models?focus=card.cloudModels&open=") == true)
         #expect(DeepLink.modelSettingsRoute(focus: "cloud.newWorkspacesInCloud") == nil)
     }
 
@@ -125,7 +125,7 @@ struct CmuxAppLinksTests {
             let route = DeepLink.cloudModelConnectionsRoute(family: family)
             #expect(route.hasPrefix("#"))
             let components = try #require(URLComponents(string: String(route.dropFirst())))
-            #expect(components.path == "/settings/cloud")
+            #expect(components.path == "/settings/models")
             #expect(components.queryItems?.first { $0.name == "open" }?.value.flatMap(UUID.init(uuidString:)) != nil)
             #expect(components.queryItems?.first { $0.name == "provider" }?.value == family)
             #expect(components.queryItems?.first { $0.name == "focus" }?.value == "card.cloudModels")
@@ -145,7 +145,7 @@ struct CmuxAppLinksTests {
     @Test func aHeldCloudSendOpensTheFamilyFormWithAFreshVisit() throws {
         let route = DeepLink.cloudModelConnectionsRoute(family: "claude", fromSend: true)
         let url = try #require(URLComponents(string: String(route.dropFirst())))
-        #expect(url.path == "/settings/cloud")
+        #expect(url.path == "/settings/models")
         #expect(url.queryItems?.first { $0.name == "provider" }?.value == "claude")
         #expect(url.queryItems?.first { $0.name == "open" }?.value.flatMap(UUID.init(uuidString:)) != nil)
         #expect(url.queryItems?.first { $0.name == "fromSend" }?.value == "1")
