@@ -224,6 +224,158 @@ struct AgentPaneFilePutTests {
         }
     }
 
+    @Test func streamedPutPipelinesWindowChunksAndMarksFinishInFlight() async throws {
+        let payload = Data((0..<48).map { UInt8($0 % 251) })
+        let peer = WindowedTransport(features: ["filePutChunks", "filePutWindow"])
+        let path = try await AcpmuxStatusClient.putFileStreamed(
+            sessionId: "s", name: "archive.dmg", data: payload, transport: peer, chunkBytes: 4
+        )
+        #expect(path == "/uploads/s/archive.dmg")
+        let snapshot = await peer.snapshot()
+        #expect(snapshot.initCount == 1, "one initialize handshake serves the entire upload")
+        #expect(snapshot.maxInFlightChunks == AcpmuxStatusClient.filePutWindowChunks,
+                "windowed sender keeps 8 chunks in flight instead of stop-and-wait")
+        #expect(snapshot.finishHadChunksInFlight, "finish goes behind the last chunk with chunksInFlight: true")
+        #expect(snapshot.assembled == payload)
+    }
+
+    @Test func streamedPutFallsBackToSequentialOnDaemonWithoutWindowFeature() async throws {
+        let payload = Data((0..<16).map { UInt8($0 + 1) })
+        let peer = WindowedTransport(features: ["filePutChunks"])
+        let path = try await AcpmuxStatusClient.putFileStreamed(
+            sessionId: "s", name: "older.bin", data: payload, transport: peer, chunkBytes: 4
+        )
+        #expect(path == "/uploads/s/older.bin")
+        let snapshot = await peer.snapshot()
+        #expect(snapshot.initCount == 1, "even without filePutWindow, the single connection avoids per-chunk handshakes")
+        #expect(snapshot.maxInFlightChunks == 1, "older daemon receives one chunk per round trip")
+        #expect(!snapshot.finishHadChunksInFlight, "older daemon receives finish without chunksInFlight")
+        #expect(snapshot.assembled == payload)
+    }
+
+    @Test func streamedPutRefusesDaemonWithoutFilePutChunksFeature() async {
+        let peer = WindowedTransport(features: ["filePut"])
+        await #expect(throws: AgentPaneFilePutFailure.unsupported) {
+            try await AcpmuxStatusClient.putFileStreamed(
+                sessionId: "s", name: "a.dmg", data: Data(repeating: 1, count: 8), transport: peer, chunkBytes: 4
+            )
+        }
+        let snapshot = await peer.snapshot()
+        #expect(snapshot.initCount == 1)
+        #expect(snapshot.begins == 0, "no begin is sent when filePutChunks is absent")
+    }
+
+    @Test func streamedPutCancelsUploadOnChunkError() async {
+        let peer = WindowedTransport(features: ["filePutChunks", "filePutWindow"], failChunkAtOffset: 4)
+        let cancels = CallLog()
+        await #expect(throws: AgentPaneFilePutFailure.failed) {
+            try await AcpmuxStatusClient.putFileStreamed(
+                sessionId: "s", name: "broken.dmg", data: Data(repeating: 9, count: 16),
+                transport: peer, chunkBytes: 4,
+                cancel: { uploadId in await cancels.add(uploadId) }
+            )
+        }
+        #expect(await cancels.methods() == ["up-window-1"])
+    }
+
+    private actor WindowedTransport: AcpmuxRPCTransport {
+        struct Snapshot: Sendable {
+            let initCount: Int
+            let begins: Int
+            let maxInFlightChunks: Int
+            let finishHadChunksInFlight: Bool
+            let assembled: Data
+        }
+
+        private let features: [String]
+        private let failChunkAtOffset: Int?
+        private var initCount = 0
+        private var begins = 0
+        private var maxInFlightChunks = 0
+        private var finishHadChunksInFlight = false
+        private var pendingChunks: [(id: Int, offset: Int, bytes: Data)] = []
+        private var writtenByOffset: [Int: Data] = [:]
+        private var finishRequest: (id: Int, name: String)?
+        private var readyReplies: [Data] = []
+
+        init(features: [String], failChunkAtOffset: Int? = nil) {
+            self.features = features
+            self.failChunkAtOffset = failChunkAtOffset
+        }
+
+        private func encode(_ object: [String: Any]) -> Data {
+            (try? JSONSerialization.data(withJSONObject: object)).map { $0 + Data([0x0A]) } ?? Data()
+        }
+
+        func start() async throws {}
+
+        func send(_ data: Data) async throws {
+            for raw in data.split(separator: 0x0A) {
+                guard let req = try JSONSerialization.jsonObject(with: Data(raw)) as? [String: Any],
+                      let id = (req["id"] as? NSNumber)?.intValue,
+                      let method = req["method"] as? String else { continue }
+                let params = req["params"] as? [String: Any] ?? [:]
+                switch method {
+                case "initialize":
+                    initCount += 1
+                    readyReplies.append(encode([
+                        "id": id, "result": ["_meta": ["acpmux": ["features": features]]],
+                    ]))
+                case AcpmuxStatusClient.filePutBeginMethod:
+                    begins += 1
+                    readyReplies.append(encode([
+                        "id": id, "result": ["uploadId": "up-window-1"],
+                    ]))
+                case AcpmuxStatusClient.filePutChunkMethod:
+                    let offset = (params["offset"] as? NSNumber)?.intValue ?? 0
+                    let bytes = Data(base64Encoded: params["data"] as? String ?? "") ?? Data()
+                    pendingChunks.append((id: id, offset: offset, bytes: bytes))
+                    if pendingChunks.count > maxInFlightChunks { maxInFlightChunks = pendingChunks.count }
+                case AcpmuxStatusClient.filePutFinishMethod:
+                    finishHadChunksInFlight = (params["chunksInFlight"] as? Bool) == true
+                    finishRequest = (id: id, name: params["fileName"] as? String ?? "file")
+                default:
+                    break
+                }
+            }
+        }
+
+        func receive() async throws -> Data? {
+            if !readyReplies.isEmpty { return readyReplies.removeFirst() }
+            // Answer chunks out of order (newest first) when windowed, proving id-based matching.
+            if !pendingChunks.isEmpty {
+                let chunk = pendingChunks.count > 1 ? pendingChunks.removeLast() : pendingChunks.removeFirst()
+                if failChunkAtOffset == chunk.offset {
+                    return encode([
+                        "id": chunk.id, "error": ["code": -32000, "message": "disk full"],
+                    ])
+                }
+                writtenByOffset[chunk.offset] = chunk.bytes
+                return encode([
+                    "id": chunk.id, "result": ["offset": chunk.offset + chunk.bytes.count],
+                ])
+            }
+            if let finish = finishRequest {
+                finishRequest = nil
+                return encode([
+                    "id": finish.id, "result": ["path": "/uploads/s/\(finish.name)"],
+                ])
+            }
+            return nil
+        }
+
+        func snapshot() -> Snapshot {
+            var assembled = Data()
+            for offset in writtenByOffset.keys.sorted() {
+                if let piece = writtenByOffset[offset] { assembled += piece }
+            }
+            return Snapshot(
+                initCount: initCount, begins: begins, maxInFlightChunks: maxInFlightChunks,
+                finishHadChunksInFlight: finishHadChunksInFlight, assembled: assembled
+            )
+        }
+    }
+
     private actor CallLog {
         var entries: [(method: String, cancelled: Bool)] = []
         func add(_ method: String, cancelled: Bool = false) { entries.append((method, cancelled)) }
