@@ -17,11 +17,12 @@ run-name: >-
 on:
   # Publish changed main revisions, at most once per NIGHTLY_PUSH_MIN_INTERVAL_HOURS
   # of published-commit age (see `decide`), while keeping the scheduled cache warm.
-  # Publish every push to a release-candidate branch as the RC channel.
+  # The iOS upload branch must never publish the macOS RC feed.
   push:
     branches:
       - main
       - "rc/**"
+      - "!rc/cnx-ios-appstore-review"
   schedule:
     - cron: "17 */6 * * *"
     - cron: "47 8 * * *"
