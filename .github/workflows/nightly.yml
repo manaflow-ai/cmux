@@ -256,9 +256,6 @@ jobs:
         run: |
           # Why: 2026-11-28-mac-git-token-header.md
           set -euo pipefail
-          # Why: 2026-12-10-mac-source-from-local-mirror.md
-          m=/Users/Shared/cmux-build-fleet/git/cmux.git
-          ! git --git-dir=$m cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           [ -n "${FETCH_TOKEN:-}" ] || exit 0
           header=$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$header"
@@ -1043,7 +1040,7 @@ jobs:
       - &nightly-source-mirror
         name: Check out the build source from the host's git mirror
         id: nightly-source-mirror
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
+        if: env.PREPARE_REUSED != 'true' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
@@ -1062,7 +1059,7 @@ jobs:
       - &nightly-source-download-first
         name: Download the build source
         id: nightly-source-get-first
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1') && steps.nightly-source-mirror.outputs.ok != 'true'
+        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1') && steps.nightly-source-mirror.outputs.ok != 'true'
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1135,6 +1132,10 @@ jobs:
         uses: &a-setup-node actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with: &decide-node-version
           node-version: ${{ needs.decide.outputs.node_version }}
+      - &check-node
+        name: Check node is on PATH
+        timeout-minutes: 12
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "${{ needs.decide.outputs.node_version }}"
       - name: Source key of the web bundles
         id: web-bundle-key
         run: scripts/ci/nightly-steps/inputs-web-bundles.sh key
@@ -2382,6 +2383,7 @@ jobs:
       superseded: ${{ steps.superseded.outputs.superseded }}
       daemon_build: ${{ steps.daemon-build.outputs.build }}
       scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
+      signing_inputs_sha256: ${{ steps.signing-inputs.outputs.sha256 }}
     env:
       GH_TOKEN_SPARES: &pool-spares-r1 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
     steps:
@@ -2595,6 +2597,60 @@ jobs:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
           ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: bash scripts/ci/nightly-steps/mobile-host-source-key.sh
+      - name: Pack signing inputs and license source facts
+        id: signing-inputs
+        if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true' && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.continue_only != 'true'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
+          t="$d/inputs.tar"
+          for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
+            git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
+          done
+          # The license source facts read the build's pins and its ghostty-next gitlinks; the supersede
+          # check after this step runs this tree's scripts, so put the tree back on the way out.
+          orig="$(git rev-parse HEAD)"
+          trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
+          git checkout --detach "$BUILD_SHA"
+          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
+            bash scripts/ci/init-submodule.sh ghostty-next
+          fi
+          # Keep the workflow's controls separate even on a resume of an older build.
+          git archive --prefix=.nightly-signing-control/ "$GITHUB_SHA" scripts .github/workflows/nightly.yml | tar -xf - -C "$d"
+          git archive -o "$t" "$BUILD_SHA" LICENSE ':(top,glob)*.entitlements' cmux-tui/build-support/notices scripts \
+            ':(exclude)scripts/verify-app-bundle-licenses.sh' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' \
+            ':(exclude)scripts/gallery-matrix' ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys'
+          # An older build can predate --source-facts: run the current verifier against its pins.
+          cp "$d/.nightly-signing-control/scripts/verify-app-bundle-licenses.sh" scripts/
+          mkdir "$d/.signer"
+          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
+          tar -rf "$t" scripts/verify-app-bundle-licenses.sh -C "$d" .nightly-signing-control .signer/license-source-facts.env
+          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "path=$t" >> "$GITHUB_OUTPUT"
+      - name: Upload signing inputs
+        id: upload-signing-inputs
+        if: steps.signing-inputs.outcome == 'success'
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: nightly-signing-inputs-${{ github.sha }}
+          path: ${{ steps.signing-inputs.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1  # retention-class: handoff
+      - name: Upload signing inputs (retry)
+        if: "!cancelled() && steps.upload-signing-inputs.outcome == 'failure' && (steps.signing-inputs.outcome == 'success')"
+        uses: *a-upload
+        with:
+          name: nightly-signing-inputs-${{ github.sha }}
+          path: ${{ steps.signing-inputs.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1  # retention-class: handoff
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
@@ -2637,6 +2693,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the build commit
         id: checks
         run: &advisory-webview-checks-command python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
@@ -2778,6 +2835,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
@@ -2839,7 +2897,7 @@ jobs:
         name: Clear stale git locks (self-hosted reused workspace)
         if: &prepare-here-if env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true'
         shell: bash
-        run: &clear-workspace-git-locks |
+        run: |
           # Why: 2026-12-10-self-hosted-macos-runners-reuse-the-work-l2988.md
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
@@ -3082,6 +3140,13 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/toolchain-r2.sh
+            /scripts/ci/toolchain-archives.sha256
+            /scripts/ci/r2-cache.sh
+            /scripts/ci/lan_cache_fetch.py
+            /scripts/ci/run_with_timeout.py
+            /scripts/ci/ci_process_tree.py
+            /scripts/ci/ensure-setup-node.sh
       - name: Check out the kit scripts
         if: steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -3093,13 +3158,38 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/toolchain-r2.sh
+            /scripts/ci/toolchain-archives.sha256
+            /scripts/ci/r2-cache.sh
+            /scripts/ci/lan_cache_fetch.py
+            /scripts/ci/run_with_timeout.py
+            /scripts/ci/ci_process_tree.py
+            /scripts/ci/ensure-setup-node.sh
           sparse-checkout-cone-mode: false
+      # setup-node on a Mac with no copy in its tool cache reads GitHub's version manifest; when that request is
+      # dropped the action exits 0 with nothing on PATH (run 49626987645: "Attempting to download 22.23.4..." and
+      # nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the
+      # pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself
+      # (nodejs.org, sha256 checked) or fails the step by name.
+      - &restore-pinned-node-22
+        name: Restore pinned Node 22 from the CI cache bucket
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
       - &set-up-node
         name: Set up Node
         if: ${{ !env.LEFT_SLOT }}
         uses: *a-setup-node
         with:
           node-version: ${{ needs.decide.outputs.node_version_22 }}
+      - &check-node-22
+        name: Check node 22 is on PATH
+        if: ${{ !env.LEFT_SLOT }}
+        timeout-minutes: 12
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "${{ needs.decide.outputs.node_version_22 }}"
       - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - name: Upload create-dmg
@@ -3147,40 +3237,30 @@ jobs:
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
       - *hold-the-whole-mac
-      - name: Clear stale git locks (self-hosted reused workspace)
+      - name: Download signing inputs
+        id: signing-download
+        uses: *a-download
+        with:
+          name: nightly-signing-inputs-${{ github.sha }}
+          path: ${{ runner.temp }}/signing-inputs
+      - name: Admit this run's signing scripts by their digest (lays scripts/ci, no checkout)
+        id: signer-scripts
+        if: always()
         shell: bash
-        run: *clear-workspace-git-locks
-      - *github-token-for-git
-      - *nightly-source-mirror
-      - *nightly-source-download-first
-      - *nightly-source-download
-      - *nightly-source-unpack
-      - name: Checkout build ref
-        if: steps.nightly-source.outputs.ok != 'true'
-        uses: *a-checkout
-        timeout-minutes: 20
-        with:
-          persist-credentials: false
-          ref: *tui-build-sha-ref
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/cmux-next-ios/verify/
-            /scripts/ci/
-          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
-          submodules: false
-      - name: Checkout trusted signing controls
-        uses: *a-checkout
-        timeout-minutes: 20
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .nightly-signing-control
-          submodules: false
-          filter: blob:none
-          sparse-checkout: |
-            scripts
-            .github/workflows
+        env:
+          WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256 }}
+          DOWNLOADED: ${{ steps.signing-download.outcome }}
+        run: |
+          set -euo pipefail
+          # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
+          ws="${GITHUB_WORKSPACE:?}"
+          [ "$ws" = "$PWD" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ] || exit 1
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          t="$RUNNER_TEMP/signing-inputs/inputs.tar"
+          [ "$DOWNLOADED" = success ] && [ -n "$WANT_SHA256" ] || exit 1
+          got="$(shasum -a 256 "$t" | cut -d' ' -f1)"
+          [ "$got" = "$WANT_SHA256" ] || { echo "::error::Signing input digest mismatch"; exit 1; }
+          tar -xf "$t" -C "$ws"
       - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
       - name: Refuse stray processes before the manual signing reservation
@@ -3201,17 +3281,6 @@ jobs:
       - name: Install the current signing keychain controls
         if: inputs.nightly_next_unsigned_run != ''
         run: bash .nightly-signing-control/scripts/ci/nightly-steps/sign-install-current-keychain-controls.sh
-      - &legacy-route-shared-5
-        name: Initialize cmux-next notices submodule
-        if: (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/')) && !env.LEFT_SLOT
-        shell: bash
-        run: |
-          if [ "$GITHUB_REF_NAME" != nightly-next ] && ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            echo "no ghostty-next submodule on $GITHUB_REF_NAME; nothing to initialize"; exit 0
-          fi
-          bash scripts/ci/init-submodule.sh ghostty-next
-
-
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
@@ -3644,7 +3713,15 @@ jobs:
       - *nightly-source-unpack
       - *checkout-build-ref
       - *checkout-build-ref-retry
-      - *legacy-route-shared-5
+      - &legacy-route-shared-5
+        name: Initialize cmux-next notices submodule
+        if: (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/')) && !env.LEFT_SLOT
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_NAME" != nightly-next ] && ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
+            echo "no ghostty-next submodule on $GITHUB_REF_NAME; nothing to initialize"; exit 0
+          fi
+          bash scripts/ci/init-submodule.sh ghostty-next
       - &select-xcode
         name: Select Xcode
         if: ${{ !env.LEFT_SLOT }}
@@ -3908,7 +3985,9 @@ jobs:
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Pack create-dmg for the signer
         if: &found steps.find.outputs.found == 'true'
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
@@ -4352,6 +4431,7 @@ jobs:
       - name: Setup Node
         uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Claim a tour slot on this Mac
         run: python3 scripts/ci/media_tag_lock.py claim --slots "$CMUX_MEDIA_TOUR_SLOTS" --github-env "$GITHUB_ENV"
       - name: Bound the tour DerivedData on this Mac
@@ -5718,6 +5798,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
       - name: Upload the prebuilt deltas (retry)
@@ -5728,6 +5809,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
@@ -5778,26 +5860,42 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *gh-app-token-read
-      - *gh-app-install-tooling
-      - *wait-through-github-api-rate-l
+      # Bounded, retried once: on rc/v2.0.0 run 49401538246 this download hung 33 min on the signer
+      # (universal, killed by hand) and the prebuilt deltas one took 29 min (x86_64), holding both signers
+      # the next nightly-next-one waited 12 min for. A healthy one takes 2-3 min.
       - name: Download published variant
+        id: variant-download
+        continue-on-error: true
+        timeout-minutes: 8
         uses: *a-download
-        with:
+        with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
           name: *variant-artifact
           path: nightly-delta/input
+      - name: Empty the variant download directory before the retry
+        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        run: rm -rf nightly-delta/input
+      - name: Download published variant (retry)
+        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        timeout-minutes: 15
+        uses: *a-download
+        with: *generate-deltas-variant-download
       - name: Download the prebuilt deltas
+        id: prebuilt-deltas-download
         continue-on-error: true
+        timeout-minutes: 5
         uses: *a-download
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt
+      - name: Build every delta here when the prebuilt ones did not arrive whole
+        if: "!cancelled() && steps.prebuilt-deltas-download.outcome == 'failure'"
+        run: rm -rf nightly-delta/prebuilt
       - name: Generate deltas and revised appcast
         env:
-          GH_TOKEN: ${{ github.token }}
           SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/prebuilt
+          SPARKLE_PREBUILT_BASES_DIR: nightly-delta/prebuilt/bases  # Why: 2026-12-15-signer-deltas-no-github-calls.md
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
@@ -6220,6 +6318,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
@@ -6273,6 +6372,8 @@ jobs:
       published_sha: ${{ steps.notes.outputs.published_sha }}
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
+      shadow_step: ${{ steps.shadow-live.outputs.step }}
+      shadow_live: ${{ steps.shadow-live.outputs.manifest }}
       deltas: ${{ steps.deltas-inputs.outcome == 'success' }}
       pkg: ${{ steps.one-pkg.outputs.uploaded }}
       deltas_build: ${{ steps.deltas-inputs.outputs.build }}
@@ -6631,14 +6732,9 @@ jobs:
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
-      - name: Restore pinned Node 22 from the CI cache bucket
-        if: ${{ !env.LEFT_SLOT }}
-        shell: bash
-        continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Install build deps
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
@@ -6791,16 +6887,15 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
-      # Compare the restored app while the mounted DMG verifies. Keep the matrix handoff first.
-      - name: Compare the signer shadow with the live signed app
+      # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
+      - name: Record the live signed app for the signer shadow compare
+        id: shadow-live
         if: *same-if-40
         continue-on-error: true
         timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          mode: compare
-          deadline: 5s
+          mode: record
           app: ${{ env.CHANNEL_APP_PATH }}
       - name: Finish verifying the final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -7082,6 +7177,37 @@ jobs:
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
+
+  # Why: jobs/signer-shadow-compare.md
+  signer-shadow-compare:
+    needs: [decide, nightly-next-one]
+    if: always() && !cancelled() && vars.NIGHTLY_SIGNER_SHADOW == 'on' && needs.nightly-next-one.outputs.shadow_step != '' && needs.nightly-next-one.outputs.shadow_live != ''
+    runs-on: *nightly-control-runner
+    timeout-minutes: 25
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /scripts/ci/deadline_http.py
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/timeout.sh
+            /scripts/signed-app-manifest.py
+      - name: Wait for the signer shadow and compare it with the live signed app
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          mode: compare
+          step: ${{ needs.nightly-next-one.outputs.shadow_step }}
+          live: ${{ needs.nightly-next-one.outputs.shadow_live }}
+          deadline: 20m
 
   # Why: jobs/nightly-next-prebuild.md
   nightly-next-prebuild:
@@ -7554,12 +7680,10 @@ jobs:
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
-      - &nd-xcode
-        name: Select Xcode for nightly-next deltas
+      - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      - &nd-sdk
-        name: Select the SDK of the selected Xcode
+      - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
       - name: Isolate the downloaded artifact
@@ -7604,8 +7728,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - &nd-remove
-        name: Remove this job's checkout, DMG and deltas
+      - name: Remove this job's checkout, DMG and deltas
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
   nightly-next-deltas:
@@ -7628,8 +7751,6 @@ jobs:
       - *nd-tooling
       - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *nd-xcode
-      - *nd-sdk
       - name: Download the prebuilt deltas
         uses: *a-download-v4
         with:
@@ -7658,11 +7779,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - name: Wipe this job's credentials and temp files
+      - name: Wipe this job's credentials, temp files and checkout
         if: always()
         working-directory: .nightly-next-deltas
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
-      - *nd-remove
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe || s=$?; cd / && rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"; exit "${s:-0}"
   nightly-next-deltas-publish:
     needs: [decide, nightly-next-one, nightly-next-deltas]
     if: "!cancelled() && needs.nightly-next-deltas.outputs.signed == 'true'"
@@ -7810,7 +7930,7 @@ jobs:
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
-    timeout-minutes: ${{ 60 }}
+    timeout-minutes: ${{ 80 }}
     permissions:
       contents: read
       actions: read # the overlay's artifact ZIP, over parallel range requests
@@ -7847,7 +7967,9 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - *signer-scripts-pack
@@ -7863,7 +7985,7 @@ jobs:
           overwrite: true
       - name: Yield to primary Nightly signing
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 23
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/live-code/yield-signer.py
@@ -7890,11 +8012,24 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
+      # Bounded, retried once (as generate-nightly-deltas): run 49504025669 spent 581 s here on a signing Mac
+      # while nightly-next-one runs queued for one.
       - name: Download the grafted variant
+        id: grafted-download
+        continue-on-error: true
+        timeout-minutes: 8
         uses: *a-download
-        with:
+        with: &live-code-grafted-download
           name: live-code-variant-unsigned-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code-variant
+      - name: Empty the grafted variant directory before the retry
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        run: rm -rf "$RUNNER_TEMP/live-code-variant"
+      - name: Download the grafted variant (retry)
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        timeout-minutes: 15
+        uses: *a-download
+        with: *live-code-grafted-download
       - name: Import the Developer ID certificate
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create

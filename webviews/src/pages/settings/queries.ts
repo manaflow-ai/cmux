@@ -102,21 +102,47 @@ export function shareScope(previous: ScopeData | undefined, next: ScopeData): Sc
     managed: shareMap(previous.managed, next.managed),
     diagnostics: shareMap(previous.diagnostics, next.diagnostics),
     notes: shareMap(previous.notes, next.notes),
-    problems: same(previous.problems, next.problems) ? previous.problems : next.problems,
-    domains: same(previous.domains, next.domains) ? previous.domains : next.domains,
+    problems: deepEqual(previous.problems, next.problems) ? previous.problems : next.problems,
+    domains: deepEqual(previous.domains, next.domains) ? previous.domains : next.domains,
   };
 }
 
-function same(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+/** Structural equality for JSON-shaped values, avoiding JSON.stringify allocations in hot paths. */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index += 1) {
+      if (!deepEqual(a[index], b[index])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let keysA = 0;
+  for (const key in objA) {
+    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
+    const valA = objA[key];
+    if (valA === undefined) continue;
+    keysA += 1;
+    if (!Object.prototype.hasOwnProperty.call(objB, key) || !deepEqual(valA, objB[key])) return false;
+  }
+  let keysB = 0;
+  for (const key in objB) {
+    if (Object.prototype.hasOwnProperty.call(objB, key) && objB[key] !== undefined) keysB += 1;
+  }
+  return keysA === keysB;
 }
 
 function shareMap<V>(previous: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
+  if (previous.size === 0 && next.size === 0) return previous;
   let changed = previous.size !== next.size;
   const out = new Map<string, V>();
   for (const [key, value] of next) {
     const old = previous.get(key);
-    if (old !== undefined && same(old, value)) out.set(key, old);
+    if (old !== undefined && deepEqual(old, value)) out.set(key, old);
     else {
       out.set(key, value);
       changed = true;
