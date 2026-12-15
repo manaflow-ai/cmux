@@ -84,6 +84,7 @@ export interface FactsTrigger {
   onPointerEnter?: (event: PointerEvent<HTMLElement>) => void;
   onPointerMove?: (event: PointerEvent<HTMLElement>) => void;
   onPointerLeave?: (event: PointerEvent<HTMLElement>) => void;
+  onPointerDown?: () => void;
   onFocus?: (event: FocusEvent<HTMLElement>) => void;
   onBlur?: () => void;
 }

@@ -34,6 +34,13 @@ export const HOVER_INTENT = {
 /** Pointer rest before an inline media preview starts. Kept separate from the native parity map. */
 export const MEDIA_PREVIEW_DWELL = 250;
 
+/**
+ * After a hover card hides normally, how long hovering another card trigger still opens it at once
+ * (Chrome's `kShowWithoutDelayTimeBuffer` / native `HoverIntentTiming.cardReshow`). Kept separate
+ * from `HOVER_INTENT` so native `HoverIntentTiming.standard` parity stays 1:1.
+ */
+export const CARD_RESHOW_MS = 300;
+
 /** The timers the intent runs on; tests pass a fake one. */
 export interface HoverClock {
   set(run: () => void, ms: number): unknown;
@@ -277,14 +284,157 @@ export function aimingAt(from: Point | undefined, to: Point | undefined, rect: R
   return insideTriangle(to, from, a, b);
 }
 
+/**
+ * Safe triangle with a heading check, matching native `CGRect.isAimedAt` (HoverIntent.swift):
+ * moving horizontally along a row of links beside a card is NOT aiming at the card, while moving
+ * straight toward the card across an intervening link IS. A pointer already inside `rect` is
+ * leaving it, never aiming into it.
+ */
+export function aimingAtCard(from: Point | undefined, to: Point | undefined, rect: Rect | undefined): boolean {
+  if (!from || !to || !validRect(rect)) return false;
+  if (from.x === to.x && from.y === to.y) return false;
+  if (containsRect(rect, from, 0)) return false;
+  if (containsRect(rect, to, 0)) return true;
+  const beside = from.x < rect.left || from.x > rect.right;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const toward = beside ? (from.x < rect.left ? dx : -dx) : from.y < rect.top ? dy : -dy;
+  const along = beside ? Math.abs(dy) : Math.abs(dx);
+  if (toward <= 0 || toward * 2 < along) return false;
+  return aimingAt(from, to, rect);
+}
+
 /** A pointer-safe bridge between a hover trigger and its portaled card. */
 export type HoverBridgeRegion = "trigger" | "card";
+
+/**
+ * Coordinates sibling hover cards so at most one shows at a time: moving from one link to another
+ * closes the active card at once (0 ms linger, bypassing its leave grace and safe-zone padding) and
+ * opens the next card immediately (warm handover), unless the pointer is heading straight into the
+ * active card across an intervening link (`aimingAtCard`, waiting `HOVER_INTENT.cardAim`). After a
+ * card closes normally, the group stays warm for `warmFor` ms (`CARD_RESHOW_MS`) so a brief gap
+ * between links still opens at once.
+ */
+export class HoverBridgeGroup {
+  private active: HoverBridge | null = null;
+  private readonly waiting = new Set<HoverBridge>();
+  private cooling: unknown;
+  private hot = false;
+
+  constructor(
+    readonly warmFor: number = CARD_RESHOW_MS,
+    readonly clock: HoverClock = realClock,
+  ) {}
+
+  get warm(): boolean {
+    return this.hot;
+  }
+
+  get current(): HoverBridge | null {
+    return this.active;
+  }
+
+  /** @internal Decides how `by` should respond when its trigger is entered. */
+  enterMode(by: HoverBridge, point: Point | undefined, immediate: boolean): "cold" | "swap" | "aim" | "blocked" {
+    const active = this.active;
+    if (active && active !== by) {
+      if (!immediate && active.isHeld) return "blocked";
+      if (!immediate && aimingAtCard(active.lastPointer, point, active.cardGeometry)) return "aim";
+      return "swap";
+    }
+    if (immediate || this.hot) return "swap";
+    return "cold";
+  }
+
+  /** @internal Whether another open card holds an explicit lock (an open dropdown menu). */
+  isHeldByOther(by: HoverBridge): boolean {
+    return this.active !== null && this.active !== by && this.active.isHeld;
+  }
+
+  /** @internal `by` became the active card; any previous card closes immediately. */
+  opened(by: HoverBridge): void {
+    this.clearCooling();
+    this.waiting.delete(by);
+    for (const pending of Array.from(this.waiting)) pending.cancelWait();
+    const previous = this.active;
+    this.active = by;
+    this.hot = true;
+    if (previous && previous !== by) previous.closeFromGroup();
+  }
+
+  /** @internal `by` closed naturally after its grace elapsed; keep the group warm briefly. */
+  closedNormally(by: HoverBridge): void {
+    if (this.active !== by) return;
+    this.active = null;
+    this.clearCooling();
+    if (this.warmFor <= 0) {
+      this.hot = false;
+      return;
+    }
+    this.hot = true;
+    this.cooling = this.clock.set(() => {
+      this.cooling = undefined;
+      this.hot = false;
+    }, this.warmFor);
+  }
+
+  /** @internal `by` started or stopped waiting out a dwell/aim timer. */
+  waits(by: HoverBridge, isWaiting: boolean): void {
+    if (isWaiting) this.waiting.add(by);
+    else this.waiting.delete(by);
+  }
+
+  /** @internal Explicit dismissal (Escape, scroll, wheel, click, blur): cool the group. */
+  dismissed(by: HoverBridge): void {
+    this.waiting.delete(by);
+    if (this.active === by) this.active = null;
+    this.cool();
+  }
+
+  /** @internal Unmount cleanup: release ownership without warming or disturbing other cards. */
+  disposed(by: HoverBridge): void {
+    this.waiting.delete(by);
+    if (this.active === by) {
+      this.active = null;
+      this.clearCooling();
+      this.hot = false;
+    }
+  }
+
+  /** Cancels pending waits and cools the warm window so the next hover starts cold. */
+  cool(): void {
+    this.clearCooling();
+    for (const pending of Array.from(this.waiting)) pending.cancelWait();
+    this.waiting.clear();
+    const active = this.active;
+    this.active = null;
+    this.hot = false;
+    if (active) active.closeFromGroup();
+  }
+
+  private clearCooling(): void {
+    if (this.cooling !== undefined) this.clock.clear(this.cooling);
+    this.cooling = undefined;
+  }
+}
+
+/** Shared warm-handover group for page hover cards (`useHoverCard`). */
+export const hoverCardGroup = new HoverBridgeGroup();
+
+/** @internal Tests: reset the shared hover card group between test cases. */
+export function resetHoverCardGroupForTests(): void {
+  hoverCardGroup.cool();
+}
 
 export interface HoverBridgeOptions {
   /** Rest before the bridge opens. A keyboard focus passes zero. */
   dwell: number;
   /** Grace after the pointer leaves both surfaces and their connector. */
   grace: number;
+  /** Short wait when crossing another link while heading straight into an open card. */
+  aimDelay?: number;
+  /** Shared coordinator so hovering another link swaps immediately without lingering. */
+  group?: HoverBridgeGroup;
   clock?: HoverClock;
   open(): void;
   close(): void;
@@ -297,6 +447,8 @@ export interface HoverBridgeOptions {
  */
 export class HoverBridge {
   private readonly clock: HoverClock;
+  private readonly group: HoverBridgeGroup | undefined;
+  private readonly aimDelay: number;
   private readonly trigger = new Set<HoverBridgeRegion>();
   private timer: unknown;
   private state: "idle" | "waiting" | "open" = "idle";
@@ -306,11 +458,28 @@ export class HoverBridge {
   private pointer: Point | undefined;
 
   constructor(private readonly options: HoverBridgeOptions) {
-    this.clock = options.clock ?? realClock;
+    this.group = options.group;
+    this.clock = options.clock ?? options.group?.clock ?? realClock;
+    this.aimDelay = options.aimDelay ?? HOVER_INTENT.cardAim;
   }
 
   get open() {
     return this.state === "open";
+  }
+
+  /** @internal */
+  get isHeld(): boolean {
+    return this.held;
+  }
+
+  /** @internal */
+  get cardGeometry(): Rect | undefined {
+    return validRect(this.cardRect) ? this.cardRect : undefined;
+  }
+
+  /** @internal */
+  get lastPointer(): Point | undefined {
+    return this.pointer;
   }
 
   enter(region: HoverBridgeRegion, rect: Rect | undefined, point?: Point, immediate = false): void {
@@ -321,6 +490,21 @@ export class HoverBridge {
       this.clearTimer();
       return;
     }
+    if (region === "trigger" && this.group) {
+      const mode = this.group.enterMode(this, point, immediate);
+      if (mode === "blocked") {
+        this.trigger.delete(region);
+        return;
+      }
+      if (mode === "swap") {
+        this.clearTimer();
+        return this.show();
+      }
+      if (mode === "aim") {
+        this.armWait(Math.min(this.options.dwell, this.aimDelay));
+        return;
+      }
+    }
     if (immediate || this.options.dwell <= 0) {
       this.clearTimer();
       return this.show();
@@ -328,13 +512,7 @@ export class HoverBridge {
     // Keep an existing dwell while React moves from the trigger to the portal card. A prior
     // region callback may have left the state waiting without a timer; in that case re-arm it.
     if (this.state !== "waiting" || this.timer === undefined) {
-      this.clearTimer();
-      this.state = "waiting";
-      this.timer = this.clock.set(() => {
-        this.timer = undefined;
-        if (this.trigger.has("trigger") || this.inSafeZone(this.pointer)) this.show();
-        else this.state = "idle";
-      }, this.options.dwell);
+      this.armWait(this.options.dwell);
     }
   }
 
@@ -346,14 +524,12 @@ export class HoverBridge {
     // pixels outside the trigger must cancel the dwell, rather than inheriting the trigger's
     // padding and opening after the pointer has already left.
     if (this.state === "waiting" && region === "trigger" && !this.cardRect) {
-      this.clearTimer();
-      this.state = "idle";
+      this.cancelWait();
       return;
     }
     if (this.held || this.trigger.size > 0 || this.inSafeZone(this.pointer)) return;
     if (this.state === "waiting") {
-      this.clearTimer();
-      this.state = "idle";
+      this.cancelWait();
       return;
     }
     this.scheduleClose();
@@ -367,8 +543,7 @@ export class HoverBridge {
       // Motion within the trigger is still deliberate hover; only motion outside the safe union
       // cancels the dwell.
       if (this.trigger.size > 0 || this.inSafeZone(point)) return;
-      this.clearTimer();
-      this.state = "idle";
+      this.cancelWait();
       return;
     }
     if (this.trigger.size > 0 || this.state === "idle" || this.inSafeZone(point)) {
@@ -396,7 +571,31 @@ export class HoverBridge {
     if (this.state === "open" && this.trigger.size === 0 && !this.inSafeZone(this.pointer)) this.scheduleClose();
   }
 
+  /** Explicit dismissal (Escape, scroll, wheel, click, blur): closes now and cools the group. */
   stop(): void {
+    this.clearTimer();
+    this.trigger.clear();
+    this.held = false;
+    const wasOpen = this.state === "open";
+    const wasWaiting = this.state === "waiting";
+    this.state = "idle";
+    if (wasOpen) this.options.close();
+    if (wasOpen || wasWaiting) this.group?.dismissed(this);
+  }
+
+  /** Unmount cleanup: stops timers and releases group ownership without warming or cooling others. */
+  dispose(): void {
+    this.clearTimer();
+    this.trigger.clear();
+    this.held = false;
+    const wasOpen = this.state === "open";
+    this.state = "idle";
+    this.group?.disposed(this);
+    if (wasOpen) this.options.close();
+  }
+
+  /** @internal Another card in the group took over or the group cooled: close immediately. */
+  closeFromGroup(): void {
     this.clearTimer();
     this.trigger.clear();
     this.held = false;
@@ -405,10 +604,40 @@ export class HoverBridge {
     if (wasOpen) this.options.close();
   }
 
+  /** @internal Cancel a pending wait timer. */
+  cancelWait(): void {
+    this.clearTimer();
+    if (this.state === "waiting") {
+      this.state = "idle";
+      this.group?.waits(this, false);
+    }
+  }
+
+  private armWait(delay: number): void {
+    this.clearTimer();
+    if (delay <= 0) {
+      this.show();
+      return;
+    }
+    this.state = "waiting";
+    this.group?.waits(this, true);
+    this.timer = this.clock.set(() => {
+      this.timer = undefined;
+      this.group?.waits(this, false);
+      if (this.group?.isHeldByOther(this)) {
+        this.state = "idle";
+        return;
+      }
+      if (this.trigger.has("trigger") || this.inSafeZone(this.pointer)) this.show();
+      else this.state = "idle";
+    }, delay);
+  }
+
   private show(): void {
     this.clearTimer();
     if (this.state === "open") return;
     this.state = "open";
+    this.group?.opened(this);
     this.options.open();
   }
 
@@ -420,6 +649,7 @@ export class HoverBridge {
       if (this.trigger.size === 0 && !this.inSafeZone(this.pointer)) {
         this.state = "idle";
         this.options.close();
+        this.group?.closedNormally(this);
       }
     }, this.options.grace);
   }

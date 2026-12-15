@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import {
   movedFrom,
+  onScroll,
   onWheel,
   pointerPlace,
   resetPointerRestForTests,
@@ -61,5 +62,18 @@ test("a wheel anywhere on the page reaches every listener with its target, until
   expect(seen).toEqual([link]);
   stop();
   link.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 10, bubbles: true }));
+  expect(seen).toHaveLength(1);
+});
+
+test("a scroll on a nested scroller reaches every onScroll listener until it unsubscribes", () => {
+  const { dom, doc } = page();
+  const scroller = doc.createElement("div");
+  doc.body.append(scroller);
+  const seen: (EventTarget | null)[] = [];
+  const stop = onScroll((target) => seen.push(target));
+  scroller.dispatchEvent(new dom.window.Event("scroll", { bubbles: false }));
+  expect(seen).toEqual([scroller]);
+  stop();
+  scroller.dispatchEvent(new dom.window.Event("scroll", { bubbles: false }));
   expect(seen).toHaveLength(1);
 });
