@@ -367,7 +367,10 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "app" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_app_xcode=1 }
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
   job == "app" && /name: cmux-nightly-unsigned-app/ { saw_app_artifact=1 }
-  job == "app" && /tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app/ { saw_app_only_archive=1 }
+  # The bundled step compresses in tar. The published step streams just cmux.app
+  # to pigz with a gzip fallback. Require both branches to write the same artifact.
+  job == "app" && /^ +tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app$/ { direct_archive=1 }
+  job == "app" && /^ +tar -C "\$products" -cf - cmux\.app \| (pigz|gzip) -1 > "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz"$/ { compressor[$8]=1 }
   job == "app" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_app_dsym_upload=1 }
   job == "publish" && /build-nightly-ghostty-cli-helper/ { saw_publish_needs_helper=1 }
   job == "publish" && /build-nightly-app/ { saw_publish_needs_app=1 }
@@ -376,7 +379,14 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # an Xcode (#83428); it still pins the macOS 26 Xcode the app was built with.
   job == "publish" && /name: cmux-nightly-unsigned-app/ { saw_app_download=1 }
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
-  job == "publish" && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
+  job == "publish" && /^ +tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz$/ { direct_restore=1 }
+  job == "publish" && /^ +archive="nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz"$/ { app_archive=1 }
+  job == "publish" && app_archive && /^ +pigz -dc "\$archive" \| tar (--warning=no-unknown-keyword )?-C "\$products" -xf -$/ { piped_restore[/--warning=/ ? "linux" : "mac"]=1 }
+  job == "publish" && app_archive && /^ +tar (--warning=no-unknown-keyword )?-C "\$products" -xzf "\$archive"$/ { fallback_restore[/--warning=/ ? "linux" : "mac"]=1 }
+  END {
+    saw_app_only_archive = direct_archive || (compressor["pigz"] && compressor["gzip"])
+    saw_app_restore = direct_restore || (piped_restore["linux"] && piped_restore["mac"] && fallback_restore["linux"] && fallback_restore["mac"])
+  }
   job == "publish" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
   END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
