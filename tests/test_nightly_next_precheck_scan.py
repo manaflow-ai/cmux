@@ -22,11 +22,18 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
+
+import importlib.util
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+# Every git this file runs (the 200-commit fixture source, its clones, the step's own git) starts no detached
+# `git maintenance run --auto`: one still writing in the source broke setUp's clone (docs: temp-repo-git-maintenance).
+_FIXTURE = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().with_name("git_fixture_env.py"))
+_FIXTURE.loader.exec_module(importlib.util.module_from_spec(_FIXTURE))
 SCAN = ROOT / "scripts" / "ci" / "nightly_next_precheck_scan.py"
 TICK = ROOT / ".github" / "workflows" / "nightly-next-tick.yml"
 STEP = "Request nightly-next promotion on main"
@@ -570,6 +577,20 @@ def request_step() -> dict:
     return next(step for step in steps if step.get("name") == STEP)
 
 
+def assert_step_requests_without_runner_github_output(case: unittest.TestCase, run) -> None:
+    """The fleet's Linux pool (cmux-ci job 8a125209dd8160074c3ac9e0) sets no GITHUB_OUTPUT, and the step's `set -u`
+    died on it ("GITHUB_OUTPUT: unbound variable") in nine tests of this file. Each class's run_step gives the step its
+    own output file under RUNNER_TEMP, so it neither depends on nor writes into the runner's: with the runner's unset,
+    a requesting walk exits 0 and writes requested=true there."""
+    with mock.patch.dict(os.environ):
+        os.environ.pop("GITHUB_OUTPUT", None)
+        result = run()
+    case.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    out = case.runner_temp / "github-output"
+    case.assertTrue(out.is_file(), "the step wrote no output file under RUNNER_TEMP")
+    case.assertIn("requested=true", out.read_text().splitlines())
+
+
 @unittest.skipUnless(shutil.which("timeout") and shutil.which("git"), "needs coreutils timeout and git")
 class TickWalkTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -615,7 +636,7 @@ class TickWalkTests(unittest.TestCase):
         full.update(os.environ)
         full.update(
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            RUNNER_TEMP=str(self.runner_temp),
+            RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
             GITHUB_REPOSITORY=REPO,
             BEHAVIOR=str(self.behavior),
             PLAN=str(self.plan),
@@ -627,6 +648,10 @@ class TickWalkTests(unittest.TestCase):
 
     def asked_commits(self) -> list[str]:
         return self.asked.read_text().split()
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self) -> None:
+        assert_step_requests_without_runner_github_output(
+            self, lambda: self.run_step([(0, "skip"), (1, "skip"), (2, "skip"), (3, "ask"), (4, "ask")], {3: "request"}))
 
     def test_unprechecked_commits_are_passed_over_without_their_request(self) -> None:
         result = self.run_step([(0, "skip"), (1, "skip"), (2, "skip"), (3, "ask"), (4, "ask")], {3: "request"})
@@ -692,6 +717,17 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 
+    def test_the_fixture_git_runs_no_detached_maintenance(self):
+        # Release-notary on cmux#82339 (job 151097970402): setUp's bare clone of the 200-commit source died with
+        # "fatal: failed to copy file to .../origin.git/objects/maintenance.lock": a commit's detached
+        # `git maintenance run --auto` was still writing into the source. Every git this test runs must see it off.
+        out = subprocess.run(["git", "-C", str(self.tmp / "source"), "config", "--get", "maintenance.auto"],
+                             capture_output=True, text=True).stdout.strip()
+        self.assertEqual(out, "false")
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self):
+        assert_step_requests_without_runner_github_output(self, self.run_step)
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="tick-reach-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -746,7 +782,7 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         (self.behavior / self.green).write_text("request")
         full = {k: str(v) for k, v in request_step().get("env", {}).items()}
         full.update(os.environ)
-        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
+        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
                     GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
                     SCAN_ARGS=str(self.args), GIT_TERMINAL_PROMPT="0")
         full.update(env)
@@ -871,7 +907,7 @@ class TickWalkFastForwardTests(unittest.TestCase):
             (self.behavior / self.c[name]).write_text("request")
         full = {k: str(v) for k, v in request_step().get("env", {}).items()}
         full.update(os.environ)
-        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
+        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
                     GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
                     GIT_TERMINAL_PROMPT="0")
         full.pop("TREE_KEY", None)
@@ -882,6 +918,9 @@ class TickWalkFastForwardTests(unittest.TestCase):
     def names(self, shas: list[str]) -> list[str]:
         by_sha = {sha: name for name, sha in self.c.items()}
         return [by_sha.get(sha, sha[:12]) for sha in shas]
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self) -> None:
+        assert_step_requests_without_runner_github_output(self, lambda: self.run_step(published=("S1", "O0", "O1")))
 
     def test_the_newest_published_commit_above_nightly_next_is_requested_never_another_line_s(self) -> None:
         result = self.run_step(published=("S1", "O0", "O1"))

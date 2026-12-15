@@ -35,6 +35,9 @@ class ClaimScriptTests(unittest.TestCase):
             ephemeral = self.run_claim(tmp, RUNNER_NAME="blacksmith-6vcpu-macos-26-abc")
             self.assertEqual(ephemeral.returncode, 0, ephemeral.stdout + ephemeral.stderr)
             self.assertIn("is ephemeral", ephemeral.stdout)
+            jit = self.run_claim(tmp, RUNNER_NAME="host-el-w3", RUNNER_OS="Linux", CMUX_FLEET_DIR=raw)
+            self.assertEqual(jit.returncode, 0, jit.stdout + jit.stderr)
+            self.assertIn("Linux just-in-time runner", jit.stdout)
             for env in ({"RUNNER_NAME": "cmux12-glaeda-3"}, {"RUNNER_NAME": "cmux12-glaeda"},
                         {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw, "CMUX_RUNNER_OS": "Darwin"},
                         {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
