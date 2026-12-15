@@ -320,6 +320,7 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
+        .testTarget(name: "CmuxMobileSandboxTests", dependencies: ["CmuxMobileSandbox"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",
