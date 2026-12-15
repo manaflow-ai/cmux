@@ -161,9 +161,12 @@ fn parse_section(
     let mut inline_modes: [&[u8]; 4] = [&[]; 4];
     let mut inline_modes_len = 0usize;
     let mut extra_modes: Vec<&[u8]> = Vec::new();
-    let mut plus_raw: Option<&[u8]> = None;
-    let mut minus_raw: Option<&[u8]> = None;
-    let mut binary_raw: Option<&[u8]> = None;
+    // The first header line of each kind that names a path, as the per-line parsers this
+    // replaced found it: a `+++`/`---`/`Binary files` line that names none (no `b/`/`a/`
+    // prefix, an unterminated quote) does not stop the search.
+    let mut plus_path: Option<String> = None;
+    let mut minus_path: Option<String> = None;
+    let mut binary_found: Option<String> = None;
     let mut git_raw: Option<&[u8]> = None;
     let mut hunk_offset: Option<usize> = None;
 
@@ -179,13 +182,14 @@ fn parse_section(
             hunk_offset = Some(offset);
             break;
         }
-        if plus_raw.is_none() && line.starts_with(b"+++ ") && !line.starts_with(b"+++ /dev/null") {
-            plus_raw = Some(line);
-        } else if minus_raw.is_none()
-            && line.starts_with(b"--- ")
-            && !line.starts_with(b"--- /dev/null")
-        {
-            minus_raw = Some(line);
+        if line.starts_with(b"+++ ") {
+            if plus_path.is_none() && !line.starts_with(b"+++ /dev/null") {
+                plus_path = header_path_bytes(line, "+++ ", "b/");
+            }
+        } else if line.starts_with(b"--- ") {
+            if plus_path.is_none() && minus_path.is_none() && !line.starts_with(b"--- /dev/null") {
+                minus_path = header_path_bytes(line, "--- ", "a/");
+            }
         } else if want_fingerprints {
             if index_line.is_none() && line.starts_with(b"index ") {
                 index_line = Some(trim_ascii_end(line));
@@ -201,8 +205,8 @@ fn parse_section(
                 } else {
                     extra_modes.push(trimmed);
                 }
-            } else if binary_raw.is_none() && line.starts_with(b"Binary files ") {
-                binary_raw = Some(line);
+            } else if binary_found.is_none() && line.starts_with(b"Binary files ") {
+                binary_found = binary_path(&String::from_utf8_lossy(line));
             } else if git_raw.is_none() && line.starts_with(b"diff --git ") {
                 git_raw = Some(line);
             }
@@ -216,14 +220,12 @@ fn parse_section(
         return;
     }
 
-    let mut header_resolved = plus_raw
-        .and_then(|line| header_path_bytes(line, "+++ ", "b/"))
-        .or_else(|| minus_raw.and_then(|line| header_path_bytes(line, "--- ", "a/")));
+    let mut header_resolved = plus_path.or(minus_path);
 
     if need_fp && let Some(index) = index_line {
         let base_path = if need_patch { header_resolved.clone() } else { header_resolved.take() };
         let fp_path = base_path
-            .or_else(|| binary_raw.and_then(|l| binary_path(&String::from_utf8_lossy(l))))
+            .or(binary_found)
             .or_else(|| git_raw.and_then(|l| git_header_path(&String::from_utf8_lossy(l))));
         if let Some(path) = fp_path {
             let mut hash = fnv1a_update_bytes(0x811c9dc5, index);
@@ -293,7 +295,9 @@ fn git_path_token(input: &str) -> Option<(String, &str)> {
 #[inline]
 fn trim_ascii_end(mut bytes: &[u8]) -> &[u8] {
     while let Some(&last) = bytes.last() {
-        if last.is_ascii_whitespace() {
+        // `str::trim_end`'s ASCII whitespace (the parser this replaced trimmed with it), which,
+        // unlike `u8::is_ascii_whitespace`, includes the vertical tab.
+        if matches!(last, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ') {
             bytes = bytes.get(..bytes.len().saturating_sub(1)).unwrap_or_default();
         } else {
             break;
@@ -519,11 +523,13 @@ fn decode_lossy(raw: &[u8]) -> String {
 
 #[inline]
 fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
-    if bytes.is_empty() {
+    // As `str::parse::<u64>` (the parser this replaced): one leading `+` is allowed.
+    let digits = bytes.strip_prefix(b"+").unwrap_or(bytes);
+    if digits.is_empty() {
         return None;
     }
     let mut acc = 0u64;
-    for &b in bytes {
+    for &b in digits {
         if !b.is_ascii_digit() {
             return None;
         }
