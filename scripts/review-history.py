@@ -14,7 +14,7 @@ their review threads and commits per request; no REST). It appends one JSON
 line per PR to the cache and records the search cursor, so a second run
 resumes where the first stopped. It stops before the GraphQL quota drops below
 --floor; the quota is shared with every session on the account, so check
-`glaeda-gh budget` first and keep the floor high.
+`cmux-gh budget` first and keep the floor high.
 
 cluster is offline. It drops reviewer boilerplate, assigns each addressed
 comment to the first topic whose pattern matches (TOPICS below, seeded from

@@ -3609,49 +3609,9 @@ fn json_error(output: &Output) -> serde_json::Value {
     })
 }
 
-fn layout_leaf_count(node: &serde_json::Value) -> usize {
-    match node["kind"].as_str() {
-        Some("leaf") => 1,
-        Some("split") => layout_leaf_count(&node["first"]) + layout_leaf_count(&node["second"]),
-        Some("viewport") => node["columns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|column| layout_leaf_count(&column["root"]))
-            .sum(),
-        Some("stack") => node["pane_ids"].as_array().unwrap().len(),
-        other => panic!("unexpected public layout node {other:?}: {node}"),
-    }
-}
-
-fn first_layout_split_id(node: &serde_json::Value) -> Option<&str> {
-    match node["kind"].as_str() {
-        Some("split") => node["split_id"]
-            .as_str()
-            .or_else(|| first_layout_split_id(&node["first"]))
-            .or_else(|| first_layout_split_id(&node["second"])),
-        Some("viewport") => node["columns"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find_map(|column| first_layout_split_id(&column["root"])),
-        _ => None,
-    }
-}
-
-fn layout_split_ratio(node: &serde_json::Value, split_id: &str) -> Option<f64> {
-    match node["kind"].as_str() {
-        Some("split") if node["split_id"].as_str() == Some(split_id) => node["ratio"].as_f64(),
-        Some("split") => layout_split_ratio(&node["first"], split_id)
-            .or_else(|| layout_split_ratio(&node["second"], split_id)),
-        Some("viewport") => node["columns"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find_map(|column| layout_split_ratio(&column["root"], split_id)),
-        _ => None,
-    }
-}
+#[path = "cli/layout_export.rs"]
+mod layout_export;
+use layout_export::{first_layout_split_id, layout_leaf_count, layout_split_ratio};
 
 #[track_caller]
 fn assert_success(output: &Output) {
@@ -3893,6 +3853,9 @@ mod newtab_agent_identity;
 #[cfg(unix)]
 #[path = "cli/remote_update_need.rs"]
 mod remote_update_need;
+#[cfg(unix)]
+#[path = "cli/sessions_ledger_cli.rs"]
+mod sessions_ledger_cli;
 #[path = "cli/settings_owner.rs"]
 mod settings_owner;
 #[path = "cli/state_helpers.rs"]

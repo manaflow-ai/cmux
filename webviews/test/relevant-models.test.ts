@@ -2,13 +2,95 @@ import { expect, test } from "bun:test";
 import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
-const models = Array.from({ length: 12 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }));
+// Twelve lines, one model each: a line's versions order themselves (the first test below).
+const models = [
+  "Alpha",
+  "Bravo",
+  "Charlie",
+  "Delta",
+  "Echo",
+  "Foxtrot",
+  "Golf",
+  "Hotel",
+  "India",
+  "Juliett",
+  "Kilo",
+  "Lima",
+].map((name, index) => ({ id: `model-${index}`, name }));
 
-test("the harness's menu order wins over catalog order, without a fixed count", () => {
-  for (const top of [["model-1", "model-0"], ids(models).reverse()]) {
-    const result = relevantModelSections(models, top);
+// Lawrence 2026-12-03: "make search heuristic put bigger numbers first since usually we want models
+// with bigger numbers", then that his Claude Code tab still showed Fable 5.1 where he wants 5.2. The
+// harness's menu sets the order of its lines; within one line the higher version goes first, and
+// takes the place the menu gave an older one. The agent's Default stays where the menu put it.
+test("the harness's menu orders its lines; within a line the bigger version goes first, in its place", () => {
+  const catalog = [
+    { id: "default", name: "Default" },
+    { id: "opus-5-5", name: "Opus 5.5" },
+    { id: "sonnet-5-5", name: "Sonnet 5.5" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+    { id: "fable-5-1", name: "Fable 5.1" },
+    { id: "fable-5", name: "Fable 5" },
+    { id: "fable-5-9", name: "Fable 5.9" },
+    { id: "fable-5-10", name: "Fable 5.10" },
+  ];
+  // The menu names Fable 5.1, the catalog also has 5.2: 5.2 takes 5.1's row, Sonnet stays before Opus.
+  const menu = relevantModelSections(catalog.slice(0, 6), ["default", "fable-5-1", "sonnet-5-5", "opus-5-5"]);
+  expect(ids(menu.shown)).toEqual(["default", "fable-5-2", "sonnet-5-5", "opus-5-5"]);
+  expect(ids(menu.more)).toEqual(["fable-5-1", "fable-5"]);
+  // 5.10 above 5.9, whatever order the menu names them in.
+  expect(ids(relevantModelSections(catalog, ["fable-5-9", "fable-5-10"]).shown)).toEqual(["fable-5-10", "fable-5-9"]);
+});
+
+test("only a strictly bigger version of the same line takes a menu row; the running model stays", () => {
+  const catalog = [
+    { id: "sonnet-4", name: "Sonnet 4" },
+    { id: "fable-latest", name: "Claude Fable Latest" },
+    { id: "gpt-4o", name: "GPT-4o" },
+    { id: "opus-wide", name: "Opus 5.5 · 1M context" },
+    { id: "fable-5-1", name: "Fable 5.1" },
+    { id: "sonnet-4-20250514", name: "Sonnet 4 2025-05-14" },
+    { id: "claude-fable-5-2", name: "Claude Fable 5.2" },
+    { id: "gpt-4", name: "GPT-4" },
+    { id: "opus-5-6", name: "Opus 5.6" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+  ];
+  const top = ["sonnet-4", "fable-latest", "gpt-4o", "opus-wide", "fable-5-1"];
+  // A dated snapshot, a numbered release beside an alias, an older number beside GPT-4o, and another
+  // detail never take a row; Fable 5.2 takes Fable 5.1's.
+  expect(ids(relevantModelSections(catalog, top).shown)).toEqual([
+    "sonnet-4",
+    "fable-latest",
+    "gpt-4o",
+    "opus-wide",
+    "fable-5-2",
+  ]);
+  // The chat runs Fable 5.1: it keeps its row, after the bigger version.
+  expect(ids(relevantModelSections(catalog, top, "fable-5-1").shown)).toEqual([
+    ...top.slice(0, 4),
+    "fable-5-2",
+    "fable-5-1",
+  ]);
+});
+
+test("a bigger version the person can't pick never takes the menu's row", () => {
+  const catalog = [
+    { id: "fable-5-2", name: "Fable 5.2", unavailable: "Not on your plan" },
+    { id: "fable-5-1", name: "Fable 5.1" },
+  ];
+  const result = relevantModelSections(catalog, ["fable-5-1"]);
+  expect(ids(result.shown)).toEqual(["fable-5-1"]);
+  expect(ids(result.more)).toEqual(["fable-5-2"]);
+});
+
+test("the harness's menu order wins over catalog order across lines, without a fixed count", () => {
+  const lines = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map((name) => ({
+    id: name.toLowerCase(),
+    name,
+  }));
+  for (const top of [["bravo", "alpha"], ids(lines).reverse()]) {
+    const result = relevantModelSections(lines, top);
     expect(ids(result.shown)).toEqual(top);
-    expect(ids(result.more)).toEqual(ids(models).filter((id) => !top.includes(id)));
+    expect(ids(result.more)).toEqual(ids(lines).filter((id) => !top.includes(id)));
   }
 });
 

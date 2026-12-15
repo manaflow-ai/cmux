@@ -506,6 +506,30 @@ fn cmux_next_tab_notification_ack_is_explicit_and_durable() {
 }
 
 #[test]
+fn a_page_tab_notification_row_reads_its_placement_marker() {
+    let session = PresentationTestSession::new("notification-placement-row");
+    let mux = session.open();
+    let first = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(first)).unwrap();
+    let page = mux
+        .new_browser_tab_with_fields("about:blank".into(), Some(pane), None, Map::new())
+        .unwrap()
+        .id;
+    mux.post_notification("chat finished".into(), "".into(), NotificationLevel::Info, Some(page))
+        .unwrap();
+    let session_id = mux.workspace_registry.lock().unwrap().session_id().clone();
+    let entry = mux.notification_ledger.lock().unwrap().back().cloned().expect("posted");
+
+    assert!(entry.terminal_id.is_none());
+    assert_eq!(durable_unread(&mux), vec![true]);
+    assert_eq!(mux.notification_snapshot_value(&entry, &session_id, &[])["unread"], true);
+
+    assert!(mux.acknowledge_tab_notifications(page).unwrap().cleared);
+    assert_eq!(durable_unread(&mux), vec![false]);
+    assert_eq!(mux.notification_snapshot_value(&entry, &session_id, &[])["unread"], false);
+}
+
+#[test]
 fn cmux_next_workspace_group_move_replays_by_mutation_id() {
     let session = PresentationTestSession::new("group-replay");
     let mux = session.open();

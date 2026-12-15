@@ -1708,40 +1708,15 @@ func tmuxNewSession(rc *rpcContext, args []string) error {
 	if p.hasFlag("-A") {
 		return fmt.Errorf("new-session -A is not supported")
 	}
-	params := map[string]any{"focus": false}
-	if cwd := p.value("-c"); cwd != "" {
-		params["cwd"] = cwd
-	}
-	created, err := rc.call("workspace.create", params)
-	if err != nil {
-		return err
-	}
-	wsId, _ := created["workspace_id"].(string)
-	if wsId == "" {
-		return fmt.Errorf("workspace.create did not return workspace_id")
-	}
-	if title := firstNonEmpty(p.value("-n"), p.value("-s")); strings.TrimSpace(title) != "" {
-		rc.call("workspace.rename", map[string]any{"workspace_id": wsId, "title": title})
-	}
-	if text := tmuxShellCommandText(p.positional, p.value("-c")); text != "" {
-		surfaceId, err := tmuxGetFirstSurface(rc, wsId)
-		if err == nil {
-			rc.call("surface.send_text", map[string]any{"workspace_id": wsId, "surface_id": surfaceId, "text": text})
-		}
-	}
-	if p.hasFlag("-P") {
-		ctx, err := tmuxFormatContext(rc, wsId, "", "")
-		if err != nil {
-			fmt.Printf("@%s\n", wsId)
-			return nil
-		}
-		fmt.Println(tmuxRenderFormat(p.value("-F"), ctx, "@"+wsId))
-	}
-	return nil
+	return tmuxCreateWorkspace(rc, p, firstNonEmpty(p.value("-n"), p.value("-s")))
 }
 
 func tmuxNewWindow(rc *rpcContext, args []string) error {
 	p := parseTmuxArgs(args, []string{"-c", "-F", "-n", "-t"}, []string{"-d", "-P"})
+	return tmuxCreateWorkspace(rc, p, p.value("-n"))
+}
+
+func tmuxCreateWorkspace(rc *rpcContext, p *tmuxParsed, title string) error {
 	params := map[string]any{"focus": false}
 	if cwd := p.value("-c"); cwd != "" {
 		params["cwd"] = cwd
@@ -1754,7 +1729,7 @@ func tmuxNewWindow(rc *rpcContext, args []string) error {
 	if wsId == "" {
 		return fmt.Errorf("workspace.create did not return workspace_id")
 	}
-	if title := p.value("-n"); strings.TrimSpace(title) != "" {
+	if strings.TrimSpace(title) != "" {
 		rc.call("workspace.rename", map[string]any{"workspace_id": wsId, "title": title})
 	}
 	if text := tmuxShellCommandText(p.positional, p.value("-c")); text != "" {

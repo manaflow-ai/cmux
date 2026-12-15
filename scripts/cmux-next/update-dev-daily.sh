@@ -11,7 +11,8 @@
 # and leaves the app alone. --force reinstalls anyway.
 #
 # An update: the archive is downloaded with curl, verified against the
-# adjacent SHA-256 asset, and swapped in atomically. A running app is asked to
+# adjacent SHA-256 asset, required to be signed by cmux's Developer ID team,
+# and swapped in atomically. A running app is asked to
 # Quit and Keep Sessions through its own CLI, so terminals, agents and chats
 # keep running under their session daemons, and it is opened again afterwards;
 # the new build reattaches to them. No process-name matching or forced
@@ -27,6 +28,9 @@ fi
 repo="${CMUX_NEXT_DEV_REPO:-manaflow-ai/cmux}"
 tag="${CMUX_NEXT_DEV_TAG:-cmux-next-dev}"
 archive_name="${CMUX_NEXT_DEV_ARCHIVE:-cmux-NEXT-DEV.zip}"
+bundle_id="com.cmuxterm.app.debug.next"
+# Developer ID team that signs every cmux app (AppSignatureVerifier.developerTeamIdentifier).
+team="7WLXT3NR37"
 app_name="cmux NEXT DEV.app"
 process_name="cmux NEXT DEV"
 app_path="${1:-$HOME/Applications/$app_name}"
@@ -97,8 +101,18 @@ ditto -x -k "$archive" "$unpacked"
 downloaded="$(find "$unpacked" -maxdepth 2 -type d -name "$app_name" -print -quit)"
 [[ -d "$downloaded" ]] || { echo "cmux NEXT DEV app not found in $archive_name" >&2; exit 1; }
 actual_id="$(plutil -extract CFBundleIdentifier raw -o - "$downloaded/Contents/Info.plist")"
-[[ "$actual_id" == com.cmuxterm.app.debug.next ]] || {
+[[ "$actual_id" == "$bundle_id" ]] || {
   echo "unexpected cmux NEXT DEV bundle id: $actual_id" >&2
+  exit 1
+}
+# Pin the signer. The archive's SHA-256 comes from the same release as the
+# archive, so the code signature is the real root of trust. Require the
+# Developer ID Application identity cmux ships with (team and signing
+# identifier), then check the whole bundle's seal. Both run before the running
+# app is quit, so a bad build leaves it untouched.
+requirement="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\" and identifier \"$bundle_id\""
+codesign --verify --strict -R="$requirement" "$downloaded" || {
+  echo "cmux NEXT DEV is not signed by cmux's Developer ID team ($team) as $bundle_id: refusing to install." >&2
   exit 1
 }
 codesign --verify --deep --strict "$downloaded"
@@ -113,8 +127,8 @@ was_front=false
 if ! $first_install && [[ "$(app_running)" != "false" ]]; then
   was_running=true
   # The reopen comes back in front only when the person was in the app: an update run from elsewhere (a
-  # schedule, an agent, another app's terminal) never takes the keyboard (Leo, 2026-10-31: "WHY THE F*** DOES
-  # THE DEV BUILD KEEP STEALING F*** FOCUS").
+  # schedule, an agent, another app's terminal) never takes the keyboard (Leo, 2026-10-31: "WHY DOES
+  # the dev build keep stealing focus").
   if [[ "$(lsappinfo info -only bundleid "$(lsappinfo front 2>/dev/null)" 2>/dev/null)" == *'"com.cmuxterm.app.debug.next"'* ]]; then
     was_front=true
   fi

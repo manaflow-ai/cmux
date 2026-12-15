@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic file names and host errors for a behavioral regression.
-// Leo, 2026-11-17, after dropping a video into a chat: "STOP FUCKING BLOCKING ON SOME RANDOM BULLSHIT
-// WHAT THE FUCK COULD TAKE SO LONG ABOUT LINKING A FUCKING VIDEO", "I DRAG AND DROP IT IN WTF ARE YOU
-// FUCKING ENCODING", "I CAN'T EVEN FUCKING SEND A MESSAGE WHILE THE FUCKING THING LOADS ... JUST MAKE
+// Leo, 2026-11-17, after dropping a video into a chat: "Stop blocking on some random nonsense
+// what could take so long about linking a video", "I drag and drop it in what are you
+// ENCODING", "I can't even send a message while the thing loads ... JUST MAKE
 // IT LOOK LIKE IT'S SENT OR JUST SEND IT". A dropped file is its tile in the drop's own frame, and a
 // Send made while it still attaches goes at once, with no read of the file before it: the prompt
 // takes the file as a stand-in that settles once the file is its chip (composer/sendBehind.ts), and

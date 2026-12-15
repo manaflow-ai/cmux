@@ -135,6 +135,15 @@ def rust_enum_variants(source: str, name: str) -> set[str]:
     )
 
 
+def wire_enum_variants(source: str, name: str) -> set[str]:
+    """A wire enum's variants without a tolerant reader's unit `Unknown` (cmux#67458: the
+    catch-all for a name a newer peer sends, never a name of the protocol itself)."""
+    variants = rust_enum_variants(source, name)
+    if re.search(r"(?m)^    Unknown[ \t]*,?[ \t]*(?://.*)?$", rust_enum_body(source, name)):
+        variants.discard("Unknown")
+    return variants
+
+
 def camel_to_kebab(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
 
@@ -652,13 +661,31 @@ def serialized_literal_event_names(source: str) -> set[str]:
 
 
 # machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
-# event still goes to the app on its control connection.
+# event still goes to the app on its control connection. activity_stream.rs left
+# server/activity.rs in #67161 (step 3f) with the activity-changed worker.
 CONTROL_EVENT_MODULES = (
     "server/url_open.rs",
     "server/clipboard_read.rs",
     "server/activity.rs",
     "machine_state_push.rs",
+    "activity_stream.rs",
 )
+
+
+def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
+    """The cmux-tui-core production files whose json! builds each of `names` (relative to
+    cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
+    found: dict[str, list[str]] = {}
+    root = TUI / "crates/cmux-tui-core/src"
+    for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
+        relative = path.relative_to(root)
+        if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
+            continue
+        source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
+        tokens = rust_tokens(source)
+        for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
+            found.setdefault(name, []).append(str(path.relative_to(TUI)))
+    return found
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -680,8 +707,10 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 
 
 # Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire",)
+# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2; the
+# Cloud machine state push and its `apps-cloud-machine` events,
+# `machine_state_push`: step 3b, cmux#64801).
+WIRE_MODULES_BELOW_SERVER = ("tree_wire", "machine_state_push")
 
 
 def server_module_sources() -> list[str]:
@@ -849,9 +878,14 @@ def event_streams() -> dict[str, set[str]]:
         fail("raw SDK catalog events must be an object")
     stale_sdk_events = sorted(set(sdk_events) - runtime_events)
     if stale_sdk_events:
+        moved = modules_that_build_events(set(stale_sdk_events))
         fail(
             "raw SDK event metadata references events absent from Rust: "
             + ", ".join(stale_sdk_events)
+            + "".join(
+                f"; {name} is built in {', '.join(paths)}: add the module to CONTROL_EVENT_MODULES"
+                for name, paths in sorted(moved.items())
+            )
         )
 
     streams_by_event: dict[str, set[str]] = {}
@@ -1234,14 +1268,13 @@ def secondary_protocols() -> dict[str, object]:
     )
     provider_requests = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderRequest")
+        for name in wire_enum_variants(provider_source, "ProviderRequest")
     }
     # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
     # the wire.
     provider_events = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderEvent")
-        if name != "Unknown"
+        for name in wire_enum_variants(provider_source, "ProviderEvent")
     }
 
     agent_source = strip_rust_comments(
@@ -1249,7 +1282,7 @@ def secondary_protocols() -> dict[str, object]:
     )
     agent_messages = {
         camel_to_snake(name)
-        for name in rust_enum_variants(agent_source, "Message")
+        for name in wire_enum_variants(agent_source, "Message")
     }
 
     management_source = strip_rust_comments(

@@ -41,7 +41,9 @@ USAGE
 
 # A build host may run Cargo on a miss: CI, a fleet build (CMUX_FLEET_BUILD_TAG)
 # or an nx-remote job on a build host (NX_JOB_ID). A developer Mac never does.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 output=""
 cached_only=0
 print_path=0
@@ -196,14 +198,27 @@ if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 ]]; then
   # shellcheck disable=SC1090
   source "$fleet_target_helper"
 fi
+# shellcheck source=scripts/lib/cargo-heal.sh
+source "$repo_root/scripts/lib/cargo-heal.sh"
 targets=()
 for arch in $archs; do targets+=("$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"); done
 if command -v rustup >/dev/null 2>&1; then
   # Both steps skip the network when the toolchain and its targets are on disk.
   # The build needs both cargo and rustc. A toolchain missing either is installed, or
   # repaired with --force (a plain install leaves a present toolchain's missing parts alone).
-  { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; } >/dev/null 2>&1 \
-    || rustup toolchain install "$toolchain" --profile minimal --force >/dev/null
+  chief_toolchain_ok() { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; }
+  if ! chief_toolchain_ok >/dev/null 2>&1; then
+    # A partial toolchain (rustc without the cargo component) survives --force on some
+    # rustup versions: name the components, then drop the directory and reinstall if
+    # it is still broken (2026-12-03 nightly-next: "cargo ... not applicable").
+    rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc --force >/dev/null || true
+    rustup component add --toolchain "$toolchain" cargo rustc >/dev/null 2>&1 || true
+    if ! chief_toolchain_ok >/dev/null 2>&1; then
+      rustup toolchain uninstall "$toolchain" >/dev/null 2>&1 || true
+      rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc >/dev/null
+    fi
+    chief_toolchain_ok >/dev/null || { echo "error: rust toolchain $toolchain has no working cargo after repair" >&2; exit 1; }
+  fi
   # shellcheck source=scripts/lib/rust-targets.sh
   source "$repo_root/scripts/lib/rust-targets.sh"
   ensure_rust_targets --toolchain "$toolchain" "${targets[@]}" >/dev/null
@@ -227,7 +242,10 @@ for target in "${targets[@]}"; do
   fi
   # An app build never ships the inspector's placeholder page: build.rs fails
   # when the page was not built (build-web-bundles.sh runs before this).
-  (cd "$crate" && OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
+  # A kept target dir that lost a build script's output fails every later
+  # build the same way; it is wiped and built once more (scripts/lib/cargo-heal.sh).
+  (cd "$crate" && cargo_build_healing "$target_dir" "$target_dir/$target" -- \
+    env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
     cargo "+$toolchain" build --locked --release --bin optchat-chief --target "$target")
   slice="$target_dir/$target/release/optchat-chief"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }

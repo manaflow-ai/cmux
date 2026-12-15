@@ -44,20 +44,15 @@ pub struct ServiceConfig {
     /// service writes a file that has no workspace folder, one folder per
     /// link session.
     pub uploads_dir: PathBuf,
-    /// The Chief's conversation owner socket (the `chief` service):
+    /// The Chief's conversation owner (the `chief` service): its socket,
     /// `CMUX_MOBILE_CHIEF_SOCKET`, else `<tui_socket_dir>/<CMUX_MOBILE_CHIEF_SESSION>.sock`,
     /// else the session of `~/.cmux/chief/<CMUX_NEXT_CHIEF_ACCOUNT or default>`
     /// (`ChiefHome` in the Mac app). None turns the service off.
-    pub chief_socket: Option<PathBuf>,
+    pub chief_socket: Option<ChiefSocket>,
     /// The `browser` service: who starts browser hosts, and the running ones.
     pub browser: crate::browser::BrowserConfig,
     /// The `surface` service: who starts simulator surface sources, and the running hosts.
     pub surface: crate::surface::SurfaceConfig,
-    /// Viewport sync on `daemon` channels that ask for it (`"viewport_sync": 1`) over a WireGuard
-    /// overlay: the path selector's numbers, `None` for off. Default: on with the default
-    /// selector when `CMUX_MOBILE_VIEWPORT_SYNC=1` ([`crate::viewport_sync::enabled`]);
-    /// [`crate::viewport_sync::SelectorConfig::datagram_first`] forces the datagram path.
-    pub viewport_sync: Option<crate::viewport_sync::SelectorConfig>,
 }
 
 impl ServiceConfig {
@@ -67,6 +62,22 @@ impl ServiceConfig {
             .clone()
             .unwrap_or_else(|| self.tui_socket_dir.join(format!("{}.sock", self.default_session)))
     }
+}
+
+/// Where the Chief's conversation owner listens ([`ServiceConfig::chief_socket`]).
+#[derive(Debug, Clone)]
+pub struct ChiefSocket {
+    pub path: PathBuf,
+    /// `CMUX_MOBILE_APP_ACPMUX_SOCKET`: the socket of the app's acpmux, which holds the phone
+    /// records. The owner runs a phone's Chief agent verbs on the acpmux it dials itself (its
+    /// build's, cmux-tui `acp::daemon_socket_path`), whatever acpmux the Chief's brain uses, and
+    /// says which (`data.acpmux_socket`): hostd marks a phone's Chief lane the phone's (T45) only
+    /// when that is this socket, so acpmux serves the verbs by the phone's Full access
+    /// (`lane_mark::Lane::Chief`). Another acpmux has no record of the phone and would hold it as
+    /// pending; there, or with none, or an owner older than the check, the lane is not marked, and
+    /// hostd judges each agent verb by the phone's record it reads here (`lane_guard`): Full access
+    /// on goes on; unset, or not answering, they are refused.
+    pub app_acpmux: Option<PathBuf>,
 }
 
 /// `ChiefHome.sessionName`: `cmux-chief-` and the FNV-1a 32 hash of the
@@ -103,9 +114,6 @@ pub struct HostConfig {
     pub team_id: String,
     pub device_id: String,
     pub device_name: String,
-    /// The model kind reported by the local daemon (`macbook`, `mac-mini`, etc.).
-    /// Sent as the registration's optional `modelKind` for remote device glyphs.
-    pub device_kind: Option<String>,
     /// The computer this build runs on (`gethostuuid`), never sent raw: see
     /// [`machine_id`]. None when the OS gives none (Linux, a sandbox, tests).
     pub host_uuid: Option<HostUuid>,
@@ -425,14 +433,12 @@ impl HostConfig {
                 std::sync::Arc::new(|event| crate::control::emit(&event)),
             )
             .with_identity(supplied.identity.clone())
+            .with_asking(supplied.asking.clone())
             .with_push_keys(std::sync::Arc::new(crate::push_keys::PushKeys::load(
                 default_state_dir().join("push-keys.json"),
             )))
             .with_spent_replies(std::sync::Arc::new(crate::mailbox::SpentReplies::load(
                 default_state_dir().join("mailbox-spent.json"),
-            )))
-            .with_mailbox_cursor(std::sync::Arc::new(crate::mailbox::MailboxCursor::load(
-                default_state_dir().join("mailbox-cursor.json"),
             )))
             .with_activity(std::sync::Arc::new(crate::activity::Activity::file(
                 default_state_dir().join("machine-activity.jsonl"),
@@ -460,29 +466,9 @@ impl HostConfig {
         // `CMUX_MOBILE_SURFACE_SIMULATORS=0`; an older app sets neither then), and Cloud desktops.
         let surface = match &supplied {
             Some(supplied) if env("CMUX_MOBILE_SURFACE_HOSTS").as_deref() == Some("1") => {
-                let mut config =
-                    crate::surface::SurfaceConfig::new(Some(supplied.surface.launcher()), max_tabs);
+                let config = crate::surface::SurfaceConfig::new(Some(supplied.surface.launcher()), max_tabs);
                 if env("CMUX_MOBILE_SURFACE_SIMULATORS").as_deref() == Some("0") {
-                    config = config.without_simulators();
-                }
-                // The app's source also captures this Mac's displays (`d~<display>`).
-                if env("CMUX_MOBILE_MAC_DISPLAY").as_deref() == Some("1") {
-                    config = config.with_mac_display();
-                }
-                config
-            }
-            // Standalone (no app): a source process of its own (`CMUX_MOBILE_SURFACE_SOURCE`, e.g.
-            // `cmux-rd`), for this Mac's displays when `CMUX_MOBILE_MAC_DISPLAY=1` (the
-            // screen-stream-eval `iphone-link` target runs hostd so, with no cmux app).
-            None if env("CMUX_MOBILE_SURFACE_SOURCE").is_some() => {
-                let exe = PathBuf::from(env("CMUX_MOBILE_SURFACE_SOURCE").unwrap_or_default());
-                let config = crate::surface::SurfaceConfig::process(
-                    exe,
-                    default_state_dir().join("surface"),
-                    max_tabs,
-                );
-                if env("CMUX_MOBILE_MAC_DISPLAY").as_deref() == Some("1") {
-                    config.with_mac_display()
+                    config.without_simulators()
                 } else {
                     config
                 }
@@ -498,7 +484,6 @@ impl HostConfig {
             team_id,
             device_id,
             device_name: env("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(hostname),
-            device_kind: env("CMUX_MOBILE_DEVICE_KIND"),
             host_uuid: host_uuid(),
             machine_id_override: env("CMUX_MOBILE_MACHINE_ID").and_then(|value| {
                 let id = normalize_machine_id(&value);
@@ -515,11 +500,14 @@ impl HostConfig {
             exclude_cgnat: env("CMUX_MOBILE_EXCLUDE_CGNAT").is_some_and(|v| v == "1"),
             session_exposure: supplied.map(|value| value.session_exposure),
             services: ServiceConfig {
-                chief_socket: Some(chief_socket(
-                    &env("CMUX_MOBILE_TUI_SOCKET_DIR")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(default_tui_socket_dir),
-                )),
+                chief_socket: Some(ChiefSocket {
+                    path: chief_socket(
+                        &env("CMUX_MOBILE_TUI_SOCKET_DIR")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(default_tui_socket_dir),
+                    ),
+                    app_acpmux: env("CMUX_MOBILE_APP_ACPMUX_SOCKET").map(PathBuf::from),
+                }),
                 tui_socket_dir: env("CMUX_MOBILE_TUI_SOCKET_DIR")
                     .map(PathBuf::from)
                     .unwrap_or_else(default_tui_socket_dir),
@@ -534,8 +522,6 @@ impl HostConfig {
                     .unwrap_or_else(|| default_state_dir().join("uploads")),
                 browser,
                 surface,
-                viewport_sync: crate::viewport_sync::enabled()
-                    .then(crate::viewport_sync::SelectorConfig::from_env),
             },
         })
     }

@@ -139,6 +139,34 @@ test("Cloud picked for a chat from this Mac offers a typed path of this Mac (mac
   expect(machine.popup().querySelector("[data-use-path]")).toBeNull();
 });
 
+// Cloud picked on this Mac, with only one folder listed (a fresh app's list): Add project still reaches the rest of
+// this Mac's disk. Before, its sources were GitHub, a Cloud machine's folders and a Git URL, and no local folder.
+async function addProjectSources(window: JSDOM["window"], popup: () => HTMLElement) {
+  const item = [...popup().querySelectorAll<HTMLElement>(".acpmux-menu-item")].find((row) =>
+    row.textContent?.includes("Add project"),
+  )!;
+  await act(async () => item.click());
+  return [...window.document.querySelectorAll<HTMLElement>("[data-source]")].map((row) => row.dataset.source);
+}
+
+test("Add project with Cloud picked on this Mac offers Folder on this Mac, which opens the panel", async () => {
+  let browsed = 0;
+  const { window, popup } = await openPicker(300, undefined, {
+    sources: { cloudFolders: [] },
+    macPaths: true,
+    onBrowse: () => void (browsed += 1),
+  });
+  expect(await addProjectSources(window, popup)).toEqual(["browse", "folders", "url"]);
+  await act(async () => window.document.querySelector<HTMLElement>('[data-source="browse"]')!.click());
+  await act(async () => Promise.resolve());
+  expect(browsed).toBe(1);
+});
+
+test("Add project on a Cloud machine's own menu offers no folder of this Mac", async () => {
+  const { window, popup } = await openPicker(300, undefined, { sources: { cloudFolders: [] }, onBrowse: undefined });
+  expect(await addProjectSources(window, popup)).toEqual(["folders", "url"]);
+});
+
 // #55182 drew every folder row of this Mac with a plain folder, while the chip above it drew the
 // project's own icon (ProjectBadge). A repository's row draws the same badge as the chip.
 test("a folder row of this Mac draws the project's badge, as the chip does", async () => {
@@ -154,4 +182,34 @@ test("a folder row of this Mac draws the project's badge, as the chip does", asy
     expect(row.querySelector('[data-icon="folder"]')).toBeNull();
   }
   expect(rows[0]!.querySelector(".acpmux-menu-label")?.textContent).toBe("cmux-workspace");
+});
+
+// The Cloud folders chats worked in last list among the recents, newest first, each naming its machine (Austin,
+// 2026-12-07: a repo used in a Cloud chat was missing from "my recents"). Only the newest five: with many Cloud chats
+// the rest stay under their machines' headings after the list, so This Mac's projects stay in view.
+test("the Cloud folders used last join the recents; older ones stay under their machines", async () => {
+  const cloudFolders = [
+    ...[1, 2, 3, 4, 5, 6].map((n) => ({
+      id: `/home/cmux/work/repo-${n}`,
+      label: `repo-${n}`,
+      peer: n % 2 ? "m-a" : "m-b",
+      machine: n % 2 ? "cloud-chats-2" : "cloud-chats-5",
+      at: n * 1_000,
+    })),
+    { id: "/home/cmux/work/never", label: "never", peer: "m-a", machine: "cloud-chats-2" },
+  ];
+  const { popup } = await openPicker(300, [{ id: "/projects/cmux", label: "cmux" }], {
+    sources: { cloudFolders },
+    macPaths: true,
+  });
+  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-location-row")];
+  const labels = rows.map((row) => row.querySelector(".acpmux-menu-label")?.textContent);
+  expect(labels.slice(0, 7)).toEqual(["repo-6", "repo-5", "repo-4", "repo-3", "repo-2", "cmux", "repo-1"]);
+  expect(labels).toContain("never");
+  // A recent Cloud folder names its machine and takes no heading; the older ones are headed by machine.
+  const recent = rows[0]!;
+  expect(recent.querySelector(".acpmux-menu-description")?.textContent).toBe("cloud-chats-5");
+  expect(recent.hasAttribute("data-section")).toBe(false);
+  expect(rows[6]!.getAttribute("data-section")).toBe("cloud-chats-2");
+  expect(rows[6]!.querySelector(".acpmux-menu-description")?.textContent).toBe("/home/cmux/work/repo-1");
 });

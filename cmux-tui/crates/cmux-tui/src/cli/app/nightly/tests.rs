@@ -94,6 +94,11 @@ fn app_versions_and_use_are_the_nightly_commands() {
         super::super::parse(&words(&["app", "versions"])).unwrap(),
         Some(super::super::AppCommand::Nightly(Command::List { limit: 10 }))
     );
+    // A flag is not a published app's NAME (`app versions NAME` is `cmux_apps`).
+    assert_eq!(
+        super::super::parse(&words(&["app", "versions", "--limit", "3"])).unwrap(),
+        Some(super::super::AppCommand::Nightly(Command::List { limit: 3 }))
+    );
 }
 
 /// `next` is one step forward (the undo of `previous`), `latest` the newest; neither is a pulled

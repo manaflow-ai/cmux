@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{Conn, Origin};
-use crate::cli::cloud_join::{EnrollOutcome, EnrollRequest, LeaveOutcome};
+use crate::cloud_join::{EnrollOutcome, EnrollRequest, LeaveOutcome};
 use crate::hub::Hub;
 use crate::mesh_http::MeshRelayConfig;
 use crate::no_panic::LockExt;
@@ -56,11 +56,59 @@ pub(super) async fn enroll(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     let request =
         EnrollRequest { hub: text("hub"), user_id: text("userId"), build_tag: text("buildTag") };
     let (outcome, relay) =
-        enroll_transition(hub, crate::cli::cloud_join::enroll_self(request, access), || {
+        enroll_transition(hub, crate::cloud_join::enroll_self(request, access), || {
             relay_on_disk(hub)
         })
         .await;
     Ok(json!({"outcome": outcome, "relay": relay}))
+}
+
+/// `_acpmux/machine_join_apply {}` -> `{applied, relay, carrier}`: the join `acpmux host join`
+/// wrote to config.json while this daemon ran, taken live (`acpmux host join --apply`). The
+/// Cloud's mesh enroll (cmux-platform `MeshEnroll.ts`) joins a machine seconds after its claim,
+/// while a person's chat starts there; it restarted the daemon for the join, which cut that
+/// start's link and agent ("didn't connect", cmuxterm-hq 2026-12-03). Now it asks this first.
+///
+/// The local socket only, any local client: it starts nothing config.json's join does not
+/// already name, which the daemon's next start would start the same way (`at_start`). It never
+/// stops a join: with no join on disk, or a sign-out's leave pending, it answers `applied: false`
+/// and the caller's restart path decides.
+pub(super) async fn join_apply(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcError> {
+    if conn.origin != Origin::Local || conn.origin.web_class() {
+        return Err(RpcError::method_not_found(&format!(
+            "{} (local socket only)",
+            crate::rpc::method::MUX_MACHINE_JOIN_APPLY
+        )));
+    }
+    let (applied, relay) = apply_join_on_disk(hub, || relay_on_disk(hub)).await;
+    #[cfg(feature = "hub-carrier")]
+    let carrier = hub.hub_carrier_serve.lock_or_recover().is_some();
+    #[cfg(not(feature = "hub-carrier"))]
+    let carrier = false;
+    tracing::info!(applied, relay, carrier, "join taken live, with no restart");
+    Ok(json!({"applied": applied, "relay": relay, "carrier": carrier}))
+}
+
+/// [`join_apply`]'s change, with the join transition held: the relay config.json names now
+/// (`on_disk`), started or replaced when it is not the one running, then the hub carrier on it.
+/// Answers whether the machine runs a join now, and the relay's state.
+async fn apply_join_on_disk<D: Future<Output = Option<MeshRelayConfig>>>(
+    hub: &Arc<Hub>,
+    on_disk: impl FnOnce() -> D,
+) -> (bool, &'static str) {
+    let _join = hub.join_transition.lock().await;
+    if crate::cloud_join::leave_pending() {
+        return (false, "leave_pending");
+    }
+    let Some(relay) = on_disk().await else { return (false, "off") };
+    let replaced = hub.config.read().await.mesh_relay.as_ref() != Some(&relay);
+    // A new join's carrier never keeps the last join's registration (`enroll_transition_with`).
+    if replaced {
+        stop_carrier(hub);
+    }
+    let state = reconcile_relay(hub, Some(relay), replaced).await;
+    start_carrier(hub, carrier_websocket(hub)).await;
+    (state != "off", state)
 }
 
 /// A sign-in's enroll (`enroll`) with the join transition held, then the relay as config.json
@@ -189,7 +237,7 @@ pub(super) async fn leave_if_auto(
 ) -> Result<Value, RpcError> {
     local(conn, crate::rpc::method::MUX_MACHINE_LEAVE_IF_AUTO)?;
     let account = params.get("userId").and_then(Value::as_str).filter(|v| !v.trim().is_empty());
-    let outcome = leave_transition(hub, crate::cli::cloud_join::leave_if_auto(account)).await;
+    let outcome = leave_transition(hub, crate::cloud_join::leave_if_auto(account)).await;
     serde_json::to_value(outcome).map_err(|e| RpcError::internal(e.to_string()))
 }
 
@@ -249,6 +297,50 @@ pub(crate) fn stop_carrier(_hub: &Hub) -> bool {
     false
 }
 
+/// A take-over begins: the carrier serves on until the next daemon's replaces it
+/// (`hub_carrier_handover.rs`). True when a carrier serves.
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn begin_carrier_handover(hub: &Hub) -> bool {
+    crate::hub_carrier::begin_handover(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn begin_carrier_handover(_hub: &Hub) -> bool {
+    false
+}
+
+/// The shutdown a take-over start asks for, once it was handed the listeners (`handed`): the
+/// carrier's hand-over ([`begin_carrier_handover`], RFD 0082 path 5) begins before the answer
+/// reaches that start. It frees the key lock for that start's carrier and from then never takes
+/// the relay slot back; it serves on until that carrier's registration replaces its own. Begun
+/// later, at this daemon's stop, the next carrier could find the key lock still held.
+pub(crate) fn begin_carrier_handover_if(hub: &Hub, handed: bool) {
+    if handed {
+        begin_carrier_handover(hub);
+    }
+}
+
+/// Whether the carrier hands over to the next daemon's ([`begin_carrier_handover`]).
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn carrier_handing_over(hub: &Hub) -> bool {
+    crate::hub_carrier::handing_over(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn carrier_handing_over(_hub: &Hub) -> bool {
+    false
+}
+
+/// Ends a hand-over: the carrier stops once the next daemon's registration replaced it, or
+/// at its bound. Nothing when none runs.
+#[cfg(feature = "hub-carrier")]
+pub(crate) async fn end_carrier_handover(hub: &Hub) {
+    crate::hub_carrier::end_handover(hub).await;
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) async fn end_carrier_handover(_hub: &Hub) {}
+
 /// The loopback address the start gave the carrier, if it gave one.
 #[cfg(feature = "hub-carrier")]
 fn carrier_websocket(hub: &Hub) -> Option<std::net::SocketAddr> {
@@ -290,11 +382,30 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
         if hub.hub_carrier_serve.lock_or_recover().is_some()
             && let Some(owners) = hub.config.read().await.lane_gh_carrier.clone()
         {
-            crate::cli::host_broker_forward::hold(
+            crate::host_broker_forward::hold(
                 &hub.scope,
                 &owners,
-                crate::cli::host_broker_forward::held_socket_path(),
+                crate::host_broker_forward::held_socket_path(),
             );
+        }
+        // Broker fallback: serve lane-gh's own `broker.sock` over this carrier while no
+        // one else does (`cli/host_broker_forward.rs`, `fallback`); on only on a broker client.
+        #[cfg(unix)]
+        if hub.hub_carrier_serve.lock_or_recover().is_some() {
+            let config = hub.config.read().await;
+            let configured = config.lane_gh_carrier.clone();
+            let enabled = config.lane_gh_fallback;
+            drop(config);
+            let slot = hub.hub_carrier.clone();
+            let owners: std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync> =
+                std::sync::Arc::new(move || {
+                    crate::host_broker_forward::fallback_owners(configured.as_deref(), &|| {
+                        slot.get()
+                            .map(|c| c.peers_serving(crate::hub_carrier::LANE_GH_BROKER_SERVICE))
+                            .unwrap_or_default()
+                    })
+                });
+            crate::host_broker_forward::start_fallback(&hub.scope, enabled, owners);
         }
     }
     // A joined machine whose build left the carrier out says so: the app's and the packages'
@@ -334,13 +445,13 @@ pub(crate) async fn start_joined_at_start(hub: &Arc<Hub>, carrier: Option<std::n
         let _ = hub.hub_carrier_websocket.set(websocket);
     }
     let join = Arc::clone(&hub.join_transition).lock_owned().await;
-    let pending = crate::cli::cloud_join::leave_pending();
+    let pending = crate::cloud_join::leave_pending();
     let hub_for_disk = Arc::clone(hub);
     let task = at_start(
         hub,
         join,
         pending,
-        crate::cli::cloud_join::finish_leave_at_start(),
+        crate::cloud_join::finish_leave_at_start(),
         move || async move { relay_on_disk(&hub_for_disk).await },
         move |hub: Arc<Hub>| -> BoxFuture<'static, ()> {
             Box::pin(async move { start_carrier(&hub, carrier).await })
@@ -382,7 +493,7 @@ async fn at_start<D: Future<Output = Option<MeshRelayConfig>> + Send + 'static>(
             "hub carrier: waits for the sign-out's leave the last run left unfinished, then starts if still joined"
         );
         match finish.await {
-            Some(outcome) if !crate::cli::cloud_join::relay_may_start(&outcome) => {
+            Some(outcome) if !crate::cloud_join::relay_may_start(&outcome) => {
                 tracing::info!(left = outcome.left, kept = ?outcome.kept, "sign-out leave at start");
                 // Left with the join's relay: stopped. Not finished: nothing changes now.
                 if outcome.left {
@@ -404,7 +515,7 @@ async fn at_start<D: Future<Output = Option<MeshRelayConfig>> + Send + 'static>(
                 if joined {
                     carrier(hub).await;
                     // The start's capability statement waited for this leave: it goes now.
-                    crate::cli::cloud_join::state_capabilities_after_leave();
+                    crate::cloud_join::state_capabilities_after_leave();
                 } else {
                     tracing::info!("hub carrier off: this machine left the team at this start");
                 }
@@ -431,7 +542,11 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
     .await;
     let relay = hub.mesh_relay.lock().await.take();
     hub.mesh.clear();
-    stop_carrier(hub);
+    // A take-over's hand-over (RFD 0082 path 5) keeps the carrier's relay slot until the next
+    // daemon's carrier replaces it: the stop's end stops it then (`end_carrier_handover`).
+    if !carrier_handing_over(hub) {
+        stop_carrier(hub);
+    }
     if let Some(relay) = relay {
         // timeout: shutdown does not wait on a relay that will not stop.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(6), relay.stop()).await;

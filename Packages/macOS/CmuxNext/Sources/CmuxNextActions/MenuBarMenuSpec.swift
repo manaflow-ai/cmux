@@ -26,7 +26,7 @@ public nonisolated struct MenuBarMenuSpec: Sendable {
         case separator
         /// A section's title (Unread, Running), a native section header.
         case header(String)
-        /// An agent chat: a click opens it in its workspace.
+        /// An agent chat: its name and workspace, and a click that opens it in its workspace.
         case chat(MenuBarMenuState.Chat)
         /// A row that runs on one session, not a registry action.
         case command(Command, title: String, symbol: String)
@@ -48,13 +48,16 @@ public nonisolated struct MenuBarMenuSpec: Sendable {
         case computerUseShowCursor(String)
         /// Shows (true) or hides (false) the floating live preview panel (`computerUse.floatingPreview`).
         case computerUseFloatingPreview(Bool)
+        /// Brings cmux to the front and reveals the active Computer Use session's calling terminal or chat
+        /// (Show Main Window, then Focus Calling Terminal): the Computer Use item's Focus cmux row.
+        case focusCmux
     }
 
     /// The most Computer Use sessions the row's submenu names.
     public static let computerUseSessionLimit = 5
 
     /// The most chats one list shows; the rest are behind More….
-    public static let chatLimit = 8
+    public static let chatLimit = 5
 
     public init() {}
 
@@ -94,7 +97,9 @@ nonisolated extension MenuBarMenuSpec.Item {
         case "setting": self = .setting(string("text") ?? "", key: string("key") ?? "", symbol: symbol)
         case "separator": self = .separator
         case "header": self = .header(body as? String ?? "")
-        case "chat": guard let id = string("id") else { return nil }; self = .chat(.init(id: id, title: title, harness: string("harness")))
+        case "chat":
+            guard let id = string("id") else { return nil }
+            self = .chat(.init(id: id, title: title, harness: string("harness"), name: string("name")))
         case "sessionAction":
             guard let id = string("id"), let session = string("session") else { return nil }
             self = .sessionAction(ActionID(rawValue: id), session: session, title: title, symbol: symbol)
@@ -120,7 +125,10 @@ nonisolated extension MenuBarMenuState {
     var json: [String: Any] {
         func object(_ pairs: [String: Any?]) -> [String: Any] { pairs.compactMapValues { $0 } }
         func chats(_ list: Chats) -> [String: Any] {
-            ["shown": list.shown.map { chat in object(["id": chat.id, "title": chat.title, "harness": chat.harness]) }, "more": list.more]
+            ["shown": list.shown.map { chat in
+                object(["id": chat.id, "title": chat.title, "harness": chat.harness, "workspace": chat.workspace,
+                        "project": chat.project])
+            }, "more": list.more]
         }
         var out: [String: Any] = [
             "unread": chats(unread), "running": chats(running), "agentsWorking": agentsWorking,

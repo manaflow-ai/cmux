@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
+import { useChiefVmPlatform } from "./chief-vm-platform-fake.ts"
 import { execRoot } from "../src/chief-brain-cc/vm.ts"
 import { BackgroundLost, backgroundPoll, settleBackground } from "../src/chief-brain-cc/background.ts"
 
@@ -33,6 +34,7 @@ const stubFreestyle = (stored: () => Response = () => Response.json({ statusCode
   })
 
 const env = {
+  ENVIRONMENT: "test",
   HAND_FREESTYLE_API_KEY: "test-only-hand-key",
   CLOUD_FREESTYLE_API_URL: "https://freestyle.test",
   CHIEF_CC_FREESTYLE_API_KEY: "test-only-cc-key",
@@ -41,6 +43,8 @@ const env = {
 
 const before = { ...backgroundPoll }
 beforeEach(() => {
+  // execRoot goes through the platform's chiefVm operations, which make the faked vendor requests.
+  useChiefVmPlatform()
   backgroundPoll.ms = 1
   backgroundPoll.outageMs = 200
 })

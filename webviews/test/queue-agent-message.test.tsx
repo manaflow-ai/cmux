@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue is no composer-queue row (Leo, 2026-10-25: "I don't
 // know why these things are queued up. It's kind of strange."): the transcript draws it at once as
-// its received line with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you guys keep
-// doing this fucking bullshit with the red after this turn?"), and a message's ⋯ menu, never the
+// its received line with no "Read after this turn" (Leo, 2026-10-29: "why do you guys keep
+// doing this nonsense with the red after this turn?"), and a message's ⋯ menu, never the
 // queue row's (conversation/QueuedMessageCard.tsx). The queue's rows, its fold and its "N more queued" count are the person's own
 // prompts alone (ComposerQueue.tsx).
 import { afterAll, expect, test } from "bun:test";

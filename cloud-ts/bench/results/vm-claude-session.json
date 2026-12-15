@@ -1,0 +1,219 @@
+{
+  "agent": "claude",
+  "n": 3,
+  "at": "2026-12-02T05:21:46.859Z",
+  "driver": "provider-vm",
+  "link": "public tunnel",
+  "prompt": false,
+  "results": {
+    "restore": [
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1702.1,
+        "machine_ready": 2217.8,
+        "session_sent": 2218,
+        "session_ready": 2236.1
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 3006.4,
+        "machine_ready": 3479.5,
+        "session_sent": 3479.5,
+        "session_ready": 3502.1
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1957.4,
+        "machine_ready": 2145.4,
+        "session_sent": 2145.5,
+        "session_ready": 2183.1
+      }
+    ],
+    "warm": [
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "session_ready": 13.6
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "session_ready": 15.8
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "session_ready": 15.8
+      }
+    ],
+    "resume": [
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 595.6,
+        "machine_ready": 595.6,
+        "session_sent": 595.7,
+        "session_ready": 614.6
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 646,
+        "machine_ready": 646,
+        "session_sent": 646,
+        "session_ready": 722.8
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 440.4,
+        "machine_ready": 564.3,
+        "session_sent": 564.3,
+        "session_ready": 611.5
+      }
+    ],
+    "cold": [
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3462.9,
+        "machine_ready": 3817.3,
+        "session_sent": 3817.5,
+        "session_ready": 6472.6
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3386.3,
+        "machine_ready": 3717.7,
+        "session_sent": 3717.8,
+        "session_ready": 8821.5
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3332.4,
+        "machine_ready": 8640.5,
+        "session_sent": 8640.5,
+        "session_ready": 8699.8
+      }
+    ],
+    "pool": [
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.6,
+        "machine_ready": 0.6,
+        "session_sent": 0.7,
+        "session_ready": 46.4
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 49,
+        "machine_ready": 49.1,
+        "session_sent": 49.1,
+        "session_ready": 93.5
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.2,
+        "machine_ready": 0.3,
+        "session_sent": 0.4,
+        "session_ready": 18.8
+      }
+    ]
+  },
+  "provider_calls_ms": {
+    "create_from_snapshot": [
+      1661,
+      2940,
+      1915,
+      1689,
+      1915,
+      2125
+    ],
+    "write_boot_file": [
+      36,
+      65,
+      41,
+      73,
+      92,
+      49
+    ],
+    "read": [
+      39,
+      29,
+      34,
+      39,
+      22,
+      34,
+      19,
+      19,
+      36,
+      24,
+      43,
+      44,
+      38,
+      47,
+      32,
+      36,
+      41,
+      33,
+      45,
+      56,
+      57,
+      53
+    ],
+    "exec": [
+      31,
+      57,
+      40
+    ],
+    "pause": [
+      349,
+      600,
+      497
+    ],
+    "start": [
+      595,
+      3462,
+      646,
+      3358,
+      440,
+      3332
+    ],
+    "delete": [
+      168,
+      162,
+      136,
+      302,
+      187,
+      160
+    ]
+  },
+  "link_round_trip_ms": [
+    18.9,
+    14.8,
+    13.8,
+    44.5,
+    24.2,
+    14.7,
+    19.8,
+    13.8,
+    15.6
+  ]
+}

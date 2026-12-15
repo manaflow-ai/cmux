@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile the cmux app scheme (cmux.xcodeproj: the app host and every local
 # package it links, CmuxControlSocket among them) for arm64, without signing,
-# CEF or the zig CLI. The default remains the Debug cmux DEV build used by
+# CEF (but for the published DEV app, CMUX_NEXT_DEV_PRODUCT=1) or the zig CLI. The default remains the Debug cmux DEV build used by
 # dogfood; CMUX_NEXT_CONFIGURATION and the product overrides are used by the
 # separate Release cmux NEXT DEV channel.
 #
@@ -14,8 +14,9 @@
 # Bundle cmux-tui phase copies instead of building it from source.
 #
 # Usage: scripts/cmux-next/check-cmux-scheme-compile.sh [derived-data-path]
-#   default derived data: a new directory in $TMPDIR (per fleet step),
-#   removed when the script ends. Never a host-shared fixed path: explicit
+#   default derived data: a new directory (in a fleet step in its job directory
+#   on the work volume, else in $TMPDIR: lib/build-scratch.sh), removed when
+#   the script ends. Never a host-shared fixed path: explicit
 #   precompiled modules are keyed by compile arguments, not header content, so
 #   a kept host-wide DerivedData reused modules built from an older xcframework
 #   header (check-release-compile.sh failed this way on cmuxs-Mac-mini-4,
@@ -56,8 +57,14 @@ case "$configuration" in
   Debug|Release) ;;
   *) echo "check-cmux-scheme-compile: unsupported configuration '$configuration'" >&2; exit 2 ;;
 esac
+# The compile check builds without the Chromium engine. The published DEV app (CMUX_NEXT_DEV_PRODUCT=1,
+# compile-dev-release.sh, which fetched the pinned engine into CMUX_CEF_CACHE_DIR) embeds it, as NIGHTLY does.
+skip_cef=1
+[[ "${CMUX_NEXT_DEV_PRODUCT:-0}" == 1 ]] && skip_cef=0
 case "$compilation_cache" in 0|1) ;; *) echo "check-cmux-scheme-compile: CMUX_NEXT_COMPILATION_CACHE must be 0 or 1, not '$compilation_cache'" >&2; exit 2 ;; esac
 case "$swift_compilation_mode" in ""|wholemodule|singlefile) ;; *) echo "check-cmux-scheme-compile: unsupported CMUX_NEXT_SWIFT_COMPILATION_MODE '$swift_compilation_mode'" >&2; exit 2 ;; esac
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
@@ -67,8 +74,10 @@ elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
   derived_data="$CMUX_DERIVED_DATA_SLOT"
   kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-scheme-compile.XXXXXX")"
+  # In a fleet step on the work volume, not in its small TMPDIR image (lib/build-scratch.sh).
+  derived_data="$(cmux_next_build_scratch_dir cmux-scheme-compile)"
 fi
+echo "check-cmux-scheme-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 
 echo "check-cmux-scheme-compile: $(xcodebuild -version | tr '\n' ' ')"
 cd "$repo_root"
@@ -160,7 +169,7 @@ build() {
     while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
-  CMUX_NEXT_SKIP_CEF=1 CMUX_SKIP_ZIG_BUILD=1 \
+  CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
     "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild "${xcode_args[@]}" \
     -showBuildTimingSummary build 2>&1 | tee "$log"
@@ -249,7 +258,7 @@ if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   # Xcode's phase summary and cache remarks. Metrics are advisory: a parser or
   # upload problem must never change the compile verdict.
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

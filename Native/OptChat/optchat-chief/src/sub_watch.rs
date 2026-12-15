@@ -681,7 +681,11 @@ pub const LAND_FOLLOWUPS: u32 = 1;
 
 /// The host's landing follow-up (a676, Lawrence 2026-10-26: "it follows every
 /// open task until done ... with no model call").
-pub const LAND_FOLLOWUP: &str = "[follow-up] Your report says your work is not landed yet. Finish it now: rebase on the branch's latest remote, make it green, plain push, then report the landed range (OLD..NEW) and how you checked it. If only the user can clear what blocks it (money, legal, destructive, sign-in), or your task said not to land, say that in one line instead.";
+pub const LAND_FOLLOWUP: &str = "[follow-up] Your report says your work is not landed yet. Finish it now as the user's landing rule for this repository says (a pull request, a push to a named branch, or kept local): rebase on the target's latest remote, make it green, land it there, then report the range (OLD..NEW), where it is and how you checked it. With no landing rule, leave it committed on its work branch and say \"kept local (no landing rule)\" in one line with the branch and range: Chief asks the user. If only the user can clear what blocks it (money, legal, destructive, sign-in), or your task said not to land, say that in one line instead.";
+
+/// The phrase a subagent's report uses for work kept on its local branch
+/// because the user has no landing rule for that repository yet.
+pub const KEPT_LOCAL: &str = "kept local (no landing rule)";
 
 /// Whether a subagent `report` says code it made is not landed: a word that
 /// implies code waits (unpushed, unlanded, a red check), or a weaker one
@@ -690,6 +694,11 @@ pub const LAND_FOLLOWUP: &str = "[follow-up] Your report says your work is not l
 pub fn unlanded(report: &str) -> bool {
     // A leading space so " is red" never matches inside "this red".
     let text = format!(" {}", report.to_lowercase());
+    // Work the user has not chosen a landing for stays local on purpose
+    // (the subagent prompt's Git rule): only a red check still needs it.
+    if text.contains(KEPT_LOCAL) {
+        return [" is red", " still red"].iter().any(|w| text.contains(w));
+    }
     const STRONG: [&str; 5] = [
         "unpushed",
         "not pushed",
@@ -720,7 +729,7 @@ pub fn unlanded(report: &str) -> bool {
 /// shas of 7 to 40 hex digits) or "landed" next to a commit sha, and no
 /// [`unlanded`] words.
 pub fn landed(report: &str) -> bool {
-    if unlanded(report) {
+    if unlanded(report) || report.to_lowercase().contains(KEPT_LOCAL) {
         return false;
     }
     let sha = |w: &str| {
@@ -762,6 +771,93 @@ fn clip(text: &str, n: usize) -> String {
         cut.push('…');
         cut
     }
+}
+
+/// The host's follow-up for a report that says its work is done without
+/// the range and the proof ([`unproven`]).
+pub const PROOF_FOLLOWUP: &str = "[follow-up] Your report says your work landed, is fixed or merged, but it gives no commit range or no proof. Report again with the range it landed as (OLD..NEW, both shas, and where: the branch or PR) and the proof you ran or read (a test command and its result, a link, a run): mark what you measured apart from what you assumed. If no commit was needed, say \"no commit\" and give the proof. If it has not landed, land it first as the user's landing rule says.";
+
+/// Whether `report` says its work is done ("landed", "fixed", "merged",
+/// not negated in its clause) without the range it landed as (`OLD..NEW`)
+/// or without proof (a link, a test result, "verified", "measured"). A report
+/// that says its code is not landed ([`unlanded`], which has its own
+/// follow-up), was kept local, or needed no commit never counts.
+/// Measured on a80-a104 (71 reports, Dec 11-13): 47 claimed done, 6 of them
+/// with no range.
+pub fn unproven(report: &str) -> bool {
+    let lower = report.to_lowercase();
+    if unlanded(report) || lower.contains(KEPT_LOCAL) {
+        return false;
+    }
+    const NO_CODE: [&str; 7] = [
+        "no commit",
+        "no code change",
+        "no new commit",
+        "nothing new landed",
+        "nothing to land",
+        "nothing has changed",
+        "nothing changed",
+    ];
+    if NO_CODE.iter().any(|w| lower.contains(w)) {
+        return false;
+    }
+    if !claims_done(&lower) {
+        return false;
+    }
+    const PROOF: [&str; 10] = [
+        "http://", "https://", "file://", "passed", "passes", "green", "exit 0", "verified",
+        "measured", "proof",
+    ];
+    !(has_range(report) && PROOF.iter().any(|w| lower.contains(w)))
+}
+
+/// Whether lowercased `text` says landed, fixed or merged in a clause with
+/// no negation before it ("Nothing is fixed, patched or landed" does not).
+fn claims_done(text: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    for clause in text.split(['.', ';', ':', '\n']) {
+        let ws = words(clause);
+        for (i, w) in ws.iter().enumerate() {
+            if !matches!(w.as_str(), "landed" | "fixed" | "merged") {
+                continue;
+            }
+            let negated = ws[..i].iter().any(|p| {
+                matches!(p.as_str(), "not" | "nothing" | "never" | "no" | "without")
+                    || p.ends_with("n't")
+            });
+            if !negated {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `text` names a commit range: two shas joined by `..` or `...`,
+/// also inside Markdown links (`1a2b3c4..[5d6e7f8](URL)`), compare URLs
+/// and with a `^` on the first.
+fn has_range(text: &str) -> bool {
+    let sha = |w: &str| {
+        (7..=40).contains(&w.len())
+            && w.chars().all(|c| c.is_ascii_hexdigit())
+            && w.chars().any(|c| c.is_ascii_digit())
+            && w.chars().any(|c| c.is_ascii_alphabetic())
+    };
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(c, '[' | ']' | '`' | '^' | '*'))
+        .collect();
+    plain
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .any(|w| {
+            w.split_once("..")
+                .is_some_and(|(a, b)| sha(a) && sha(b.trim_matches('.')))
+        })
 }
 
 #[cfg(test)]
@@ -881,5 +977,44 @@ mod waits_tests {
         ] {
             assert!(!waits(r), "{r}");
         }
+    }
+}
+
+#[cfg(test)]
+mod unproven_tests {
+    use super::unproven;
+
+    // Measured on a80-a104 (71 reports, Dec 11-13): six said fixed or merged
+    // with no range; these are their shapes.
+    #[test]
+    fn a_done_claim_without_a_range_or_proof_is_unproven() {
+        assert!(unproven(
+            "Fixed at the cause. It shipped in [cpu-reserve](https://github.com/o/r/pull/7207), merged into main as abc28bfc3c."
+        ));
+        assert!(unproven("Both PRs are merged and the bug is fixed."));
+        assert!(unproven("Landed 1a2b3c4d..5e6f7a8b on main."));
+    }
+
+    #[test]
+    fn a_range_with_proof_or_no_claim_is_not() {
+        assert!(!unproven(
+            "Fixed at the cause in [the fix](https://github.com/o/r/pull/7562), landed as c207ac30625a9ef062c81f84cbb12fc1b1ac29e5..445fe584733b7a707e38c01d5d5a868df22497dd."
+        ));
+        assert!(!unproven(
+            "Merged as 6e3d1af27e..[c1b2889bff](https://github.com/o/r/commit/c1b2889bff), all 11 checks green."
+        ));
+        assert!(!unproven(
+            "Both merged: [fix](https://github.com/o/r/compare/5558754bd9e4...23f0612caa07)."
+        ));
+        assert!(!unproven(
+            "State: blocked. Nothing is fixed, patched or landed."
+        ));
+        assert!(!unproven(
+            "Fixed it on branch a1-fix, 1a2b3c4..5d6e7f8, kept local (no landing rule); tests pass."
+        ));
+        assert!(!unproven(
+            "The exit-5 failure was already fixed by an earlier change, so it needed no new commit."
+        ));
+        assert!(!unproven("Research only: here is what I found."));
     }
 }

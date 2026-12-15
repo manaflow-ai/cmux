@@ -4,6 +4,7 @@
 //! unknown side or a left browser column is refused and creates nothing.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,

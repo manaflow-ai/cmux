@@ -9,10 +9,11 @@
 //! (`inventory::Owner`) names a running session stays wherever that
 //! session's folder is.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -175,9 +176,10 @@ pub fn open_tree(folder: &Path) -> Result<Option<u32>, String> {
 
 #[cfg(unix)]
 fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
-    // Preserve recursive checks for PR archives; lone files use lsof's operand form.
-    let args: [&str; 3] = ["-w", "-t", if folder.is_dir() { depth } else { "--" }];
-    let output = lsof(&args, folder, OPEN_CHECK)?;
+    if !folder.is_dir() {
+        return open_lone_file(folder);
+    }
+    let output = lsof(&["-w", "-t", depth], folder, OPEN_CHECK)?;
     let own = std::process::id();
     let pid = String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -187,6 +189,54 @@ fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
         return Ok(pid);
     }
     lsof_status(&output).map(|()| None)
+}
+
+/// How long one directory's open-file snapshot answers lone-file checks.
+/// Every lsof walks every process's open files, whatever it is asked, so a
+/// directory of many idle lone files (the tmp-files family: hours idle at
+/// least) costs one walk per window instead of one walk per file. A file
+/// opened inside the window after its snapshot is not seen; the per-file
+/// check had the same gap between its lsof and the removal.
+pub const SNAPSHOT_TTL: Duration = Duration::from_secs(15);
+#[cfg(unix)]
+const SNAPSHOT_LIMIT: Duration = Duration::from_secs(60);
+
+/// Open file -> a pid holding it, per directory, with when it was read.
+#[cfg(unix)]
+type Snapshot = (Instant, Arc<HashMap<PathBuf, u32>>);
+#[cfg(unix)]
+static SNAPSHOTS: Mutex<Option<HashMap<PathBuf, Snapshot>>> = Mutex::new(None);
+
+/// Whether a program other than this one has the lone file `file` open,
+/// from its directory's snapshot. lsof names files by their real path
+/// (`/private/tmp` on macOS), so both forms are looked up.
+#[cfg(unix)]
+fn open_lone_file(file: &Path) -> Result<Option<u32>, String> {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let dir = real.parent().unwrap_or(Path::new("/"));
+    let open = dir_snapshot(dir)?;
+    Ok(open.get(&real).or_else(|| open.get(file)).copied())
+}
+
+/// One bounded `lsof -F pn +d dir`, reused for `SNAPSHOT_TTL`. The lock is
+/// held across the read so callers racing on one directory share it. An
+/// error is not cached and fails the check closed.
+#[cfg(unix)]
+fn dir_snapshot(dir: &Path) -> Result<Arc<HashMap<PathBuf, u32>>, String> {
+    let mut guard = SNAPSHOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    if let Some((at, open)) = cache.get(dir)
+        && at.elapsed() < SNAPSHOT_TTL
+    {
+        return Ok(open.clone());
+    }
+    let output = lsof(&["-w", "-F", "pn", "+d"], dir, SNAPSHOT_LIMIT)?;
+    lsof_status(&output)?;
+    let open =
+        Arc::new(parse_lsof_pids(&String::from_utf8_lossy(&output.stdout), std::process::id()));
+    cache.retain(|_, (at, _)| at.elapsed() < SNAPSHOT_TTL);
+    cache.insert(dir.to_path_buf(), (Instant::now(), open.clone()));
+    Ok(open)
 }
 
 /// One bounded `lsof` of `folder` with `args` (the crate's only lsof spawn,
@@ -252,6 +302,23 @@ pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
         }
     }
     set
+}
+
+/// `lsof -F pn` output: each file of every process but `own`, with the
+/// first pid seen holding it.
+pub(crate) fn parse_lsof_pids(text: &str, own: u32) -> HashMap<PathBuf, u32> {
+    let mut map = HashMap::new();
+    let mut pid = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix('p') {
+            pid = value.trim().parse::<u32>().ok().filter(|pid| *pid != own);
+        } else if let Some(name) = line.strip_prefix('n')
+            && let Some(pid) = pid
+        {
+            map.entry(PathBuf::from(name)).or_insert(pid);
+        }
+    }
+    map
 }
 
 /// Windows: an open file there makes the removal itself fail.

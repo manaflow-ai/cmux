@@ -23,8 +23,9 @@ these are path diagnostics, not a matched wire-bandwidth comparison with another
 
 `.github/workflows/screen-stream-eval.yml` runs it every day at the feat-cmux-next tip, started by
 main's `screen-stream-eval-dispatch.yml` (scheduled workflows run only from the default branch), with
-the targets `rd,webrtc,iphone-sim` (`iphone-sim` last: it builds the app, and a target that fails or
-is cut short leaves the earlier ones' results in `results.json`). It uploads `results.json`, `summary.md`, and `probe.json` (schema `cmux.screen-share-fast/1`) that the
+the targets `rd,webrtc`, and a second daily run with `targets=iphone-sim` (a run naming `iphone-sim`
+with other targets runs it last: it builds the app, and a target that fails or is cut short leaves the
+earlier ones' results in `results.json`). It uploads `results.json`, `summary.md`, and `probe.json` (schema `cmux.screen-share-fast/1`) that the
 screen-share-fast goal reads. The summary shows each number's change against the last daily
 run (the last successful one that dispatcher started).
 
@@ -191,7 +192,7 @@ Today's targets:
   connections ([Apple's macOS 26 guide](https://support.apple.com/en-us/guide/mac-help/mh14066/26/mac/26)).
   Select Standard during connection setup on the dedicated viewer. Apple
   targets require a second Mac and explicit `targets=`; the daily loopback
-  targets remain `rd,webrtc,iphone-sim`.
+  targets remain `rd,webrtc` and `iphone-sim`.
   Each view launches its own Screen Sharing.app instance (`open -g -n`, never
   activated), binds its pid and window, quits only that pid when the view ends
   (success, failure or signal), and a watchdog ends a view that hangs; a
@@ -585,10 +586,19 @@ since the grant is keyed to that exact binary) and runs the whole eval again ins
 `open`. Every child of the app, the hosts included, then has its grants.
 
 The one manual step per mini: grant Screen Recording and Accessibility to
-CmuxScreenEvalLauncher in System Settings > Privacy & Security. The first run lists it there
-(`launcher --request`). Until then the run writes `run.blocked`, naming the app, and exits 3.
+CmuxScreenEvalLauncher in System Settings > Privacy & Security. A run a person watches lists it there
+(`launcher --request`, which asks macOS for both). A run nobody watches (a fleet step or CI job, by
+`unattended_capture.py`'s rule; `CMUX_CAPTURE_ATTENDED=1` says a person is there) only reads the grants
+(`launcher --status`): an ask on a screen nobody answers stays up for days. Until the grant is made the run
+writes `run.blocked`, naming the app (`UNVERIFIED: ... not asked` when nobody watches), and exits 3. A gate
+that cannot be read (no `unattended_capture.py`, no `python3`) counts as nobody watching: only the gate's own
+answer asks.
 macOS 15 and later may ask again, after some weeks, to keep allowing screen capture. A run blocked
-again on a mini that ran before is that prompt waiting at its console.
+again on a mini that ran before is that prompt waiting at its console. That confirmation ("... is requesting to
+bypass the system private window picker") is not a grant ask, and `--status` does not stop it: the launcher's own
+capture raises it on a Mac without the MDM `forceBypassScreenCaptureAlert` restriction, and an unattended run
+there can leave it up. The eval still measures there, since capturing is its job; only that MDM key, or a person
+answering it at the console, keeps it away.
 
 On a dedicated fleet Mac the step can skip that console visit: `seed-grants=1`, inside a fleet console
 step only (`CMUX_CI_CONSOLE_SESSION=1` with `CMUX_CI_STEP_KEY`, after `person_guard.py` has refused a

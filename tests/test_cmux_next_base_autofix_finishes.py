@@ -460,7 +460,17 @@ class BaseAutofixFinishes(unittest.TestCase):
         # window (one Linux read, cmux#49308), never the Mac exports.
         job = DOC["jobs"]["target-graph"]
         # The push preflight is one API read on a JIT Linux runner (2026-11-27), never the Mac job.
-        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"]))
+        # The Swift package dump (cmux#77922) is a Docker job on Linux that holds no secret, never the Mac job.
+        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"],
+                                                   ["window", "push-preflight", "package-dump"]))
+        if "package-dump" in (job.get("needs") or []):
+            dump = DOC["jobs"]["package-dump"]
+            self.assertEqual(dump.get("needs"), ["window"])
+            dump_cells = workflow_jobs.runs_on_cells(dump)
+            self.assertTrue(dump_cells)
+            for runner in dump_cells:
+                self.assertNotIn("macos", runner)
+                self.assertNotIn("mac-", runner)
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "target-graph runs-on reads a matrix value nothing resolves")
         self.assertTrue(cells)
@@ -736,6 +746,38 @@ class CompileGate(unittest.TestCase):
 
 BRANCH = "feat-cmux-next"
 SELF_COMMIT_PREFIXES =("chore(next): base autofix at ", "chore(next): pin GhosttyKit for ghostty ")
+
+
+class ObjcProbeFlag(unittest.TestCase):
+    """action-areas' "Super calls the ObjC selector table lacks" sets probe=true when the check needs a probe.
+
+    2026-12-05: #74188, #74610 and #74825 merged super calls with no objc-selector-table.json row. The check exits 1
+    then, and the step's `out="$(...)"` under Actions' `bash -e` ended the step before it wrote probe=true; with
+    continue-on-error the job stayed green, the Mac probe job was skipped, and the base stayed red. The step runs
+    here under `bash -e` against a check that prints the given output and exits with the given code."""
+
+    def flag(self, output: str, code: int) -> str:
+        step = next(s for s in DOC["jobs"]["action-areas"]["steps"] if s.get("id") == "objc")
+        work = Path(tempfile.mkdtemp())
+        check = work / "scripts/cmux-next/check-objc-selectors.py"
+        check.parent.mkdir(parents=True)
+        check.write_text(f"import sys\nprint({output!r})\nsys.exit({code})\n")
+        out = work / "github-output"
+        out.touch()
+        subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env={**os.environ, "GITHUB_OUTPUT": str(out)},
+                       capture_output=True, text=True, timeout=60)
+        return out.read_text()
+
+    def test_a_probe_needed_red_sets_the_flag(self):
+        line = "objc-selectors: A.swift:3: super.draw (NSTextView call:draw/1): probe needed; run x on a Mac"
+        self.assertEqual(self.flag(line, 1), "probe=true\n")
+
+    def test_a_green_check_leaves_it_off(self):
+        self.assertEqual(self.flag("check-objc-selectors: 9 super calls, 0 failure(s)", 0), "probe=false\n")
+
+    def test_another_red_leaves_it_off(self):
+        self.assertEqual(self.flag("objc-selectors: A.swift:3: super.x (NSView call:x/0): missing", 1),
+                         "probe=false\n")
 
 
 def workflow_docs():

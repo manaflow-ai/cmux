@@ -34,10 +34,10 @@ superseded=()
 [ "${TRACK:-}" = nightly-next ] && superseded=(--superseded-ok)
 result="$(python3 "$PUBLISH_TOOLING/ci/nightly_version.py" check-build --already-published-ok ${superseded[@]+"${superseded[@]}"} --build "$NIGHTLY_BUILD" "${feeds[@]}")"
 printf '%s\n' "$result"
-if [ "$(tail -n 1 <<< "$result")" = superseded=true ]; then
+if [ "$(tail -n 1 < <(printf '%s\n' "$result"))" = superseded=true ]; then
   echo "::notice title=Superseded::build $NIGHTLY_BUILD is older than what the feed already serves; a newer build published first, so nothing to do"
   { echo "already_published=true"; echo "superseded=true"; } >> "$GITHUB_OUTPUT"
-elif grep -qx already_published=true <<< "$result"; then
+elif grep -qx already_published=true < <(printf '%s\n' "$result"); then
   if [[ "${TRACK:-}" = nightly-next && "${GITHUB_RUN_ATTEMPT:-1}" =~ ^[0-9]+$ ]] && (( 10#${GITHUB_RUN_ATTEMPT:-1} > 1 )); then
     # A previous attempt may have committed the feed CAS, then failed to upload
     # its GitHub handoff artifact. Continue through the normal final gate and

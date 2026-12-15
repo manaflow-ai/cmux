@@ -122,4 +122,70 @@ import Testing
         #expect(targets[home.id] == .some(nil))
         #expect(targets[old.id] == "p-work")
     }
+
+    @Test func grantingAccessKeepsProfileSelectionsAndTargets() async {
+        let services = MockOnboardingServices()
+        let work = Self.profile("Default"), home = Self.profile("Profile 1"), old = Self.profile("Profile 2")
+        let firefox = BrowserSourceProfile(browser: .firefox, directoryName: "default-release", displayName: "Personal",
+                                           path: URL(fileURLWithPath: "/tmp/firefox/default-release"), availability: [.bookmarks: .available])
+        services.sources = [BrowserSource(browser: .chrome, appURL: nil, profiles: [work, home, old])]
+        services.awaitingAccess = [.firefox]
+        let target = ImportTargetChoice(id: "p-work", name: "Work")
+        services.targetChoices = [target, ImportTargetChoice(id: "p-home", name: "Home")]
+        services.earlierTargets = [old.id: "p-work", firefox.id: "p-work"]
+        let step = OnboardingModel(services: services, step: .importData).importer
+        step.detect()
+        await Self.until { step.phase == .ready }
+        #expect(step.selectedProfiles == [work.id, home.id, old.id])
+
+        step.toggle(work)
+        step.setTarget("p-home", for: home)
+        step.setTarget(nil, for: old)
+        step.askAccess(.firefox)
+        services.sources.append(BrowserSource(browser: .firefox, appURL: nil, profiles: [firefox]))
+        services.awaitingAccess = []
+        step.continueAccess()
+        await Self.until { step.phase == .ready }
+
+        #expect(services.accessRequests == [.firefox])
+        #expect(step.selectedProfiles == [home.id, old.id, firefox.id])
+        #expect(step.target(home) == "p-home")
+        #expect(step.target(old) == nil)
+        #expect(step.target(firefox) == "p-work")
+
+        services.sources.removeAll { $0.browser == .firefox }
+        services.targetChoices = [target]
+        step.redetect()
+        await Self.until { step.phase == .ready }
+
+        #expect(step.selectedProfiles == [home.id, old.id])
+        #expect(step.target(home) == nil)
+        #expect(step.target(old) == nil)
+    }
+
+    @Test func filteredBrowserSourcesStayOutOfTheImportPlan() async {
+        let services = MockOnboardingServices()
+        let chrome = Self.profile("Default")
+        let firefox = BrowserSourceProfile(browser: .firefox, directoryName: "default-release", displayName: "Personal",
+                                           path: URL(fileURLWithPath: "/tmp/firefox/default-release"), availability: [.bookmarks: .available])
+        services.sources = [
+            BrowserSource(browser: .chrome, appURL: URL(fileURLWithPath: "/Applications/Google Chrome.app"), profiles: [chrome]),
+            BrowserSource(browser: .firefox, appURL: nil, profiles: [firefox]),
+        ]
+        services.awaitingAccess = [.firefox]
+        let step = OnboardingModel(services: services, step: .importData).importer
+        step.browserFilter = { _, appURL in appURL != nil }
+        step.detect()
+        await Self.until { step.phase == .ready }
+
+        #expect(step.profiles.map(\.id) == [chrome.id])
+        #expect(step.awaitingAccess.isEmpty)
+        #expect(step.plan.items.map(\.profile.id) == [chrome.id])
+        step.toggle(chrome)
+        #expect(!step.canStart)
+        step.toggle(chrome)
+        step.start()
+        await Self.until { !services.plans.isEmpty }
+        #expect(services.plans.first?.items.map(\.profile.id) == [chrome.id])
+    }
 }

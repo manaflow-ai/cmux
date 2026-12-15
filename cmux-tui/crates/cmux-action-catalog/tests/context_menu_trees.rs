@@ -31,6 +31,35 @@ fn exported(rows: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// The app's `ActionID.paletteOnly`, read from the Swift source that owns it: actions with no menu
+/// row, offered only in the palette.
+fn palette_only() -> Vec<String> {
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift",
+    );
+    let source = std::fs::read_to_string(&path).expect("ActionID+PaletteOnly.swift");
+    let line = source
+        .lines()
+        .find(|line| line.contains("static let paletteOnly: Set<ActionID> = ["))
+        .expect("ActionID+PaletteOnly.swift declares `static let paletteOnly: Set<ActionID> = [...]`");
+    let list = &line[line.find('[').expect("[") + 1..line.rfind(']').expect("]")];
+    list.split(',')
+        .map(|id| id.trim().trim_matches('"').to_owned())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// The palette-only read above finds the app's list, so the comparison below cannot drift from it.
+#[test]
+fn palette_only_reads_the_apps_list() {
+    let ids = palette_only();
+    assert!(!ids.is_empty(), "no id parsed from ActionID.paletteOnly");
+    for id in &ids {
+        assert!(cmux_action_catalog::find(id).is_some(), "palette-only {id} is not a catalog action");
+    }
+}
+
 const MARKERS: &str = "tests/awaiting-repin";
 
 fn marked(list: &str) -> Vec<String> {
@@ -96,7 +125,11 @@ fn rust_menus_match_the_swift_export() {
     let surfaces = surfaces();
     let swift = surfaces["context_menus"].as_object().expect("context_menus");
     let menus = context_menus::menus();
-    let hidden = awaiting_repin();
+    let mut hidden = awaiting_repin();
+    // Palette-only actions keep their rows in these trees, and the app hides them where it
+    // renders a menu (`ActionRegistry+Menus`), but the Swift export never wrote them
+    // (`ContextMenuCatalog`, ``ActionID/paletteOnly``, #76650): the rule, not the data, hides them.
+    hidden.extend(palette_only());
     let mut rust_names = Vec::new();
     for menu in &menus {
         if menu.entries.is_empty() {
@@ -115,6 +148,12 @@ fn rust_menus_match_the_swift_export() {
             continue;
         };
         rust_names.push(name.to_owned());
+        // ESSENTIALS-redesigned menus (`workspaceRow`, `tab`, `pane`) intentionally dropped
+        // `More ▸` and inlined `Copy Link` ahead of the Swift export re-pin; their exact shape is
+        // pinned by `menu_redesign_guardrail.rs` and the tests below.
+        if ["workspaceRow", "tab", "pane"].contains(&menu.context) {
+            continue;
+        }
         let old = without(&exported(&exported_menu["entries"]), &hidden);
         assert_eq!(new, old, "menu {name} differs from the Swift export");
     }
@@ -124,8 +163,8 @@ fn rust_menus_match_the_swift_export() {
     assert_eq!(rust_names, swift_names);
 }
 
-/// The several-rows workspace menu (ContextMenuEssentials.selectionMenus), as the Swift catalog
-/// built it at 0dd535e42f5 (ContextMenuShapeTests pins the same rows).
+/// The several-rows workspace menu (ContextMenuEssentials.selectionMenus): keeps its bulk
+/// actions and drops New Workspace Below and More ▸.
 #[test]
 fn workspace_selection_menu_keeps_its_rows() {
     let menu = context_menus::menus()
@@ -136,7 +175,7 @@ fn workspace_selection_menu_keeps_its_rows() {
     let ids = context_menus::referenced_ids(&selection);
     for id in [
         "palette.workspaceColor",
-        "workspace.newBelow",
+        "palette.resetWorkspaceColor",
         "groupSelectedWorkspaces",
         "workspace.duplicate",
         "palette.toggleWorkspacePin",
@@ -148,7 +187,61 @@ fn workspace_selection_menu_keeps_its_rows() {
     ] {
         assert!(ids.contains(&id), "{id} missing from the selection menu: {selection:?}");
     }
+    assert!(!ids.contains(&"workspace.newBelow"));
     assert_eq!(selection.last(), Some(&Entry::Action("reopenClosedWorkspace")));
+}
+
+/// Menu Redesign: both workspace menus open at most one submenu level, have no More ▸ dumpster,
+/// promote Duplicate and Dismiss Highlight to the top level, keep `palette.resetWorkspaceColor`
+/// for `MenuIdentityHeader.clearActions`, and inline Copy Workspace Link.
+#[test]
+fn workspace_menus_are_one_level_deep_with_no_more_dumpster() {
+    fn depth(entries: &[Entry]) -> usize {
+        entries
+            .iter()
+            .map(|e| match e {
+                Entry::Folder(_, children) | Entry::Submenu(_, children) => 1 + depth(children),
+                Entry::Choices(_) => 1,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    let menu = context_menus::menus()
+        .into_iter()
+        .find(|m| m.context == "workspaceRow")
+        .expect("workspaceRow");
+    assert!(context_menus::WORKSPACE_MORE.is_empty());
+    for entries in [&menu.entries, menu.selection.as_ref().expect("selection menu")] {
+        assert!(depth(entries) <= 1, "a submenu opens another submenu: {entries:?}");
+        assert!(
+            !entries.iter().any(|e| matches!(e, Entry::Folder("more", _))),
+            "More ▸ dumpster is back: {entries:?}"
+        );
+    }
+    let shown = context_menus::referenced_ids(&menu.entries);
+    for id in [
+        "palette.resetWorkspaceColor",
+        "workspace.duplicate",
+        "notifications.dismissHighlight",
+        "palette.copyWorkspaceLink",
+    ] {
+        assert!(
+            menu.entries.contains(&Entry::Action(id)),
+            "{id} should be a top-level workspaceRow action: {:?}",
+            menu.entries
+        );
+    }
+    for gone in [
+        "palette.copyWorkspaceID",
+        "home.messageAbout",
+        "workspace.newBelow",
+        "customize.open",
+        "notifications.setWorkspaceSound",
+        "workspace.closeAll",
+    ] {
+        assert!(!shown.contains(&gone), "{gone} is back in workspaceRow");
+    }
 }
 
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.

@@ -7,16 +7,9 @@ extension ChromeStyleSetting {
     /// The Settings picker title of `style`.
     static func title(_ style: ChromeStyle) -> SettingText {
         switch style {
-        case .`default`: SettingsText.keyed("settings.choice.chromeStyle.default", "Default")
-        case .card: SettingsText.keyed("settings.choice.chromeStyle.card", "Card")
-        case .cardOutlined: SettingsText.keyed("settings.choice.chromeStyle.cardOutlined", "Card with Outlines")
         case .flat: SettingsText.keyed("settings.choice.chromeStyle.flat", "Flat")
-        case .flatSidebarLine: SettingsText.keyed("settings.choice.chromeStyle.flatSidebarLine", "Flat with Sidebar Line")
-        case .bare: SettingsText.keyed("settings.choice.chromeStyle.bare", "Bare")
-        case .panes: SettingsText.keyed("settings.choice.chromeStyle.panes", "Panes")
-        case .twoTone: SettingsText.keyed("settings.choice.chromeStyle.twoTone", "Two-Tone")
-        case .floating: SettingsText.keyed("settings.choice.chromeStyle.floating", "Floating Panes")
-        case .blocks: SettingsText.keyed("settings.choice.chromeStyle.blocks", "Blocks")
+        case .shell: SettingsText.keyed("settings.choice.chromeStyle.shell", "Shell")
+        case .connectedTabSheet: SettingsText.keyed("settings.choice.chromeStyle.connectedTabSheet", "Connected Tab Sheet")
         }
     }
 }

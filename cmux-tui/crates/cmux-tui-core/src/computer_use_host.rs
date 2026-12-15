@@ -41,7 +41,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -236,6 +236,10 @@ struct Inner {
     /// The worker's agent sessions (its `activity` lines), and where a
     /// change goes (the mux's `computer-use-activity`).
     activity: Mutex<activity::ActivityTable>,
+    activity_expiry: Condvar,
+    activity_expiry_started: AtomicBool,
+    /// Override for `activity::FORGET_AFTER_MS` in tests (0 uses the default).
+    activity_forget_after_ms: AtomicI64,
     on_activity: Mutex<Option<ActivitySink>>,
 }
 
@@ -380,6 +384,11 @@ impl ComputerUseHost {
         let deadline = Instant::now() + wait;
         let mut phase = lock(&self.inner.phase);
         loop {
+            // Turning Computer Use off wakes these waiters through stop().
+            // Its initial policy snapshot is no longer authoritative.
+            if !self.inner.wanted() {
+                return json!({"state": "off", "reason": "Computer Use is off (Settings > Computer Use)"});
+            }
             match &*phase {
                 Phase::Ready { socket, secret, pid } => {
                     return json!({"state": "ready", "socket": socket, "secret": secret, "pid": pid});
@@ -426,6 +435,24 @@ impl ComputerUseHost {
             json!({"id": 1, "method": "session/idle", "session": session, "prefix": prefix});
         let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
         Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Sends `method` (`session/idle` or `session/end`) for `session` to the
+    /// running worker: the reaper's, for a session whose owner is gone
+    /// (computer_use_reaper.rs). Never starts a worker. Blocks on the
+    /// worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
+    pub(crate) fn session_request(&self, method: &str, session: &str) -> std::io::Result<Value> {
+        let Some((socket, secret)) = self.ready_endpoint() else { return Ok(Value::Null) };
+        let request = json!({"id": 1, "method": method, "session": session});
+        let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// No worker socket to reach off Unix here; its own table expires the row.
+    #[cfg(not(unix))]
+    pub(crate) fn session_request(&self, _method: &str, _session: &str) -> std::io::Result<Value> {
+        Ok(Value::Null)
     }
 
     /// State for status (never starts the worker; no secret).
@@ -504,6 +531,8 @@ impl ComputerUseHost {
             }
             previous = json!({"pid": pid, "exited": exited, "killed": killed});
         }
+        // `link` was already taken above so `gone()` returns early: clear stale rows here.
+        Inner::clear_activity(&self.inner);
         self.inner.set_phase(Phase::Idle);
         let mut answer = self.endpoint(wait);
         if let Some(fields) = answer.as_object_mut() {
@@ -529,7 +558,9 @@ impl ComputerUseHost {
             lock(&self.inner.asks).remove(&id).ok_or("no such question (answered or expired)")?;
         let link = lock(&self.inner.link).clone().filter(|l| l.generation == ask.generation);
         let link = link.ok_or("the worker that asked has stopped")?;
-        link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer}));
+        if !link.send(&json!({"type": "answer", "id": ask.worker_id, "answer": answer})) {
+            return Err("the Computer Use worker disconnected before accepting the answer".into());
+        }
         Ok(())
     }
 }
@@ -596,7 +627,6 @@ impl Inner {
             let setup = setup.as_ref().ok_or("this daemon runs no Computer Use worker")?;
             (setup.paths.clone(), Arc::clone(&setup.launcher), setup.machine.clone())
         };
-        let config = lock(&this.config).as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
         let secret = mint_secret()?;
         this.set_phase(Phase::Starting);
         let process = launcher.launch(&paths.log)?;
@@ -611,16 +641,37 @@ impl Inner {
             exit: Condvar::new(),
             replaced: AtomicBool::new(false),
         });
-        let configure = json!({
-            "type": "configure", "config": config, "socket": paths.endpoint, "secret": secret,
-            "state_dir": paths.state, "machine": machine,
-        });
-        if !link.send(&configure) {
+        // Launch can block. Read the current policy only now, and serialize
+        // its initial delivery and link publication with policy updates.
+        // In particular, Off must not configure a worker that finished
+        // launching after the person disabled Computer Use.
+        let configured = {
+            let mut current = lock(&this.link);
+            let config = lock(&this.config);
+            match config.as_ref() {
+                Some((policy, _)) if policy.mode != Mode::Off => {
+                    let configure = json!({
+                        "type": "configure", "config": policy, "socket": paths.endpoint,
+                        "secret": secret, "state_dir": paths.state, "machine": machine,
+                    });
+                    if link.send(&configure) {
+                        *current = Some(Arc::clone(&link));
+                        Ok(true)
+                    } else {
+                        Err("the Computer Use worker exited at once".to_owned())
+                    }
+                }
+                _ => Ok(false),
+            }
+        };
+        if !matches!(&configured, Ok(true)) {
+            // The unconfigured worker exits on EOF, before opening its
+            // desktop. Release the pipes and reap it without publishing it.
             link.close();
+            drop(process.output);
             (process.reap)();
-            return Err("the Computer Use worker exited at once".into());
+            return configured.map(|_| ());
         }
-        *lock(&this.link) = Some(Arc::clone(&link));
         let weak = Arc::downgrade(this);
         let (output, reap) = (process.output, process.reap);
         let reading = Arc::clone(&link);
@@ -688,18 +739,6 @@ impl Inner {
         Self::gone(&inner, link, was_ready, said_unavailable);
     }
 
-    /// One `activity` line of the running worker.
-    fn activity_line(this: &Arc<Self>, message: &Value) {
-        let rows = {
-            let mut table = lock(&this.activity);
-            if !table.take(message, now_ms()) {
-                return;
-            }
-            table.rows()
-        };
-        Self::send_activity(this, rows);
-    }
-
     fn send_activity(this: &Arc<Self>, sessions: Value) {
         let sink = lock(&this.on_activity).clone();
         if let Some(sink) = sink {
@@ -736,9 +775,7 @@ impl Inner {
         }
         lock(&this.asks).retain(|_, ask| ask.generation != link.generation);
         // No worker, no agent acts: the menu bar's rows go.
-        if lock(&this.activity).clear() {
-            Self::send_activity(this, json!([]));
-        }
+        Self::clear_activity(this);
         if let Some(reason) = said_unavailable {
             this.set_phase(Phase::Unavailable(reason));
             return;
@@ -798,6 +835,7 @@ impl Inner {
             link.close();
         }
         lock(&this.asks).clear();
+        Self::clear_activity(this);
         this.set_phase(Phase::Idle);
     }
 }
@@ -877,17 +915,10 @@ impl crate::mux::Mux {
         host.configure(paths, launcher, machine, policy, source);
         // The worker's agent sessions: the app's menu bar, and while one acts, its live preview.
         let weak = Arc::downgrade(self);
+        // Only sessions whose owner lives reach the app (computer_use_reaper.rs).
         host.on_activity(Arc::new(move |payload: Value| {
             let Some(mux) = weak.upgrade() else { return };
-            let acting =
-                payload.get("sessions").and_then(Value::as_array).is_some_and(|s| !s.is_empty());
-            mux.emit(crate::MuxEvent::ComputerUseActivity(Arc::new(payload)));
-            #[cfg(unix)]
-            if acting {
-                mux.ensure_computer_use_preview();
-            }
-            #[cfg(not(unix))]
-            let _ = acting;
+            mux.relay_computer_use_activity(crate::computer_use_reaper::Source::Own, payload);
         }));
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {

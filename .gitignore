@@ -69,8 +69,10 @@ tmp-*/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 
-# Local dogfood scratch (screenshots, recordings) — never commit
-artifacts/
+# Local dogfood scratch (screenshots, recordings) — never commit. Keep this
+# anchored because macOS case-folding otherwise ignores tracked Artifacts/
+# source directories in nested packages.
+/artifacts/
 # ...except the Artifacts page's source.
 !/webviews/src/pages/artifacts/
 
@@ -116,6 +118,8 @@ tmux-*.log
 /Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/*.generated.swift
 # CmuxNextSidebar's, from cmux-tui/crates/cmux-layout-reducer (swift_ffi/sidebar.json), the same way.
 /Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/*.generated.swift
+# CmuxNextApp's, from cmux-tui/crates/cmux-app-workspace-creation (swift_ffi/workspace_creation.json), the same way.
+/Packages/macOS/CmuxNext/Sources/CmuxNextApp/*.generated.swift
 # The Swift design scale: the DesignScalePlugin build-tool plugin writes it into its work directory from
 # schemas/design-scale (gen-design-scale-swift.py --swift-out); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/DesignScale.generated.swift
@@ -183,3 +187,7 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+# Each linux-guard step's `inputs_from`, built by ci_steps.load (BUILT_INPUTS) and by `--write` for a look; never
+# committed (cmuxterm-hq RFD 0048). tests/test_generated_files_guard.py fails if git tracks a "build" output.
+/ci/test-reads.txt
+/ci/shell-guard-reads.txt

@@ -1,0 +1,23 @@
+{
+  "id": "terminal-dock-every-tab",
+  "title": "In a workspace of several terminal tabs, some attached and some still connecting, reattaching, offline or before the Mac's session, every tab shows its key row and composer whichever way it is reached: launched onto, swiped to, its chip tapped, picked in the grid, the quick slide dock, New Tab and back, back from the background, a reconnect, the cold launch's sessions arriving, and a swipe with the keyboard up",
+  "source": ["regression:terminal-dock-every-tab", "pr:74240"],
+  "kit": ["CmuxMobileTerminalTests/TerminalShowsCacheTests"],
+  "ui": ["TerminalTabDockUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalConnectingView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/KeyBarClipping.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+TerminalTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+TerminalChat.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlide.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripLanding.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "cmux-next-ios/UITests/TerminalTabDockUITests.swift"
+  ]
+}

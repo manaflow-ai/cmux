@@ -19,20 +19,15 @@ extension SidebarPriorityFeed {
                                    if let services { SidebarPriorityRowActions.perform(action, in: services.registry) }
                                },
                                toggleShown: { [weak services] in _ = services?.registry.perform(Self.toggleAction, invocation: ActionInvocation(origin: .user)) },
-                               openedSessions: { [weak services] in
-                                   guard let tabs = services?.agentTabs else { return [] }
-                                   return Set(tabs.listTabsScoped().compactMap { tabs.sessions[tabs.tabKey($0.key, machine: $0.machine)] ?? $0.record.session })
-                               },
+                               isOpened: { AgentPriorityChats.app.openedSessions.contains($0, machine: $1) },
                                openSession: { [weak services] id in if let services { Self.open(session: id, services: services) } }),
                   chats: .app)
     }
 
-    /// Opens a row's chat: the tab that shows it here, else the tab of the other machine's tree
-    /// the row came from (its chat runs there), else a new tab here (the `cmux://session/<id>` path).
+    /// Opens a row's chat on the machine that supplied the retained row, else a new tab here (the
+    /// `cmux://session/<id>` path).
     static func open(_ lane: AgentActivityLane, services: AppServices) {
-        if services.agentTabs.tab(showing: lane.id) == nil, let tab = AgentPriorityChats.app.remoteTab(showing: lane.id),
-           services.revealTab(tab) { return }
-        services.agentActivityPage.jump(to: lane)
+        services.agentActivityPage.jump(to: lane, target: AgentPriorityChats.app.openTarget(for: lane.id))
     }
 
     /// Opens an archived chat no lane lists (a closed one): the tab that shows it, else the
@@ -53,10 +48,24 @@ extension SidebarPriorityFeed {
             try AppearanceHandlers.requireUnmanaged(SidebarPriorityViewSetting.shownPath, context)
             context.writeSetting("toggle priority view", SidebarPriorityViewSetting.shownPath, .bool(!preferences().priorityViewShown))
         }
-        let machines = context.services.machines
-        AgentPriorityChats.app.machines = .init(remote: { [weak machines] in machines?.priorityMachines ?? [] },
-                                                peer: { [weak machines] in machines?.machineName(peer: $0) },
-                                                local: { nil }) // This Mac's rows gain its name with `sidebar.showLocalMachine` (#22763).
+        let machines = context.services.machines, services = context.services
+        // The Priority view's open sessions, by session (one observation per tab, never a walk of every tab): a tab's page's session, else its record's.
+        AgentPriorityChats.app.openedSessions.follow(tabs: { [weak machines] in
+            machines?.daemons.flatMap(\.store.liveTabs) ?? []
+        }, opened: { [weak services] tab in
+            guard let services, let record = tab.agentSession else { return .init() }
+            let machine = services.machines.daemon(forTab: tab).machineID
+            let key = services.agentTabs.tabKey(tab.id, machine: machine)
+            return .init(machine: machine, session: services.agentTabs.sessions[key] ?? record.session)
+        })
+        AgentPriorityChats.app.machines = .init(
+            remote: { [weak machines] in machines?.priorityMachines ?? [] },
+            peer: { [weak machines] in machines?.machineName(peer: $0) },
+            local: { nil }, localID: { MachineRegistry.localID },
+            peerID: { [weak machines] in machines?.machineID(peer: $0) },
+            localTab: { [weak services] id, machine in
+                services?.agentTabs.tab(showing: id, where: { _, candidate in machine == nil || candidate == machine })
+            })
         SidebarPriorityRowActions(chats: .app, unavailable: { preferences().priorityViewEnabled ? nil : SidebarPriorityPanel.unavailableReason }).bind(into: registry)
         AgentNeedsInputJump(chats: .app, tabs: { AgentNeedsInputJump.tabs(of: context.services.daemon.store) })
             .bind(into: registry, open: { Self.open($0, services: context.services) }, reveal: { _ = context.services.revealTab($0) })

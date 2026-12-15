@@ -21,13 +21,13 @@ check() {
   out=$(run) || status=$?
   [[ $status -eq 2 ]] || { printf 'FAIL: %s exited %s on a non-fleet host (want 2):\n%s\n' "$script" "$status" "$out"; exit 1; }
   [[ ! -e "$TMP/ran" ]] || { echo "FAIL: $script started a build on a non-fleet host"; exit 1; }
-  grep -q "$script runs only on the build fleet" <<<"$out" || { printf 'FAIL: %s message does not say fleet only:\n%s\n' "$script" "$out"; exit 1; }
-  grep -qF "$ci_job" <<<"$out" || { printf 'FAIL: %s message does not name its CI job %s:\n%s\n' "$script" "$ci_job" "$out"; exit 1; }
+  grep -q "$script runs only on the build fleet" < <(printf '%s\n' "$out") || { printf 'FAIL: %s message does not say fleet only:\n%s\n' "$script" "$out"; exit 1; }
+  grep -qF "$ci_job" < <(printf '%s\n' "$out") || { printf 'FAIL: %s message does not name its CI job %s:\n%s\n' "$script" "$ci_job" "$out"; exit 1; }
   # On the fleet or a GitHub runner the guard lets the script continue; it
   # may fail later on the stubs, but never with the guard's exit 2 message.
   for env_var in CMUX_CI_STEP_KEY=k1 GITHUB_ACTIONS=true; do
     out=$(run "$env_var") || true
-    if grep -q "runs only on the build fleet" <<<"$out"; then
+    if grep -q "runs only on the build fleet" < <(printf '%s\n' "$out"); then
       printf 'FAIL: %s refused with %s:\n%s\n' "$script" "$env_var" "$out"; exit 1
     fi
   done

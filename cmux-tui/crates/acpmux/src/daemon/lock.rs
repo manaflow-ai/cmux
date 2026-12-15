@@ -67,7 +67,7 @@ impl LockHeld {
     /// this process's socket) when they are not the defaults.
     fn status_command(&self) -> String {
         let mut env = Vec::new();
-        if let Some(socket) = std::env::var_os("ACPMUX_SOCKET").filter(|v| !v.is_empty()) {
+        if let Some(socket) = crate::config::env_path("ACPMUX_SOCKET").filter(|v| !v.is_empty()) {
             env.push(format!("ACPMUX_SOCKET={}", shell_word(&socket.to_string_lossy())));
         }
         let home = self.path.parent().unwrap_or(Path::new("."));
@@ -117,11 +117,8 @@ fn holder_pid(file: &std::fs::File) -> Option<u32> {
     if pid <= 0 {
         return None;
     }
-    // SAFETY: signal 0 sends nothing; it only asks whether the process exists. EPERM: it does,
-    // as another user's.
-    let alive = unsafe { libc::kill(pid, 0) } == 0
-        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-    alive.then_some(pid as u32)
+    // A zombie (exited, not reaped yet) holds nothing: it is not the holder.
+    cmux_process::pid::alive(pid).then_some(pid as u32)
 }
 
 #[cfg(unix)]
@@ -217,7 +214,14 @@ pub(super) fn lock_has_live_holder(path: &Path) -> bool {
 #[cfg(unix)]
 fn record_pid(file: &std::fs::File) {
     use std::os::unix::fs::FileExt;
-    let pid = format!("{}\n{}\n", std::process::id(), crate::config::socket_path().display());
+    // Third line: the daemon's cgroup (Linux), which a one-shot CLI call joins
+    // (`daemon_priority::cli_join_daemon`); empty elsewhere.
+    let pid = format!(
+        "{}\n{}\n{}\n",
+        std::process::id(),
+        crate::config::socket_path().display(),
+        crate::daemon_priority::own_cgroup().unwrap_or_default()
+    );
     if file.set_len(0).is_ok() {
         let _ = file.write_at(pid.as_bytes(), 0);
     }
@@ -229,6 +233,14 @@ fn record_pid(file: &std::fs::File) {
 pub(super) fn holder_socket(path: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// The cgroup the holder of the lock at `path` recorded ([`record_pid`]); like the socket, a
+/// claim: read it only while [`live_holder_pid`] says the holder runs.
+#[cfg(unix)]
+pub(crate) fn holder_cgroup(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().nth(2).map(str::trim).filter(|s| s.starts_with('/')).map(str::to_owned)
 }
 
 #[cfg(unix)]
@@ -310,13 +322,12 @@ pub enum Exited {
     StillHeld,
 }
 
-/// Whether the process `pid` exists (signal 0; EPERM: it does, as another user's).
+/// Whether the process `pid` runs (EPERM: it does, as another user's). A zombie does not: the
+/// stopped daemon that exited and that its supervisor has not reaped yet is gone, so the restart
+/// starts its successor at once instead of waiting out the whole start budget.
 #[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 sends nothing; it only asks whether the process exists.
-    let rc = unsafe { libc::kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 /// Wait, at most `budget`, for the daemon `old` (the lock's holder before the stop) to exit. A

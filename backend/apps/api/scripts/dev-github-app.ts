@@ -28,7 +28,9 @@ export const SECRETS_FILE = join(homedir(), ".secrets", "cmux-next-integrations-
 /**
  * What the code asks GitHub for, so the App must grant it (an installation token is never wider than the App):
  * - git credential and `cmux github gh` (cmux-host github_cli.rs): contents, pull_requests, issues write;
- *   checks, actions, statuses read; workflows write only when the team policy allows it (github-tokens.ts).
+ *   checks, actions, statuses read. `workflows: write` is intentionally omitted from default permissions so org
+ *   admins are not asked for CI-secret takeover permissions on install (any opt-in deployment also gates it behind
+ *   the team policy `github.allowWorkflows` in github-tokens.ts).
  * - Chief comments (providers.ts github.issue.comment): issues write.
  * - The org admin check at link time (providers.ts requireOrgAdmin): members read.
  * - metadata read: every App has it.
@@ -46,8 +48,7 @@ export const PERMISSIONS = {
   merge_queues: "read",
   metadata: "read",
   pull_requests: "write",
-  statuses: "read",
-  workflows: "write"
+  statuses: "read"
 } as const
 
 /**

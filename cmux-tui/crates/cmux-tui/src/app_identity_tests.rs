@@ -99,6 +99,41 @@ fn a_stale_pre_move_socket_override_reaches_the_moved_app() {
     assert_eq!(nightly(&before).control_socket(home.path()), before, "a live override wins");
 }
 
+/// A Chief's agent names the app through the Chief home's link
+/// (`<chief home>/state/app.sock`). NIGHTLY 80852 quit at 2026-12-03 22:25:44
+/// and removed the link (it pointed at its socket path); NIGHTLY 28237 took
+/// that path 3 s later but publishes the link only when Home opens, so every
+/// app command of the Chief's agents failed "no cmux app is running at
+/// .../state/app.sock" until 00:41. A gone or dangling Chief link reaches the
+/// build's own live socket; a live link, and any other missing override (a
+/// relay), still win.
+#[cfg(unix)]
+#[test]
+fn a_gone_chief_app_link_reaches_the_builds_own_app() {
+    let home = tempfile::tempdir().unwrap();
+    let own = home.path().join(".local/state/cmux-next/cmux-nightly.sock");
+    let state = home.path().join(".cmux/chief/default/state");
+    std::fs::create_dir_all(&state).unwrap();
+    let link = state.join("app.sock");
+    let nightly = |over: &Path| {
+        AppIdentity::new(Some("com.cmuxterm.app.nightly".to_owned()), None, Some(over.to_owned()))
+    };
+    // No app at all: the link is the answer (and the error names it).
+    assert_eq!(nightly(&link).control_socket(home.path()), link);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, b"").unwrap();
+    assert_eq!(nightly(&link).control_socket(home.path()), own, "gone link");
+    std::os::unix::fs::symlink(home.path().join("gone/cmux-debug-x.sock"), &link).unwrap();
+    assert_eq!(nightly(&link).control_socket(home.path()), own, "dangling link");
+    std::fs::remove_file(&link).unwrap();
+    let other = home.path().join(".local/state/cmux-next/cmux-debug-x.sock");
+    std::fs::write(&other, b"").unwrap();
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    assert_eq!(nightly(&link).control_socket(home.path()), link, "a live link wins");
+    let relay = home.path().join("relay/app.sock");
+    assert_eq!(nightly(&relay).control_socket(home.path()), relay, "not a Chief link");
+}
+
 #[test]
 fn daemon_session_matches_the_app_launcher() {
     assert_eq!(
@@ -221,4 +256,30 @@ fn a_link_to_the_bundled_cli_finds_its_app() {
     let identity = AppIdentity::detect(|_| None, Some(&brew.join("cmux"))).unwrap();
     assert_eq!(identity.bundle_id.as_deref(), Some("com.cmuxterm.app.nightly"));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_shells_cmux_starts_its_apps_own_session_in_the_apps_state_dir() {
+    use super::app_owner_state_dir_with;
+    let home = Path::new("/Users/u");
+    let vars = |pairs: &'static [(&'static str, &'static str)]| {
+        move |key: &str| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+    };
+    const NIGHTLY: &[(&str, &str)] = &[("CMUX_BUNDLE_ID", "com.cmuxterm.app.nightly")];
+    // The NIGHTLY's own session: the app's `cmux-next/tags/nightly/tui`, the
+    // directory its DaemonLauncher gives the owner, never cmux-tui's root.
+    assert_eq!(
+        app_owner_state_dir_with(vars(NIGHTLY), None, home, "cmux-app-nightly"),
+        Some(home.join("Library/Application Support/cmux-next/tags/nightly/tui"))
+    );
+    // Another session keeps cmux-tui's default root.
+    assert_eq!(app_owner_state_dir_with(vars(NIGHTLY), None, home, "work"), None);
+    // The app's own variable wins (the app passes it).
+    const GIVEN: &[(&str, &str)] =
+        &[("CMUX_BUNDLE_ID", "com.cmuxterm.app.nightly"), ("CMUX_TUI_STATE_DIR", "/given")];
+    assert_eq!(app_owner_state_dir_with(vars(GIVEN), None, home, "cmux-app-nightly"), None);
+    // Release keeps cmux-tui's default root; no app, no directory.
+    const RELEASE: &[(&str, &str)] = &[("CMUX_BUNDLE_ID", "com.cmuxterm.app")];
+    assert_eq!(app_owner_state_dir_with(vars(RELEASE), None, home, "cmux-app"), None);
+    assert_eq!(app_owner_state_dir_with(vars(&[]), None, home, "cmux-app-nightly"), None);
 }

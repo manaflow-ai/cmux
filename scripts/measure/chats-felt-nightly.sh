@@ -138,6 +138,7 @@ if [ "$fleet" = 1 ]; then
   fargs=("--seconds=$seconds" "--cpu-json=$cpu_json")
   [ "$drive_scroll" = 1 ] && fargs+=("--drive-scroll")
   [ -n "${CHATS_FELT_SIZES:-}" ] && fargs+=("--sizes=$CHATS_FELT_SIZES")
+  [ -n "$vdisplay_line" ] && fargs+=("--vdisplay-line=$vdisplay_line")
   scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/chats-felt-fleet.py "$out/report.json" "${fargs[@]}"
   status=$?
   cleanup
@@ -183,7 +184,8 @@ try:
 except Exception as e:  # a host with no display answer still gets a report
     displays.append({"error": str(e)[:200]})
 facts["displays"] = displays
-facts["any_120hz"] = any((d.get("hz") or 0) >= 119 or d.get("promotion") for d in displays)
+facts["any_120hz"] = any((d.get("hz") or 0) >= 119 or d.get("promotion") for d in displays) \
+    or ((facts.get("vdisplay") or {}).get("refresh_ms") or 99) <= 8.4  # --vdisplay's display: system_profiler never lists it
 
 nightly = {"app": app or None}
 if app:

@@ -65,7 +65,10 @@
 # The attestation is first verified offline from the Sigstore bundle the publisher
 # uploads beside the manifest (CMUX_TUI_ATTEST_BUNDLE_BASE, default
 # <manifest origin>/cmux-tui-attestations, holds sha256-<manifest digest>.sigstore.json);
-# with no bundle, or one that does not verify, it asks GitHub's attestations API.
+# a bundle that verified is cached on the host (CMUX_TUI_ATTESTATION_CACHE, default
+# ~/Library/Caches/cmux/cmux-tui-attestations) and checked first next time. With no
+# bundle, or one that does not verify, it asks GitHub's attestations API, and on a
+# rate limit reads the same bundles without the token before waiting.
 # CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES (default 9) retries rate-limited `gh attestation verify`
 # before failing with a rate-limit error; CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS (default 60)
 # is the first wait, doubling to a 600 s cap: 65 minutes in total, past GitHub's hourly reset.
@@ -131,69 +134,171 @@ mkdir -p "$DEST_DIR"
 
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
+# The GitHub token's installation quota is shared by every workflow in the
+# repository; once it is spent (HTTP 403 "API rate limit exceeded for
+# installation"), `gh attestation verify` cannot list the manifest's attestations.
+# The attestations of a public repository are also readable without a token, on
+# the runner address's own budget, so fetch the Sigstore bundles that way and
+# verify each one offline with `gh attestation verify --bundle`. That checks the
+# same signer, repository and source commit against the Sigstore trust root as the
+# API lookup (which fetches these same bundles), so it admits nothing the lookup
+# would refuse; any failure here falls back to waiting out the quota.
+verify_attestation_bundles_anonymously() { # <owner/repo> <verify args...>
+  local repo="$1"; shift
+  local digest listing api="${GITHUB_API_URL:-https://api.github.com}" bundle n=0 i
+  digest="$(sha256_of "$MANIFEST")"
+  listing="$MANIFEST.attestations.json"
+  rm -f "$listing" "$MANIFEST".anon-*.sigstore.json
+  if ! curl --proto '=https' --tlsv1.2 -fsS --connect-timeout 10 --max-time 60 \
+      -A cmux-tui-installer -H 'Accept: application/vnd.github+json' \
+      -o "$listing" "$api/repos/$repo/attestations/sha256:$digest"; then
+    rm -f "$listing"
+    echo "warning: the unauthenticated attestation read failed too; waiting out the quota" >&2
+    return 1
+  fi
+  n="$(python3 -c '
+import json, sys
+attestations = json.load(open(sys.argv[1])).get("attestations") or []
+count = 0
+for attestation in attestations:
+    if isinstance(attestation.get("bundle"), dict):
+        json.dump(attestation["bundle"], open(f"{sys.argv[2]}-{count}.sigstore.json", "w"))
+        count += 1
+print(count)
+' "$listing" "$MANIFEST.anon" 2>/dev/null)" || n=0
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  rm -f "$listing"
+  for ((i = 0; i < n; i++)); do
+    bundle="$MANIFEST.anon-$i.sigstore.json"
+    if gh attestation verify "$MANIFEST" --bundle "$bundle" "$@" >&2; then
+      rm -f "$MANIFEST".anon-*.sigstore.json
+      echo "cmux-tui manifest attestation verified offline from a bundle read without the rate-limited token" >&2
+      return 0
+    fi
+  done
+  rm -f "$MANIFEST".anon-*.sigstore.json
+  echo "warning: no attestation bundle read without the token verified ($n read); waiting out the quota" >&2
+  return 1
+}
+
 # Fail closed: without a valid attestation nothing from the manifest is used, so
 # no binary it names is downloaded or executed.
-verify_manifest_attestation() {
+#
+# The Sigstore bundle is checked offline first (`gh attestation verify --bundle`
+# reads no GitHub API), so concurrent nightlies do not drain the App
+# installation quota: run 45583224796 failed all three legs on "API rate limit
+# exceeded for installation" while 7+ nightlies ran at once. Bundles come from,
+# in order: the attestation cache (keyed by manifest sha256; a bundle is still
+# verified every time, so a bad cache entry only falls through), the
+# digest-keyed bundle cmux-tui-artifacts.yml publishes under
+# cmux-tui-attestations/, then one API lookup whose bundle is cached for the next install.
+ATTESTATION_CACHE="${CMUX_TUI_ATTESTATION_CACHE:-$HOME/Library/Caches/cmux/cmux-tui-attestations}"
+ATTEST_ARGS=()
+attest_args() {
   local repo="${ATTEST_SIGNER_WORKFLOW%%/.github/*}"
-  local -a args=(--repo "$repo" --signer-workflow "$ATTEST_SIGNER_WORKFLOW")
+  ATTEST_ARGS=(--repo "$repo" --signer-workflow "$ATTEST_SIGNER_WORKFLOW")
+  [[ -n "$EXPECTED_COMMIT" ]] && ATTEST_ARGS+=(--source-digest "$EXPECTED_COMMIT")
+  return 0
+}
+verify_bundle_offline() { # <bundle>
+  [[ -s "$1" ]] || return 1
+  gh attestation verify "$MANIFEST" --bundle "$1" "${ATTEST_ARGS[@]}" >/dev/null 2>&1
+}
+cache_bundle() { # <source> <dest>
+  mkdir -p "$ATTESTATION_CACHE" 2>/dev/null || return 0
+  local tmp
+  tmp="$(mktemp "$ATTESTATION_CACHE/bundle.XXXXXX" 2>/dev/null)" || return 0
+  if cp "$1" "$tmp" 2>/dev/null && mv -f "$tmp" "$2" 2>/dev/null; then return 0; fi
+  rm -f "$tmp"
+  return 0
+}
+# Keep the bundle the API lookup just verified, so the next install of this
+# manifest on this host reads no API. Best effort: any failure only skips it,
+# and the cached bundle is verified again before every use.
+save_verified_bundle() { # <verify-json> <dest>
+  local bundle="$1.bundle"
+  if python3 -c '
+import json, sys
+bundle = json.load(open(sys.argv[1]))[0]["attestation"]["bundle"]
+if not isinstance(bundle, dict):
+    raise SystemExit(1)
+json.dump(bundle, open(sys.argv[2], "w"))
+' "$1" "$bundle" 2>/dev/null; then
+    cache_bundle "$bundle" "$2"
+  fi
+  rm -f "$bundle"
+  return 0
+}
+verify_manifest_attestation() {
   command -v gh >/dev/null 2>&1 || {
     echo "error: verifying the cmux-tui manifest attestation needs the GitHub CLI (gh); pass --allow-unattested only for local development" >&2
     exit 1
   }
-  local output status
-  [[ -n "$EXPECTED_COMMIT" ]] && args+=(--source-digest "$EXPECTED_COMMIT")
-  # Offline first: the publisher (cmux-tui-artifacts.yml, "Publish the manifest's
-  # Sigstore bundle") uploads the attestation bundle for the manifest's digest to
-  # <origin>/cmux-tui-attestations/sha256-<digest>.sigstore.json. Verifying that
-  # bundle checks the same signer, repository and source commit against the
-  # Sigstore trust root and makes no GitHub API call, so a spent installation
-  # budget cannot hold the install. Run 41150090913 (2026-10-31) sat 37 minutes in
-  # "Bundle the cmux-tui client" waiting out that budget with its compile done.
-  # A missing or rejected bundle falls through to the API lookup below, so a
-  # bundle never admits anything the lookup would refuse.
-  local digest origin bundle bundle_url
+  attest_args
+  local digest cached published origin bundle_url
   digest="$(sha256_of "$MANIFEST")"
+  cached="$ATTESTATION_CACHE/$digest.sigstore.json"
+  if verify_bundle_offline "$cached"; then
+    echo "cmux-tui manifest attestation verified offline from cached bundle $cached" >&2
+    return 0
+  fi
+  # The publisher (cmux-tui-artifacts.yml, "Publish the manifest's Sigstore
+  # bundle") uploads the bundle for the manifest's digest, write-once, to
+  # <origin>/cmux-tui-attestations/sha256-<digest>.sigstore.json. One short try:
+  # a commit published before bundles were is a plain 404. A missing or rejected
+  # bundle falls through to the API lookup below, so a bundle never admits
+  # anything the lookup would refuse.
   origin="${CMUX_TUI_ATTEST_BUNDLE_BASE:-$(printf '%s' "$MANIFEST_URL" | sed -E 's#^(https?://[^/]+)/.*#\1#')/cmux-tui-attestations}"
   bundle_url="$origin/sha256-$digest.sigstore.json"
-  bundle="$MANIFEST.sigstore.json"
-  rm -f "$bundle"
-  if DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$bundle_url" "$bundle" 0 2>/dev/null && [[ -s "$bundle" ]]; then
-    status=0
-    output="$(gh attestation verify "$MANIFEST" --bundle "$bundle" "${args[@]}" 2>&1)" || status=$?
-    rm -f "$bundle"
-    if [[ $status -eq 0 ]]; then
+  published="$MANIFEST.sigstore.json"
+  rm -f "$published"
+  if DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$bundle_url" "$published" 0 2>/dev/null; then
+    if verify_bundle_offline "$published"; then
       echo "cmux-tui manifest attestation verified offline from $bundle_url" >&2
+      cache_bundle "$published" "$cached"
+      rm -f "$published"
       return 0
     fi
-    printf '%s\n' "$output" >&2
     echo "warning: the published Sigstore bundle at $bundle_url did not verify; asking the GitHub attestations API instead" >&2
-  else
-    rm -f "$bundle"
   fi
+  rm -f "$published"
   # An exhausted GitHub API quota says nothing about the attestation, and
   # failing on it discards a signed nightly leg (run 37526635018). Retry only
   # that answer, with backoff (1, 2, 4, 8, then 10 minutes five times by
   # default: 65 minutes, past GitHub's hourly quota reset); any other failure
-  # is a verdict and stays final.
+  # is a verdict and stays final. Before each wait, read the bundles without
+  # the token (verify_attestation_bundles_anonymously): nightly run
+  # 47736886324 (2026-12-07) sat 26 minutes in these waits with the
+  # attestation readable all along.
   local delay="${CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS:-60}"
   local max_delay=600
   local retries="${CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES:-9}"
   local retries_left="$retries"
+  local output status json="$MANIFEST.verify.json"
   while :; do
     status=0
-    output="$(gh attestation verify "$MANIFEST" "${args[@]}" 2>&1)" || status=$?
+    output="$(gh attestation verify "$MANIFEST" "${ATTEST_ARGS[@]}" --format json 2>&1 >"$json")" || status=$?
     [[ -n "$output" ]] && printf '%s\n' "$output" >&2
-    [[ $status -eq 0 ]] && return 0
-    if [[ "$output" == *"rate limit"* ]]; then
-      if (( retries_left == 0 )); then
-        echo "error: the GitHub API rate limit did not reset after $retries retries, so the cmux-tui manifest attestation at $MANIFEST_URL could not be checked; retry the install later" >&2
-        exit 1
-      fi
+    if [[ $status -eq 0 ]]; then
+      save_verified_bundle "$json" "$cached"
+      rm -f "$json"
+      return 0
+    fi
+    if [[ "$output" == *"rate limit"* ]] && verify_attestation_bundles_anonymously "${ATTEST_SIGNER_WORKFLOW%%/.github/*}" "${ATTEST_ARGS[@]}"; then
+      rm -f "$json"
+      return 0
+    fi
+    if [[ "$output" == *"rate limit"* ]] && (( retries_left > 0 )); then
       echo "cmux-tui attestation lookup was rate-limited; retrying in ${delay}s ($retries_left retries left)" >&2
       sleep "$delay"
       retries_left=$((retries_left - 1))
       delay=$((delay * 2 > max_delay ? max_delay : delay * 2))
       continue
+    fi
+    rm -f "$json"
+    if [[ "$output" == *"rate limit"* ]]; then
+      echo "error: the GitHub API rate limit did not reset after $retries retries, so the cmux-tui manifest attestation at $MANIFEST_URL could not be checked; retry the install later" >&2
+      exit 1
     fi
     echo "error: no valid build-provenance attestation for the cmux-tui manifest at $MANIFEST_URL (signer $ATTEST_SIGNER_WORKFLOW)" >&2
     exit 1
@@ -395,6 +500,19 @@ trap 'rm -f "$MANIFEST_TMP"' EXIT
 download "$MANIFEST_URL" "$MANIFEST_TMP" 0
 mv -f "$MANIFEST_TMP" "$MANIFEST"
 trap - EXIT
+if [[ ( "$ARCH" == universal || "$ARCH" == x86_64 ) && "$MANIFEST_URL" == */manifest.json ]] &&
+    ! python3 -c 'import json,re,sys; v=(json.load(open(sys.argv[1])).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin",""); sys.exit(0 if isinstance(v,str) and re.fullmatch(r"[0-9a-f]{64}", v) else 1)' "$MANIFEST" 2>/dev/null; then
+  UNIV_URL="${MANIFEST_URL%/manifest.json}/manifest-universal.json"
+  UNIV_TMP="$(mktemp "$CACHE_DIR/manifest-univ.XXXXXX")"
+  if DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$UNIV_URL" "$UNIV_TMP" 0 2>/dev/null; then
+    MANIFEST_URL="$UNIV_URL"
+    MANIFEST="$CACHE_DIR/manifest.$(printf '%s' "$MANIFEST_URL" | shasum -a 256 | cut -c1-12).json"
+    mv -f "$UNIV_TMP" "$MANIFEST"
+    echo "note: using universal supplement manifest $MANIFEST_URL" >&2
+  else
+    rm -f "$UNIV_TMP"
+  fi
+fi
 if (( ALLOW_UNATTESTED )); then
   echo "warning: installing an unattested cmux-tui manifest from $MANIFEST_URL (--allow-unattested)" >&2
 else
@@ -406,7 +524,8 @@ if [[ -n "$EXPECTED_COMMIT" && "$COMMIT" != "$EXPECTED_COMMIT" ]]; then
   echo "error: cmux-tui manifest commit mismatch (expected $EXPECTED_COMMIT, got $COMMIT)" >&2
   exit 1
 fi
-BASE="${MANIFEST_URL%/manifest.json}"
+BASE="${MANIFEST_URL%/manifest-universal.json}"
+BASE="${BASE%/manifest.json}"
 # The rolling latest/ prefix is rewritten on every main push, so a slice fetched
 # a moment after the manifest can belong to a newer build and fail its checksum.
 # The publisher also stores every build under its commit, immutably; fetch the

@@ -183,8 +183,9 @@ impl HubCarrier {
     ) -> Option<KeptOpen> {
         // A private route first; else a punched connection (`hub_carrier_punch.rs`), which a
         // first dial never waits for: it starts one and rides the relay.
-        let path = match self.direct_address(daemon).await {
-            Some(address) => Path::Direct(address),
+        // A bulk dial may ride the calls lane's punched circuit (`PUNCHED_LANE`).
+        let (path, lane) = match self.direct_address(daemon).await {
+            Some(address) => (Path::Direct(address), lane),
             None => self.punch_path(daemon, lane)?,
         };
         let address = path;
@@ -217,6 +218,46 @@ impl HubCarrier {
                 miss(self);
                 *report = DialReport::default();
                 None
+            }
+        }
+    }
+
+    /// Open the `lane` kept circuit to `daemon` on the punched connection that just connected,
+    /// while the far side still waits for its handshake. The far side's acceptor gives a punched
+    /// connection `timings.handshake` (10 s) and drops it unhandshaken. Parked for the next dial,
+    /// which on a kept lane whose relay circuit is live comes minutes later, it was dead by then:
+    /// the far side logged "a circuit's handshake took over 10000 ms; dropped", the dial's open
+    /// failed, the miss held the machine off the punch (doubling to an hour), and every call rode
+    /// the relay although the punch had connected.
+    pub(super) async fn keep_punched(&self, daemon: &str, lane: CircuitLane) {
+        let slot = self.direct.kept.slot(daemon, lane);
+        let mut kept = slot.lock().await;
+        if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
+            return;
+        }
+        // A dial that took the punched connection first opened it already.
+        let (mux, said, _stages) = match self.open_kept(daemon, lane, Path::Punched).await {
+            Ok(opened) => opened,
+            Err(e) => {
+                tracing::info!("hub carrier punch: {daemon}'s kept circuit not opened now ({e})");
+                return;
+            }
+        };
+        match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok(Ok(Ok(()))) => {
+                tracing::info!("hub carrier punch: {daemon}'s {} circuit kept direct", lane.name());
+                self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
+                if kept.held {
+                    mux.hold();
+                }
+                kept.live = Some(mux);
+                kept.path = Some(Path::Punched);
+                kept.reopen_at = None;
+                kept.saved_since = None;
+            }
+            _ => {
+                mux.close().await;
+                self.direct.punch.miss(daemon);
             }
         }
     }
@@ -288,6 +329,9 @@ impl HubCarrier {
             self.timings.keepalive,
             self.timings.kept_idle,
         );
+        if stages.fell_back {
+            mux.fell_back(kept_fallback::REHOME_FIRST);
+        }
         Ok((mux, said, stages))
     }
 
@@ -313,6 +357,11 @@ impl HubCarrier {
     /// One pass of [`Self::keep_reopening`]: every machine at once, each slot locked while its
     /// circuit opens, so a dial to that machine waits on this open rather than racing it.
     pub async fn reopen_closed(&self) -> usize {
+        // While this VM is pausing (`pause_quiet.rs`), never reopen closed dialer circuits:
+        // outbound handshakes mid-pause prep would leave sockets open to wake the frozen VM.
+        if crate::pause_quiet::quiet() {
+            return 0;
+        }
         // Machines with nothing kept go first, so the map is only those with something to keep.
         self.kept.prune();
         self.direct.kept.prune();
@@ -329,7 +378,14 @@ impl HubCarrier {
                 self.reopen(&daemon, lane, &slot).await
             }))
             .await;
-        opened.into_iter().filter(|opened| *opened).count()
+        // A live circuit on a fallback relay, due a try at moving back: one pass, beside the
+        // reopens (`hub_carrier_kept_fallback.rs`).
+        let moved =
+            futures::future::join_all(self.kept.to_rehome().into_iter().map(
+                |(daemon, lane, slot)| async move { self.rehome(&daemon, lane, &slot).await },
+            ))
+            .await;
+        opened.into_iter().chain(moved).filter(|opened| *opened).count()
     }
 
     pub(super) async fn reopen(
@@ -493,3 +549,32 @@ impl HubCarrier {
         Ok(self.carry_plain(secure))
     }
 }
+
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+pub(super) fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+pub(super) const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";

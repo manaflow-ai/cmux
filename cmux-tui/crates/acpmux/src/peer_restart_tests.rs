@@ -551,3 +551,64 @@ async fn login_refused_link_end_is_auth() {
     );
     assert_eq!(crate::peer_link::link_end_class(false, true, true), ResumeErrorClass::Auth);
 }
+
+/// RFD 0082 path 5: a client polls `_acpmux/status` through a peer whose daemon is taken over.
+/// The read in flight when the old daemon closes with 1012 went unanswered and failed
+/// (`peer_disconnected`), on every take-over. It goes again on the next link and the next daemon
+/// answers it. A request that may not run twice still fails as before.
+#[tokio::test]
+async fn a_status_read_in_flight_at_a_restart_is_answered_by_the_next_daemon() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        // Connection 0 restarts on the status read, connection 1 on the other request, as an
+        // old daemon does with what it read before it stopped; later ones answer all.
+        for conn in 0u64.. {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let Ok(mut ws) = crate::server::accept_ws(stream).await else { return };
+                while let Some(Ok(frame)) = ws.next().await {
+                    let Frame::Text(text) = frame else { continue };
+                    let msg: Value = serde_json::from_str(&text).unwrap();
+                    let Some(id) = msg.get("id").cloned() else { continue };
+                    let cut = (conn == 0 && msg["method"] == crate::rpc::method::MUX_STATUS)
+                        || (conn == 1 && msg["method"] == "_test/write");
+                    if cut {
+                        let close =
+                            CloseFrame { code: CloseCode::Restart, reason: "update".into() };
+                        let _ = ws.send(Frame::Close(Some(close))).await;
+                        return;
+                    }
+                    let result = if msg["method"] == crate::rpc::method::MUX_WATCH {
+                        json!({"sessions": []})
+                    } else {
+                        json!({"pid": conn})
+                    };
+                    let line = Message::ok(id, result).to_line();
+                    if ws.send(Frame::Text(line.trim_end().to_owned().into())).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let (tx, mut notices) = mpsc::channel(64);
+    let peer = Peer::new("box", &format!("ws://127.0.0.1:{port}"), None, None, tx);
+    let running = tokio::spawn(peer.clone().run());
+    while !matches!(next_notice(&mut notices).await, PeerNotice::Connected) {}
+    let status = tokio::time::timeout(
+        Duration::from_secs(30),
+        peer.request(crate::rpc::method::MUX_STATUS, json!({})),
+    )
+    .await
+    .expect("answered within its bound");
+    assert_eq!(status.expect("the next daemon answers the read")["pid"], json!(1));
+    let write =
+        tokio::time::timeout(Duration::from_secs(30), peer.request("_test/write", json!({})))
+            .await
+            .expect("ended within its bound");
+    assert!(write.is_err(), "a request that may not run twice still fails: {write:?}");
+    peer.stop();
+    let _ = tokio::time::timeout(Duration::from_secs(10), running).await;
+    task.abort();
+}

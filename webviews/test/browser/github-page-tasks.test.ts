@@ -1,6 +1,7 @@
 // l10n-allow-file: gallery assertions, not shipped UI.
 // A checked task fills only its own box: an unchecked subtask under it stays empty, in a tight list
-// (the box straight in the item) and a loose one (the box in the item's paragraph).
+// (the box straight in the item) and a loose one (the box in the item's paragraph). The boxes are
+// the shared task mark (src/ui/TaskCheckbox.tsx), which carries its own state.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
@@ -39,11 +40,13 @@ await requireBrowserLane("github-page-tasks.test.ts", async () => {
       await page.locator(".gh-md").first().waitFor();
       const fills = await page.evaluate(() => {
         const host = document.querySelector(".gh-md")!;
-        const box = '<span class="gh-md-task"></span>';
+        const done = '<span class="gh-md-task is-checked cmux-markdown-checkbox"></span>';
+        const open = '<span class="gh-md-task cmux-markdown-checkbox"></span>';
         host.insertAdjacentHTML(
           "beforeend",
-          `<ul id="tight"><li data-task="done">${box}parent<ul><li data-task="open">${box}child</li></ul></li></ul>` +
-            `<ul id="loose"><li data-task="done"><p>${box}parent</p><ul><li data-task="open"><p>${box}child</p></li></ul></li></ul>`,
+          `<ul id="tight"><li data-task="done">${done}parent<ul><li data-task="open">${open}child</li></ul></li></ul>` +
+            `<ul id="loose"><li data-task="done"><p>${done}parent</p><ul><li data-task="open"><p>${open}child</p></li></ul></li></ul>` +
+            `<ul id="plain"><li data-task="open">${open}reference</li></ul>`,
         );
         const fill = (selector: string) => getComputedStyle(document.querySelector(selector)!).backgroundColor;
         return {
@@ -51,13 +54,17 @@ await requireBrowserLane("github-page-tasks.test.ts", async () => {
           tightChild: fill("#tight li li .gh-md-task"),
           looseParent: fill("#loose > li > p > .gh-md-task"),
           looseChild: fill("#loose li li .gh-md-task"),
+          open: fill("#plain .gh-md-task"),
         };
       });
+      // An open box keeps only its faint fill, never the checked parent's accent.
       const empty = "rgba(0, 0, 0, 0)";
       expect(fills.tightParent).not.toBe(empty);
       expect(fills.looseParent).not.toBe(empty);
-      expect(fills.tightChild).toBe(empty);
-      expect(fills.looseChild).toBe(empty);
+      expect(fills.open).not.toBe(empty);
+      expect(fills.tightParent).not.toBe(fills.open);
+      expect(fills.tightChild).toBe(fills.open);
+      expect(fills.looseChild).toBe(fills.open);
     } finally {
       await page.close();
     }

@@ -52,11 +52,16 @@
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
 # artifact cu-driver-eval.tgz holds cueval/results.jsonl and calls.jsonl (cmuxterm-hq
-# tools/fleet-reconcilers/cu_suite_ondemand.py runs and summarizes it).
+# tools/fleet-reconcilers/cu_suite_ondemand.py runs and summarizes it). cu_cli=SHA (a full sha) builds
+# acpmux at that commit on this worker (arena/build-engines.sh cu-cli) and the agent's Computer Use MCP
+# server is its `computer-use-mcp` instead of the Nightly's `cmux computer-use mcp`: the same bridge, which
+# answers tools/list from the catalog compiled into it (cmux-computer-use src/tools.rs), so a tool
+# description change at SHA reaches the agent. Calls still run in the Nightly's worker (cmux Helper.app's
+# cmux-screen-sharing links the engine), so an engine behaviour change needs a Nightly that has it.
 set -uo pipefail
 started_at=$(date +%s)
 base_url="" suite=probe reps=3 drivers="cmux-cua,cua-driver-0.38.0" bench=preflight condition=background tasks="" waive=""
-arms="" harness="" arena_tasks="" cu_fast="" cu_rewrite="" chief_desktop="" budget_s=7200
+arms="" harness="" arena_tasks="" cu_fast="" cu_rewrite="" chief_desktop="" cu_cli="" budget_s=7200
 for arg in "$@"; do
   case "$arg" in
     base_url=*) base_url="${arg#base_url=}" ;;
@@ -73,13 +78,15 @@ for arg in "$@"; do
     cu_fast=*) cu_fast="${arg#cu_fast=}" ;;
     cu_rewrite=*) cu_rewrite="${arg#cu_rewrite=}" ;;
     chief_desktop=*) chief_desktop="${arg#chief_desktop=}" ;;
+    cu_cli=*) cu_cli="${arg#cu_cli=}" ;;
     budget_s=*) budget_s="${arg#budget_s=}" ;;
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
 [[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency or cueval" >&2; exit 2; }
 [[ "$arms" =~ ^[a-z0-9.,-]*$ && "$arena_tasks" =~ ^[a-z0-9,-]*$ && "$harness" =~ ^[a-z0-9.,:-]*$ ]] || { echo "cu-driver-bench.sh: arms=, arena_tasks= and harness= are comma lists" >&2; exit 2; }
-for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop"; do [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cu-driver-bench.sh: an engine commit is a full sha" >&2; exit 2; }; done
+for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cu-driver-bench.sh: an engine commit is a full sha" >&2; exit 2; }; done
+[[ -z "$cu_cli" || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: cu_cli= is for suite=cueval" >&2; exit 2; }
 [[ "$budget_s" =~ ^[0-9]{4,5}$ ]] || { echo "cu-driver-bench.sh: budget_s= is the step's timeout in seconds" >&2; exit 2; }
 [[ "$bench" == preflight || "$bench" == run ]] || { echo "cu-driver-bench.sh: bench= is preflight or run" >&2; exit 2; }
 [[ "$condition" == background || "$condition" == foreground ]] || { echo "cu-driver-bench.sh: condition= is background or foreground" >&2; exit 2; }
@@ -141,7 +148,7 @@ if [[ -n "$base_url" ]]; then
 fi
 
 engines_out="$lume_home/arena/engines"
-if [[ "$suite" == arena || "$suite" == latency ]]; then
+if [[ "$suite" == arena || "$suite" == latency || -n "$cu_cli" ]]; then
   # The engines that are open PRs, built here (Xcode and Rust live on the worker, not the guest).
   note "STAGE engines"
   rm -rf "$engines_out"
@@ -150,6 +157,7 @@ if [[ "$suite" == arena || "$suite" == latency ]]; then
   [[ ",$arms," == *,cu-fast,* ]] && specs+=("cu-fast=${cu_fast:-$(pin arena engines cu-fast)}")
   [[ ",$arms," == *,cu-rewrite,* ]] && specs+=("cu-rewrite=${cu_rewrite:-$(pin arena engines cu-rewrite)}")
   [[ ",$arms," == *,chief-desktop,* ]] && specs+=("chief-desktop=${chief_desktop:-$(pin arena engines chief-desktop)}")
+  [[ -n "$cu_cli" ]] && specs+=("cu-cli=$cu_cli")
   (( ${#specs[@]} )) && bash "$here/arena/build-engines.sh" "$engines_out" "$lume_home/arena/cache" ${specs[@]+"${specs[@]}"} 2>&1 | tee "$out/engines.log"
 fi
 
@@ -299,7 +307,7 @@ KEYS = {"macos", "display", "sip", "xcode_tools", "swiftc", "brew", "python", "n
 guest = {}
 for line in open(sys.argv[1]):
     key, _, value = line.rstrip("\n").partition("=")
-    if key in KEYS:  # Lume's own log lines share this stream
+    if key in KEYS:  # Lume writes its own log lines to this stream too
         guest[key] = value
 print(json.dumps({**json.loads(sys.argv[8]), "schema": "cmux.cu-driver-bench.vm/1", "host": sys.argv[3],
                   "host_macos": sys.argv[2], "image": sys.argv[4], "digest": sys.argv[5], "lume_sha256": sys.argv[6],
@@ -395,7 +403,7 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
   retries=0 answered=0 started=$(date +%s)
   for wait_s in 15 30 60 0; do
     guest_n 'cd /tmp && env -i HOME="$HOME" USER="$USER" LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
-      perl -e "alarm shift; exec @ARGV" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
+      perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
       --strict-mcp-config --tools "" --no-session-persistence --max-turns 1 "Reply with the word OK."' >"$out/route-probe.txt" 2>&1
     if grep -qiw ok "$out/route-probe.txt" && ! grep -qiE 'error|529|overloaded' "$out/route-probe.txt"; then answered=1; break; fi
     grep -qiE '529|overloaded' "$out/route-probe.txt" || break
@@ -445,7 +453,7 @@ arena_budget=$(( started_at + budget_s - 300 - 600 - $(date +%s) ))
 # cueval reads the engine's default deny list from policy.rs (cueval/arms.py default_denied_apps).
 runner="" cueval_paths=()
 if [[ "$suite" == cueval ]]; then
-  eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks")
+  eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks" ${cu_cli:+"cu_cli=$cu_cli"})
   runner="CU_EVAL_RUNNER=scripts/measure/cu-driver-eval/cueval-guest.sh "
   cueval_paths=(evals/computer-use cmux-tui/crates/cmux-computer-use/src/policy.rs)
 fi
@@ -466,7 +474,7 @@ if ! git archive -o "$ab_tar" "$rev" "${archive_paths[@]}" 2>"$out/ab-archive.er
     { finish "could not copy the A/B into the guest"; exit 4; }
 fi
 guest 'rm -rf ~/cu-eval && mkdir -p ~/cu-eval && tar -x -C ~/cu-eval' <"$ab_tar" || { finish "could not copy the A/B into the guest"; exit 4; }
-if [[ ( "$suite" == arena || "$suite" == latency ) && -d "$engines_out" ]]; then
+if [[ ( "$suite" == arena || "$suite" == latency || -n "$cu_cli" ) && -d "$engines_out" ]]; then
   tar -c -C "$engines_out" . | guest 'mkdir -p ~/cu-eval/engines && tar -x -C ~/cu-eval/engines' || { finish "could not copy the engines into the guest"; exit 4; }
 fi
 start_ab() { guest_n "${runner}bash ~/cu-eval/scripts/measure/cu-driver-eval/guest-start.sh $rev $reps '$drivers'$eval_args" >>"$out/start.log" 2>&1; }

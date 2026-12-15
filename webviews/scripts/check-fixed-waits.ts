@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Fixed-wait ratchet: a test waits for a condition (an event, a DOM state, a painted frame), never a
@@ -298,6 +299,6 @@ if (import.meta.main) {
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-fixed-waits", shrank)) process.exitCode = 1;
   else console.log(`Fixed waits checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

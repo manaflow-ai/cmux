@@ -37,6 +37,9 @@
 #                              CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, pinned to
 #                              CMUX_NEXT_TOOL_PACKS_BASE_URL (default
 #                              https://files-next.cmux.com/tool-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS_TOOLS  space-separated tool names to split (default: tool-packs.py's
+#                              DEFAULT_TOOLS); NIGHTLY passes cmux-cloud-v2-bridge so the iPhone
+#                              host stays inside the app
 #   CMUX_SIGN_MODE             "all" (default) or "main-only" (re-seal only the
 #                              main bundle, keeping every nested signature).
 #
@@ -119,9 +122,11 @@ SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements
 
 # Effective app entitlements: the desired file reconciled against the embedded
 # provisioning profile. Deterministic, so every CMUX_SIGN_MODE pass agrees.
+# shellcheck source=codesign-parallel.sh
+source "$SCRIPT_DIR/codesign-parallel.sh"
 EFFECTIVE_APP_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-effective-entitlements.XXXXXX")"
 RECONCILE_SUMMARY="$(mktemp "${TMPDIR:-/tmp}/cmux-entitlements-summary.XXXXXX")"
-trap 'rm -f "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 APP_PROFILE="$APP_PATH/Contents/embedded.provisionprofile"
 if [[ -f "$APP_PROFILE" ]]; then
   python3 "$SCRIPT_DIR/reconcile-entitlements-with-profile.py" \
@@ -144,79 +149,111 @@ if [[ -d "$SYSTEM_EXTENSIONS_DIR" ]]; then
 fi
 
 if [[ "$SIGN_MODE" == "all" ]]; then
-  # 0-1. The cmux server launchd plists, then the CLI and private helpers.
-  "$SCRIPT_DIR/sign-cmux-bundle-helpers.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
-  # cmux-tui builds for SSH hosts. Notarization requires the macOS ones to be
-  # Developer ID signed; the script re-pins them in the bundled manifest.
-  "$SCRIPT_DIR/sign-cmux-tui-ssh-payloads.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
-
-  # 2. The Screen Sharing helper app ("<app> Helper.app" in Contents/Library, bundle-screen-sharing-helper.sh;
-  # plans/cmux-next/screen-sharing-helper.md): stamped for this app's final bundle id and name
-  # (nightly and RC rename the app after the build, and stable-next-identity.sh and
-  # nightly-next-legacy-identity.sh re-identify it), then signed as its own app with the
-  # hardened runtime and no entitlements. Its bundle id and team are what macOS keeps its
-  # Screen Recording and Accessibility grants under, so a grant survives every update.
-  # A helper re-stamped here drops its old CodeResources; the app's notarization covers
-  # its new signature.
-  if [[ "$SIGN_MODE" == "all" ]]; then
-    "$SCRIPT_DIR/cmux-next/bundle-screen-sharing-helper.sh" --stamp "$APP_PATH"
-    for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
-      [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
-      echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
-    done
-  fi
-
-  # 3. Plugins. The Share extension (bundle-share-extension.sh) is stamped for this app's
-  # final bundle id, name and version first (nightly and RC rename the app after the build),
-  # then signed with the App Sandbox, without which macOS does not load an app extension.
+  # Stamp independent inner bundle metadata and prune Sparkle XPCs up front so
+  # the disjoint inner signing stages below only touch their own trees.
+  "$SCRIPT_DIR/cmux-next/bundle-screen-sharing-helper.sh" --stamp "$APP_PATH"
   if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
     "$SCRIPT_DIR/cmux-next/bundle-share-extension.sh" --stamp "$APP_PATH"
+  fi
+  other_frameworks=()
+  if [[ -d "$APP_PATH/Contents/Frameworks" ]]; then
+    "$SCRIPT_DIR/remove-sparkle-sandbox-xpc-services.sh" "$APP_PATH"
+    # Collect non-CEF frameworks before sign-cef.sh creates any temporary reuse staging dir.
+    while IFS= read -r -d '' framework; do
+      case "$(basename "$framework")" in
+        .*|"$CEF_FRAMEWORK_NAME"|libcmux_cef_shim.dylib|*" Helper.app"|*" Helper ("*").app") continue ;;
+      esac
+      other_frameworks+=("$framework")
+    done < <(find "$APP_PATH/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print0)
+  fi
+
+  # Cap nested helper/CEF worker fan-out when top-level stages run in parallel so
+  # concurrent Apple timestamp requests stay bounded.
+  stage_jobs="${CMUX_CODESIGN_JOBS:-6}"
+  case "$stage_jobs" in
+    ""|*[!0-9]*) stage_jobs=6 ;;
+    0) stage_jobs=1 ;;
+  esac
+  nested_jobs="$stage_jobs"
+  if [[ "$stage_jobs" -gt 1 && "$nested_jobs" -gt 4 ]]; then
+    nested_jobs=4
+  fi
+
+  cmux_codesign_parallel_init "$stage_jobs"
+
+  # 0-1. The cmux server launchd plists, then the CLI, private helpers, and SSH payloads.
+  sign_stage_helpers() {
+    CMUX_CODESIGN_JOBS="$nested_jobs" "$SCRIPT_DIR/sign-cmux-bundle-helpers.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
+    # cmux-tui builds for SSH hosts. Notarization requires the macOS ones to be
+    # Developer ID signed; the script re-pins them in the bundled manifest.
+    "$SCRIPT_DIR/sign-cmux-tui-ssh-payloads.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
+  }
+  cmux_codesign_parallel_run "helpers" sign_stage_helpers
+
+  # 2. The Screen Sharing helper app ("<app> Helper.app" in Contents/Library, bundle-screen-sharing-helper.sh;
+  # plans/cmux-next/screen-sharing-helper.md): stamped above for this app's final bundle id and name,
+  # then signed as its own app with the hardened runtime and no entitlements. Its bundle id and team are what
+  # macOS keeps its Screen Recording and Accessibility grants under, so a grant survives every update.
+  for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+    [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
+    echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
+    cmux_codesign_parallel_run "screen-helper:$(basename "$screen_helper")" \
+      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
+  done
+
+  # 3. Plugins. The Share extension (bundle-share-extension.sh) was stamped above for this app's
+  # final bundle id, name and version, then signed with the App Sandbox, without which macOS does
+  # not load an app extension.
+  if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
     while IFS= read -r -d '' plugin; do
       echo "==> signing plugin $(basename "$plugin")"
       if [[ "$(basename "$plugin")" == "$SHARE_EXTENSION" ]]; then
-        "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$SHARE_EXTENSION_ENTITLEMENTS" "$plugin"
+        cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
+          "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$SHARE_EXTENSION_ENTITLEMENTS" "$plugin"
       else
-        "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$plugin"
+        cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
+          "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$plugin"
       fi
     done < <(find "$APP_PATH/Contents/PlugIns" -mindepth 1 -maxdepth 1 -print0)
   fi
 
-  # 4. Frameworks. The Chromium engine first, with its own per-helper
-  # entitlements; --deep would re-sign its helpers without them.
+  # 4a. Embedded Chromium engine (CEF framework, shim, helpers) and remote browser host.
+  # The remote browser host links the app's CEF framework through a symlink, so it runs
+  # right after sign-cef.sh inside this stage.
   if [[ -d "$APP_PATH/Contents/Frameworks" ]]; then
-    "$SCRIPT_DIR/remove-sparkle-sandbox-xpc-services.sh" "$APP_PATH"
-    if [[ -d "$APP_PATH/Contents/Frameworks/$CEF_FRAMEWORK_NAME" ]]; then
-      echo "==> signing the Chromium engine (CEF framework, shim, helpers)"
-      "$SCRIPT_DIR/cmux-next/sign-cef.sh" "$APP_PATH" "$IDENTITY"
-      # Chromium on demand (plans/cmux-next/bundle-size-DESIGN.md 6.6): the
-      # signed engine leaves the app for a runtime pack, and the app gets its
-      # pin (Contents/Resources/cef-runtime.json) before step 5 seals it.
-      if [[ "${CMUX_NEXT_CEF_ON_DEMAND:-}" == 1 ]]; then
-        echo "==> moving the Chromium engine into its on-demand runtime pack"
-        "$SCRIPT_DIR/cmux-next/cef-runtime-pack.sh" split "$APP_PATH" \
-          "${CMUX_NEXT_CEF_RUNTIME_OUT:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_OUT}" \
-          --base-url "${CMUX_NEXT_CEF_RUNTIME_BASE_URL:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_BASE_URL}" \
-          --reuse-published
+    sign_stage_cef_and_rbh() {
+      local rb_host
+      if [[ -d "$APP_PATH/Contents/Frameworks/$CEF_FRAMEWORK_NAME" ]]; then
+        echo "==> signing the Chromium engine (CEF framework, shim, helpers)"
+        CMUX_CODESIGN_JOBS="$nested_jobs" "$SCRIPT_DIR/cmux-next/sign-cef.sh" "$APP_PATH" "$IDENTITY"
+        # Chromium on demand (plans/cmux-next/bundle-size-DESIGN.md 6.6): the
+        # signed engine leaves the app for a runtime pack, and the app gets its
+        # pin (Contents/Resources/cef-runtime.json) before step 5 seals it.
+        if [[ "${CMUX_NEXT_CEF_ON_DEMAND:-}" == 1 ]]; then
+          echo "==> moving the Chromium engine into its on-demand runtime pack"
+          "$SCRIPT_DIR/cmux-next/cef-runtime-pack.sh" split "$APP_PATH" \
+            "${CMUX_NEXT_CEF_RUNTIME_OUT:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_OUT}" \
+            --base-url "${CMUX_NEXT_CEF_RUNTIME_BASE_URL:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_BASE_URL}" \
+            --reuse-published
+        fi
       fi
-    fi
-    # The remote browser host (Contents/Helpers, embed-remote-browser-host.sh), after
-    # the app's CEF framework, which it links through a symlink: its five helper apps
-    # with CEF's per-helper entitlements (allow-jit for the plain, GPU and Renderer helpers, and disable-library-validation for the plain one, which loads the Widevine CDM), then the host
-    # app, all with the hardened runtime and a secure timestamp (rbh_sign).
-    for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
-      [[ -d "$rb_host" ]] || continue
-      echo "==> signing the remote browser host $(basename "$rb_host")"
-      ( source "$SCRIPT_DIR/cmux-next/remote-browser-host-layout.sh" && rbh_sign "$rb_host" "$IDENTITY" )
-    done
-    while IFS= read -r -d '' framework; do
-      case "$(basename "$framework")" in
-        "$CEF_FRAMEWORK_NAME"|libcmux_cef_shim.dylib|*" Helper.app"|*" Helper ("*").app") continue ;;
-      esac
+      for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
+        [[ -d "$rb_host" ]] || continue
+        echo "==> signing the remote browser host $(basename "$rb_host")"
+        ( CMUX_CODESIGN_JOBS="$nested_jobs" && export CMUX_CODESIGN_JOBS && source "$SCRIPT_DIR/cmux-next/remote-browser-host-layout.sh" && rbh_sign "$rb_host" "$IDENTITY" )
+      done
+    }
+    cmux_codesign_parallel_run "cef-and-rbh" sign_stage_cef_and_rbh
+
+    # 4b-pre. All other sibling frameworks under Contents/Frameworks/*.
+    for framework in ${other_frameworks[@]+"${other_frameworks[@]}"}; do
       echo "==> signing framework $(basename "$framework")"
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$framework"
-    done < <(find "$APP_PATH/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print0)
+      cmux_codesign_parallel_run "framework:$(basename "$framework")" \
+        "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$framework"
+    done
   fi
+
+  cmux_codesign_parallel_wait
 
   # 4b. Languages download on first use (CMUX-570). The resource bundles carry no signature of
   # their own (no _CodeSignature; language-packs.py refuses one that does), and .strings are not
@@ -243,7 +280,8 @@ if [[ "$SIGN_MODE" == "all" ]]; then
       echo "==> moving tools few people use into tool packs"
       python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
         "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
-        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}"
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
     fi
   fi
 fi
@@ -300,8 +338,8 @@ fi
 # The Chromium helpers that start pages, extensions and the GPU process can JIT.
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
+APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
 
 if [[ -n "$APP_ID" ]]; then
   [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {
@@ -328,11 +366,16 @@ fi
 # requests to macOS personal-information services. Keep this check next to the
 # signing step so a release cannot silently regress to the old denial behavior.
 SIGNED_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-signed-entitlements.XXXXXX")"
-trap 'rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$SIGNED_ENTITLEMENTS" || {
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
+
+# Every keychain access group the channel requests must reach the signature.
+# cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
+# a signature without it cannot read the shared item, and each update signs the person out.
+python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
 for entitlement in \
   com.apple.security.personal-information.addressbook \

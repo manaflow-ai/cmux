@@ -1267,3 +1267,136 @@ fn without_an_archive_the_clone_runs_as_before() {
     assert_eq!((code, record["status"].as_str()), (0, Some("cloned")), "{record}");
     assert!(!machine.0.join("home/archive").exists());
 }
+
+/// The machine's git cache (`cmux host git-cache serve`) on the repo step's path: the step reads
+/// no system config, so it names the proxy from the proxy's own include. Here the proxy is a
+/// `git` shim: the proxy's rewrite becomes `cache/` (bare repositories by `OWNER/REPO.git`), and
+/// a call with no proxy rewrite goes to `direct/`. Every call's argv lands in `home/git.log`.
+#[cfg(unix)]
+fn run_through_cache(
+    with_hold: bool,
+    cache_has_it: bool,
+    include: bool,
+) -> Option<(Machine, i32, serde_json::Value, String)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let machine = Machine::new(with_hold)?;
+    if !with_hold {
+        machine.cmux("#!/bin/sh\nexit 2\n");
+    }
+    let bare = |at: &str| {
+        let to = machine.0.join(at).join("o/r.git");
+        let made = std::process::Command::new("git")
+            .args(["clone", "-q", "--bare"])
+            .arg(machine.0.join("src"))
+            .arg(&to)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let allowed = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&to)
+            .args(["config", "uploadpack.allowFilter", "true"])
+            .status()
+            .unwrap();
+        assert!(allowed.success());
+    };
+    if cache_has_it {
+        bare("cache");
+    } else {
+        std::fs::create_dir_all(machine.0.join("cache")).unwrap();
+    }
+    bare("direct");
+    // git's own binary (its exec path), not a wrapper on the PATH that would run this shim again.
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "printf '%s/git' \"$(git --exec-path)\""])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let root = machine.0.display().to_string();
+    let shim = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{root}/home/git.log\"\nn=$#; via=0\n\
+         for a in \"$@\"; do\n  case \"$a\" in\n    url.http://127.0.0.1:*/github.com/.insteadOf=*) \
+         via=1; a=\"url.file://{root}/cache/.insteadOf=https://github.com/\" ;;\n  esac\n  \
+         set -- \"$@\" \"$a\"\ndone\nshift $n\n\
+         [ $via = 1 ] || set -- -c \"url.file://{root}/direct/.insteadOf=https://github.com/\" \"$@\"\n\
+         exec {} \"$@\"\n",
+        real.trim()
+    );
+    let git = machine.0.join("bin/git");
+    std::fs::write(&git, shim).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let include_path = machine.0.join("git-cache.gitconfig");
+    if include {
+        std::fs::write(
+            &include_path,
+            "# cmux git cache (managed, do not edit): written while the proxy listens, removed when it stops.\n\
+             [url \"http://127.0.0.1:47380/github.com/\"]\n\tinsteadOf = https://github.com/\n\
+             [url \"https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n\
+             [credential \"http://127.0.0.1:47380\"]\n\thelper = !true\n\tuseHttpPath = true\n",
+        )
+        .unwrap();
+    }
+    let step = Repo::new("o", "r")
+        .step()
+        .replace("/run/cmux/git-cache/gitconfig", &include_path.display().to_string());
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{inherited}", machine.0.join("bin").display());
+    let (code, record) = machine.run_step(&step, crate::machine_bootstrap::NO_SCRIPT, &path);
+    let log = std::fs::read_to_string(machine.0.join("home/git.log")).unwrap_or_default();
+    Some((machine, code, record, log))
+}
+
+#[cfg(unix)]
+/// Leo, 2026-12-01: "git carry and stuff we need to be using ours instead of plain git clone".
+/// A machine whose git cache listens clones the repository through it, head first and its fill
+/// too, with the cache's helper for the proxy's URL; the checkout's origin stays github.com.
+#[test]
+fn a_machine_with_its_git_cache_clones_and_fills_through_it() {
+    let Some((machine, code, record, log)) = run_through_cache(true, true, true) else { return };
+    assert_eq!(code, 0, "{record}\n{log}");
+    assert_eq!(
+        (record["status"].as_str(), record["git_cache"].as_bool()),
+        (Some("cloned"), Some(true)),
+        "{log}"
+    );
+    assert!(machine.checkout().join("lib/y.rs").is_file(), "the fill made the whole tree");
+    assert_eq!(machine.git(&["config", "remote.origin.url"]), "https://github.com/o/r.git");
+    let proxied = |verb: &str| {
+        log.lines().any(|line| {
+            line.contains("url.http://127.0.0.1:47380/github.com/.insteadOf=https://github.com/")
+                && line.contains("credential.http://127.0.0.1:47380.helper=!true")
+                && line.contains(verb)
+        })
+    };
+    assert!(proxied("clone"), "the clone goes through the cache: {log}");
+    assert!(proxied("sparse-checkout disable"), "so does the fill: {log}");
+}
+
+#[cfg(unix)]
+/// A cache that cannot serve the repository costs one try: the same path goes direct, as before.
+#[test]
+fn a_cache_that_cannot_serve_it_falls_back_to_the_direct_clone() {
+    let Some((machine, code, record, log)) = run_through_cache(false, false, true) else { return };
+    assert_eq!(code, 0, "{record}\n{log}");
+    assert_eq!(
+        (record["status"].as_str(), record["git_cache"].as_bool()),
+        (Some("cloned"), Some(false)),
+        "{log}"
+    );
+    assert!(machine.checkout().join("lib/y.rs").is_file());
+    assert!(log.contains("127.0.0.1:47380"), "the cache was tried first: {log}");
+}
+
+#[cfg(unix)]
+/// No running proxy (no include): nothing names it, and the clone is the direct one as before.
+#[test]
+fn without_a_running_cache_the_clone_is_direct() {
+    let Some((machine, code, record, log)) = run_through_cache(false, true, false) else { return };
+    assert_eq!(code, 0, "{record}\n{log}");
+    assert_eq!(record["git_cache"].as_bool(), Some(false));
+    assert!(machine.checkout().join("lib/y.rs").is_file());
+    assert!(!log.contains("127.0.0.1"), "{log}");
+}

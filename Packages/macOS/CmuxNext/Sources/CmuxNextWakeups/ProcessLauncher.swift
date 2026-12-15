@@ -33,7 +33,7 @@ public final class ProcessLauncher: Sendable {
     public func launch(_ process: Process, failed: @escaping @Sendable (any Error) -> Void = { _ in }) {
         prepare(process)
         queue.async {
-            OpenDescriptors.noteBudgetSoon()
+            OpenDescriptors.noteBudgetSoon(launching: process)
             do { try process.run() } catch { failed(error) }
         }
     }
@@ -52,7 +52,7 @@ public final class ProcessLauncher: Sendable {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             queue.async {
                 do {
-                    OpenDescriptors.noteBudgetSoon()
+                    OpenDescriptors.noteBudgetSoon(launching: process)
                     try process.run()
                     continuation.resume()
                 } catch {

@@ -227,8 +227,8 @@ test("a chat on peer huge-blue, opened on this Mac, names huge-blue, not this Ma
 test("a chat on this Mac names this Mac, Local", async () => {
   const { snapshot, row, native } = await machineRow(new Daemon("local", undefined, THIS_MAC));
   expect(snapshot.summary?.peer).toBeUndefined();
-  expect(row).toEqual(["local", THIS_MAC, translate("composer.envLocal")]);
-  expect(native).toEqual([THIS_MAC, translate("composer.envLocal")]);
+  expect(row).toEqual(["local", THIS_MAC, translate("place.thisMac")]);
+  expect(native).toEqual([THIS_MAC, translate("place.thisMac")]);
 });
 
 test("a chat two hops away names the far machine; one on the remote route's own machine names it", async () => {

@@ -3,8 +3,9 @@
 // reverting the app to the previous nightly was slow, sometimes did not work, and needed a better
 // UI. One entry names the build ("Go Back to nightly 4288034 from Nov 10"); "Other builds" opens
 // the last few, each with its date and first change. Three looks, `footer` ships.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { componentEntry } from "../../gallery/format";
+import { installScrollers, SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { createStrings } from "../shared/i18n";
 import type { GoBackLook } from "./GoBack";
 import table from "./generated/strings.json";
@@ -25,7 +26,7 @@ const data: UpdateHighlights = {
     {
       id: "restart",
       title: "Restart to Update opens the new build in about a second",
-      summary: null,
+      summary: "The update opens with your sessions and workspace ready.",
       category: "improved",
     },
     { id: "composer", title: "The composer keeps its height while a reply streams", summary: null, category: "fixed" },
@@ -40,6 +41,14 @@ const data: UpdateHighlights = {
     title: "Go Back to nightly 4288034 from Nov 10",
   },
 };
+
+const extraChanges: UpdateHighlights["items"] = [
+  { id: "tabs", title: "Pinned tabs stay visible in narrow windows", summary: null, category: "improved" },
+  { id: "search", title: "Search keeps the selected result in view", summary: null, category: "fixed" },
+  { id: "files", title: "Folders open from the Files page", summary: null, category: "fixed" },
+  { id: "keyboard", title: "Keyboard focus returns to the previous tab", summary: null, category: "fixed" },
+  { id: "notes", title: "Release notes remember where you left off", summary: null, category: "fixed" },
+];
 
 const builds: RecentBuildRow[] = [
   {
@@ -84,6 +93,30 @@ const builds: RecentBuildRow[] = [
   },
 ];
 
+const manyBuilds: RecentBuildRow[] = [
+  ...builds,
+  {
+    build: "4274811904401",
+    version: "1.0.0-nightly.4274811904401",
+    date: "2026-11-08",
+    installed: false,
+    kept: false,
+    switchable: true,
+    pulled: false,
+    titles: ["Tighten startup listener sizing and workspace wrapper admission"],
+  },
+  {
+    build: "4269304112201",
+    version: "1.0.0-nightly.4269304112201",
+    date: "2026-11-07",
+    installed: false,
+    kept: false,
+    switchable: true,
+    pulled: false,
+    titles: ["Use sparse checkout pattern for fast worktree clones"],
+  },
+];
+
 type State = { kind: "idle" } | { kind: "going"; build?: string } | { kind: "failed"; message: string };
 
 type Props = {
@@ -93,20 +126,41 @@ type Props = {
   /** No kept build: the entry is gone and only the list offers a way back (a download). */
   nothingKept?: boolean;
   theme?: "dark" | "light";
+  compact?: boolean;
+  many?: boolean;
 };
 
-function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark" }: Props) {
+function GoBackGallery({
+  look,
+  open,
+  state,
+  nothingKept = false,
+  theme = "dark",
+  compact = false,
+  many = false,
+}: Props) {
   const [strings] = useState(() => createStrings(table));
   const noop = () => undefined;
+  const rows = many ? manyBuilds : builds;
+  useEffect(() => {
+    const root = document.documentElement;
+    const hadFade = root.hasAttribute(SCROLLER_FADE_ATTRIBUTE);
+    root.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+    installScrollers(document);
+    return () => {
+      if (!hadFade) root.removeAttribute(SCROLLER_FADE_ATTRIBUTE);
+    };
+  }, []);
+  const width = compact ? 288 : 340;
   return (
-    <div className="wn-gallery-stage" style={{ colorScheme: theme, width: 360, padding: "var(--ds-space-2)" }}>
+    <div className="wn-gallery-stage" style={{ colorScheme: theme, width: width + 20, padding: "var(--ds-space-2)" }}>
       <div
         style={{
           // The hover card window beside the sidebar, 340 wide, as UpdatedNotes stands in it.
-          width: 340,
+          width,
           display: "flex",
           flexDirection: "column",
-          maxHeight: 460,
+          maxHeight: compact ? 320 : 460,
           borderRadius: "var(--ds-radius-control)",
           background: "var(--page-elevated)",
           boxShadow: "0 0 0 1px var(--page-separator)",
@@ -114,17 +168,21 @@ function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark" 
         }}
       >
         <UpdatedNotes
-          data={nothingKept ? { ...data, goBack: null } : data}
+          data={{
+            ...data,
+            goBack: nothingKept ? null : data.goBack,
+            items: compact ? [...data.items, ...extraChanges] : data.items,
+          }}
           strings={strings}
           actions={{
             openChangelog: noop,
             dismiss: noop,
             goBack: async () => null,
-            builds: async () => builds,
+            builds: async () => rows,
           }}
-          look="sections"
+          look="release"
           goBackLook={look}
-          goBackFixture={{ builds, open, state }}
+          goBackFixture={{ builds: rows, open, state }}
         />
       </div>
     </div>
@@ -159,9 +217,35 @@ export default componentEntry<Props>({
         await ctx.waitFor(() => ctx.document.querySelectorAll(".wn-goback-build").length === builds.length);
       },
     },
+    "footer-open-scrolling": {
+      note: "Six builds overflowing the list: the reserved composer scrollbar lane stays clear of the clickable rows and their Go back pills.",
+      props: { look: "footer", open: true, many: true },
+      play: async (ctx) => {
+        await ctx.waitFor(() => {
+          const list = ctx.document.querySelector<HTMLElement>(".wn-goback-builds");
+          return list != null && list.scrollHeight > list.clientHeight;
+        });
+      },
+    },
     "footer-light": {
       note: "The shipped look in the light theme, list open.",
       props: { look: "footer", open: true, theme: "light" },
+    },
+    "footer-capped": {
+      note: "A narrow, short popover with enough changes to scroll while Other builds and Go Back stay visible.",
+      props: { look: "footer", compact: true },
+      play: async (ctx) => {
+        await ctx.waitFor(() => {
+          const notes = ctx.document.querySelector(".wn-notes-scroll");
+          const footer = ctx.document.querySelector(".wn-goback");
+          return (
+            notes != null &&
+            footer != null &&
+            notes.scrollHeight > notes.clientHeight &&
+            notes.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top
+          );
+        });
+      },
     },
     "footer-failed": {
       note: "It did not run: the reason, in place, with what to do (here the kept copy failed its signature check, so the card offers the download).",

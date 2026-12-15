@@ -65,3 +65,19 @@ fn a_card_prints_the_latest_reply_not_the_prompt() {
     assert!(text.contains("  PRs       https://github.com/o/r/pull/1\n"), "{text}");
     assert!(text.contains("  last turn end_turn\n"), "{text}");
 }
+
+/// 2026-12-10: the id of a moved chat is on its source (closed) and its target (running);
+/// `session stop --purge SOURCE/NAME` took the running card and deleted the chat there.
+#[test]
+fn a_host_prefix_names_that_hosts_copy_not_the_live_one() {
+    let source =
+        json!({"host": "src-box", "status": "closed", "qualifiedSessionId": "src-box/id1"});
+    let target = json!({"host": "dst-box", "status": "idle", "qualifiedSessionId": "dst-box/id1"});
+    let both = [source, target];
+    assert_eq!(one_match("src-box/chat", &both).unwrap()["qualifiedSessionId"], "src-box/id1");
+    assert_eq!(one_match("dst-box/chat", &both).unwrap()["qualifiedSessionId"], "dst-box/id1");
+    // No prefix: the one live copy, as before.
+    assert_eq!(one_match("chat", &both).unwrap()["qualifiedSessionId"], "dst-box/id1");
+    // A prefix that is no host's (a name with a slash): the plain rule.
+    assert_eq!(one_match("a/b", &both).unwrap()["qualifiedSessionId"], "dst-box/id1");
+}
