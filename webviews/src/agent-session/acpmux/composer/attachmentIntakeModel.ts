@@ -704,7 +704,16 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         },
         {
           ready,
-          duplicate: settle,
+          duplicate: (index) => {
+            const id = shown[index]!.id;
+            if (!settle(index)) return;
+            // A stand-in marked duplicate must still settle its sendBehind promise so direct.ts never wedges aheadTail.
+            const behind = ahead.current.get(id);
+            if (behind) {
+              ahead.current.delete(id);
+              behind({ error: live.current.t("upload.notCompleted") });
+            }
+          },
           needsBytes: (indices) => {
             const ids = new Set(indices.filter(owns).map((index) => shown[index]!.id));
             setPending((chips) => chips.map((chip) => (ids.has(chip.id) ? { ...chip, resolvingPath: false } : chip)));
@@ -828,6 +837,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       },
   );
   // Composer going away: a chip still being made has nowhere to land, so it stops and whatever `make` answers later is dropped (its source too).
+  // Any stand-in sent ahead of an in-flight upload must also settle and signal cancellation so direct.ts never stays wedged on aheadTail.
   useEffect(
     () => () => {
       for (const [id, stop] of making.current) {
@@ -835,6 +845,15 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         stop?.();
       }
       making.current.clear();
+      if (ahead.current.size > 0) {
+        const message = live.current.t("upload.notCompleted");
+        for (const [id, resolve] of ahead.current) {
+          sources.current.delete(id);
+          resolve({ error: message });
+        }
+        ahead.current.clear();
+        for (const changed of cancellationListeners.current) changed();
+      }
     },
     [],
   );
