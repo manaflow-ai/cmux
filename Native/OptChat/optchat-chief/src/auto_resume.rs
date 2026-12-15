@@ -8,7 +8,14 @@
 //! - `Transient`: the model API failed (overloaded, 429, 5xx, a harness
 //!   that did not start). It is told to continue after a backoff
 //!   ([`ResumePolicy::backoff`]), at most [`ResumePolicy::max_attempts`]
-//!   times in a row.
+//!   times in a row. A capacity cut or an account's rate limit (429, 529,
+//!   the pool's "no non-exhausted accounts") ends by itself, so it is
+//!   waited out ([`waits_it_out`]): never used up, and never sooner than
+//!   the `retry after` the error names. Every wait is [`spread`] per
+//!   session, so sessions one outage cut together come back apart
+//!   (2026-12-15: four subagents cut by one 429 retried on the same
+//!   seconds, used up their three tries inside the 28-minute window the
+//!   error named, and stopped until the Chief restarted each by hand).
 //! - `Network`: the request never reached the model (connection lost,
 //!   fetch failed, DNS). No retry while offline: it waits until a
 //!   reachability probe of the model endpoint answers
@@ -253,7 +260,28 @@ pub fn classify_error(line: &str) -> StopKind {
 
 /// What to do with a run that ended as `kind` after `attempts` automatic
 /// continues in a row; `online` says whether the model endpoint answers now.
-/// `key` names the session, so sessions one outage cut together are told different waits.
+/// Whether a transient stop `reason` ends by itself: the model route had no
+/// capacity (529, 503, the pool's "no non-exhausted accounts") or the
+/// account's rate limit refused it (429). Its continue waits it out and
+/// never uses up the retries.
+pub fn waits_it_out(reason: &str) -> bool {
+    cmux_upstream_error::is_capacity(reason) || cmux_upstream_error::is_account_limit(reason)
+}
+
+/// `delay` plus up to a fifth more, the same for session `key` and
+/// `attempt` each time: sessions one outage cut together are told different
+/// waits, so they do not all come back at the moment it ends and empty the
+/// pool again.
+pub fn spread(delay: Duration, key: &str, attempt: u32) -> Duration {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (key, attempt).hash(&mut h);
+    let most = u64::try_from(delay.as_millis() / 5).unwrap_or(u64::MAX);
+    delay.saturating_add(Duration::from_millis(h.finish() % most.saturating_add(1)))
+}
+
+/// `key` names the session, so sessions one outage cut together are told
+/// different waits ([`spread`]).
 pub fn decide(
     kind: &StopKind,
     attempts: u32,
@@ -261,14 +289,14 @@ pub fn decide(
     online: bool,
     key: &str,
 ) -> Decision {
-    let _ = key;
     match kind {
         StopKind::Done | StopKind::UserStopped => Decision::Report { gave_up: None },
         StopKind::UsageLimit(reason) => Decision::Move {
             reason: reason.clone(),
         },
         StopKind::Transient(reason) => {
-            if attempts >= policy.max_attempts {
+            let outage = waits_it_out(reason);
+            if !outage && attempts >= policy.max_attempts {
                 return Decision::Report {
                     gave_up: Some(format!(
                         "{reason} (auto-resume gave up after {attempts} tries)"
@@ -276,10 +304,16 @@ pub fn decide(
                 };
             }
             let attempt = attempts + 1;
+            // Never sooner than the window the error names: a retry inside
+            // it is refused the same way.
+            let window = outage
+                .then(|| cmux_upstream_error::retry_after(reason))
+                .flatten()
+                .map_or(Duration::ZERO, |w| w.min(NETWORK_WAIT_MAX));
             Decision::Retry {
                 reason: reason.clone(),
                 attempt,
-                delay: policy.backoff(attempt),
+                delay: spread(policy.backoff(attempt).max(window), key, attempt),
             }
         }
         StopKind::Network(reason) => {
@@ -297,7 +331,7 @@ pub fn decide(
                 Decision::Retry {
                     reason: reason.clone(),
                     attempt,
-                    delay: policy.backoff(attempt),
+                    delay: spread(policy.backoff(attempt), key, attempt),
                 }
             } else {
                 Decision::WaitOnline {
@@ -608,17 +642,17 @@ mod tests {
     #[test]
     fn transient_retries_back_off_then_give_up() {
         let p = ResumePolicy::default();
-        let k = StopKind::Transient("API Error: 529 overloaded".into());
-        let delays: Vec<u64> = (0..3)
-            .map(|n| match decide(&k, n, &p, true, "a1") {
+        let k = StopKind::Transient("API Error: 500 internal server error".into());
+        for n in 0..3 {
+            match decide(&k, n, &p, true, "a1") {
                 Decision::Retry { delay, attempt, .. } => {
                     assert_eq!(attempt, n + 1);
-                    delay.as_secs()
+                    let base = p.backoff(attempt);
+                    assert!(delay >= base && delay <= base + base / 5, "{delay:?}");
                 }
                 other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(delays, vec![30, 60, 120]);
+            }
+        }
         assert!(matches!(
             decide(&k, 3, &p, true, "a1"),
             Decision::Report { gave_up: Some(_) }
