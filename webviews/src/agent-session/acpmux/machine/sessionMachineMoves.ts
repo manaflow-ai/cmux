@@ -4,7 +4,7 @@
 import { sayActionRefusal } from "../actionRefusal";
 import { callNative } from "../callNative";
 import { cloudV2Mover } from "../cloudV2Place";
-import { CONNECT_ACTIONS, type OffloadKind } from "../environments";
+import { CONNECT_ACTIONS, offloadReasonsOf, type OffloadKind } from "../environments";
 import { translate } from "../i18n";
 import type { HybridPin } from "../hybrid/hybridModel";
 import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybrid/machinePlace";
@@ -53,9 +53,22 @@ export function sessionMachineMoves(
         (error: unknown) => say?.(error instanceof Error ? error.message : String(error)),
       );
     },
-    moveTo: (machine) => void call("pane.moveToMachine", { machine, session }).catch(fail("composer.moveToMenu")),
+    moveTo: (machine) => {
+      // One writer: a second pick before the first one's reply would start a second move of the same chat.
+      if (movesInFlight.has(session)) {
+        say?.(translate("machineRow.moveInFlight"));
+        return;
+      }
+      movesInFlight.add(session);
+      void call("pane.moveToMachine", { machine, session })
+        .catch(fail("composer.moveToMenu"))
+        .finally(() => movesInFlight.delete(session));
+    },
   };
 }
+
+/// The chats whose Move to a Mac was sent and not yet answered (the app's `place` says "moving" only once it starts).
+const movesInFlight = new Set<string>();
 
 /// One entry of the machine menu as a flat list, for the native Session Info row's menu.
 export type MachineMenuEntry = { id: string; label: string; disabled?: boolean; checked?: boolean; run(): void };
@@ -128,15 +141,21 @@ export function machineMenuEntries(
       out.push({
         id: `place:${mode}`,
         label: t(MACHINE_PLACE_KEYS[mode as HybridPin]),
-        ...(machinePlaceOpen(mode, choices.blocked) ? {} : { disabled: true }),
-        run: () => choices.setPin(mode),
+        // The chat's own place is shown, not offered: picking it would do nothing.
+        ...(mode === choices.pin
+          ? { checked: true, disabled: true }
+          : machinePlaceOpen(mode, choices.blocked)
+            ? {}
+            : { disabled: true }),
+        run: () => (mode === choices.pin ? undefined : choices.setPin(mode)),
       });
   return out;
 }
 
-/// The device rows: where the chat runs now, checked, then every other connected Mac (Rust lists only connected ones),
-/// This Mac among them when the chat runs elsewhere. A pick is `pane.moveToMachine`; "move back" is the same list.
-/// None when there is nowhere to go, or the chat runs on Cloud, so the row stays plain.
+/// The device rows: where the chat runs now, checked and never an action, then every other connected Mac (Rust lists
+/// only connected ones), This Mac among them when the chat runs elsewhere. A pick is `pane.moveToMachine`, a move (the
+/// source is fenced off, `movedTo`), never a copy, so each row says Move to. "Move back" is the same list. None when
+/// there is nowhere to go, or the chat runs on Cloud, so the row stays plain.
 export function deviceEntries(
   { targets, where, name }: { targets: readonly HeaderMoveTarget[]; where: MachineChipWhere; name: string },
   actions: Pick<MachineChipActions, "moveTo">,
@@ -144,20 +163,81 @@ export function deviceEntries(
   localName: string | undefined,
   t: Translate,
 ): MachineMenuEntry[] {
-  // A Cloud chat moves nowhere from here: Cloud moves stay off (#76198).
   if (where.kind === "cloud") return [];
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   const home = where.kind !== "local" ? targets.filter((target) => target.kind === "local") : [];
   const others = [...home, ...otherMoveTargets(targets, where, name).filter((target) => target.kind === "ssh")];
   if (!others.length) return [];
-  const connected = t("composer.envConnected");
   return [
     { id: "device:here", label: name, checked: true, disabled: true, run: () => undefined },
-    ...others.map((target) => ({
-      id: `device:${target.id}`,
-      label: `${target.kind === "local" ? thisMac : target.label} · ${target.status || connected}`,
-      ...(moving || target.reason ? { disabled: true } : {}),
-      run: () => actions.moveTo(target.id),
-    })),
+    ...others.map((target) => {
+      const label = t("machineRow.moveTo", { machine: target.kind === "local" ? thisMac : target.label });
+      // A Mac the app says would refuse (Rust's fixed copy, e.g. "Sign in to Claude on studio-mac first") is greyed
+      // with that reason on the row, and a pick does nothing.
+      const off = moving || Boolean(target.reason);
+      return {
+        id: `device:${target.id}`,
+        label: target.reason ? `${label} · ${target.reason}` : label,
+        ...(off ? { disabled: true } : {}),
+        run: () => (off ? undefined : actions.moveTo(target.id)),
+      };
+    }),
+  ];
+}
+
+/// Entries that only say something: where the chat is, why nothing moves now, the last failure.
+const SAY_ONLY = new Set(["device:here", "failed", "busy"]);
+/// Entries that change where the chat runs; mid-turn they are refused.
+const changesMachine = (entry: MachineMenuEntry) => !SAY_ONLY.has(entry.id) && entry.id !== "cancel";
+
+/// Session Info's machine row menu, one decision for the native panel. Leo, 2026-12-15: "ok but the machine menu since
+/// cloud is feature flagged for now it should be like... it'd act like a fork button, right? so it entails more
+/// correctness". The rules:
+/// - An entry is listed only when it can work now. Cloud and AutoCloud (Move to Cloud, the place choices) follow
+///   `cloudRelease`, the flag every other Cloud surface reads; with it off the menu is the person's Macs.
+/// - A Mac row says Move to and runs the fenced move, one at a time (`sessionMachineMoves`).
+/// - Mid-turn every machine change is greyed under a line saying why: a move between turns loses nothing.
+/// - Where the chat runs is checked and does nothing.
+/// - With nothing that could ever be picked here, `undefined`: the row stays a plain label.
+export function sessionInfoMachineMenu(
+  input: {
+    place: PlaceState | undefined;
+    where: MachineChipWhere;
+    name: string;
+    localName: string | undefined;
+    targets: readonly HeaderMoveTarget[];
+    moves: readonly string[];
+    moveReasons: Readonly<Record<string, string>>;
+    /// A turn is running (the snapshot's `isWorking`).
+    working: boolean;
+    actions: MachineChipActions;
+    choices?: MachineChoices | undefined;
+  },
+  t: Translate,
+): MachineMenuEntry[] | undefined {
+  const cloudOn = releaseFlagOn("cloudRelease");
+  const { place, where, name, localName, targets, working, actions } = input;
+  const devices = { targets: targets.filter((target) => target.kind !== "cloud"), where, name };
+  const offloads = cloudOn ? offloadsOf(input.moves) : [];
+  const entries = cloudOn
+    ? machineMenuEntries(
+        {
+          onCloud: where.kind === "cloud",
+          place,
+          offloads,
+          offloadReasons: offloadReasonsOf(offloads, input.moveReasons),
+          actions,
+          localName,
+          devices,
+          ...(input.choices ? { choices: input.choices } : {}),
+        },
+        t,
+      )
+    : deviceEntries(devices, actions, place?.move?.state === "moving", localName, t);
+  if (!entries.some(changesMachine)) return undefined;
+  if (!working) return entries;
+  return [
+    { id: "busy", label: t("machineRow.waitForTurn"), disabled: true, run: () => undefined },
+    ...entries.map((entry) => (changesMachine(entry) ? { ...entry, disabled: true, run: () => undefined } : entry)),
   ];
 }

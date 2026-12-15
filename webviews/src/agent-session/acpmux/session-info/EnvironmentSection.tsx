@@ -27,12 +27,7 @@ import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
 import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
 import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo } from "./cloudRepositoryPickerModel";
-import {
-  type Summary,
-  REMOTE_CONTROL_ICON,
-  SESSION_INFO_MACHINE_MOVES,
-  SESSION_INFO_MACHINE_WORDS,
-} from "./environmentSectionModel";
+import { type Summary, REMOTE_CONTROL_ICON, SESSION_INFO_MACHINE_WORDS } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useMachineCard, useMachineName } from "../useMachineCard";
@@ -128,7 +123,7 @@ export function EnvironmentSection({
   cloudLook = "where",
   cloudToggleLook = "rainbow",
   machinePlaceLook = "menu",
-  machineMoves = SESSION_INFO_MACHINE_MOVES,
+  machineMoves: machineMovesProp,
   machineChooserLook,
   onSave,
   onOpenFolder,
@@ -158,7 +153,7 @@ export function EnvironmentSection({
   /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
   machinePlaceLook?: MachinePlaceLook;
   /// Whether the machine row offers moving the chat (its menu, the place choices, Runs On); off by default
-  /// (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+  /// (environmentSectionModel.ts `sessionInfoCloudMoves`).
   machineMoves?: boolean;
   /** The machine row menu's chooser look (MachineChip.tsx `MachineChooserLook`): gallery-only alternates; `list` ships. */
   machineChooserLook?: MachineChooserLook;
@@ -190,10 +185,7 @@ export function EnvironmentSection({
     () => cloudV2Machine(summary, t, machine.name ?? "", listed),
     [summary, t, machine.name, listed],
   );
-  const screenSharing = useScreenSharing(
-    summary?.sessionId,
-    v2Chat ? undefined : screenSharingKind(machine),
-  );
+  const screenSharing = useScreenSharing(summary?.sessionId, v2Chat ? undefined : screenSharingKind(machine));
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -205,6 +197,8 @@ export function EnvironmentSection({
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
   // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
   const cloudOn = useReleaseFlag("cloudRelease");
+  // The Cloud and AutoCloud moves follow the same flag (environmentSectionModel.ts `sessionInfoCloudMoves`).
+  const machineMoves = machineMovesProp ?? cloudOn;
   const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable && cloudOn);
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.

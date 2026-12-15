@@ -1,7 +1,8 @@
 // Runs On in the Environment list is a row like its neighbors (cmux#56150): the whole row opens the
 // menu and the choice is its muted end value, never a ghost pill, which drew WebKit's grey bezel with
 // a white border because the agent pane does not load ui.css.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { setExperimentSwitches } from "../../../experiments/switches";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "../i18n";
@@ -12,6 +13,8 @@ import { machineMenuEntries } from "../machine/sessionMachineMoves";
 import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
+
+afterEach(() => setExperimentSwitches({}));
 test("the machine row offers Local, AutoCloud and Cloud", () => {
   expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "auto", "cloud"]);
   expect(machinePlaceModes(["local", "auto"])).toEqual(["local", "auto"]);
@@ -238,7 +241,13 @@ test("the native row's menu is one choice list: Cloud is the move, so no separat
     translate,
   );
   expect(entries.map((entry) => entry.id)).toEqual(["place:local", "place:auto", "place:cloud"]);
-  expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
+  // Local is where the chat is: shown checked, no action. AutoCloud and Cloud are greyed without a plan.
+  expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual([
+    "place:local",
+    "place:auto",
+    "place:cloud",
+  ]);
+  expect(entries.find((entry) => entry.id === "place:local")?.checked).toBe(true);
   expect(ran).toEqual([]);
 });
 
@@ -309,9 +318,10 @@ test("the native row's menu names a move's destination and says why the last mov
   expect(failed[0]?.disabled).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: for now Session Info's machine row moves nothing. It names the
+// With cmux Cloud off by release flag (`cloudRelease`), the web row offers no Cloud or AutoCloud move: it names the
 // machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
-test("the shipped machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
+test("with Cloud off by release flag the machine row is no dropdown: the machine's name and This Mac or Cloud", () => {
+  setExperimentSwitches({ cloudRelease: false });
   const local = new JSDOM(
     renderToStaticMarkup(
       <EnvironmentSection
@@ -342,4 +352,20 @@ test("the shipped machine row is no dropdown: the machine's name and This Mac or
   expect(onCloud.querySelector('[data-menu="Machine"]')).toBeNull();
   expect(onCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
   expect(onCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
+});
+
+// The same flag on: the web row's click opens the machine menu, the Cloud and AutoCloud moves among its entries.
+test("with Cloud on by release flag the machine row opens the machine menu", () => {
+  setExperimentSwitches({ cloudRelease: true });
+  const doc = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  const trigger = doc.querySelector('[data-menu="Machine"]');
+  expect(trigger).not.toBeNull();
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
 });
