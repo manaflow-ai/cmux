@@ -102,8 +102,9 @@ public struct TabsKitNavigationState: Hashable, Sendable {
     public var isLoading: Bool
     /// Load progress 0...1 (the progress line along the capsule).
     public var progress: Double
-    /// The content is zoomed in past its minimum zoom. A slow pinch-in then
-    /// zooms the content instead of opening the tab grid.
+    /// The content is zoomed in past its minimum zoom. A pinch that starts
+    /// then zooms the content for its whole life instead of opening the tab
+    /// grid (`TabsDataSource.contentCanZoomOut` is the live read).
     public var isZoomedIn: Bool
     /// The page itself has back history (`canGoBack` may also mean Back leaves the tab).
     /// The history-style prototypes (`TabsKitHistoryStyle`) read it.

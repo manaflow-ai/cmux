@@ -51,12 +51,12 @@ impl EarlyOptions {
 /// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
 /// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
+pub(in crate::hub) struct EndGroupOnDrop(pub(in crate::hub) Option<i32>);
 
 #[cfg(unix)]
 impl EndGroupOnDrop {
     /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
+    pub(in crate::hub) fn disarm(&mut self) {
         self.0 = None;
     }
 }
@@ -149,8 +149,18 @@ mod tests {
         std::fs::write(routes_dir.join("openrouter-models.toml"), toml).unwrap();
         let mut env = std::collections::BTreeMap::new();
         apply_openrouter_route_env(Some(&routes_dir), root.path(), &mut env);
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["opencode", "acp"],
+            "family": "openrouter",
+            "env": env,
+        }))
+        .unwrap();
+        let cmd =
+            crate::agent::harness_command("openrouter", &profile, root.path(), None, None).unwrap();
+        let resolved: std::collections::BTreeMap<_, _> =
+            crate::agent::command_env(&cmd).into_iter().collect();
         assert_eq!(
-            env.get("OPENROUTER_API_KEY").map(String::as_str),
+            resolved.get("OPENROUTER_API_KEY").map(String::as_str),
             Some("sk-or-v1-test"),
             "probe must inject OPENROUTER_API_KEY from the saved Models connection route"
         );

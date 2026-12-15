@@ -205,7 +205,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "gemini" => "gemini",
         "copilot" | "github-copilot-cli" => "copilot login",
         // Muse's CLI owns its sign-in; the ACP adapter starts that CLI.
-        "muse" => "muse login",
+        "muse" | "muse-code" => "muse login",
         // Prime Agent names no login command: its own app's /login signs in.
         "prime" => "prime-agent",
         "opencode" => "opencode auth login",

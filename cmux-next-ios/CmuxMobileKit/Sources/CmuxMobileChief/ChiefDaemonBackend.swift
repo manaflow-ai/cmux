@@ -86,14 +86,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// upload on one connection is named by a message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient
 
-    /// A bytes channel on `link`: on the lane for large bodies when body routing is on
+    /// A bytes channel on `link`: on the lane for large bodies
     /// (``BodyRouting``), like a terminal composer's upload and a file preview, so a picture is
     /// last in the tunnel's order (keys, the tab on screen, the list, the other chats, then
     /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
-    /// V9: Chief's picture on Bulk in both arms). Off, or a Mac without the lane: the main
+    /// V9: Chief's picture on Bulk in both arms). A Mac without the lane: the main
     /// stream, as before.
-    public static func bytesChannel(on link: any MacLink, routed: Bool = BodyRouting.isOn) -> BytesChannel {
-        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs, routed: routed)) }
+    public static func bytesChannel(on link: any MacLink) -> BytesChannel {
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.

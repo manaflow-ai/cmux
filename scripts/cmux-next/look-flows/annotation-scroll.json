@@ -10,7 +10,7 @@
     {"chat": {"prompt": "Reply with these three sentences, each as its own paragraph: Uploads go out in chunks. A failed chunk is sent again before the next one starts. Retry uploads three times, then give up and show the error.", "expect": "Retry uploads", "harness": "claude", "timeout": 120, "show": true, "here": true}, "name": "A chat with a reply"},
     {"wait": 2.0},
     {"shot": "annotation-reply"},
-    {"look": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads", "nth": 1}, "timeout": 10}, "name": "Wait for the paragraph"},
+    {"look": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "timeout": 10}, "name": "Wait for the paragraph"},
     {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads", "nth": 1}, "count": 3}, "name": "Select the paragraph"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}, "name": "Wait for Add to chat"},
     {"wait": 1.0},

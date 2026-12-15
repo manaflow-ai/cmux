@@ -336,6 +336,19 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
                 self.assertIn("container", job, "RFD 0030 slots require the container hook")
 
+    def test_packed_slot_timeouts_cover_runner_placement(self) -> None:
+        # GitHub counts the container hook's placement wait against the job timeout.
+        # Match the slot's 17-minute cap and 10-minute minimum for running the steps.
+        for key, job in jobs():
+            if "cmux-ctl-linux-x64" not in str(job.get("runs-on", "")):
+                continue
+            timeout = str(job.get("timeout-minutes", ""))
+            if timeout.startswith("${{"):  # The performance planner computes its own budget.
+                continue
+            with self.subTest(job=key):
+                self.assertGreaterEqual(int(timeout), 17 + 10,
+                                        "allow time for runner placement before the job steps")
+
     def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
         signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
         self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
