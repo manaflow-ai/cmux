@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::seed;
+
 /// The chat's place mode, the control's three choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +248,9 @@ pub struct Flow {
     /// step that ran no CLI, or a flow kept before this field.
     #[serde(default)]
     pub phases: Vec<(Step, BTreeMap<String, u64>)>,
+    /// The bridging steps so far ([`Event::Bridge`], [`bridge`]): the folder copy's phases and counts.
+    #[serde(default)]
+    pub bridges: Vec<bridge::Kept>,
     /// A cancel the person asked for, honoured at the next step boundary when the step it was
     /// asked at was past cancelling.
     pub cancel_asked: bool,
@@ -280,6 +285,9 @@ pub enum Event {
     /// Where `step`'s time went (its CLI's answer, `cli::Answer::phases`): kept with the step,
     /// running or done, and shown in the view's `steps`. A second report for the step replaces it.
     Phases { step: Step, phases: BTreeMap<String, u64> },
+    /// A progress line of the work that carries the chat across (`cmux link seed push`'s, as
+    /// [`seed::parse`] read it), inside the running `step`: a bridging step ([`bridge`]).
+    Bridge { step: Step, progress: seed::Progress, at_ms: u64 },
 }
 
 /// What the app does after [`reduce`].
@@ -314,6 +322,7 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
                 step_started_ms: at_ms,
                 done: Vec::new(),
                 phases: Vec::new(),
+                bridges: Vec::new(),
                 cancel_asked: false,
                 outcome: None,
             }),
@@ -332,6 +341,14 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
             flow.phases.push((step, phases));
             (Some(flow), Next::Go)
         }
+        (Some(mut flow), Event::Bridge { step, progress, at_ms }) => {
+            // Only the running step's work: a late line of a step already left is dropped.
+            if step != flow.step {
+                return (Some(flow), Next::Ignore);
+            }
+            bridge::fold(&mut flow.bridges, step, progress, at_ms);
+            (Some(flow), Next::Go)
+        }
         (Some(mut flow), Event::Target { to }) => {
             flow.to = to;
             (Some(flow), Next::Go)
@@ -343,11 +360,13 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
             // A cancel asked while the last step could not stop is honoured here only if the new
             // step can still stop; once frozen the move runs out.
             if flow.cancel_asked && step.cancellable() {
+                bridge::close(&mut flow.bridges, at_ms);
                 flow.outcome = Some(Outcome::Cancelled { step: flow.step, at_ms });
                 return (Some(flow), Next::Stop);
             }
             let took = at_ms.saturating_sub(flow.step_started_ms);
             flow.done.push((flow.step, took));
+            bridge::close(&mut flow.bridges, at_ms);
             flow.step = step;
             flow.step_started_ms = at_ms;
             (Some(flow), Next::Go)
@@ -355,15 +374,18 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
         (Some(mut flow), Event::Live { at_ms }) => {
             let took = at_ms.saturating_sub(flow.step_started_ms);
             flow.done.push((flow.step, took));
+            bridge::close(&mut flow.bridges, at_ms);
             flow.outcome = Some(Outcome::Live { at_ms });
             (Some(flow), Next::Go)
         }
         (Some(mut flow), Event::Failed { reason, at_ms }) => {
+            bridge::close(&mut flow.bridges, at_ms);
             flow.outcome = Some(Outcome::Failed { step: flow.step, reason, at_ms });
             (Some(flow), Next::Go)
         }
         (Some(mut flow), Event::Cancel { at_ms }) => {
             if flow.step.cancellable() {
+                bridge::close(&mut flow.bridges, at_ms);
                 flow.outcome = Some(Outcome::Cancelled { step: flow.step, at_ms });
                 (Some(flow), Next::Stop)
             } else {
@@ -488,6 +510,9 @@ pub struct View {
     pub can_retry: bool,
     /// Each finished step's time, for the report and the probe.
     pub steps: Vec<StepTime>,
+    /// The bridging steps: the work that carries the chat across, inside its move step (the
+    /// folder copy's phases under `sync`), each with its counts and time.
+    pub bridges: Vec<bridge::Bridge>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -553,6 +578,7 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
                     .map(|(_, split)| split.clone()),
             })
             .collect(),
+        bridges: bridge::view(&flow.bridges, end_ms),
     }
 }
 
@@ -856,6 +882,7 @@ pub fn own_machine(session: &str, before: Option<&str>, machines: &[Machine]) ->
     }
 }
 
+pub mod bridge;
 pub mod failure;
 pub mod verdict;
 
