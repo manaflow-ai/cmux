@@ -67,6 +67,11 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -243,6 +248,11 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Print OIDC subject (no secret)
         shell: pwsh
         env:
@@ -400,7 +410,6 @@ jobs:
       # Laid before the join: the DNS restore below must be the step right after it
       # (tests/test_ci_macos_tailnet_keeps_dns.py), and the download needs no tailnet.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tailnet.outputs.existing == 'false'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -492,6 +501,11 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust

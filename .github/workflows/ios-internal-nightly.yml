@@ -97,6 +97,17 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Start the cmux TestFlight build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -468,6 +479,19 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      # A failure here only widens the note's range lookup to the run history;
+      # it must not fail the run (the trigger reads run conclusions).
       - name: Read the commit the newest processed build records
         id: asc
         continue-on-error: true
@@ -516,6 +540,18 @@ jobs:
           # The work tree is the script only; the next step fetches the
           # history git log reads over base..sha.
           sparse-checkout: scripts/ci
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      # A failed note never stops the upload: the signer then sends the first line only.
       - name: Write the note
         timeout-minutes: 10
         continue-on-error: true
@@ -619,6 +655,16 @@ jobs:
             exit 1
           }
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The builder ref supplies this selector even for old candidate SHAs.
       - name: Select Xcode
         env:
@@ -651,6 +697,24 @@ jobs:
           fi
           echo "$dir" >> "$GITHUB_PATH"
           "$bin" --version
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
+      # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
+      # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's
+      # runtime token (the artifact service download-artifact uses, outside the repository's shared REST
+      # budget; run 46284261962 lost 20 min to HTTP 403 job-list reads), and no REST read at all.
+      # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
+      # signing material exists yet.
       - name: Wait for the archive
         timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

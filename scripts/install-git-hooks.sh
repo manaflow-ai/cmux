@@ -170,7 +170,15 @@ sys.exit(128 - code if code < 0 else code)
         ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
 fi
 unset CMUX_HOOKS_INSTALL_LOCK_HELD
+install_overlay_files() {
+    "$PYTHON3_BIN" -I scripts/git-hooks/refresh_checks.py --repo "$REPO_ROOT" \
+        --install-overlay-files "$TRUSTED_HOOK_DIR" "$@" </dev/null
+}
 install_registry_modules() {
+    if [[ -f scripts/ci-infra-overlay ]]; then
+        install_overlay_files validate_test_execution_registry.py test_execution_registry.py workload_entrypoints.py --update-overlay
+        return
+    fi
     install -m 0644 scripts/ci/validate_test_execution_registry.py "$TRUSTED_HOOK_DIR/validate_test_execution_registry.py"
     install -m 0644 scripts/ci/test_execution_registry.py "$TRUSTED_HOOK_DIR/test_execution_registry.py"
     install -m 0644 scripts/ci/workload_entrypoints.py "$TRUSTED_HOOK_DIR/workload_entrypoints.py"
@@ -180,6 +188,12 @@ if (( REGISTRY_ONLY )); then
     install_registry_modules
     echo "==> Registry modules installed; hook wiring and other installed copies left unchanged."
     exit 0
+fi
+# Resolve the moved helpers before publishing a new hook that calls them.
+if [[ -f scripts/ci-infra-overlay ]]; then
+    install_registry_modules
+    install_overlay_files github_release_download.py deadline_http.py base_merge_warning.py ci_process_tree.py \
+        swift_build_break_lint.py workflow_job_bounds.py check_reusable_workflow_permissions.py
 fi
 install -m 0755 scripts/git-hooks/pre-commit "$TRUSTED_HOOK_DIR/pre-commit"
 install -m 0755 scripts/git-hooks/post-merge "$TRUSTED_HOOK_DIR/post-merge"
@@ -196,24 +210,20 @@ install -m 0644 scripts/cmux-next/prepush-gate.py "$TRUSTED_HOOK_DIR/cmux_next_p
 install -m 0644 scripts/git-hooks/refresh_checks.py "$TRUSTED_HOOK_DIR/refresh_checks.py"
 # The gate loads its git helper from its own folder (guardrails.py loads the snapshot's copy below).
 install -m 0644 scripts/cmux-next/git_batch.py "$TRUSTED_HOOK_DIR/git_batch.py"
-# ...and its lint-tool download fallback (shared with scripts/ci/base_red_excuse.py, which runs from scripts/ci alone).
-install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_release_download.py"
-# ...and the HTTP transport that fallback imports from beside itself.
-install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
-install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
-# ...and the bounded-run helper it imports from beside itself (the ci-infra overlay's copy does; a fixture
-# tree that copies only the hook's own files has none to install).
-if [[ -f scripts/ci/ci_process_tree.py ]]; then
-    install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
+if [[ ! -f scripts/ci-infra-overlay ]]; then
+    # Older checkouts still carry the helpers the hook imports from beside itself.
+    install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_release_download.py"
+    install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
+    install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+    if [[ -f scripts/ci/ci_process_tree.py ]]; then
+        install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
+    fi
+    if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
+        install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
+    fi
+    install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
+    install -m 0644 scripts/ci/check_reusable_workflow_permissions.py "$TRUSTED_HOOK_DIR/check_reusable_workflow_permissions.py"
 fi
-# ...and the Swift build-break lint its typecheck phase runs (a tree from before the lint has none to install).
-if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
-    install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
-fi
-# ...and the workflow job-bounds reader its JOB_BOUNDS_CHECK loads from beside itself.
-install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
-# ...and the reusable-workflow permission reader its REUSABLE_PERMS_CHECK loads from beside itself.
-install -m 0644 scripts/ci/check_reusable_workflow_permissions.py "$TRUSTED_HOOK_DIR/check_reusable_workflow_permissions.py"
 # The hooks are per clone: every worktree of it (main-based ones too) runs these copies. A push in another
 # worktree can run while this installs, so each install writes a new versioned copy and points the
 # cmux-next-checks symlink at it with one rename: the checks are never missing (a missing guardrails.py
@@ -255,7 +265,9 @@ if (( NAMESPACE_FIX )); then
     install -m 0755 scripts/lint_swift_namespaces.py "$TRUSTED_HOOK_DIR/lint_swift_namespaces.py"
     install -m 0644 scripts/swift_source_mask.py "$TRUSTED_HOOK_DIR/swift_source_mask.py"
 fi
-install_registry_modules
+if [[ ! -f scripts/ci-infra-overlay ]]; then
+    install_registry_modules
+fi
 install -m 0644 scripts/normalize-pbxproj.py "$TRUSTED_HOOK_DIR/normalize-pbxproj.py"
 # The one reader of the bun version webviews/package.json pins (pre-commit's vp bootstrap).
 install -m 0644 scripts/webviews_bun_version.py "$TRUSTED_HOOK_DIR/webviews_bun_version.py"
@@ -349,7 +361,17 @@ install -m 0755 scripts/merge-baseline.py "$MERGE_DRIVER_DIR/merge-baseline.py"
 install -m 0755 scripts/merge-daemon-capabilities.py "$MERGE_DRIVER_DIR/merge-daemon-capabilities.py"
 install -m 0755 scripts/merge-insertions.py "$MERGE_DRIVER_DIR/merge-insertions.py"
 install -m 0755 scripts/merge-cargo-lock.py "$MERGE_DRIVER_DIR/merge-cargo-lock.py"
-install -m 0644 scripts/ci/merge_main_resolver.py "$MERGE_DRIVER_DIR/ci/merge_main_resolver.py"
+install -m 0755 scripts/merge-workflow-overlay-if.py "$MERGE_DRIVER_DIR/merge-workflow-overlay-if.py"
+install -m 0644 scripts/git-hooks/refresh_checks.py "$MERGE_DRIVER_DIR/refresh_checks.py"
+# wt archives the literal install sources above from its trusted base. With no
+# worktree resolver in that archive, read the canonical overlay from the mirror.
+MERGE_RESOLVER_SOURCE="scripts/ci/merge_main_resolver.py"
+if [[ -f "$MERGE_RESOLVER_SOURCE" && ! -f scripts/ci-infra-overlay ]]; then
+    install -m 0644 "$MERGE_RESOLVER_SOURCE" "$MERGE_DRIVER_DIR/ci/merge_main_resolver.py"
+else
+    "${PYTHON3_BIN:-python3}" -I "$MERGE_DRIVER_DIR/refresh_checks.py" --repo "$GIT_COMMON_DIR" \
+        --install-overlay-files "$MERGE_DRIVER_DIR/ci" merge_main_resolver.py </dev/null
+fi
 install -m 0755 scripts/normalize-pbxproj.py "$MERGE_DRIVER_DIR/normalize-pbxproj.py"
 printf -v XCSTRINGS_DRIVER '/bin/bash %q %q %%O %%A %%B %%P %%L' \
     "$TRUSTED_HOOK_DIR/merge_python.sh" "$MERGE_DRIVER_DIR/merge-xcstrings.py"

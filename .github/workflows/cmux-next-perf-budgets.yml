@@ -144,13 +144,12 @@ jobs:
           submodules: false
 
       # split-spring.sh and pane-overflow-fade.sh build the app: pin the pool's Xcode.
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       # reload.sh builds the web bundles with Bun, and the fade proof runs Bun too: every part needs it
       # (the GUI parts failed at "need bun 1.4.4" without it, run 41142613858).
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -401,9 +400,17 @@ jobs:
           ref: refs/heads/feat-cmux-next
           fetch-depth: 300
           filter: blob:none
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/actions/ci-infra-lay
+          sparse-checkout-cone-mode: false
           persist-credentials: false
           submodules: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       # The run's own token shares the repository's hourly limit with every other workflow, which they spend:
       # 2026-11-27 12:20Z-13:27Z five ticks in a row read no state ("GitHub rate limit (the state was not read)")
@@ -527,7 +534,14 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/perf-cron.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-overlay
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       # A packed cmux-ctl-linux-x64 slot runs these steps in a container with no ~/.local/bin/cmux-ci (the gateway
       # Mac this job left in #78954 had one), so the job fetches the fleet client first. Its own folder, checked out
@@ -547,6 +561,11 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci in the fleet client checkout (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: .fleet-client/scripts/ci
+          pin: ${{ steps.ci-overlay.outputs.ref }}
       - name: Fetch the fleet client
         uses: ./.fleet-client/.github/actions/fleet-client
         with:
@@ -725,14 +744,13 @@ jobs:
       # Every Linux part but the web UI suite builds Rust (diff-viewer, coord-sim, chat-disk, terminal-scroll,
       # daemon-restart, chat-search, infinite-items). Without the pinned toolchain they built with the runner's Cargo
       # 1.75, which refuses edition 2024: coord-sim's `build: exit 101` on the perf cron (run 45419179993).
-      - name: Install Rust
-        if: ${{ !startsWith(matrix.part, 'web-ui') }}
-        run: ./scripts/install-rust-ci.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Install Rust
+        if: ${{ !startsWith(matrix.part, 'web-ui') }}
+        run: ./scripts/install-rust-ci.sh
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -828,7 +846,13 @@ jobs:
             scripts/cmux-next/perf-profile-split.py
             scripts/perf-bench
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Download the working state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

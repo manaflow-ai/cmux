@@ -108,6 +108,10 @@ jobs:
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
       # (sha256-checked against its manifest) can detach. Unreachable, this runner's own client waits as before.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Fleet client from the controller
         if: ${{ vars.CMUX_FLEET_CONTROLLER != '' }}
         continue-on-error: true
@@ -115,10 +119,6 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Run GestureConflictUITests
         env:
           REF: ${{ inputs.sha || inputs.ref || github.event.pull_request.head.sha || github.sha }}

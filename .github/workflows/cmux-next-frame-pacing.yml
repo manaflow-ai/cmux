@@ -101,13 +101,13 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Build cmux-shotdiff and compute the frame-pacing input key
         id: key
         working-directory: cmux-tui
@@ -271,15 +271,15 @@ jobs:
           name: reload-${{ env.CMUX_TAG }}-macos
           path: ${{ runner.temp }}/frame-pacing/artifact
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled()"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Select Xcode
         if: steps.gui.outputs.taken == 'true'
         run: ./scripts/select-ci-xcode.sh
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Unpack the app and build the virtual display holder
         if: steps.gui.outputs.taken == 'true'
         run: |

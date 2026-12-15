@@ -124,6 +124,45 @@ class NoVerdictNeverSubtracts(unittest.TestCase):
         found = self.quiet(self.gate.ui_font, self.repo, base, head, self.installed)
         self.assertRefusedWithNoVerdict(found, "ui font")
 
+    def test_generated_file_check_uses_the_installed_overlay_after_migration(self) -> None:
+        marker = "scripts/ci-infra-overlay"
+        self.write(marker, "#!/bin/sh\n")
+        (self.repo / marker).chmod(0o755)
+        base = self.commit("CI scripts come from the overlay")
+        self.write("added.generated.swift", "// Generated\n")
+        head = self.commit("adds a generated output")
+        guard_name = Path(self.gate.GENERATED_SCRIPT).name
+        (self.installed / Path(self.gate.GENERATED_HELPER).name).write_text("")
+        (self.installed / guard_name).write_text(
+            "import sys\n"
+            "assert sys.argv[-2:] == ['--trusted-overlay-root', " + repr(str(self.installed)) + "]\n"
+            "print('error: added.generated.swift: generated output')\n"
+            "raise SystemExit(1)\n")
+        found = self.gate.new_generated_files(self.repo, base, head, self.installed)
+        self.assertEqual(found, ["added.generated.swift: generated output"])
+        (self.installed / guard_name).write_text("raise SystemExit(2)\n")
+        self.assertRefusedWithNoVerdict(
+            self.gate.new_generated_files(self.repo, base, head, self.installed), "generated file check")
+
+    def test_generated_freshness_keeps_the_base_manifest_then_uses_the_installed_overlay(self) -> None:
+        marker = "scripts/ci-infra-overlay"
+        self.write(marker, "#!/bin/sh\n")
+        (self.repo / marker).chmod(0o755)
+        config = self.gate.GENERATED_CONFIG
+        self.write(config, '{"generators": []}')
+        base = self.commit("rules recorded in Git")
+        self.git("rm", config)
+        migrated = self.commit("rules come from the overlay")
+        generator = {"id": "sample", "status": "committed", "check": ["--check"],
+                     "generator": "scripts/cmux-next/gen-sample.py", "outputs": ["output.swift"]}
+        paths = ["output.swift"]
+        with self.assertRaises(self.gate.CannotDecide):
+            self.gate.fresh_generators(self.repo, migrated, migrated, paths, self.installed)
+        (self.installed / Path(config).name).write_text(json.dumps({"generators": [generator]}))
+        self.assertEqual(self.gate.fresh_generators(self.repo, base, migrated, paths, self.installed), [])
+        self.assertEqual(
+            self.gate.fresh_generators(self.repo, migrated, migrated, paths, self.installed), [generator])
+
     def test_the_scanner_layer(self) -> None:
         # A scanner run from the trees, as the real ones are; it crashes the same way in both.
         self.write("scripts/cmux-next/fake-check.py", CRASH)

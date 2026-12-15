@@ -101,9 +101,18 @@ if [ -n "$missing" ]; then
 fi
 # ci-oops fault isolation (scripts/ci/oops/isolate.py): on a pull request build only, a page that
 # optional-units.json lists and that alone fails to bundle is left out and the rest is bundled again;
-# the job prints a CI_OOPS line for its follow-up. Every other build runs the bundler as it is.
-python3 "$ROOT/scripts/ci/oops/isolate.py" run --kind webview-page --dropped-out "$WORK/oops-dropped" -- \
+# the job prints a CI_OOPS line for its follow-up. Other builds bundle every page directly.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+  oops="$ROOT/scripts/ci/oops/isolate.py"
+  if [ ! -f "$oops" ]; then
+    echo "error: lay the CI scripts overlay before building pages in a pull request job ($oops is missing)" >&2
+    exit 1
+  fi
+  python3 "$oops" run --kind webview-page --dropped-out "$WORK/oops-dropped" -- \
+    bun scripts/pages/bundle.mjs "$WORK" $PAGES
+else
   bun scripts/pages/bundle.mjs "$WORK" $PAGES
+fi
 if [ -s "$WORK/oops-dropped" ]; then
   kept=""
   for page in $PAGES; do grep -qxF "$page" "$WORK/oops-dropped" || kept="$kept $page"; done

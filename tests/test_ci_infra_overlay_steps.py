@@ -116,11 +116,19 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             # A job whose only cmux tree is nested calls the action from that checkout (./NESTED/.github/actions/...).
             inline = (re.fullmatch(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-lay", uses) is not None or
                       uses.startswith("manaflow-ai/cmux/.github/actions/ci-infra-lay@"))
+            public = re.fullmatch(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-stable", uses) is not None
+            if public:
+                # The public action takes the checkout root, not the scripts/ci directory.
+                checkout = str(args.get("path") or ".").rstrip("/")
+                if checkout != "." and (checkout not in checkout_paths or ".." in checkout.split("/")):
+                    out.append(f"{name}:{job_name} invalid public scripts lay checkout {checkout!r}")
+                    continue
+                dest = "scripts/ci" if checkout == "." else f"{checkout}/scripts/ci"
             if inline and args.get("what", "scripts") == "tests":
                 continue
             download = (uses.startswith("actions/download-artifact@") and
                         (args.get("pattern") == "ci-infra-overlay-*" or args.get("name") == "ci-infra-overlay-run"))
-            if download or (inline and args.get("what", "scripts") == "scripts"):
+            if download or public or (inline and args.get("what", "scripts") == "scripts"):
                 if not (dest == "scripts/ci" or dest.endswith("/scripts/ci") or
                         dest == "${{ runner.temp }}/ci-infra-overlay"):
                     out.append(f"{name}:{job_name} invalid scripts lay destination {dest!r}")
@@ -304,6 +312,37 @@ jobs:
         run: python3 scripts/ci/check.py
 """
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
+    def test_the_guard_counts_public_lay_only_at_a_checkout(self) -> None:
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - uses: ./.github/actions/ci-infra-stable
+      - run: python3 scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        for path in (".", "scripts/ci", "../outside"):
+            with self.subTest(path=path):
+                explicit = wf.replace(
+                    "uses: ./.github/actions/ci-infra-stable",
+                    f"uses: ./.github/actions/ci-infra-stable\n        with: {{path: {path}}}",
+                )
+                bad = findings("w.yml", explicit, {"scripts/ci"})
+                if path == ".":
+                    self.assertEqual(bad, [])
+                else:
+                    self.assertIn("invalid public scripts lay checkout", bad[0])
+        nested = wf.replace(
+            "uses: actions/checkout@abc", "uses: actions/checkout@abc\n        with: {path: nested}",
+        ).replace(
+            "uses: ./.github/actions/ci-infra-stable",
+            "uses: ./nested/.github/actions/ci-infra-stable\n        with: {path: nested}",
+        ).replace(
+            "- run: python3", "- working-directory: nested\n        run: python3",
+        )
+        self.assertEqual(findings("w.yml", nested, {"scripts/ci"}), [])
 
     def test_the_guard_counts_the_lay_action_and_ignores_shell_comments(self) -> None:
         wf = """on: pull_request

@@ -292,6 +292,23 @@ class TeamSignedWorkflow(unittest.TestCase):
         self.assertIn("screen_sharing_helper_release.py objects", publish)
         self.assertEqual(self.jobs["publish-helper"]["needs"], ["plan", "sign-helper"])
 
+    def test_overlay_action_is_available_when_building_an_older_commit(self):
+        plan_lays = {
+            step["with"]["path"]: step["uses"]
+            for step in self.jobs["plan"]["steps"]
+            if "ci-infra-lay" in step.get("uses", "")
+        }
+        self.assertEqual(plan_lays, {
+            "tools/scripts/ci": "./tools/.github/actions/ci-infra-lay",
+            "source/scripts/ci": "./tools/.github/actions/ci-infra-lay",
+        })
+
+        steps = self.jobs["build-helper"]["steps"]
+        (lay_index,) = [i for i, step in enumerate(steps) if "ci-infra-lay" in step.get("uses", "")]
+        self.assertRegex(steps[lay_index]["uses"], r"^manaflow-ai/cmux/\.github/actions/ci-infra-lay@[0-9a-f]{40}$")
+        for name in ("Select Xcode", "Set up cmux-tui Rust"):
+            self.assertLess(lay_index, next(i for i, step in enumerate(steps) if step.get("name") == name))
+
     def test_the_plan_checks_the_commit_from_git_not_the_api(self):
         # Runs 45646188220 and 45645935931 (2026-11-25) failed at "Check the commit": the REST compare
         # call was refused for the installation's rate limit past a 5-minute wait, so the helper was never

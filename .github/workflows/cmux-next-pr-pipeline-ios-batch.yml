@@ -103,12 +103,12 @@ jobs:
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
       # owned_pool_rescue.py reads this step by name.
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -242,6 +242,10 @@ jobs:
       # A reused workspace keeps what earlier jobs left untracked; the ignored builds stay.
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Run the kit's macOS swift test (ci/steps.toml ios-kit-macos)
@@ -273,6 +277,10 @@ jobs:
             .github/actions/ci-infra-lay
           persist-credentials: false
           fetch-depth: 2
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: List the paths the window changed
         if: ${{ inputs.base != '' }}
         timeout-minutes: 5
@@ -296,11 +304,6 @@ jobs:
           else
             echo "ios-kit is not routed: no fleet build"
           fi
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.routed.outputs.yes == '1'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Lay ci-stable copied tests
         if: "steps.routed.outputs.yes == '1'"
         uses: ./.github/actions/ci-infra-lay

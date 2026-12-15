@@ -60,6 +60,10 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # As the media workflow's route job plans its clips (the same window, limit and published check).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Plan
         id: plan
         env:
@@ -117,6 +121,7 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           sparse: |
+            .github/actions/ci-infra-lay
             scripts/cmux-next/media/whats-new-clips.py
             .gitmodules
             .github/actions/ci-infra-lay
@@ -133,6 +138,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-overlay
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -155,6 +161,11 @@ jobs:
             /scripts/ci/deadline_http.py
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci in the fleet client checkout (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: .fleet-client/scripts/ci
+          pin: ${{ steps.ci-overlay.outputs.ref }}
       - name: Fetch the fleet client
         uses: ./.fleet-client/.github/actions/fleet-client
         with:
@@ -290,6 +301,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
             scripts/ci/apt-retry.sh
             scripts/ci/timeout.sh

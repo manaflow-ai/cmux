@@ -432,16 +432,16 @@ jobs:
           # merge-base step below asks GitHub for the base and fetches only it.
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
       - name: Check the tours
         run: python3 scripts/cmux-next/media/tour.py --check scripts/cmux-next/media/tours
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # BASE_SHA is the base branch tip when the event fired, which can be
       # ahead of where the pull request branched. The before app and the path
       # map use the merge base, so neither carries base changes the pull
@@ -571,10 +571,9 @@ jobs:
       # DerivedData, sockets and daemon session take one tour at a time, and
       # the slot's lock is held until the job's Runner.Worker exits.
       # A pull request branched before slots checks out a head whose lock
-      # script cannot claim, and whose prune knows no slots; this step comes
-      # from the merge ref, so it takes both from that commit and hands the
-      # prune step their dir (MEDIA_CI_SCRIPTS). ci_process_tree.py rides
-      # along: the ci-stable prune imports it from its own dir.
+      # script cannot claim, and whose prune knows no slots; this step gets both
+      # from ci-infra/stable and hands the prune step their dir (MEDIA_CI_SCRIPTS).
+      # ci_process_tree.py rides along because the ci-stable prune imports it.
       - name: Claim a tour slot on this Mac
         if: steps.scope.outputs.is_ui == 'true'
         run: |
@@ -582,11 +581,11 @@ jobs:
           ci=scripts/ci
           if ! grep -q -- '--slots' "$ci/media_tag_lock.py" 2>/dev/null \
             || ! grep -q -- '--slots' "$ci/prune_media_derived_data.py" 2>/dev/null; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin refs/heads/ci-infra/stable
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
             for script in media_tag_lock.py prune_media_derived_data.py ci_process_tree.py; do
-              git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
+              git show "FETCH_HEAD:scripts/ci/$script" > "$ci/$script"
             done
           fi
           echo "MEDIA_CI_SCRIPTS=$ci" >> "$GITHUB_ENV"
@@ -606,7 +605,7 @@ jobs:
             --slots "${CMUX_MEDIA_TOUR_SLOTS:-2}" --keep-others 0
 
       # A pull request branched before these scripts checks out a head
-      # without them; this step takes them from the merge ref instead.
+      # without them; this step takes them from ci-infra/stable instead.
       # MEDIA_APP_RECIPE hashes how this tour builds an app (this workflow, the
       # build scripts and their env), so a pull request
       # that changes that never shares its app with other tours.
@@ -617,11 +616,11 @@ jobs:
           ci="$GITHUB_WORKSPACE/scripts/ci"
           if [ ! -f "$ci/media_app_cache.py" ] || [ ! -f "$ci/media_build_app.sh" ] ||
               [ ! -f "$ci/media_tree_submodules.sh" ]; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin refs/heads/ci-infra/stable
             ci="$RUNNER_TEMP/media-tour-ci"
             mkdir -p "$ci"
             for script in media_app_cache.py media_build_app.sh media_module_cache_stamp.py media_tree_submodules.sh; do
-              git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
+              git show "FETCH_HEAD:scripts/ci/$script" > "$ci/$script"
             done
             chmod +x "$ci/media_build_app.sh" "$ci/media_tree_submodules.sh"
           fi
@@ -1049,6 +1048,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
             scripts/ci/apt-retry.sh
             scripts/ci/timeout.sh
@@ -1274,6 +1274,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
             scripts/ci/apt-retry.sh
             scripts/ci/timeout.sh

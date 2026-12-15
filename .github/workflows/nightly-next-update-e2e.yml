@@ -12,7 +12,8 @@ name: nightly-next update e2e
 # change to it and every 6 hours.
 #
 # GitHub runs a schedule only from the default branch, so this file is on main too (its twin on feat-cmux-next is
-# the same file); NOW pages kind nightly-autoupdate when the scheduled runs fail, go stale or this file leaves main.
+# the same file, with the overlay change paired by cmux#81956); NOW pages kind nightly-autoupdate when the scheduled
+# runs fail, go stale or this file leaves main.
 
 on:
   schedule:
@@ -74,6 +75,17 @@ jobs:
             cmux-tui/crates/acpmux/tests/*.json
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Update the published Nightly, end to end
         timeout-minutes: 40
         env:

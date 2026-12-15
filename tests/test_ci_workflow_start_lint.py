@@ -124,7 +124,8 @@ class EndToEnd(unittest.TestCase):
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         (root / "scripts" / "ci").mkdir(parents=True)
-        shutil.copy(ROOT / "scripts" / "ci" / "workflow_start_lint.py", root / "scripts" / "ci")
+        for script in ("workflow_start_lint.py", "ci_process_tree.py"):
+            shutil.copy(ROOT / "scripts" / "ci" / script, root / "scripts" / "ci")
         (root / ".github" / "workflows").mkdir(parents=True)
         wf = root / ".github" / "workflows" / "size.yml"
         subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)

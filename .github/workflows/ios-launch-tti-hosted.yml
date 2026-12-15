@@ -111,15 +111,16 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".measure/scripts/ci"
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: One harness for both legs
         run: |
           set -euo pipefail
           cp .harness/scripts/ci/cmux-next-ios-sim.sh scripts/ci/cmux-next-ios-sim.sh
           rm -rf .harness
-          mkdir -p "$RUNNER_TEMP/floor" && cp .floor/scripts/ci/ios-launch-floor.sh .floor/scripts/ci/ios-launch-premain.sh "$RUNNER_TEMP/floor/" && rm -rf .floor
+          mkdir -p "$RUNNER_TEMP/floor" && cp scripts/ci/ios-launch-floor.sh scripts/ci/ios-launch-premain.sh "$RUNNER_TEMP/floor/" && rm -rf .floor
           mkdir -p "$RUNNER_TEMP/measure"
           cp .measure/scripts/measure/ios-first-connect-simctl.sh "$RUNNER_TEMP/measure/"
           rm -rf .measure

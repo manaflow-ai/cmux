@@ -166,6 +166,11 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Gate tests
         run: python3 tests/test_cmux_next_tab_switch_gate.py
       # A pull request's merge commit or a feat-cmux-next push's commit: HEAD^1 is the base either way.
@@ -210,6 +215,11 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci in fleet-client/scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: fleet-client/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - uses: ./fleet-client/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}

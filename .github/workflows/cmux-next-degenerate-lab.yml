@@ -140,6 +140,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
@@ -257,6 +262,16 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A one-job JIT VM need not carry the pinned toolchain the pool image does. The webview part needs it too:
       # webviews' postinstall compiles githubRefs.wasm.ts (scripts/gen-github-refs-wasm.mjs), and a runner with no
       # rustup skipped it, so the bench's build failed "Could not resolve './githubRefs.wasm'" (run 48693603497).
@@ -284,6 +299,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.part == 'webview'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
         shell: bash
@@ -302,6 +322,18 @@ jobs:
         working-directory: webviews
         run: bun install --frozen-lockfile
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.part == 'webview'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "@top/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.part == 'webview'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "@top/scripts/ci" 2>/dev/null || true
       - name: Install system Chrome
         if: matrix.part == 'webview'
         working-directory: webviews

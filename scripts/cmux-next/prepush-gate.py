@@ -2952,6 +2952,21 @@ def xcstrings_rewrites(repo: Path, base: str, head: str, trusted_scripts: Path |
     return found if code == 1 else []
 
 
+def generated_overlay(repo: Path, trusted_scripts: Path | None, *revisions: str) -> Path | None:
+    """The installed scripts for a revision that uses the CI overlay."""
+    if any(tree_mode(repo, rev, "scripts/ci-infra-overlay") == "100755" for rev in revisions):
+        return trusted_scripts if trusted_scripts is not None else repo / "scripts" / "ci"
+    return None
+
+
+def generated_overlay_input(overlay: Path, path: str) -> bytes:
+    source = overlay / Path(path).name
+    try:
+        return source.read_bytes()
+    except OSError as error:
+        raise CannotDecide(f"prepush-gate: cannot read the CI overlay input {source}: {error}") from error
+
+
 def new_generated_files(repo: Path, base: str, head: str, trusted_scripts: Path | None = None) -> list[str]:
     """`<file>: a new committed generated file (...)` per file the range adds that a generator writes, or that is
     named or headed as generated, and that no "committed" generator covers (GENERATED_CHECK). Git objects only, and
@@ -2964,8 +2979,15 @@ def new_generated_files(repo: Path, base: str, head: str, trusted_scripts: Path 
     added = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head)
     if not added.strip(b"\0"):
         return []
-    script = check_script(repo, head, GENERATED_SCRIPT, trusted_scripts, base)
-    helper = check_script(repo, head, GENERATED_HELPER, trusted_scripts, base)
+    overlay = generated_overlay(repo, trusted_scripts, base, head)
+    options = []
+    if overlay is None:
+        script = check_script(repo, head, GENERATED_SCRIPT, trusted_scripts, base)
+        helper = check_script(repo, head, GENERATED_HELPER, trusted_scripts, base)
+    else:
+        script = generated_overlay_input(overlay, GENERATED_SCRIPT)
+        helper = generated_overlay_input(overlay, GENERATED_HELPER)
+        options = ["--trusted-overlay-root", str(overlay)]
     if script is None or helper is None:
         return []  # a commit older than this check
     with tempfile.TemporaryDirectory(prefix="cmux-generated-") as tmp:
@@ -2974,7 +2996,7 @@ def new_generated_files(repo: Path, base: str, head: str, trusted_scripts: Path 
         check.write_bytes(script)
         (work / "ci_process_tree.py").write_bytes(helper)
         code, out = run(["python3", "-I", str(check), "added", "--repo", str(repo.resolve()), "--base", base,
-                         "--head", head], work, timeout=120)
+                         "--head", head, *options], work, timeout=120)
     found = [line.removeprefix("error: ") for line in out.splitlines() if line.startswith("error: ")]
     stopped = no_verdict(code, out, (0, 1)) or ("exited 1 but named no file" if code == 1 and not found else None)
     if stopped:
@@ -3006,15 +3028,26 @@ def generated_glob(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
-def fresh_generators(repo: Path, base: str, head: str, changed: list[str]) -> list[dict]:
+def fresh_generators(repo: Path, base: str, head: str, changed: list[str],
+                     trusted_scripts: Path | None = None) -> list[dict]:
     """The base's "committed" generators with a Python `--check` whose generator, inputs or outputs the push changes.
-    The rules are the base's (a push cannot widen what is judged), read from git objects."""
+    The rules are the base's (a push cannot widen what is judged). Prefer its Git blob when present."""
+    overlay = None
     raw = blob_at(repo, base, GENERATED_CONFIG)
     if raw is None:
-        return []
+        overlay = generated_overlay(repo, trusted_scripts, base)
+        if overlay is None:
+            return []
+        raw = generated_overlay_input(overlay, GENERATED_CONFIG)
     try:
-        generators = json.loads(raw).get("generators", [])
-    except (ValueError, AttributeError):
+        manifest = json.loads(raw)
+        generators = manifest.get("generators") if overlay is not None else manifest.get("generators", [])
+        if not isinstance(generators, list):
+            raise ValueError("generators must be a list")
+    except (ValueError, AttributeError) as error:
+        if overlay is not None:
+            raise CannotDecide(f"prepush-gate: invalid CI overlay input {overlay / Path(GENERATED_CONFIG).name}: "
+                               f"{error}") from error
         return []
     picked = []
     for entry in generators:
@@ -3042,7 +3075,7 @@ def generated_freshness(repo: Path, base: str, head: str, trusted_scripts: Path 
     ran properly a lot of these are pretty mechanical"): a stale generator is run for real in the checkout, and the
     refusal names the files it rewrote, to commit and push again."""
     changed = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0") if n]
-    picked = fresh_generators(repo, base, head, changed)
+    picked = fresh_generators(repo, base, head, changed, trusted_scripts)
     if not picked:
         return []
     head_now = git(repo, "rev-parse", "--verify", "--quiet", "HEAD", check=False).decode().strip()

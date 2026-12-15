@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""The nightly's producer and signer run one set of CI scripts: the checked-in ones at the workflow commit.
+"""The nightly's producer and signer lay CI scripts from one public overlay ref per run.
 
 Why: run 48757528629 (2026-12-11): nightly-next-build laid cmux-infra 2dd140dd (no R2 handoff publish) and
 nightly-next-one laid f02b26f5 (waits for it), because each job resolved the live ref when it started.
 Design: cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md. Note:
 docs/ci/nightly-workflow-notes/2026-12-11-one-ci-infra-ref-per-run.md.
 
-Since manaflow-ai/cmux#79728 ("nightly use checked-in ci scripts") the hand-off jobs no longer run the networked
-cmux-infra overlay: each checks out .publish-tooling at ${{ github.sha }} and runs one-job.sh from it, so every
-job of a run runs the same scripts. decide still lays the zero-network local overlay (LOCAL_OVERLAY,
-docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md) and its `ci-infra-ref` step
-still hands one commit to every hand-off job.
+The hand-off jobs check out .publish-tooling at the workflow SHA, then lay the public overlay at the
+ref emitted by decide's ci-infra-ref step. Decide uses the host-local, zero-network overlay.
+
 """
 from __future__ import annotations
 
@@ -89,9 +87,16 @@ def fake_mirror(tmp: str) -> tuple[str, str]:
 
 
 class OneRefPerRun(unittest.TestCase):
-    def test_no_job_runs_the_removed_networked_overlay(self):
-        for name, job in jobs().items():
-            self.assertIsNone(step_named(job, OVERLAY), f"{name} runs the overlay #79728 removed")
+    def test_handoff_jobs_lay_the_tooling_overlay(self):
+        all_jobs = jobs()
+        for name in HANDOFF_JOBS:
+            job = all_jobs[name]
+            checkout = tooling_checkouts(job)[0]
+            lay = next(i for i, step in enumerate(job["steps"][checkout + 1:], checkout + 1)
+                       if str(step.get("name", "")).startswith(OVERLAY))
+            first_read = next(i for i, step in enumerate(job["steps"][checkout + 1:], checkout + 1)
+                              if runs_tooling(step))
+            self.assertLess(lay, first_read, name)
 
     def test_handoff_jobs_check_out_the_scripts_at_the_workflow_sha(self):
         all_jobs = jobs()

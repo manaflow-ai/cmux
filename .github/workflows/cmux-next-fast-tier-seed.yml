@@ -122,6 +122,10 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Check each pool's newest seed's age
         id: due
         env:
@@ -451,13 +455,13 @@ jobs:
           submodules: false
           fetch-depth: 2
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
       # The due job judged this pool by its workspace path's seeds, so the build runs
       # at that path: the checkout itself, an APFS clone of it beside it, or, on an
       # owned Mac (whose checkout is under its runner's own _work, not beside the
@@ -484,6 +488,11 @@ jobs:
             echo "::warning title=fast-tier seed::no seed root $POOL_WORKSPACE on $RUNNER_NAME now; this pool seeds in a later window"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.root.outputs.root != ''"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "${{ matrix.workspace }}/scripts/ci"
       - name: Compute fast-tier cache keys
         id: fast-cache-key
         if: ${{ steps.root.outputs.root != '' }}

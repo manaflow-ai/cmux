@@ -43,6 +43,7 @@ CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "ci-guards.yml"
 WEB_WORKFLOW = ROOT / ".github" / "workflows" / "ci-web.yml"
 MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "ci-macos.yml"
+FIXTURE_OVERLAY_REF = "a" * 40
 
 
 @functools.lru_cache(maxsize=16)
@@ -2351,6 +2352,7 @@ def run_detect_step_for_paths(
     base_files: dict[str, str] | None = None,
     head_files: dict[str, str] | None = None,
     standalone: bool = False,
+    overlay_ref: str = FIXTURE_OVERLAY_REF,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the changes job's detect step; with `standalone`, then its standalone route."""
     script = detect_step_script(workflow_path)
@@ -2359,14 +2361,13 @@ def run_detect_step_for_paths(
         if standalone else ""
     )
     with tempfile.TemporaryDirectory() as temp_dir:
-        repo = Path(temp_dir)
-        git_env = os.environ.copy()
-        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            git_env.pop(name, None)
+        fixture = Path(temp_dir)
+        overlay_cache = fixture / "ci-infra-cache"
+        git_env = git_fixture_env.fixture_env()
+        repo = git_fixture_env.init_repo(fixture / "checkout", env=git_env)
         # Parallel local checkouts must not share the workflow's fixed /tmp files.
         script = isolate_ci_tmp(script, repo)
         route = isolate_ci_tmp(route, repo)
-        subprocess.run(["git", "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=repo, env=git_env, check=True)
         write_router_helper(repo)
@@ -2387,6 +2388,8 @@ def run_detect_step_for_paths(
             target = repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(support.read_text(encoding="utf-8"), encoding="utf-8")
+        # Snapshot the published overlay before applying edits to the fixture checkout.
+        shutil.copytree(repo / "scripts/ci", overlay_cache / FIXTURE_OVERLAY_REF / "scripts/ci")
         for path, content in (base_files or {}).items():
             target = repo / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2417,6 +2420,8 @@ def run_detect_step_for_paths(
             "GITHUB_OUTPUT": str(output_path),
             "GITHUB_WORKSPACE": str(repo),
             "RUNNER_TEMP": str(repo),
+            "CMUX_CI_INFRA_CACHE": str(overlay_cache),
+            "CI_ROUTER_OVERLAY_REF": overlay_ref,
         }
         result = subprocess.run(
             ["bash", "-c", script],
@@ -2506,6 +2511,23 @@ def test_router_change_with_app_source_uses_trusted_base_product_routing() -> No
 
     assert "classifying product inputs with the trusted base router" in result.stdout
     assert outputs == ["macos=true", "web=false", "agent_session_web=false", "swift_packages=false", "release_build=true"]
+
+
+def test_router_change_with_app_source_runs_all_areas_without_overlay_ref() -> None:
+    detector = "scripts/ci/detect_ci_change_areas.py"
+    result, outputs = run_detect_step_for_paths(
+        [detector, "Sources/AppDelegate.swift"],
+        head_files={detector: HELPER.read_text(encoding="utf-8") + "\n# policy edit\n"},
+        overlay_ref="",
+    )
+
+    assert outputs == [
+        "macos=true",
+        "web=true",
+        "agent_session_web=true",
+        "swift_packages=true",
+        "release_build=true",
+    ], (result.stdout, result.stderr)
 
 
 def test_owned_control_plane_helper_reaches_detector_instead_of_fail_open_guard() -> None:

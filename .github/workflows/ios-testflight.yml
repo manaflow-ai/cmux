@@ -482,10 +482,16 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         if: "(steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "(steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Batch INTERNAL uploads by iOS commit count and age
         # fetch-testflight-notes-history.sh deepens history in a loop; the upload
         # job bounds the same script at 5 minutes. Without a bound here a
@@ -611,6 +617,16 @@ jobs:
           LAST_UPLOADED_SHA: ${{ needs.decide.outputs.last_uploaded_sha }}
         run: ./ios/scripts/fetch-testflight-notes-history.sh "$LAST_UPLOADED_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -652,6 +668,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Fetch ghostty and install zig for GhosttyKit fallback
         if: ${{ steps.ghosttykit_prebuilt.outputs.available != 'true' }}
         run: |
@@ -862,6 +883,18 @@ jobs:
         if: ${{ (vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0' }}
         run: echo "toolchain=$(xcodebuild -version | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore iOS compilation cache
         id: ios-compilation-cache-restore
         if: ${{ (vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0' }}
@@ -874,6 +907,16 @@ jobs:
           restore-keys: |
             xcode-compilation-ios-testflight-${{ steps.distribution.outputs.bundle_id }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-compilation-cache-key.outputs.toolchain }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore iOS SwiftPM cache
         id: ios-spm-restore
         continue-on-error: true
@@ -1329,6 +1372,16 @@ jobs:
           name: cmux-ios-source-archive
           path: source-archive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Publish the iOS source archive
         env:
           GH_TOKEN: ${{ github.token }}

@@ -215,6 +215,26 @@ jobs:
           echo "epoch=$now" >> "$GITHUB_OUTPUT"
           echo "JOB_END_EPOCH=$((now + 60 * 60 - 120))" >> "$GITHUB_ENV"
 
+      # The webviews app's `vp build` must run on node: on bun it emits
+      # different bytes (build-web-bundles.sh).
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+            .github/actions/ci-infra-lay
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.build/node-pin/.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Select Xcode
         env:
           BUILD_PLATFORM: ${{ inputs.platform }}
@@ -1347,6 +1367,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.once.outputs.exists != 'true'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

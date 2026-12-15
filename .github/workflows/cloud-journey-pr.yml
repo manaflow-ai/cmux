@@ -140,10 +140,10 @@ jobs:
           path: .base-red-src
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.base-red-src/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
         with:
-          path: ".base-red-src/scripts/ci"
+          path: .base-red-src/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -156,7 +156,7 @@ jobs:
           # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: bash scripts/ci/pool-token-pick.sh
+        run: bash .base-red-src/scripts/ci/pool-token-pick.sh
       - name: Mint a read token with its own quota
         id: base-red-token-mint
         # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
@@ -427,6 +427,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Key the cargo build in R2
@@ -463,11 +468,6 @@ jobs:
       - name: Initialize Ghostty protocol submodules
         if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
         run: git submodule update --init --depth 1 ghostty ghostty-next
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Install Linux cmux-tui build dependencies
         if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
         run: |

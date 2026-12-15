@@ -13,7 +13,7 @@ A pull request that legitimately edits a guarded test runs its own version once 
 (cmux-infra cmux/staged, published as ci-infra/stable's staged/; scripts/ci/staged_tests.py): the overlay job leaves
 that copy out of the tests artifact. 2026-12-10: cmux#79289's own test edits ran the old copies until cmux-infra#4979
 merged them by hand and ci-stable advanced. And `gh run rerun --failed` reused attempt 1's artifacts, so a rerun after
-that advance still laid the old copies: a rerun re-resolves ci-infra/stable in the job.
+that advance still laid the old copies: each attempt resolves ci-infra/stable in the job.
 
 This guard refuses:
 - a ci-infra-overlay.yml fetch job that uploads scripts/ci with no ci-infra-tests-run upload of the same tree's tests;
@@ -21,7 +21,7 @@ This guard refuses:
   workspace: a pull request's own scripts/ci or staged/ must not decide), or whose sparse checkout leaves staged/ out;
 - a job that runs changed tests (changed_test_files.py --run) with no "Lay ci-stable copied tests" step after its last
   checkout and its last scripts/ci lay;
-- such a job with no step after that lay that fetches ci-infra/stable with staged/, runs the fetched
+- such an artifact-backed job with no step after that lay that fetches ci-infra/stable with staged/, runs the fetched
   staged_tests.py keep against the checkout's own commit, and restores tests/ before it lays, on every attempt: a lay
   gated on github.run_attempt tests cmux's in-tree copies on attempt 1 and ci-stable's on a rerun, so a test of a
   script cmux-infra owns flips between attempts (2026-12-13, cmux#82209: red on attempt 1, green on the rerun).
@@ -40,7 +40,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LAY_SCRIPTS = "Lay ci-stable scripts/ci (RFD 0284)"
 LAY_TESTS = "Lay ci-stable copied tests (RFD 0284)"
 RERUN = "Lay ci-infra/stable on every attempt (RFD 0284)"
-EXEMPT_WORKFLOWS = {"changed-tests.yml"}
+# This job uses the same script overlay for routing and execution and runs the PR's tests.
+DIRECT_SCRIPTS_WORKFLOW = "changed-tests.yml"
 
 
 def load(path: Path) -> dict:
@@ -93,6 +94,8 @@ def keep_misses(doc: dict) -> list[str]:
 
 def rerun_misses(doc: dict, wf: str) -> list[str]:
     """Jobs that run changed tests with no every-attempt ci-stable lay between the last copied-tests lay and the run."""
+    if wf == DIRECT_SCRIPTS_WORKFLOW:
+        return []
     out = []
     for name, job in (doc.get("jobs") or {}).items():
         steps = job.get("steps") or []
@@ -115,7 +118,7 @@ def rerun_misses(doc: dict, wf: str) -> list[str]:
 
 def run_misses(doc: dict, wf: str) -> list[str]:
     """Jobs that run changed tests with no copied-tests lay after the last checkout and scripts/ci lay."""
-    if wf in EXEMPT_WORKFLOWS:
+    if wf == DIRECT_SCRIPTS_WORKFLOW:
         return []
     out = []
     for name, job in (doc.get("jobs") or {}).items():
@@ -136,15 +139,11 @@ def run_misses(doc: dict, wf: str) -> list[str]:
 
 
 class ChangedTestsLayCopiedTests(unittest.TestCase):
-    def test_the_overlay_uploads_the_copied_tests_with_the_scripts(self) -> None:
-        doc = load(WORKFLOWS / "ci-infra-overlay.yml")
-        self.assertEqual(overlay_misses(doc), [])
-        public = doc["jobs"]["fetch-public"]
-        fetch = next(s for s in public["steps"] if s.get("id") == "fetch")
-        self.assertIn(" /tests/ ", fetch["run"], "fetch-public's sparse checkout leaves out ci-infra/stable's tests/")
-
-    def test_the_overlay_keeps_a_commit_test_cmux_infra_staged(self) -> None:
-        self.assertEqual(keep_misses(load(WORKFLOWS / "ci-infra-overlay.yml")), [])
+    def test_the_retired_overlay_workflow_is_absent(self) -> None:
+        self.assertFalse(
+            (WORKFLOWS / "ci-infra-overlay.yml").exists(),
+            "RFD 0284 retires the reusable overlay workflow; jobs lay ci-stable directly",
+        )
 
     def test_every_attempt_lays_ci_stable(self) -> None:
         misses = []
@@ -158,13 +157,22 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
             misses += run_misses(load(wf), wf.name)
         self.assertEqual(misses, [])
 
-    def test_changed_tests_runs_the_pr_checkout_without_an_overlay(self) -> None:
+    def test_changed_tests_uses_the_overlay_for_scripts_and_keeps_its_tests(self) -> None:
         text = (WORKFLOWS / "changed-tests.yml").read_text(encoding="utf-8")
         doc = load(WORKFLOWS / "changed-tests.yml")
         job = doc["jobs"]["changed-tests"]
-        self.assertNotIn("ci-infra-overlay", text)
-        self.assertNotIn("actions/download-artifact", text)
-        self.assertNotIn("needs", job)
+        routing, full_tree = [s for s in job["steps"] if s.get("name") == LAY_SCRIPTS]
+        for step in (routing, full_tree):
+            self.assertIn("/.github/actions/ci-infra-lay@", step["uses"])
+            self.assertEqual(step["with"]["path"], "scripts/ci")
+        self.assertNotIn("run_attempt", str(routing.get("if", "")))
+        self.assertNotIn("run_attempt", str(full_tree.get("if", "")))
+        self.assertEqual(full_tree["with"]["pin"], "${{ steps.routing-overlay.outputs.ref }}")
+        verify = next(s for s in job["steps"] if s.get("name") == "Verify the full checkout for changed tests")
+        self.assertEqual(verify["env"]["FULL_OVERLAY_REF"], "${{ steps.full-overlay.outputs.ref }}")
+        self.assertIn('"$FULL_OVERLAY_REF" != "$ROUTING_OVERLAY_REF"', verify["run"])
+        self.assertNotIn(LAY_TESTS, text)
+        self.assertNotIn(RERUN, text)
 
     def test_the_guard_sees_each_miss(self) -> None:
         checkout = {"uses": "actions/checkout@abc"}

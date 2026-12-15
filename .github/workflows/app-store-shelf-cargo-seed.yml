@@ -57,13 +57,14 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The key hashes CARGO_HOME, so the seed builds under the one the nightly shelf job uses on every host and slot
       # (scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh: <root>/app-store-shelf/cargo-home).
       # Seeding under this instance's own CARGO_HOME matched no consumer: nightly run 48981756705 (2026-12-12) found no

@@ -103,7 +103,7 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.ref }}
-          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse: scripts/ci
           # The steps below run git (cat-file, merge-base, checkout, fetch): without a .git every request
           # failed "not on feat-cmux-next; nothing is published" (job 142050009756, 2026-11-30).
           keep-git: true
@@ -117,7 +117,7 @@ jobs:
           # spending the installation API quota on compare.
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse-checkout: scripts/ci
 
       # The owned GCP build lanes reuse the workspace: reset the sparse checkout
       # after an earlier job left tracked files missing (run 44398113924).
@@ -158,7 +158,7 @@ jobs:
           git checkout --quiet --detach "$COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and

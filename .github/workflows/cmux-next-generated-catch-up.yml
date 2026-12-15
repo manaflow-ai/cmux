@@ -299,6 +299,11 @@ jobs:
       # of or both sides changed (scripts/cmux-next/generated_merge.py; the
       # exports only a Mac writes merged three-way above, or their conflict
       # left the PR to its author).
+      - name: Lay ci-stable scripts/ci in pr/scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: pr/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Rebuild the generated files
         if: steps.merge.outputs.skip != 'true'
         working-directory: pr

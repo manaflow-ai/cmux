@@ -129,9 +129,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The sweep builds acpmux's test profile (several GiB of target) and then runs thousands of seeds; a pool host
       # admitted at the pool's per-job need had too little left (run 45768539377, 2026-11-26: "No space left on
       # device", 50 MB free, every leg). scripts/ci/pool-make-room.sh (cmux#58361) runs the pool hook's room phase
@@ -148,6 +154,16 @@ jobs:
             df -h "$GITHUB_WORKSPACE" || true
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

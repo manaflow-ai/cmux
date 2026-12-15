@@ -261,7 +261,7 @@ jobs:
           set -euo pipefail
           script="$RUNNER_TEMP/git-seed.sh"
           curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 \
-            -o "$script" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/git-seed.sh"
+            -o "$script" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/git-seed.sh"
           bash "$script" restore "$GITHUB_WORKSPACE"
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -373,10 +373,14 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Choose this job's canonical build root
         id: build-slot
         run: |
@@ -1394,7 +1398,7 @@ jobs:
           set -euo pipefail
           script="$RUNNER_TEMP/git-seed.sh"
           curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 \
-            -o "$script" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/git-seed.sh"
+            -o "$script" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/git-seed.sh"
           bash "$script" restore "$GITHUB_WORKSPACE"
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -1414,6 +1418,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: |
           set -euo pipefail
@@ -1427,10 +1441,6 @@ jobs:
           mkdir -p "$DERIVED_DATA_PATH"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Try node-local compiled product cache
         id: node-products
         continue-on-error: true
@@ -1811,7 +1821,7 @@ jobs:
           set -euo pipefail
           script="$RUNNER_TEMP/git-seed.sh"
           curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 \
-            -o "$script" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/git-seed.sh"
+            -o "$script" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/git-seed.sh"
           bash "$script" restore "$GITHUB_WORKSPACE"
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -1855,9 +1865,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select package tests
         id: select
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
@@ -1867,6 +1883,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/package-test-lane.sh select
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.full_suite == 'true' && inputs.release_build == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.full_suite == 'true' && inputs.release_build == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Resolve once for the helper producer and Release consumer. Nightly
       # still builds the shipped universal app independently of this policy.
       - name: Resolve Release check architectures
@@ -2006,6 +2034,18 @@ jobs:
             echo "valid=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1' && contains(runner.name, '-glaeda')"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1' && contains(runner.name, '-glaeda')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # An owned Mac reuses this workspace, but checkout's clean deletes every
       # package's .build, so each job built its packages from nothing. Point
       # them at a per-runner directory outside the workspace instead
@@ -2293,6 +2333,16 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: |
           set -euo pipefail
@@ -2352,9 +2402,14 @@ jobs:
           df -h /
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Identify reusable unsigned Release product
         id: release-product-key
         env:

@@ -228,7 +228,7 @@ def run_checks() -> None:
     workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
     workflow_sha = "${{ github.sha }}"
     matrix_tools = {
-        ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
+        ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/language_boundaries.py", "scripts/ci/github_refusal.py",
         "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
         "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
         "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",

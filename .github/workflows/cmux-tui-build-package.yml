@@ -479,6 +479,10 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A green leg of the same source tree (cmux_tui_tree_key.py v1, the key cmux-tui-artifacts publishes
       # under), inputs, matrix leg and runner kind already built these exact bytes, maybe at another commit with
       # that tree: scripts/ci/build_result.py keys it, checks every stored file's sha256 against the stored manifest,

@@ -43,13 +43,14 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      - name: Set up pinned Rust
-        uses: ./.github/actions/setup-cmux-tui-rust
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
       # Release: thread CPU per frame in a debug build is not the shipped relay's, so the test is ignored there.
       - name: Budgets at scale
         working-directory: cmux-tui
