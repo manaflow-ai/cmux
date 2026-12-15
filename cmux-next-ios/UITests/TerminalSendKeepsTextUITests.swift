@@ -4,7 +4,7 @@ import XCTest
 /// content while it sends but keeps the attachments shown. it should keep the text as well while
 /// it's being sent".
 ///
-/// A draft with two photos and a file whose uploads take 3 s each, the keyboard up: while the send
+/// A draft with two photos and a file whose uploads take 4 s each, the keyboard up: while the send
 /// button spins, the field still holds the draft, takes no typed keys, keeps its height, and the
 /// keyboard stays up. Sent, the text and the attachments go together.
 final class TerminalSendKeepsTextUITests: XCTestCase {
@@ -17,7 +17,7 @@ final class TerminalSendKeepsTextUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
-        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] = "3"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] = "4"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
         app.launch()
         defer { app.terminate() }

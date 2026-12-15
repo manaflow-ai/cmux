@@ -259,6 +259,8 @@ struct TerminalComposer: View {
         case .file(let url):
             Task { await loadFiles([url]) }
         case .text(let text):
+            // The text on its way with attachments does not change (`composerLocked`).
+            guard !model.composerLocked else { return }
             model.composerText += text
         case .nothing:
             break

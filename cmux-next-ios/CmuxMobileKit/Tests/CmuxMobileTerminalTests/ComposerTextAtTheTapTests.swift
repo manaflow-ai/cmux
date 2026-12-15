@@ -59,6 +59,7 @@ import Testing
         model.send()
         await started(gate)
         #expect(model.isUploading)
+        #expect(model.composerLocked, "the field takes no edits while the text is on its way")
         #expect(model.composerText == "look at this", "the text stays with its attachments while they send")
         #expect(model.attachments.count == 1)
         gate.open()
@@ -66,6 +67,21 @@ import Testing
         #expect(!model.isUploading)
         #expect(model.composerText.isEmpty, "sent: the text and the attachments go together")
         #expect(model.attachments.isEmpty)
+    }
+
+    /// A key that reached the field before its lock did (the Send tap's own frame) is not part of
+    /// the send: it stays, and the text that went does not go again with the next Send.
+    @Test func aKeyThatBeatTheLockStaysAndTheSentTextGoes() async {
+        let gate = Gate()
+        let model = model(gate)
+        model.composerText = "look at this"
+        model.send()
+        await started(gate)
+        model.composerText += "x"
+        gate.open()
+        await settle(model)
+        #expect(model.composerText == "x")
+        #expect(!model.composerLocked)
     }
 
     @Test func aFailedUploadKeepsTheTextAndTheAttachments() async {
@@ -79,6 +95,7 @@ import Testing
         #expect(model.attachmentError != nil)
         #expect(model.composerText == "look at this", "nothing was sent: the draft is still there to retry")
         #expect(model.attachments.count == 1)
+        #expect(!model.composerLocked, "failed: the field is the person's again")
     }
 
     @Test func theTextOnItsWayIsStillTheDraftOnDisk() async {

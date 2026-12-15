@@ -888,7 +888,9 @@ public final class TerminalModel {
             self.isUploading = false
             let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
             self.controller?.surface.perform(submit)
-            if self.composerText == text { self.composerText = "" }
+            // The text that went leaves the composer. A key that reached the field before its lock
+            // did (the tap's own frame) stays, rather than going again with the next Send.
+            if self.composerText.hasPrefix(text) { self.composerText.removeFirst(text.count) }
             self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
         }
     }
