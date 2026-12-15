@@ -346,6 +346,25 @@ class BackgroundBuildTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
+    def test_notices_resolve_pinned_cargo_before_parallel_trees(self):
+        root = Path(self.tmp.name)
+        (root / "cmux-tui").mkdir()
+        (root / "cmux-tui/rust-toolchain.toml").touch()
+        cargo = root / "cargo"
+        cargo.write_text('#!/bin/sh\n[ "$1" = --version ] && test -f rust-toolchain.toml && touch ready\n')
+        cargo.chmod(0o755)
+        script = root / "scripts/cmux-next/generate-third-party-notices.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/bin/sh\ntest -f cmux-tui/ready\n")
+        script.chmod(0o755)
+        result = background("start", "--state", str(self.state), "notices", "--",
+                            "./scripts/cmux-next/generate-third-party-notices.sh",
+                            "--tui-source", "tree", "--write-cargo-trees", cwd=root,
+                            env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = background("join", "--state", str(self.state), "notices")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_join_waits_for_the_build_and_prints_its_log(self):
         began = time.monotonic()
         self.start("chief", "sleep 1; echo built the chief")
