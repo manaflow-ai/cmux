@@ -138,7 +138,7 @@ public final class RemoteLayerPanes {
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
     /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing, shared_fence,
-    /// margin_ms, adaptive, trace}`. The
+    /// margin_ms, adaptive, trace, hold_ms}`. The
     /// reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
@@ -178,6 +178,9 @@ public final class RemoteLayerPanes {
             if let margin = (params["margin_ms"] as? NSNumber)?.doubleValue { session.resizing.margin = margin > 0 ? margin / 1000 : nil }
             // true: fences only for a helper that drew its newest sizes by their deadlines.
             if let adaptive = params["adaptive"] as? Bool { session.resizing.adaptive = adaptive }
+            // How long a fence may hold cmux's commit after it went before cmux lets it go itself; 0: no limit but the
+            // deadline; below 0: let go right after the commit.
+            if let hold = (params["hold_ms"] as? NSNumber)?.doubleValue { session.resizing.hold = hold == 0 ? nil : .microseconds(Int64(max(hold, 0) * 1000)) }
             // true: remoteLayer.state carries each fence's timing (fence_trace).
             if let trace = params["trace"] as? Bool { session.resizing.tracing = trace }
         case "sweep":

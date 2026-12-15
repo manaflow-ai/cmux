@@ -1,4 +1,5 @@
 import Foundation
+import os
 import QuartzCore
 
 /// The private QuartzCore methods ``RemoteLayerCoreAnimationContext`` calls, declared once so each selector is spelled
@@ -61,12 +62,23 @@ public struct RemoteLayerCoreAnimationContext {
 
     /// `-[CAContext invalidateFences]`: stops holding this context's commits on fences it made.
     public func invalidateFences() {
-        _ = Self.call(context, #selector(RemoteLayerCoreAnimationMethods.invalidateFences),
-                      as: (@convention(c) (NSObject, Selector) -> Void).self) { $0(context, $1) }
+        Self.invalidateFences(of: context)
+    }
+
+    /// ``invalidateFences()`` for any thread: a main thread drawing the next frame waits for a commit the fences hold,
+    /// so a deadline that lets them go cannot wait for it.
+    public func invalidatorForAnyThread() -> @Sendable () -> Void {
+        let context = OSAllocatedUnfairLock(uncheckedState: context)
+        return { context.withLockUnchecked { Self.invalidateFences(of: $0) } }
+    }
+
+    private nonisolated static func invalidateFences(of context: NSObject) {
+        _ = call(context, #selector(RemoteLayerCoreAnimationMethods.invalidateFences),
+                 as: (@convention(c) (NSObject, Selector) -> Void).self) { $0(context, $1) }
     }
 
     /// Calls `selector`'s implementation on `object` as `type` when the object has it; nil when it does not.
-    private static func call<F, R>(_ object: NSObject, _ selector: Selector, as type: F.Type, _ body: (F, Selector) -> R) -> R? {
+    private nonisolated static func call<F, R>(_ object: NSObject, _ selector: Selector, as type: F.Type, _ body: (F, Selector) -> R) -> R? {
         guard object.responds(to: selector), let implementation = object.method(for: selector) else { return nil }
         return body(unsafeBitCast(implementation, to: type), selector)
     }

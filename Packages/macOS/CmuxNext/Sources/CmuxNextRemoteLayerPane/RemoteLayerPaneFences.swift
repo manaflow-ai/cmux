@@ -17,6 +17,8 @@ nonisolated final class RemoteLayerFenceAnswers: Sendable {
         var above: Set<UInt64> = []
         var newest: UInt64 = 0
         var released = 0
+        /// Commits cmux let go itself because a fence was still out the hold after it (``RemoteLayerPaneFences/hold``).
+        var invalidated = 0
         /// When the channel read each of the newest answers (uptime nanoseconds), and whether the helper let it go: the
         /// DEV trace (``RemoteLayerPaneFences/trace``).
         var times: [UInt64: Time] = [:]
@@ -34,6 +36,9 @@ nonisolated final class RemoteLayerFenceAnswers: Sendable {
     var latest: UInt64 { answers.withLock { $0.newest } }
     /// How many answers were the helper letting fences go.
     var released: Int { answers.withLock { $0.released } }
+    /// How many times cmux let its commit go with this helper's fence still out (``RemoteLayerPaneFences/hold``).
+    var invalidated: Int { answers.withLock { $0.invalidated } }
+    func invalidatedByHost() { answers.withLock { $0.invalidated += 1 } }
 
     /// When the channel read the answer to fence `number` (one of the newest few hundred), if it did.
     func time(of number: UInt64) -> Time? { answers.withLock { $0.times[number] } }
@@ -84,9 +89,17 @@ protocol RemoteLayerFenceSource {
     func invalidateFences()
     /// Which window context this is: a pane that moves to another window makes its fences from another one.
     var identity: ObjectIdentifier { get }
+    /// ``invalidateFences()`` for any thread (nil: none): a deadline after cmux's commit runs off the main thread.
+    var anyThreadInvalidation: (@Sendable () -> Void)? { get }
 }
 
-extension RemoteLayerCoreAnimationContext: RemoteLayerFenceSource {}
+extension RemoteLayerFenceSource {
+    var anyThreadInvalidation: (@Sendable () -> Void)? { nil }
+}
+
+extension RemoteLayerCoreAnimationContext: RemoteLayerFenceSource {
+    var anyThreadInvalidation: (@Sendable () -> Void)? { invalidatorForAnyThread() }
+}
 
 /// Where fences go: the helper's fence inbox (``RemoteLayerFenceOutbox``).
 @MainActor
@@ -158,12 +171,22 @@ final class RemoteLayerPaneFences {
     var tracing = false
     private(set) var trace: [RemoteLayerFenceTrace] = []
     static let traced = 600
+    /// How long after cmux's commit a fence may still hold it before cmux lets the commit go itself (off the main
+    /// thread: `-[CAContext invalidateFences]`), so the next frame's drawing, which waits on the main thread for a held
+    /// commit, never waits longer (`debug.remote_layer resize {hold_ms}` in DEV builds; nil: only the helper's deadline).
+    var hold: Duration?
+    private let clock: any Clock<Duration>
+    private let afterCommit: @MainActor (@escaping @MainActor () -> Void) -> Bool
 
+    /// `afterCommit` runs a block right after the current transaction commits (``RemoteLayerSharedFences/afterCommit(_:)``).
     init(sink: any RemoteLayerFenceSink, answers: RemoteLayerFenceAnswers, limit: Duration = RemoteLayerPaneFences.limit,
-         clock: any Clock<Duration> = ContinuousClock()) {
+         clock: any Clock<Duration> = ContinuousClock(),
+         afterCommit: @escaping @MainActor (@escaping @MainActor () -> Void) -> Bool = RemoteLayerSharedFences.afterCommit) {
         self.sink = sink
         self.answers = answers
         self.limit = limit
+        self.clock = clock
+        self.afterCommit = afterCommit
         deadline = DemandTimer(owner: "remote-layer.fence-deadline", clock: clock)
         quiet = DemandTimer(owner: "remote-layer.fence-settle", clock: clock)
     }
@@ -198,10 +221,13 @@ final class RemoteLayerPaneFences {
             trace.append(RemoteLayerFenceTrace(number: number, asked: stamp.asked, sent: after, deadline: deadline, vsync: stamp.vsync,
                                                period: stamp.period, make: now &- start, live: stamp.live))
             if trace.count > Self.traced { trace.removeFirst(trace.count - Self.traced) }
-            _ = RemoteLayerSharedFences.afterCommit { [weak self] in
+            _ = afterCommit { [weak self] in
                 guard let self, let index = self.trace.lastIndex(where: { $0.number == number }) else { return }
                 self.trace[index].cmuxCommitted = DispatchTime.now().uptimeNanoseconds
             }
+        }
+        if let hold, let invalidate = source.anyThreadInvalidation {
+            holdAfterCommit(number, for: hold, invalidate: invalidate)
         }
         sent = number
         // Answered ones go, but the newest few stay for ``resized(_:)``'s timing of the one a commit carried.
@@ -210,6 +236,29 @@ final class RemoteLayerPaneFences {
         self.source = source
         if timed == nil { time(number) }
         return number
+    }
+
+    /// Once cmux's commit that waits on fence `number` is out, the fence may hold it `hold` more; still unanswered then,
+    /// cmux lets the commit go itself, from off the main thread (the main thread may be waiting for that very commit).
+    /// A hold of zero lets the commit go right after it went, on the main thread (a fence then makes the helper's picture
+    /// atomic with cmux's only when the helper's commit reached the window server before cmux's).
+    private func holdAfterCommit(_ number: UInt64, for hold: Duration, invalidate: @escaping @Sendable () -> Void) {
+        let answers = answers, clock = clock
+        _ = afterCommit {
+            guard hold > .zero else {
+                guard !answers.isAnswered(number) else { return }
+                invalidate()
+                answers.invalidatedByHost()
+                return
+            }
+            Task.detached {
+                // wakeup-allow: one-shot deadline of one resize commit (a DEV comparison), a few ms
+                do { try await clock.sleep(for: hold, tolerance: .microseconds(100)) } catch { return }
+                guard !answers.isAnswered(number) else { return }
+                invalidate()
+                answers.invalidatedByHost()
+            }
+        }
     }
 
     private func time(_ number: UInt64) {

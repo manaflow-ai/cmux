@@ -25,6 +25,10 @@ final class RemoteLayerPaneResizing {
     /// deadlines (`adaptive`), and the fence trace (`trace`, ``RemoteLayerPaneFences/trace``).
     var sharedFences: RemoteLayerSharedFences?
     var margin: Double?
+    /// How long a fence may hold cmux's commit after it went (`hold_ms`, ``RemoteLayerPaneFences/hold``).
+    var hold: Duration? {
+        didSet { fences?.hold = hold }
+    }
     var adaptive = false
     var tracing = false {
         didSet { fences?.tracing = tracing }
@@ -61,6 +65,7 @@ final class RemoteLayerPaneResizing {
             RemoteLayerPaneFences(sink: $0, answers: answers, clock: clock)
         }
         fences?.tracing = tracing
+        fences?.hold = hold
     }
 
     /// Instead of the screen's next vsync, a fixed time from sending for the helper to draw each size in step
@@ -145,7 +150,8 @@ final class RemoteLayerPaneResizing {
                 "fence_budget_ms": budget.map { Double($0.components.seconds) * 1000 + Double($0.components.attoseconds) / 1e15 } ?? 0,
                 "helper_lag_ms": ["p50": percentile(0.5), "p95": percentile(0.95), "max": percentile(1), "count": lag.count],
                 "shared_fence": sharedFences != nil, "fence_margin_ms": (margin ?? 0) * 1000, "adaptive": adaptive, "adaptive_skips": adaptiveSkips,
-                "in_time": inTime, "fence_create_count": fences?.made ?? 0,
+                "in_time": inTime, "fence_hold_ms": hold.map { Double($0.components.seconds) * 1000 + Double($0.components.attoseconds) / 1e15 } ?? 0,
+                "host_invalidations": answers.invalidated, "fence_create_count": fences?.made ?? 0,
                 "fence_create_ns": Int(truncatingIfNeeded: fences?.makeNanos ?? 0), "fence_send_ns": Int(truncatingIfNeeded: fences?.sendNanos ?? 0),
                 "fences_shared": sharedFences?.copies ?? 0, "fence_trace": tracing ? (fences?.traceRows ?? []) : []]
     }

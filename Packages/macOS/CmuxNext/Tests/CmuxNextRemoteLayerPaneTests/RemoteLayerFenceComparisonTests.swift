@@ -4,6 +4,7 @@ import CmuxNextWakeupsTestSupport
 import CmuxRemoteLayerWire
 import Darwin
 import Dispatch
+import os
 import Testing
 
 /// The DEV comparisons of resizing in step (`debug.remote_layer resize {shared_fence, adaptive, trace, margin_ms}`):
@@ -147,6 +148,56 @@ struct RemoteLayerFenceComparisonTests {
         #expect(rows[1][9] > 0 && rows[1][10] == 1)
         #expect(fences.made == 3)
         inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
+    }
+
+    /// cmux's window context with an invalidation any thread can call, counted.
+    final class ThreadedContext: RemoteLayerFenceSource {
+        let inner = StandInContext()
+        let invalidated = OSAllocatedUnfairLock(initialState: 0)
+        var identity: ObjectIdentifier { inner.identity }
+        func createFencePort() -> mach_port_t { inner.createFencePort() }
+        func invalidateFences() { inner.invalidateFences() }
+        var anyThreadInvalidation: (@Sendable () -> Void)? {
+            let invalidated = invalidated
+            return { invalidated.withLock { $0 += 1 } }
+        }
+    }
+
+    @Test func aFenceStillOutTheHoldAfterCmuxsCommitIsLetGoOffTheMainThread() async throws {
+        let (inbox, outbox) = try RemoteLayerPaneFencesTests.helperEnd()
+        let clock = ManualClock()
+        let commits = Commits()
+        let answers = RemoteLayerFenceAnswers()
+        let fences = RemoteLayerPaneFences(sink: outbox, answers: answers, clock: clock, afterCommit: commits.add)
+        fences.hold = .milliseconds(4)
+        let context = ThreadedContext()
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 1)
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 2)
+        // Nothing waits on the hold before cmux's commit is out (the backstop's deadline is the one sleeper).
+        try await clock.waitForSleeper()
+        let backstop = clock.sleeperCount
+        commits.commit()
+        // Fence 1 answered in time, fence 2 not: only fence 2's hold lets the commit go.
+        answers.answered(1)
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 2 }
+        clock.advance(by: .milliseconds(4))
+        try await RemoteLayerPaneSessionTests.until { answers.invalidated == 1 }
+        #expect(context.invalidated.withLock { $0 } == 1)
+        #expect(context.inner.invalidations == 0)  // not on the main actor's path
+        // A hold of zero lets an unanswered fence's commit go right after the commit, with no timer.
+        fences.hold = .zero
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop }
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 3)
+        commits.commit()
+        #expect(answers.invalidated == 2)
+        #expect(clock.sleeperCount == backstop)
+        // Without a hold (the default) nothing waits after the commit.
+        fences.hold = nil
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 4)
+        commits.commit()
+        #expect(clock.sleeperCount == backstop)
+        #expect(answers.invalidated == 2)
+        inbox.take(through: 4).forEach { RemoteLayerFenceInbox.release($0.port) }
     }
 
     @Test func aMarginMovesTheDeadlineThatFarBeforeTheVsync() {
