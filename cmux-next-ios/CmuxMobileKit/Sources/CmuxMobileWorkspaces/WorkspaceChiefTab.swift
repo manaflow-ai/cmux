@@ -46,7 +46,7 @@ extension WorkspaceTabsSource {
             address: .title(chiefTab.title, subtitle: chiefTab.subtitle),
             // Back leaves for the Chief tab: the tab has no history of its own.
             navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
-            features: [.history]
+            features: [.history, .permanent]
         )
     }
 

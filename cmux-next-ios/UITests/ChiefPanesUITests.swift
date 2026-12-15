@@ -45,6 +45,8 @@ final class ChiefPanesUITests: XCTestCase {
         zoomOut(app)
         XCTAssertTrue(app.buttons["Chief"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["cargo test -p acpmux"].exists)
+        // Chief can't be closed from the grid: its card has no close button.
+        XCTAssertFalse(app.buttons["Close"].exists, "Chief's card draws no close button")
         shot(app, "grid-0")
     }
 
