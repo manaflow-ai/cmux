@@ -206,6 +206,11 @@ public final class WebMarkdownRenderer {
         clock &+= 1
         host.lastAsked = clock
         waitingForRest.remove(host)
+        #if DEBUG
+        let probeWant = SettleProbe.cpu()
+        defer { SettleProbe.add("want.all", since: probeWant) }
+        if !idle.isEmpty { SettleProbe.counts["want.idle", default: 0] += 1 }
+        #endif
         if let view = idle.popLast() ?? make(.host(host)) ?? evict(below: host.demand, sparing: host) {
             waiters.remove(host)
             holders.add(host)
@@ -263,7 +268,13 @@ public final class WebMarkdownRenderer {
         holders.remove(victim)
         stillWants(victim)
         view.reset()
+        #if DEBUG
+        let probeRemove = SettleProbe.cpu()
+        #endif
         view.removeFromSuperview()
+        #if DEBUG
+        SettleProbe.add("evict.remove", since: probeRemove)
+        #endif
         return view
     }
 
@@ -1033,7 +1044,15 @@ public final class WebMarkdownUIView: UIView {
         #endif
         web = view
         drawnHeight = nil
+        #if DEBUG
+        let probeInsert = SettleProbe.cpu()
+        SettleProbe.counts[view.window == nil ? "insert.fromNoWindow" : "insert.fromWindow", default: 0] += 1
+        SettleProbe.counts[view.webView.frame.width == bounds.width ? "insert.sameWidth" : "insert.newWidth", default: 0] += 1
+        #endif
         insertSubview(view, belowSubview: fallback)
+        #if DEBUG
+        SettleProbe.add("attach.insert", since: probeInsert)
+        #endif
         view.onHeight = { [weak self] height in
             guard let self, self.markdown != nil else { return }
             self.drawnHeight = height
@@ -1080,13 +1099,23 @@ public final class WebMarkdownUIView: UIView {
             updateAccessibility()
             return
         }
+        #if DEBUG
+        let probeFrame = SettleProbe.cpu()
+        #endif
         web.contentHeight = contentHeight
         web.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
         if web.renderedKey != PooledWebView.key(markdown: markdown, style: style) {
             drawnHeight = nil
             // The page lays out at the column's width before it renders, not at the view's last one.
             web.layoutIfNeeded()
+            #if DEBUG
+            SettleProbe.add("render.frameLayout", since: probeFrame)
+            let probeJS = SettleProbe.cpu()
+            #endif
             web.render(markdown: markdown, style: style)
+            #if DEBUG
+            SettleProbe.add("render.js", since: probeJS)
+            #endif
         }
         updateReveal()
     }
