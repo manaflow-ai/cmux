@@ -42,13 +42,24 @@ public struct MacName: Sendable {
     }
 
     /// The user-visible computer name (System Settings > General > Sharing),
-    /// from the local configuration store, read off the main actor. Falls
-    /// back to the host name, then "Mac".
+    /// from the local configuration store, read off the main actor, without
+    /// the counter macOS adds on a name clash (``withoutConflictCounter(_:)``).
+    /// Falls back to the host name, then "Mac".
     public func computerName() async -> String {
         if let name = Self.captureOverride { return name }
         return await Self.resolve {
-            SCDynamicStoreCopyComputerName(nil, nil) as String?
+            (SCDynamicStoreCopyComputerName(nil, nil) as String?).map(Self.withoutConflictCounter)
         }
+    }
+
+    /// `name` without the " (3)" macOS appends when another device on the network
+    /// claimed the same name ("cmux's MacBook Pro (3)", cmux#82714): the counter
+    /// stays in Sharing after the clash is gone and is no part of the name its
+    /// owner knows. A name that is only a counter ("(3)") is kept.
+    nonisolated static func withoutConflictCounter(_ name: String) -> String {
+        guard let counter = name.range(of: #"\s+\(\d+\)\s*$"#, options: .regularExpression),
+              counter.lowerBound > name.startIndex else { return name }
+        return String(name[..<counter.lowerBound])
     }
 
     /// The name cmux shows for this Mac: the computer name, unless it is

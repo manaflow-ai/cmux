@@ -1703,7 +1703,7 @@ export function LocationFace({
         </span>
       )}
       {chevron && (
-        <span className="ui-ghost-icon" aria-hidden="true">
+        <span className="ui-ghost-icon acpmux-location-chevron" aria-hidden="true">
           <ChevronIcon />
         </span>
       )}

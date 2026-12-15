@@ -17,6 +17,24 @@ struct MacNameTests {
     }
 }
 
+/// cmux#82714: macOS appends " (3)" to the computer name when another device on the network claimed it,
+/// and keeps it after the clash is gone; the machine picker showed "cmux's MacBook Pro (3)". This Mac's
+/// name drops that counter, and keeps a name that has no counter or is only one.
+struct MacNameConflictCounterTests {
+    @Test(arguments: [
+        ("cmux’s MacBook Pro (3)", "cmux’s MacBook Pro"), ("Leo's Mac (12)", "Leo's Mac"), ("studio (2) ", "studio"),
+        ("cosmic-gray", "cosmic-gray"), ("Build (old) box", "Build (old) box"), ("Mac(3)", "Mac(3)"), ("(3)", "(3)"),
+    ])
+    func theClashCounterIsDropped(_ name: String, _ shown: String) {
+        #expect(MacName.withoutConflictCounter(name) == shown)
+    }
+
+    @Test func theComputerNameHasNoClashCounter() async {
+        let name = await MacName().computerName()
+        #expect(MacName.withoutConflictCounter(name) == name)
+    }
+}
+
 /// The host name in this Mac's identity is the local host name its owner set (Sharing), not the
 /// kernel's, which DHCP or reverse DNS renames ("dhcp-10-0-1-5"); the kernel's is the fallback.
 struct MacNameHostTests {
