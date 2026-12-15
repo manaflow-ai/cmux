@@ -833,7 +833,7 @@ async fn relay(
     let mut rejoin = Rejoin::default();
     let mut stdin = tokio::io::BufReader::with_capacity(1 << 16, tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     // The chat's `initialize` and `initialized`, sent again to a new server.
     let mut handshake: Vec<Value> = Vec::new();
     let mut lost = false;
@@ -920,7 +920,7 @@ async fn relay(
                     }
                 }
             }
-            _ = term.recv() => break,
+            _ = term.stopped() => break,
         }
     }
     // The chat ended (hibernate, stop, close): let the server unload its threads now.
@@ -1114,7 +1114,7 @@ fn serve_main(_args: &[OsString]) -> Result<()> {
 /// [`RESTARTS`] times in [`RESTART_WINDOW`].
 #[cfg(unix)]
 async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     let mut ends: std::collections::VecDeque<tokio::time::Instant> = Default::default();
     let mut idle = Duration::ZERO;
     let server_idle = std::env::var(SERVER_IDLE_ENV)
@@ -1164,7 +1164,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                               ends.len(), RESTART_WINDOW.as_secs());
                     break ends.len() > RESTARTS;
                 }
-                _ = term.recv() => {
+                _ = term.stopped() => {
                     end_server(&mut child, &mut exit, group).await;
                     return Ok(());
                 }

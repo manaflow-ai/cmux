@@ -71,7 +71,8 @@ cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>"
 - `--top` makes a new workspace first in the sidebar, under Home, holding
   only the chat. Never `cmux workspace create` first (it adds a terminal),
   and add no terminal to it.
-- `--cwd` is the repository or folder the work is in, never `~`.
+- `--cwd` is the repository or folder the work is in, never `~`. A missing or empty folder starts nothing: make the checkout first
+  (`wt new REPO lane/NAME`) and pass the folder it prints.
 - The receipt names the chat (an acpmux session id), its tab, pane and
   workspace. When the workspace's name is not the title, `cmux workspace
   <ws_…> rename "<title>"`.

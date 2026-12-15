@@ -14,6 +14,8 @@
 // `agentPane.display.transcriptView` (Normal | Thinking | Verbose). Both still read
 // (detailFromLegacy): Messages wins, else the old view carries over. New choices go to DETAIL_KEY.
 import type { AcpmuxRow } from "./model";
+import { agentBrand } from "../shared/agentBrand";
+import { providerMark } from "./chipFace";
 import { messagesRows } from "./conversation/messagesRows";
 
 export type ChatDetail = "messages" | "normal" | "thinking" | "verbose";
@@ -80,8 +82,28 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
 /// Whether a chat at this level draws its hooks' runs (`detailParts`).
 export const showsHooks = (detail: ChatDetail): boolean => detailParts(detail).hooks;
 
-/// Whether a chat at this level draws the model's thoughts (`detailParts`).
-export const showsThoughts = (detail: ChatDetail): boolean => detailParts(detail).thoughts;
+/// Session identity read by `showsThoughts` so Gemini / Antigravity thinking stays visible in
+/// Normal mode instead of getting removed as tool calls arrive.
+export interface ThoughtSession {
+  family?: string;
+  harness?: string;
+  model?: string;
+}
+
+/// Whether `session` runs a Gemini model (or a Gemini / Antigravity harness whose model is not
+/// another provider's).
+export function isGeminiThoughtSession(session?: ThoughtSession): boolean {
+  if (!session) return false;
+  const mark = providerMark(session.model);
+  if (mark !== undefined) return mark === "gemini";
+  return agentBrand(session.family) === "gemini" || agentBrand(session.harness) === "gemini";
+}
+
+/// Whether a chat at this level draws the model's thoughts (`detailParts`). Normal keeps thoughts
+/// for Gemini / Antigravity sessions so streaming thinking is not repeatedly removed as tool calls
+/// arrive; Messages still hides tools and thoughts.
+export const showsThoughts = (detail: ChatDetail, session?: ThoughtSession): boolean =>
+  detailParts(detail).thoughts || (detail === "normal" && isGeminiThoughtSession(session));
 
 /// The level as the old two knobs the rows still draw by (PresentationContext, the disclosure view).
 export const presentationOfDetail = (detail: ChatDetail): Presentation =>

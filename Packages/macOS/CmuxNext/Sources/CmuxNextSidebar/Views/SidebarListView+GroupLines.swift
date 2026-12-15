@@ -113,8 +113,8 @@ extension SidebarListViewComponents {
 
     /// After a scroll past `lineCover`: the lines of the groups now near the visible rows, each that has none shown at
     /// once at its frame. Lines already shown, moving or not, stay as they are.
-    func showLinesInView() {
-        let realize = realizationRect()
+    func showLinesInView(realize: NSRect? = nil) {
+        let realize = realize ?? realizationRect()
         guard let cover = lineCover, !realize.isNull, realize.minY < cover.minY || realize.maxY > cover.maxY else { return }
         groupLineViews.showMissing(groupLines(displayed), in: self, above: decorations)
     }

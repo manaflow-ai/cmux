@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Mint dispatch token",
+  "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
+}

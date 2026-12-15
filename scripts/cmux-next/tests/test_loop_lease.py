@@ -9,12 +9,14 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import tempfile
 import time
 import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
 spec = importlib.util.spec_from_file_location("cmux_loop_lease", SCRIPT)
@@ -215,11 +217,15 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.p = loop.slot_paths("a")
         self.p["cache"].mkdir(parents=True)
         loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
-        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side")}
+        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side",
+                                                     "host_capacity", "windowserver_check", "always_on")}
         self.refreshed = []
         loop.trim_disk = lambda slots: {"low": False}
         loop.refresh_slot = lambda p, state, exact_tip, owner: self.refreshed.append(owner) or {"slot": state["slot"]}
         loop.web_off = lambda p, state: None
+        loop.host_capacity = lambda: {"cpu": {"startable": True, "load": [0.0], "cores": 4}}
+        loop.windowserver_check = lambda: {"ok": True}
+        loop.always_on = lambda: False
         # The slot's checkout is not here: stopping its side instance would run a script that is not.
         loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
@@ -274,6 +280,32 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
 
+    def test_low_disk_lease_refusal_gives_back_the_claim(self):
+        saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("sha", "branch")
+            loop.preempt_keep_warm = lambda p: None
+
+            def refused(args):
+                print(json.dumps({"ok": False, "disk_refused": True,
+                                  "error": "disk admission refused for lease: 1.0 GiB free"}))
+                return 1
+
+            loop.remote_apply = refused
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:disk", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            out = json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        self.assertEqual(code, 1)
+        self.assertTrue(out["apply"]["disk_refused"])
+        self.assertIsNone(out["lease"])
+        self.assertIsNone(loop.read_lease(self.p))
+
 
 class UnreachableHost(unittest.TestCase):
     """One slot Mac ssh cannot reach is reported and skipped; it no longer takes `status` down for the whole pool."""
@@ -309,6 +341,40 @@ class UnreachableHost(unittest.TestCase):
         self.fake({"down"})
         with self.assertRaises(loop.subprocess.CalledProcessError):
             loop.remote("down", ["status"], check=True)
+
+
+class RemotePrebuildPreemption(unittest.TestCase):
+    def test_only_the_matching_background_process_yields(self):
+        invocation = "python3 /Users/cmux/.cache/cmux-loop/loop-0123456789abcdef.py remote prebuild --slot b --pr 80436"
+        cases = (
+            ("prebuild pr/80436", invocation, 234, True),
+            ("lease active", invocation, 234, False),
+            ("prebuild pr/111", invocation, 234, False),
+            ("prebuild pr/80436", invocation, 499, False),
+            ("prebuild pr/80436", f"echo {invocation}", 234, False),
+            ("prebuild pr/80436", invocation.replace("remote prebuild", "remote push"), 234, False),
+        )
+        for owner, command, actual_pgid, should_stop in cases:
+            with self.subTest(owner=owner, command=command, pgid=actual_pgid), tempfile.TemporaryDirectory() as tmp:
+                state = {"busy": True, "owner": owner, "busy_pid": 123, "busy_pgid": 234}
+                fake_os = argparse.Namespace(getpgid=lambda p: 77 if p == 0 else actual_pgid,
+                                             kill=mock.Mock(), killpg=mock.Mock())
+                with (
+                    mock.patch.object(loop, "load_state", return_value=state),
+                    mock.patch.object(loop, "run", return_value=argparse.Namespace(stdout=command)),
+                    mock.patch.object(loop, "descendants", return_value=[345, 123]),
+                    mock.patch.object(loop, "os", fake_os),
+                ):
+                    result = loop.preempt_keep_warm({"lock": Path(tmp) / "slot.lock"}, wait_s=1)
+                if should_stop:
+                    self.assertEqual(result, "stopped keep-warm build 123")
+                    self.assertEqual(fake_os.kill.call_args_list,
+                                     [mock.call(345, signal.SIGTERM), mock.call(123, signal.SIGTERM)])
+                    fake_os.killpg.assert_called_once_with(234, signal.SIGTERM)
+                else:
+                    self.assertIsNone(result)
+                    fake_os.kill.assert_not_called()
+                    fake_os.killpg.assert_not_called()
 
 
 if __name__ == "__main__":

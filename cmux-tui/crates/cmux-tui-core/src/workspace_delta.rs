@@ -31,7 +31,8 @@ use serde_json::{Map, Value, json};
 pub const WORKSPACE_LIST_DELTA_CAPABILITY: &str = "workspace-list-delta-v1";
 
 /// The changed or removed ids the ring holds at most. Past it, the oldest seqs leave the ring,
-/// and a cursor from before them gets the whole tree.
+/// and a cursor from before them gets the whole tree. The newest seq never leaves, whatever
+/// its size (one read's ids are at most the tree's workspaces).
 pub(crate) const WORKSPACE_DELTA_RING_IDS: usize = 256;
 
 /// The ids the ring holds at most while a held list snapshot pins a cursor: 512 KiB of ids
@@ -73,6 +74,10 @@ pub(crate) struct DeltaCursor {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Delta {
     pub(crate) ids: BTreeSet<u64>,
+    /// Those of `ids` whose slim row (`list-workspaces-slim-v1`) also changed, came or went: what
+    /// a connection that reads slim rows is sent. A row that changed only in fields the slim row
+    /// leaves out (a terminal's size or state) is not among them.
+    pub(crate) slim: BTreeSet<u64>,
     pub(crate) order: bool,
     pub(crate) groups: bool,
 }
@@ -84,6 +89,10 @@ pub(crate) struct WorkspaceDeltaRing {
     /// A cursor at or past this seq is answered from the ring: every seq after it is held.
     floor: u64,
     ring: VecDeque<(u64, Vec<u64>)>,
+    /// By seq, the ids of that seq whose slim row changed too (absent: none did).
+    slim_ring: BTreeMap<u64, Vec<u64>>,
+    /// The digest of each entry's slim row at the last read.
+    slim_entries: HashMap<u64, u64>,
     held: usize,
     capacity: usize,
     pinned_capacity: usize,
@@ -102,6 +111,8 @@ impl WorkspaceDeltaRing {
             seq: 0,
             floor: 0,
             ring: VecDeque::new(),
+            slim_ring: BTreeMap::new(),
+            slim_entries: HashMap::new(),
             held: 0,
             capacity: capacity.max(1),
             pinned_capacity: WORKSPACE_DELTA_PINNED_IDS.max(capacity),
@@ -145,18 +156,33 @@ impl WorkspaceDeltaRing {
     /// [`Self::record`] while the cursor at seq `pinned` (the oldest a held list snapshot gave)
     /// must stay answerable: the seqs past it stay in the ring beyond its capacity, up to the
     /// pinned capacity.
+    #[cfg(test)]
     pub(crate) fn record_pinned(
         &mut self,
         entries: &[(u64, u64)],
         groups: u64,
         pinned: Option<u64>,
     ) -> u64 {
+        self.record_shaped(entries, None, groups, pinned)
+    }
+
+    /// [`Self::record_pinned`] with each entry's slim digest (`slim`, by id; `None`: the slim row
+    /// is taken to change whenever the entry does).
+    pub(crate) fn record_shaped(
+        &mut self,
+        entries: &[(u64, u64)],
+        slim: Option<HashMap<u64, u64>>,
+        groups: u64,
+        pinned: Option<u64>,
+    ) -> u64 {
         let order = entries.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let digests = entries.iter().copied().collect::<HashMap<_, _>>();
+        let slim = slim.unwrap_or_else(|| digests.clone());
         if !self.baseline {
             self.baseline = true;
             self.seq = 1;
             self.floor = 1;
+            self.slim_entries = slim;
             self.entries = digests;
             self.order = order;
             self.groups = groups;
@@ -180,15 +206,30 @@ impl WorkspaceDeltaRing {
         if groups_changed {
             self.groups_seq = self.seq;
         }
+        // An id that came or went has no digest on one side: it is a slim change too.
+        let slim_ids = ids
+            .iter()
+            .filter(|id| self.slim_entries.get(id) != slim.get(id))
+            .copied()
+            .collect::<Vec<_>>();
+        if !slim_ids.is_empty() {
+            self.slim_ring.insert(self.seq, slim_ids);
+        }
+        self.slim_entries = slim;
         self.held += ids.len();
         self.ring.push_back((self.seq, ids));
-        while self.held > self.capacity {
+        // The newest batch always stays: a reader whose cursor is the read before it (a phone
+        // that asks `since` for each list) is answered however many rows that one read found
+        // changed. Dropped with the rest, a batch past the capacity left the ring in the read
+        // that made it, and that reader was told `since_stale` and read the whole list again.
+        while self.held > self.capacity && self.ring.len() > 1 {
             let needed =
                 self.ring.front().is_some_and(|(seq, _)| pinned.is_some_and(|at| *seq > at));
             if needed && self.held <= self.pinned_capacity {
                 break;
             }
             let Some((seq, ids)) = self.ring.pop_front() else { break };
+            self.slim_ring.remove(&seq);
             self.held -= ids.len();
             self.floor = seq;
         }
@@ -214,8 +255,14 @@ impl WorkspaceDeltaRing {
             .filter(|(seq, _)| *seq > cursor.seq)
             .flat_map(|(_, ids)| ids.iter().copied())
             .collect();
+        let slim = self
+            .slim_ring
+            .range((std::ops::Bound::Excluded(cursor.seq), std::ops::Bound::Unbounded))
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect();
         Some(Delta {
             ids,
+            slim,
             order: self.order_seq > cursor.seq,
             groups: self.groups_seq > cursor.seq,
         })
@@ -282,15 +329,15 @@ fn entry_id(entry: &Value) -> Option<u64> {
 }
 
 /// The id and digest of each workspace entry of `tree`, in its order, and the groups' digest.
-fn digests_of(tree: &Value) -> (Vec<(u64, u64)>, u64) {
-    let entries = tree
-        .get("workspaces")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Some((entry_id(entry)?, digest(entry))))
+fn digests_of(tree: &Value) -> (Vec<(u64, u64)>, HashMap<u64, u64>, u64) {
+    let rows = || tree.get("workspaces").and_then(Value::as_array).into_iter().flatten();
+    let entries = rows().filter_map(|entry| Some((entry_id(entry)?, digest(entry)))).collect();
+    let slim = rows()
+        .filter_map(|entry| {
+            Some((entry_id(entry)?, crate::tree_wire::tree_json::slim_digest(entry)))
+        })
         .collect();
-    (entries, digest(tree.get("groups").unwrap_or(&Value::Null)))
+    (entries, slim, digest(tree.get("groups").unwrap_or(&Value::Null)))
 }
 
 impl WorkspaceDelta {
@@ -304,12 +351,19 @@ impl WorkspaceDelta {
     /// gets `{"since_stale": true}` instead of the whole tree, so no reply to a phone that reads
     /// its list as pages is ever the whole tree. A cursor that cannot be answered before the read
     /// (another daemon run, a seq the ring never gave out) is refused with no read of the tree.
+    ///
+    /// With `slim_rows` (the asking connection reads slim rows, `list-workspaces-slim-v1`) only the
+    /// rows whose slim fields changed are answered. After a daemon restart every restored
+    /// terminal's state and size settle in turn: each moved its whole row's digest, and a phone
+    /// that had just read 1,002 rows was sent 180 to 258 KB of them again, each the same slim row
+    /// it held (2026-12-13).
     pub(crate) fn reply_or_stale(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
         stale_without_tree: bool,
+        slim_rows: bool,
     ) -> anyhow::Result<Value> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if stale_without_tree
@@ -326,16 +380,21 @@ impl WorkspaceDelta {
             Some((read_at, tree)) if *read_at == revision => tree.clone(),
             _ => {
                 let tree = Arc::new(read_tree()?);
-                let (entries, groups) = digests_of(&tree);
+                let (entries, slim, groups) = digests_of(&tree);
                 let pinned = self.oldest_pin();
-                state.ring.record_pinned(&entries, groups, pinned);
+                state.ring.record_shaped(&entries, Some(slim), groups, pinned);
                 state.read = Some((revision, tree.clone()));
                 tree
             }
         };
         let (epoch, seq) = (state.ring.epoch().to_string(), state.ring.seq());
-        let delta = state.ring.since(since);
+        let mut delta = state.ring.since(since);
         drop(state);
+        // A connection that reads slim rows holds each row as its slim fields: a row whose other
+        // fields alone changed is the row it holds, and is not sent again.
+        if slim_rows && let Some(delta) = delta.as_mut() {
+            delta.ids = std::mem::take(&mut delta.slim);
+        }
         let Some(delta) = delta else {
             if stale_without_tree {
                 return Ok(stale_reply(&epoch, seq));
@@ -367,9 +426,9 @@ impl WorkspaceDelta {
         let revision = revision();
         if state.read.as_ref().is_none_or(|(read_at, _)| *read_at != revision) {
             let tree = Arc::new(read_tree()?);
-            let (entries, groups) = digests_of(&tree);
+            let (entries, slim, groups) = digests_of(&tree);
             let pinned = self.oldest_pin();
-            state.ring.record_pinned(&entries, groups, pinned);
+            state.ring.record_shaped(&entries, Some(slim), groups, pinned);
             state.read = Some((revision, tree));
         }
         let seq = state.ring.seq();

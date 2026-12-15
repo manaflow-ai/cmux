@@ -227,6 +227,27 @@ class TeamSignedWorkflow(unittest.TestCase):
         self.doc = yaml.safe_load(WORKFLOW.read_text())
         self.jobs = self.doc["jobs"]
 
+    def test_mirror_and_fallback_checkouts_carry_the_lay_action(self):
+        action = ".github/actions/ci-infra-lay"
+        for job, mirror_id, folder in (("plan", "mirror-1", "tools"),
+                                       ("publish-helper", "mirror", ""),
+                                       ("publish", "mirror-1", "")):
+            with self.subTest(job=job):
+                steps = self.jobs[job]["steps"]
+                mirror = next(step for step in steps if step.get("id") == mirror_id)
+                fallback = next(step for step in steps if step.get("if") ==
+                                f"steps.{mirror_id}.outputs.served != 'true'"
+                                and step.get("uses", "").startswith("actions/checkout@"))
+                for step, key in ((mirror, "sparse"), (fallback, "sparse-checkout")):
+                    options = step["with"]
+                    self.assertEqual(options.get("path", "").strip("./"), folder)
+                    self.assertIn(action, [line.strip().strip("/") for line in options[key].splitlines()])
+                    self.assertEqual(options["ref"], "${{ github.sha }}")
+                expected = "./" + (folder + "/" if folder else "") + action
+                lay = next(step for step in steps if step.get("name") == "Lay ci-stable scripts/ci (RFD 0284)")
+                self.assertEqual(lay["uses"], expected)
+                self.assertLess(steps.index(fallback), steps.index(lay))
+
     def test_it_signs_only_on_nightly_next_with_the_nightlys_environment(self):
         self.assertIn("refs/heads/nightly-next", self.jobs["plan"]["if"])
         self.assertEqual(self.jobs["sign"]["environment"], "release-next")

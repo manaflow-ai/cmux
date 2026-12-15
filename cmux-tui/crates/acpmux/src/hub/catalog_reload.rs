@@ -111,6 +111,7 @@ impl Hub {
                 hold_agent_starts_to_starter,
                 auto_resume_delays_ms,
                 capacity_fallback_after,
+                capacity_fallback_models,
                 auto_resume_disk_free_bytes,
                 login_env_allow,
                 machine_wake,
@@ -134,7 +135,7 @@ impl Hub {
                 // The bound listener, its port and token stay; the hosts and origins it admits
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
-                transport: _,   // WireGuard and the hub carrier start with the daemon
+                transport: _, // WireGuard and the hub carrier start with the daemon
                 // Started at start, then owned by join and leave; only `controlFrom` follows the file
                 // (below), read per message by `MeshControlHook::current_allowed`.
                 mesh_relay,
@@ -236,6 +237,7 @@ impl Hub {
                 std::sync::atomic::Ordering::SeqCst,
             );
             current.capacity_fallback_after = capacity_fallback_after;
+            current.capacity_fallback_models = capacity_fallback_models;
             // The disk waiter reads it at each re-check (`auto_resume/disk_wait.rs`).
             current.auto_resume_disk_free_bytes = auto_resume_disk_free_bytes;
             current.machine_wake = machine_wake;

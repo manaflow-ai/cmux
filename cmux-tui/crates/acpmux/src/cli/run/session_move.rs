@@ -452,15 +452,16 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
     let peers = local.request("_acpmux/peers", json!({})).await?;
     let here = crate::pairing::machine_name();
-    // `--from MACHINE` of a machine this one reaches only through the team hub: its chats move
-    // as `MACHINE/ID` does, asked of the machine that holds them (`hub::ask_holder`).
+    // `--from MACHINE` of a machine reached only through the team hub: its chats move as
+    // `MACHINE/ID` does, asked of its holder (`hub::ask_holder`), resolved once (`hub::holder`).
+    let mut resolved = None;
     if let Some(from) = args.from.clone()
         && !args.all_idle
         && !names_here(&from, &here)
         && peer_ssh(&peers, &from).is_none()
-        && hub::resolve(&local, &from).await.is_ok()
+        && let Ok(machine) = hub::resolve(&local, &from).await
     {
-        from_hub_machine(&mut args, &from);
+        resolved = Some(from_hub_machine(&mut args, from, machine));
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
     let (mut src, source, home, _src_forward) = match &args.from {
@@ -487,14 +488,14 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             (client, source, PathBuf::from(&about.home), Some(forward))
         }
     };
-    let ids = if args.all_idle { idle_chats(&src).await? } else { args.sessions.clone() };
+    let ids = if args.all_idle { idle_chats(&src).await? } else { target_ask::own(&args.sessions) };
     if ids.is_empty() {
-        bail!("no chat to move: name one or more, or pass --all-idle");
+        bail!("no chat to move: name one or more, run inside a chat, or pass --all-idle");
     }
     let mut holders = Vec::with_capacity(ids.len());
     for key in &ids {
         holders.push(if matches!(source, Source::Here) && !args.all_idle {
-            hub::holder(&local, key, &here, &peers).await?
+            hub::holder(&local, key, &here, &peers, resolved.as_ref()).await?
         } else {
             None
         });
@@ -1041,7 +1042,7 @@ cd -- "$top" || exit 2
 git rev-parse --verify -q HEAD || { echo "it has no commit to carry" >&2; exit 3; }
 s=$(mktemp -d) || exit 2
 trap 'rm -rf -- "$s"' EXIT
-git bundle create "$s/b" --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
+git bundle create "$s/b" HEAD --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
 base64 <"$s/b" | tr -d '\n'
 echo"#;
 
@@ -1051,7 +1052,7 @@ echo"#;
 /// new one beside it (never into anything already there). Prints the chat's folder.
 pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
+case "$branch" in -*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
   d=$(mktemp -d "$d.moved.XXXXXX") || exit 1
 else
@@ -1061,9 +1062,9 @@ b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
-git -C "$d" symbolic-ref HEAD "refs/heads/$branch" || exit 1
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$d" reset -q --hard || exit 1
+if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && git -C "$d" reset -q --hard || exit 1
+else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
 if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi
@@ -1683,13 +1684,12 @@ fn outdated_lines(hosts: &[Value], order: &[String]) -> Vec<String> {
 }
 
 /// `--from FROM` as `FROM/ID` keys, for a source machine reached through the team hub.
-fn from_hub_machine(args: &mut MoveArgs, from: &str) {
-    for key in &mut args.sessions {
-        if !key.contains('/') {
-            *key = format!("{from}/{key}");
-        }
+fn from_hub_machine(args: &mut MoveArgs, from: String, machine: Value) -> (String, Value) {
+    for key in args.sessions.iter_mut().filter(|key| !key.contains('/')) {
+        *key = format!("{from}/{key}");
     }
     args.from = None;
+    (from, machine)
 }
 
 /// What [`walk`] found: the target (with its answer), the hosts it passed over and why, the
