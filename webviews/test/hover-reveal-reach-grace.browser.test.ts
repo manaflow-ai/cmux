@@ -371,7 +371,10 @@ async function probe(page: Page, row: Locator, x: number, y: number) {
         stack: document
           .elementsFromPoint(x, y)
           .slice(0, 6)
-          .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}`),
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}[${el.getAttribute("data-hover-probe") ?? ""}@${r.x.toFixed(0)}+${r.width.toFixed(0)}x${r.y.toFixed(0)}+${r.height.toFixed(0)}]`;
+          }),
       };
     },
     [x, y] as const,
