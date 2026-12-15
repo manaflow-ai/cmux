@@ -522,6 +522,23 @@ def all_slots(hosts: list[str]) -> list[dict]:
     return slots
 
 
+SETUP_DEADLINE_S = 3 * 3600  # a first setup is 15-40 min (2 h on a loaded Mac); past this it is stuck, not "setup"
+
+
+def setup_stalled(s: dict, now: float) -> str | None:
+    """Why a not-ready slot has been in `setup` past SETUP_DEADLINE_S, else None. 2026-12-14: two slots read `setup`
+    for 14 h, one refused at the disk floor and one timed out in a daemon fetch, with nobody alerted: an unfinished
+    setup is an error state (`unhealthy`, which status and the alert path already carry) once the deadline passes,
+    whatever is written (a dead build's busy lock, a failed last run, or no state at all)."""
+    last = s.get("last") if isinstance(s.get("last"), dict) else {}
+    setup = s.get("setup") if isinstance(s.get("setup"), dict) else {}
+    stamps = [x for x in (s.get("busy_since"), last.get("ts"), setup.get("ts")) if isinstance(x, (int, float))]
+    if not stamps or now - max(stamps) < SETUP_DEADLINE_S:
+        return None
+    why = last.get("error") if last.get("ok") is False and last.get("error") else "setup never finished"
+    return f"setup stalled {int((now - max(stamps)) // 3600)} h: {str(why)[:160]}; `loop setup HOST --slot NAME` again"
+
+
 def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     """The one answer to "is this slot free?", read by status, lease and pick alike (2026-12-09: status printed
     `free` for a slot still in setup and lease then refused it with a bare "no free slot"). Returns (phase, detail),
@@ -543,6 +560,9 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
+        stuck = setup_stalled(s, now)
+        if stuck:
+            return "unhealthy", stuck
         if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
