@@ -68,6 +68,7 @@ import { useHiddenRelease } from "./transcript/useHiddenRelease";
 import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
+import { firstChangedRow } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
 import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
@@ -112,6 +113,7 @@ import { followMotion } from "./conversation/followMotion.experiment";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
+import { disclosureRows } from "./conversation/disclosureRows";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
@@ -2586,8 +2588,7 @@ function TranscriptView({
   else if (knownFor.current !== rows) {
     // Rows before the first changed one were all there last time.
     const previous = knownFor.current ?? [];
-    let from = 0;
-    while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
+    const from = firstChangedRow(previous, rows);
     rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first already-present row (a date divider moves to the
     // page's first turn, so use the first known row): those rows never take a live entrance. They draw
@@ -2670,8 +2671,7 @@ function TranscriptView({
   const committedRows = useRef<{ drawn: ChatRows; rows: readonly AcpmuxRow[] } | undefined>(undefined);
   useLayoutEffect(() => {
     const last = committedRows.current?.drawn === chatRowsDrawn ? committedRows.current.rows : NO_ROWS;
-    let from = 0;
-    while (from < rows.length && from < last.length && rows[from] === last[from]) from += 1;
+    const from = firstChangedRow(last, rows, rowsChange.current);
     for (let index = from; index < rows.length; index += 1) chatRowsDrawn.add(drawnKey(rows[index]!));
     committedRows.current = { drawn: chatRowsDrawn, rows };
   }, [rows, chatRowsDrawn]);
@@ -7083,11 +7083,7 @@ function TranscriptView({
         return row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : undefined;
       },
       scrollBy: () => {},
-      rowsAfter: (rowId) => {
-        const ids = rowsRef.current.map((row) => row.id);
-        const at = ids.indexOf(rowId);
-        return at < 0 ? [] : ids.slice(at + 1);
-      },
+      rowsAfter: (rowId) => disclosureRows(rowsRef.current, rowId),
       // Rows under a disclosure play from where they were drawn to where the list places them (rowFlip.ts), one `MOTION_MS.micro` clock, read before the change. A fold at the very bottom moves the rows above instead (`bottomStackFold`): nothing here moves.
       capture: (rowId, ids) => {
         endRowFlip(rowFlip.current);
