@@ -6,7 +6,7 @@ name: CI cloud overflow probe
 # there (LINUX_RUNNER, CI_TRUSTED_RUNNER, MACOS_RUNNER_*, CI_PAID_MACOS_OVERFLOW) are pointed at
 # the owned pools and another Blacksmith Linux size, and pointed back once it serves
 # again. One switch: `probe` asks for each Blacksmith Linux size compiles run
-# on and only prints a line; `watch`, on the trusted CI_TRUSTED_RUNNER selector, waits for them.
+# on and only prints a line. The one-job repair runner watches from outside those pools.
 # scripts/ci/cloud_overflow_switch.py has the rules:
 #
 # - Every probe starts within CI_CLOUD_PROBE_MINUTES (default 5) of being
@@ -102,20 +102,10 @@ jobs:
   watch:
     name: Watch the probe and switch overflow
     if: github.repository_owner == 'manaflow-ai'
-    # Its own bounded selector over CI_TRUSTED_RUNNER, the variable the other
-    # GLAEDA_ROUTE_APP_KEY control jobs read (ci-owned-pool-rescue, ci-stale-run-janitor).
-    # The expression bounds the value to one-job Blacksmith Linux VMs (2 or 8 vCPU), so no
-    # variable can move this App key to a reused machine. Unlike the shared trusted selector it
-    # never resolves to a size the probes ask for (PROBE_LABELS, 4 and 16 vCPU) or to GitHub-
-    # hosted Ubuntu: any other value, unset included (the switch's restore can unset it, and
-    # its alternate failover is 4 vCPU), takes Blacksmith 2 vCPU. So a stalled probe size never holds the watch, and with it the
-    # concurrency group, as on 2026-10-28 (tests/test_ci_cloud_overflow_switch.py).
-    # It used to name the literal blacksmith-6vcpu-macos-26, a single-label pin with no
-    # fallback: on 2026-11-03 RUNNER_POOLS marked that label dead and run 41688532704's
-    # watch queued 19 minutes (17:53Z-18:12Z), so the hosted light rescue below ran about
-    # every 20-25 minutes instead of every pass (cmuxterm-hq#6671). It needs no macOS
-    # (Python and gh only).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }} # ephemeral-required: holds the App key that writes runner variables; never a probed size
+    # Use the queue janitor's one-job repair label, outside every pool this watch probes or
+    # rewrites. On run 49423424974 the 2-vCPU health probe and this writer both waited over
+    # nine minutes for Blacksmith, so even the five-minute timeout could not move the pools.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-repair' }} # ephemeral-required: holds the App key that writes runner variables
     # 40 minutes of passes plus the stuck-probe cancel's wait for a spent workflow-token hour (up to 60).
     timeout-minutes: 100
     permissions:
