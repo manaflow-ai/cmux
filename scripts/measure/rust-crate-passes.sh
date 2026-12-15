@@ -27,11 +27,12 @@ for c in "${CRATES[@]}"; do
   if [ -n "${SELF_PROFILE:-}" ]; then
     # rustc's self-profile, summarized by measureme's `summarize` (query-level times, e.g. which coherence query).
     # Installed from outside the workspace, with this script's target dir and RUSTC_BOOTSTRAP unset, so the
-    # workspace's .cargo/config and toolchain pin do not apply to it.
+    # workspace's .cargo/config and toolchain pin do not apply to it; lints are capped, since a host-wide -D warnings
+    # turns measureme's own warnings into errors.
     if ! command -v summarize >/dev/null; then
-      (cd / && env -u CARGO_TARGET_DIR -u RUSTC_BOOTSTRAP -u RUSTFLAGS cargo install -q --locked --root "$OUT/.tools" \
+      (cd / && env -u CARGO_TARGET_DIR -u RUSTC_BOOTSTRAP -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS=--cap-lints=warn cargo install -q --locked --root "$OUT/.tools" \
         --git https://github.com/rust-lang/measureme --tag "${MEASUREME_TAG:-12.0.1}" summarize) >"$OUT/summarize-install.log" 2>&1 \
-        || { echo "summarize install failed:"; grep -E '^error' -A12 "$OUT/summarize-install.log" | head -40; }
+        || { echo "summarize install failed:"; grep -E '^error' -A12 "$OUT/summarize-install.log" | head -40; exit 3; }
       export PATH="$OUT/.tools/bin:$PATH"
     fi
     prof="$OUT/$c-self-profile"; rm -rf "$prof"; mkdir -p "$prof"
