@@ -65,7 +65,7 @@ private struct Headline: View {
     }
 }
 
-private struct Body: View {
+private struct CardBody: View {
     let text: String
     let palette: WrappedPalette
 
@@ -104,7 +104,7 @@ private struct IntroCard: View {
                 .wrappedRise(4)
             Headline(text: year.isEmpty ? wl("Let's see where you're starting.") : wl("Your year in cmux."), palette: palette)
                 .wrappedRise(5)
-            Body(text: year.isEmpty
+            CardBody(text: year.isEmpty
                  ? wl("Your Macs, your workspaces, and the year ahead.")
                  : wl("Every agent you ran, every project you touched, and the days you didn't stop."), palette: palette)
                 .wrappedRise(6)
@@ -147,7 +147,7 @@ private struct FreshCard: View {
         VStack(alignment: .leading, spacing: 20) {
             WrappedEyebrow(text: wl("day one"), palette: palette).wrappedRise(0)
             Headline(text: wl("Your cmux year starts now."), palette: palette).wrappedRise(1)
-            Body(text: wl("Your Macs have no agent sessions from \(String(year.year)) yet. Start one from any workspace and it all counts toward your next Wrapped."), palette: palette)
+            CardBody(text: wl("Your Macs have no agent sessions from \(String(year.year)) yet. Start one from any workspace and it all counts toward your next Wrapped."), palette: palette)
                 .wrappedRise(2)
             VStack(alignment: .leading, spacing: 10) {
                 TipRow(symbol: "sparkles", text: wl("Start an agent from the + in any workspace."), palette: palette)
@@ -184,7 +184,7 @@ private struct AgentsCard: View {
             WrappedEyebrow(text: wl("agent sessions"), palette: palette).wrappedRise(0)
             WrappedCounter(value: year.allSessions, palette: palette)
             Headline(text: wl("agents put to work in \(String(year.year))."), palette: palette).wrappedRise(2)
-            Body(text: year.agentSpawned > 0
+            CardBody(text: year.agentSpawned > 0
                  ? wl("You started \(year.chats.formatted()) of them. Your agents started the other \(year.agentSpawned.formatted()) themselves.")
                  : wl("Every one of them started by you."), palette: palette)
                 .wrappedRise(3)
@@ -202,7 +202,7 @@ private struct TurnsCard: View {
             WrappedCounter(value: year.turns, palette: palette)
             Headline(text: wl("back-and-forths with your agents."), palette: palette).wrappedRise(2)
             if year.activeDays > 0 {
-                Body(text: wl("About \((year.turns / max(1, year.activeDays)).formatted()) a day, on the days you showed up."), palette: palette)
+                CardBody(text: wl("About \((year.turns / max(1, year.activeDays)).formatted()) a day, on the days you showed up."), palette: palette)
                     .wrappedRise(3)
             }
             if let longest = year.longestChat {
@@ -240,7 +240,7 @@ private struct RhythmCard: View {
         VStack(alignment: .leading, spacing: 18) {
             WrappedEyebrow(text: wl("month by month"), palette: palette).wrappedRise(0)
             Headline(text: wl("\(Calendar.current.monthSymbols[peak]) was your peak."), palette: palette).wrappedRise(1)
-            Body(text: wl("\(year.months[peak].formatted()) agent sessions that month alone."), palette: palette).wrappedRise(2)
+            CardBody(text: wl("\(year.months[peak].formatted()) agent sessions that month alone."), palette: palette).wrappedRise(2)
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(0..<12, id: \.self) { month in
                     VStack(spacing: 6) {
@@ -285,7 +285,7 @@ private struct BusiestDayCard: View {
                     .wrappedRise(2)
                 Headline(text: wl("\(day.sessions.formatted()) agent sessions in a single day."), palette: palette).wrappedRise(3)
                 if let weekday = year.busiestWeekday {
-                    Body(text: wl("Across the year, \(Calendar.current.weekdaySymbols[weekday])s were your busiest."), palette: palette)
+                    CardBody(text: wl("Across the year, \(Calendar.current.weekdaySymbols[weekday])s were your busiest."), palette: palette)
                         .wrappedRise(4)
                 }
             }
@@ -304,7 +304,7 @@ private struct StreakCard: View {
                 WrappedCounter(value: streak.days, palette: palette, suffix: wl("days"))
                 Headline(text: wl("in a row, \(streak.start.formatted(.dateTime.month(.abbreviated).day())) to \(streak.end.formatted(.dateTime.month(.abbreviated).day()))."), palette: palette)
                     .wrappedRise(2)
-                Body(text: wl("You showed up on \(year.activeDays.formatted()) days this year."), palette: palette).wrappedRise(3)
+                CardBody(text: wl("You showed up on \(year.activeDays.formatted()) days this year."), palette: palette).wrappedRise(3)
                 DayGrid(grid: year.dayGrid, palette: palette)
                     .padding(.top, 6)
                     .wrappedRise(4)
@@ -361,7 +361,7 @@ private struct ClockCard: View {
                     .font(.system(.largeTitle).weight(.black).width(.condensed))
                     .foregroundStyle(palette.ink)
                     .wrappedRise(2)
-                Body(text: wl("\(hourText(peak)) was when you started the most agents. \(persona.line)"), palette: palette)
+                CardBody(text: wl("\(hourText(peak)) was when you started the most agents. \(persona.line)"), palette: palette)
                     .wrappedRise(3)
             }
         }
@@ -474,7 +474,7 @@ private struct PullRequestsCard: View {
                      : wl("pull requests opened from your agent sessions."), palette: palette)
                 .wrappedRise(2)
             if let repo = year.topPullRequestRepo {
-                Body(text: wl("Most of them went to \(repo.name)."), palette: palette).wrappedRise(3)
+                CardBody(text: wl("Most of them went to \(repo.name)."), palette: palette).wrappedRise(3)
             }
         }
     }
@@ -504,7 +504,7 @@ private struct FirstChatCard: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .rotationEffect(.degrees(-1.5))
                 .wrappedRise(2)
-                Body(text: wl("\(year.allSessions.formatted()) sessions later, here you are."), palette: palette).wrappedRise(3)
+                CardBody(text: wl("\(year.allSessions.formatted()) sessions later, here you are."), palette: palette).wrappedRise(3)
             }
         }
     }

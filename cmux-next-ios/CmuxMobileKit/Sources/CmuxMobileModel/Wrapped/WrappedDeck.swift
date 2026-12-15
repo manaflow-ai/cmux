@@ -61,7 +61,7 @@ public enum WrappedDeck {
 /// Where Wrapped reads a year from: the account's Macs. The live backend reads each linked Mac's
 /// acpmux; DEBUG builds can read a fixture (``WrappedFixtureSource``) for previews and captures.
 @MainActor
-public protocol WrappedSessionSource: AnyObject {
+public protocol WrappedSessionSource: AnyObject, Sendable {
     /// The Macs whose sessions can be read now.
     func canReadWrappedSessions(on macID: String) -> Bool
     /// One page of `macID`'s sessions (`cursor`: the previous page's next cursor) and the next cursor.
