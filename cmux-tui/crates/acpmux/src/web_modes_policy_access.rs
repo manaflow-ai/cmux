@@ -16,5 +16,5 @@ pub(crate) fn family_has_access(family: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "policy_access_tests.rs"]
+#[path = "web_modes_policy_access_tests.rs"]
 mod tests;

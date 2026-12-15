@@ -504,7 +504,7 @@ impl Hub {
         let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
         // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
         // Older daemons do not speak these two synthetic permission modes.
-        if super::policy_access::family_has_access(m.family.as_deref().unwrap_or(&m.harness))
+        if crate::web_modes::policy_access::family_has_access(m.family.as_deref().unwrap_or(&m.harness))
             && !m.remote_origin
             && !m.restricted
             && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))

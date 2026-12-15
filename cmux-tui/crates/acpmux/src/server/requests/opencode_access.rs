@@ -22,7 +22,7 @@ pub(super) async fn apply(
         return Err(crate::hub::person::person_required("changing OpenCode permissions"));
     }
     let meta = session.meta();
-    if !crate::hub::policy_access::family_has_access(&crate::web_modes::family_of(&meta))
+    if !crate::web_modes::policy_access::family_has_access(&crate::web_modes::family_of(&meta))
         || meta.remote_origin
         || meta.restricted
     {
