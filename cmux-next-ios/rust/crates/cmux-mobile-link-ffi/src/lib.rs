@@ -20,6 +20,7 @@ mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod repair_notes;
 mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
@@ -618,7 +619,7 @@ pub struct LinkHandle {
     /// The WebRTC media session beside a WireGuard link, when both sides
     /// support one (cmux_mobile_link::hybrid).
     media: Option<cmux_mobile_link::hybrid::MediaManager>,
-    /// The bandwidth windows in progress (`bandwidth_tick`); `None` until the app first ticks.
+    /// The bandwidth windows in progress (`bandwidth_tick`): from link up until the app resets them.
     bandwidth: Mutex<Option<cmux_mobile_link::bandwidth::Windows>>,
 }
 
@@ -1459,7 +1460,7 @@ async fn connect_on(
         timeline,
         session_id: connected.session_id,
         media,
-        bandwidth: Mutex::new(None),
+        bandwidth: Mutex::new(Some(cmux_mobile_link::bandwidth::Windows::since(tokio::time::Instant::now()))),
     }))
 }
 

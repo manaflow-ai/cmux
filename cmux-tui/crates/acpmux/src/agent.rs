@@ -16,6 +16,8 @@ use tokio::process::Child;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 mod attach;
+#[cfg(unix)]
+mod browser_host_probe;
 mod command;
 #[cfg(unix)]
 pub(crate) mod copilot_auth;
@@ -29,6 +31,7 @@ mod host_state;
 pub(crate) mod leader_exit;
 mod process_end;
 mod requests;
+#[cfg(unix)]
 pub(crate) mod session_tmp;
 mod writes;
 #[cfg(unix)]

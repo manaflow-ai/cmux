@@ -2159,6 +2159,16 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
+# same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
+# to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 keeps them on for one Debug build.
+reload_disables_explicit_modules() {
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 ]]
+}
+if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
+  XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
+fi
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
@@ -2192,6 +2202,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
+fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
@@ -2549,7 +2565,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
           "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
         echo "==> live code: linked again in place"
       else
-        echo "==> live code: the link alone failed; building again"
+        ( trap '' PIPE; echo "==> live code: the link alone failed; building again" ) || true
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
         # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
@@ -2749,6 +2765,26 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
+# Embed a self-describing local git build manifest (`Contents/Resources/cmux-build-manifest.json`)
+# and compact `CMUXIncludedPRs` Info.plist summary before codesign seals the bundle so every dev
+# build immediately reports its branch, commit, tree OID, base merge-base, included PRs, and
+# dedup/supersede keys without any network calls.
+if [[ -f "$SCRIPT_DIR/cmux-dev-manifest.py" && -d "$APP_PATH/Contents/Resources" ]]; then
+  _manifest_branch="${build_branch:-${CMUX_BUILD_BRANCH:-}}"
+  _manifest_prs="$(
+    python3 "$SCRIPT_DIR/cmux-dev-manifest.py" generate \
+      --repo "$PWD" \
+      --output "$APP_PATH/Contents/Resources/cmux-build-manifest.json" \
+      --configuration "${BUILD_CONFIGURATION:-Debug}" \
+      ${TAG_SLUG:+--tag "$TAG_SLUG"} \
+      ${_manifest_branch:+--branch "$_manifest_branch"} \
+      --print-prs 2>/dev/null || true
+  )"
+  if [[ -n "$_manifest_prs" && -f "$APP_PATH/Contents/Info.plist" ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CMUXIncludedPRs $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :CMUXIncludedPRs string $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true
+  fi
+fi
 POST_BUILD_MARK="$(reload_clock)"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true
@@ -3145,4 +3181,27 @@ fi
 
 if [[ -n "${TAG_SLUG:-}" ]]; then
   print_tag_cleanup_reminder "$TAG_SLUG" "$DERIVED_DATA"
+fi
+
+# Best-effort, detached post-build disk housekeeping on developer Macs:
+# prunes expired idle dev bundles/DerivedData older than CMUX_DEV_BUILD_TTL_HOURS
+# (default 72h, keeping CMUX_DEV_BUILD_KEEP_NEWEST newest, default 3) and
+# APFS clone-deduplicates remaining idle dev bundles against NIGHTLY and each
+# other. Never runs in CI or --build-only mode; set CMUX_DEV_BUILD_AUTO_CLEANUP=0
+# to disable.
+if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
+  if [[ -f "$SCRIPT_DIR/dev-build-dedup.py" ]]; then
+    _hk_args=(
+      housekeep --apply --detach
+      --ttl-hours "${CMUX_DEV_BUILD_TTL_HOURS:-72}"
+      --keep-newest "${CMUX_DEV_BUILD_KEEP_NEWEST:-3}"
+    )
+    if [[ -n "${TAG_SLUG:-}" ]]; then
+      _hk_args+=(--keep "$TAG_SLUG")
+    fi
+    if [[ -n "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS:-}" ]]; then
+      _hk_args+=(--compress-cold-hours "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS}")
+    fi
+    python3 "$SCRIPT_DIR/dev-build-dedup.py" "${_hk_args[@]}" </dev/null >/dev/null 2>&1 || true
+  fi
 fi

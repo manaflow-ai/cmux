@@ -136,7 +136,7 @@ permissions: {}
 concurrency:
   group: cmux-next-hot-verify-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr || github.sha }}${{ (github.event.action == 'closed' || inputs.kind == 'merge') && '-merge' || '' }}${{ inputs.look_result != '' && format('-result-{0}', inputs.head) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+  cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh). It
@@ -151,12 +151,12 @@ jobs:
   # dev and CI loops"): the look runs on a fleet Mac, and one that starts only at the merge commit came about 2 h after
   # the merge (p50 126 min, 2026-11-27) while the newest 20 merges span about an hour, so 2 of 20 had a receipt.
   plan:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: plan the look
     if: ${{ (vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'closed' || github.event.pull_request.merged)) && (github.event.action == 'closed' || contains(github.event.pull_request.labels.*.name, 'ready-to-land') || (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Plan is Python, Git and bounded GitHub API work. Keep it off the build pool so a full cmux-linux queue cannot
     # delay every visual verdict (the agent-host pool already carries Python-only CI rollups).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-agent-host-linux' }}
     # 10 minutes for the plan, 2 for the dispatch's rate-limit wait (GH_BUDGET_WAIT_MAX_SECONDS), plus its retries.
     timeout-minutes: 15
     env:
@@ -467,12 +467,12 @@ jobs:
   # The feat-cmux-next half. The pull request, read again: open, into feat-cmux-next, from this repository,
   # still at the head the plan saw.
   target:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: check the pull request
     if: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.look_result == '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Pull-request state and the bounded sparse checkout are lightweight control work. Keep it beside the plan so the
     # build pool remains available for compile jobs.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-agent-host-linux' }}
     # 2 for a stalled checkout, 2 for its (again), the read and its rate-limit waits.
     timeout-minutes: 8
     env:
@@ -626,13 +626,13 @@ jobs:
   # for it here: the look does not need it (the worker serves the head's web itself when latest.json does not name
   # the head yet), and the wait for latest.json held a Linux runner for up to 40 minutes per look.
   web:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: web layer
     needs: target
     if: ${{ (inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.publish_web == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # This dispatch only starts the web publish workflow and has no build step. Run the control job on the agent-host
     # pool so a full cmux-linux queue does not hold the look.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-agent-host-linux' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -795,6 +795,13 @@ jobs:
           # beyond this script, and this job holds no secret).
           key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
           [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          # DARWIN_ONLY_VARIANT (RFD 0275): the look applies the darwin daemon only. A head whose full tree is published
+          # uses it; otherwise the look waits for the darwin-only tree that a branch dispatch of cmux-tui-artifacts.yml
+          # publishes under its own variant key, which skips the Linux legs (about 45 runner-min per merged PR).
+          if ! curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID-full"; then
+            key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 --variant darwin-only HEAD)"
+            [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no darwin-only cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          fi
           echo "key=$key" >> "$GITHUB_OUTPUT"
           trailer="$(git log -1 --format='%(trailers:key=Cmux-Daemon-Tests,valueonly)' HEAD | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           if curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID"; then
@@ -956,6 +963,7 @@ jobs:
         run: rm -rf "$GITHUB_WORKSPACE/.git"
       - name: Checkout the publisher (again)
         if: ${{ steps.checkout.outcome == 'failure' }}
+        timeout-minutes: 20
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -1118,11 +1126,13 @@ jobs:
             exit 0
           fi
           [[ "$rc" == 0 ]] || exit "$rc"
-          # The worker found nothing to look at (e.g. the nightly already contains the merge): no comment, and no
-          # needs_build output, so the publish steps below (needs_build == 'false') skip.
+          # The worker found nothing to look at (e.g. the nightly already contains the merge): this is a terminal
+          # success-with-no-proof result, not a failed or pending look. Export needs_build=false so the result is
+          # explicit, while the publish steps below exclude nothing=true.
           if nothing="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason") or ""); sys.exit(0 if d.get("nothing") else 1)' "$RUNNER_TEMP/stage.out")"; then
             echo "nothing=true" >> "$GITHUB_OUTPUT"
-            echo "hot verify: the worker found nothing to look at ($nothing); no comment" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "needs_build=false" >> "$GITHUB_OUTPUT"
+            echo "hot verify: the worker found nothing to look at ($nothing); no proof required" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["needs_build"] else 1)' "$RUNNER_TEMP/stage.out"; then
@@ -1187,7 +1197,7 @@ jobs:
       # 140198476666 and 140197628927 sat 1,839-2,036 s in this one GET (goal ci-min-per-pr-1500).
       - name: Is the gallery advisory also on this head
         id: gallery
-        if: ${{ steps.stage.outputs.needs_build == 'false' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         timeout-minutes: 2
         continue-on-error: true
         env:
@@ -1201,14 +1211,14 @@ jobs:
           count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gallery-advisory.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" --jq .total_count 2>/dev/null || echo 0)"
           [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] && echo "gallery=true" >> "$GITHUB_OUTPUT" || echo "gallery=false" >> "$GITHUB_OUTPUT"
       - name: Install ffmpeg
-        if: ${{ steps.stage.outputs.needs_build == 'false' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         env:
           DEBIAN_FRONTEND: noninteractive
         run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
       - name: Check, upload and comment
-        if: ${{ steps.stage.outputs.needs_build == 'false' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         uses: ./.github/actions/pr-media-publish
         env:
           # hot-verify-ci.py retries timed-out reads with these identities. The action's Publish step
@@ -1266,7 +1276,7 @@ jobs:
       # trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS).
       - name: Mint the proof record's posting token
         id: cmux-bot-post-token
-        if: ${{ steps.stage.outputs.needs_build == 'false' && inputs.kind != 'merge' && vars.CMUX_BOT_APP_ID != '' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' && vars.CMUX_BOT_APP_ID != '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1276,7 +1286,7 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Post the proof record
-        if: ${{ steps.stage.outputs.needs_build == 'false' && inputs.kind != 'merge' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -1310,12 +1320,13 @@ jobs:
           [[ -s "$OUT/proof-record.md" ]] || { echo "::warning title=hot verify::no proof record was built"; exit 0; }
           python3 scripts/ci/ui_proof_verdict.py post-record --file "$OUT/proof-record.md" --pr "$PR" \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      # A look that made no record left cmux/ui-proof pending with nothing coming to answer it: on 2026-11-27
-      # cmux#61289, #61543 and #61546 sat pending 4 h+ while each look was cancelled ("no fleet Mac took the look
+      # A failed look that made no record left cmux/ui-proof pending with nothing coming to answer it: on 2026-11-27
+      # cmux#61289, #61543 and #61546 sat pending 4 h+ while each look was cancelled ("no CI fleet Mac took the look
       # within 3h0m0s"), started once more and cancelled or late again, and no status said so. Leo, 2026-11-27: "we
-      # need to be fixing reds as they come instead of just waving them off". Now every result run whose look gave
-      # no record posts cmux/ui-proof failure with the look's reason (a later passing record reruns the gate, which
-      # turns it to success; a gate rerun with no record keeps it). A merge look has no gate to answer.
+      # need to be fixing reds as they come instead of just waving them off". Failed result runs now post
+      # cmux/ui-proof failure with the look's reason (a later passing record reruns the gate, which turns it to
+      # success; a terminal nothing-to-look-at result is intentionally not a failed look). A merge look has no gate
+      # to answer.
       # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
       # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
       # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
@@ -1332,7 +1343,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post cmux/ui-proof for a look that could not run
-        if: ${{ always() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.nothing == 'true' || steps.stage.outputs.needs_build == 'true') }}
+        if: ${{ always() && !cancelled() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
         timeout-minutes: 3
         env:

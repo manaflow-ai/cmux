@@ -13,13 +13,15 @@
 // righr."): on a host that signs in in place (useSettingsSignIn), a Codex or Claude row's Sign In
 // and its accounts' Sign In and Add account show the sign-in card under the row (the code, the
 // provider's page beside the window) instead of a terminal tab; an older daemon still gets the tab.
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { isParticle } from "../../../experiments/particleGate";
 import { useCallback, useEffect, useId } from "react";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useRowState, useSettingsSelector, useStore } from "../context";
 import {
   accountRows,
   accountsFor,
@@ -107,7 +109,7 @@ function authLine(family: string, account: ProviderAccount): string {
 
 function Row({ row, family }: { row: HarnessRow; family: string | null }) {
   const store = useStore();
-  const { harnesses } = useSettingsState();
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   const accounts = family ? accountsFor(harnesses, family) : null;
   const primary = primaryAccount(accounts);
   const name = row.name ?? agentDisplayName(row.id);
@@ -237,10 +239,13 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
 
 export function HarnessesCard() {
   const store = useStore();
-  const { harnesses } = useSettingsState();
+  const harnesses = useSettingsSelector((state) => state.harnesses);
+  // A harness that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const listed = (harnesses?.harnesses ?? []).filter((row) => particleOn || !isParticle(row));
   const { value: previewFeatures } = useRowState("labs.previewFeatures");
   const showUpdateCard = previewFeatures === true;
-  const outdated = updatable(harnesses);
+  const outdated = updatable(harnesses && { ...harnesses, harnesses: listed });
   const families = accountRows(harnesses);
   const checked = newestCheck(harnesses);
   const ago = checked === null ? null : agoText(checked, Date.now(), locale());
@@ -309,7 +314,7 @@ export function HarnessesCard() {
       {showUpdateCard && harnesses && !harnesses.problem && (
         <div className="harness-update-cards" data-harness-update-cards="">
           {/* One card per installed binary: two profiles that run one are one update (msg 42278). */}
-          {oneRowPerInstall(harnesses.harnesses.filter(hasUpdate)).map((row) => (
+          {oneRowPerInstall(listed.filter(hasUpdate)).map((row) => (
             <HarnessUpdateCard key={row.id} row={row} harnesses={harnesses} />
           ))}
         </div>
@@ -348,19 +353,19 @@ export function HarnessesCard() {
           {t(`settingsWindow.harnesses.problem.${harnesses.problem}`)}
         </div>
       )}
-      {harnesses && !harnesses.problem && harnesses.harnesses.length === 0 && !harnesses.loading && (
+      {harnesses && !harnesses.problem && listed.length === 0 && !harnesses.loading && (
         <div className="row-help" data-harnesses-empty="">
           {t("settingsWindow.harnesses.empty")}
         </div>
       )}
-      {harnesses?.loading && !harnesses.problem && harnesses.harnesses.length === 0 && (
+      {harnesses?.loading && !harnesses.problem && listed.length === 0 && (
         <div className="row-help" data-harnesses-checking="">
           {t("settingsPage.agents.checking")}
         </div>
       )}
-      {harnesses && harnesses.harnesses.length > 0 && (
+      {harnesses && listed.length > 0 && (
         <div className="rows">
-          {harnesses.harnesses.map((row) => (
+          {listed.map((row) => (
             <Row key={row.id} row={row} family={families.get(row.id) ?? null} />
           ))}
         </div>

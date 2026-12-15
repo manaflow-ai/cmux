@@ -431,8 +431,8 @@ fn sender(
     claim: Option<Value>,
     relay: Option<Value>,
 ) -> Sender {
-    // A program outside any session (`ACPMUX_FROM=glaeda-land`) with no relay of its own is its
-    // own relay: the record names it, so a receiver reads "glaeda-land on HOST", not the machine.
+    // A program outside any session (`ACPMUX_FROM=cmux-land`) with no relay of its own is its
+    // own relay: the record names it, so a receiver reads "cmux-land on HOST", not the machine.
     let relay = match caller {
         Some(_) => None,
         None => relay.or_else(|| program_relay(named.as_deref())),

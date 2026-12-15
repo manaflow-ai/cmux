@@ -114,3 +114,38 @@ test("an arm reads its default with no localStorage at all, on the first lookup"
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
 });
+
+test("an inaccessible storage getter falls through without overriding host or Settings choices", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let reads = 0;
+  const refuse = () => {
+    reads += 1;
+    throw new DOMException("Access denied", "SecurityError");
+  };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get: refuse });
+  try {
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("off");
+    expect(reads).toBe(1);
+    expect(experimentArm(menuStyleV2, { overrides: { "menu-style-v2": "v2" }, settings: {} })).toBe("v2");
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: { "menu-style-v2": "v2" } })).toBe("v2");
+    expect(reads).toBe(1);
+
+    // Storage becoming available again must still make the debug override visible.
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: () => JSON.stringify({ "menu-style-v2": "v2" }) },
+    });
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("v2");
+
+    // Refusal by getItem itself also falls through, even after a cached debug value.
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: refuse },
+    });
+    expect(experimentArm(menuStyleV2, { overrides: {}, settings: {} })).toBe("off");
+    expect(reads).toBe(2);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});

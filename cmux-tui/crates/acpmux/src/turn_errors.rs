@@ -233,6 +233,16 @@ pub fn is_resume_id_in_use(message: &str) -> bool {
     m.contains("409") && m.contains("resume id in use")
 }
 
+/// Whether `message` is the agent refusing a prompt because a turn of its own still runs: the
+/// Codex app-server's "a turn is already running in this session". Codex keeps a turn open while
+/// it retries "Selected model is at capacity" inside it, and a prompt sent meanwhile (an inbox
+/// notice, a background task's end) is refused this way. Recorded as final, it left the chat
+/// failed with nobody to wake it (2026-12-13). The running turn ends by itself, so the same
+/// prompt works then: waited out like a 409 resume id in use, never final.
+pub fn is_turn_already_running(message: &str) -> bool {
+    message.to_lowercase().contains("a turn is already running in this session")
+}
+
 /// Why an agent's error is worth trying again in a moment, if it is: `capacity`
 /// ([`is_capacity_error`]) or `transport` ([`is_transport_error`]). A usage limit, a sign-in
 /// failure (`recovery::auth_kind`: not one that says the provider was unreachable), a bad
@@ -247,7 +257,7 @@ pub fn transient_cause(error: &str) -> Option<&'static str> {
     {
         return None;
     }
-    if is_resume_id_in_use(error) {
+    if is_resume_id_in_use(error) || is_turn_already_running(error) {
         Some("transport")
     } else if is_capacity_error(error) {
         Some("capacity")

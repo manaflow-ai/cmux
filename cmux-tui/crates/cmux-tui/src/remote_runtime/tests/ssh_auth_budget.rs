@@ -73,7 +73,7 @@ fn startup_deadline_waits_for_ssh_authentication() {
 async fn reconnect_authentication_stops_on_shutdown() {
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("ssh");
-    write_executable(&script, "#!/bin/sh\nexec sleep 30\n".to_string());
+    write_executable(&script, "#!/bin/sh\nexec sleep 30\n");
     let endpoint = Url::parse("ssh://person@password-host").unwrap();
     let mut options = reconnect_test_options(vec![test_route(endpoint.as_str())]);
     options.ssh = SshProviderConfig {

@@ -196,7 +196,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// a handoff runs; it keeps two Restart acpmux from stopping two daemons.
     private let daemons: AcpmuxLocalDaemons
     /// Stops this app's own daemon for ``restartOutdatedAcpmux(sessionId:)``; one per host.
-    private let daemonStop = AcpmuxDaemonStop()
+    private let daemonStop = AcpmuxDaemonStop(); nonisolated let tcpSocketScans = AcpmuxServerPeer.TCPSocketScanCache()
     /// Gets this Mac's approver key to each daemon this host connects (``AgentPanePeerApprover``); nil: none.
     private let peerApprover: AgentPanePeerApprover?
     /// Whether a lookup waits for this launch's build-home adoption (``AcpmuxAdoptionGate``; a stand-in in tests).

@@ -411,10 +411,6 @@ extension ConversationViewController {
         if let model, model.message.seq != nil {
             let message = model.message
             viewer.onReply = { [weak self] in self?.enterReplyMode(for: message) }
-            viewer.onTapback = { [weak self] in
-                guard let self, let cell = self.visibleCell(rowID: model.rowID), let current = cell.model else { return }
-                self.presentActions(for: current, cell: cell, mode: .tapbacks)
-            }
         }
         if viewer.usesSystemZoom, #available(iOS 18.0, *) {
             // iOS 27 Messages: UIKit's zoom transition, the whole viewer a

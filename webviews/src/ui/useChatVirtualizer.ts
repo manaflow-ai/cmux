@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   observeElementOffset,
@@ -26,6 +27,10 @@ export type ChatVirtualizerOptions = {
   initialRect?: Rect;
   /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
   itemKeyVersion?: string | number;
+  /** Trailing inter-row gap (px) added to each item's body height; tracked separately so cached sizes stay accurate when zero-height dividers (DATE, SINCE_DIVIDER) are inserted, moved, or removed. */
+  getItemGap?: (index: number) => number;
+  /** Token whose identity changes whenever `getItemGap` may return different values. */
+  itemGapToken?: unknown;
   onProgrammaticWrite?: (landed: number) => void;
 };
 
@@ -47,6 +52,8 @@ export type ChatVirtualizerApi = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
+  /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
+  refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
   cancelScroll: () => void;
   /** Synchronously disables end-anchoring before React commits `following = false` so a row resize
    *  (e.g., expanding a disclosure at the bottom) cannot jump `scrollTop` to the new end. */
@@ -100,6 +107,69 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
   }
 }
 
+/// Replaces stale offscreen sizes after the browser has already applied its native scroll-anchor
+/// correction. Mounted rows remain under ResizeObserver so their drawn size wins over the estimate.
+function refreshItemSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  changes: Iterable<{ index: number; size: number }>,
+): void {
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  // This path runs from TanStackTranscript's layout effect. Keep the refresh notification out of
+  // the synchronous lane while the effect is committing, just like remeasureMounted.
+  if (prevOnChange) {
+    instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  }
+  try {
+    for (const { index, size } of changes) {
+      if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
+      const key = instance.options.getItemKey(index);
+      if (elements?.get(key)?.isConnected) continue;
+      if (instance.itemSizeCache.get(key) !== size) {
+        instance.resizeItem(index, size);
+      }
+    }
+  } finally {
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
+/// Updates cached row sizes after a gap changes for a keyed row. This runs after React commits so
+/// TanStack's cache is never mutated while options are being read during render.
+function syncGapSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  count: number,
+  getItemKey: (index: number) => string | number,
+  getItemGap: (index: number) => number,
+  bakedGaps: Map<VirtualItem["key"], number>,
+): void {
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  if (prevOnChange) instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  try {
+    let changed = false;
+    for (let index = 0; index < count; index += 1) {
+      const key = getItemKey(index);
+      const oldGap = bakedGaps.get(key);
+      const oldSize = instance.itemSizeCache.get(key);
+      if (oldGap === undefined || oldSize === undefined) continue;
+      const nextGap = getItemGap(index);
+      if (nextGap === oldGap) continue;
+      bakedGaps.set(key, nextGap);
+      instance.resizeItem(index, Math.max(0, oldSize + (nextGap - oldGap)));
+      changed = true;
+    }
+    if (changed) freshMeasurements(instance);
+  } finally {
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
 class StableKeyHolder {
   private version: string | number | undefined;
   private box: { read: (index: number) => string | number };
@@ -131,6 +201,83 @@ class StableKeyHolder {
   }
 }
 
+/// Whether a row's size change moves the scroll offset by the same amount, compensating a re-measured row wholly above
+/// the offset in every direction (virtual-core's default skips that while the reader scrolls up). Only the scroll-up
+/// bench runs it (`__cmuxResizeRule = "anchor"`): the probe saw no re-measure above the view while scrolling up an
+/// agy-shaped chat (0 to 1 per run), and 6 paired runs gave the same reversal and stall frames with it as without, so
+/// the app keeps virtual-core's own rule. Kept for the A/B the bench reruns.
+export function adjustsScrollOnResize(
+  item: Pick<VirtualItem, "key" | "start" | "size">,
+  scrollOffset: number,
+  firstMeasure: boolean,
+): boolean {
+  return firstMeasure ? item.start < scrollOffset : item.start + item.size <= scrollOffset;
+}
+
+/// The scroll-up bench's resize probe: with `globalThis.__cmuxResizeTrace` set to an array before the list mounts, each
+/// size change pushes what the row was (first measure or a re-measure, where it sat against the offset), the scroll
+/// direction, and whether the offset moved with it. The rule is virtual-core's own, or `adjustsScrollOnResize` under
+/// `__cmuxResizeRule = "anchor"`. Never installed in the app: a custom rule turns off virtual-core's batched resize path
+/// (`canShiftFromPendingResizes`).
+export type ResizeTraceEntry = {
+  at: number;
+  index: number;
+  first: boolean;
+  start: number;
+  size: number;
+  delta: number;
+  offset: number;
+  view: number;
+  backward: boolean;
+  adjusted: boolean;
+};
+type ResizeProbe = { __cmuxResizeTrace?: ResizeTraceEntry[]; __cmuxResizeRule?: "anchor" };
+
+export function resizeMovesScroll(
+  item: VirtualItem,
+  delta: number,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): boolean {
+  const offset = instance.scrollOffset ?? 0;
+  const first = !instance.itemSizeCache.has(item.key);
+  const probe = globalThis as ResizeProbe;
+  const adjusted =
+    probe.__cmuxResizeRule === "anchor"
+      ? adjustsScrollOnResize(item, offset, first)
+      : first
+        ? item.start < offset
+        : item.start + item.size <= offset && instance.scrollDirection !== "backward";
+  const trace = probe.__cmuxResizeTrace;
+  if (trace && trace.length < 50_000)
+    trace.push({
+      at: performance.now(),
+      index: item.index,
+      first,
+      start: item.start,
+      size: item.size,
+      delta,
+      offset,
+      view: instance.scrollRect?.height ?? 0,
+      backward: instance.scrollDirection === "backward",
+      adjusted,
+    });
+  return adjusted;
+}
+
+/// Hands the scroll element's offset to the virtualizer (`report`, its offset observer's callback) when it moved since
+/// the last scroll event, so a size correction in this frame starts from where the reader is now: a wheel step moves
+/// `scrollTop` at once, and its scroll event comes only in the next frame, after this frame's ResizeObserver batch.
+export function readOffsetIn(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  report: ((offset: number) => void) | null,
+): void {
+  const el = instance.scrollElement;
+  const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
+  if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
+}
+
+const skipResizeAdjustmentDuringScroll = (): false => false;
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -141,20 +288,85 @@ class StableKeyHolder {
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
+  const offsetReadRef = useRef(false);
+  const visibleGrowth = useRef(false);
+  const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
+  const bakedGapsRef = useRef(new Map<VirtualItem["key"], number>());
+  const gapStateRef = useRef<{
+    initialized: boolean;
+    token: unknown;
+    count: number;
+    keyVersion: string | number | undefined;
+  }>({
+    initialized: false,
+    token: undefined,
+    count: -1,
+    keyVersion: undefined,
+  });
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
   const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
+  const estimateSize = options.getItemGap
+    ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
+    : options.estimateSize;
+  const measureElement = options.getItemGap
+    ? (element: Element, _entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
+        const body = options.measureElement(element);
+        const index = instance.indexFromElement(element);
+        const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
+        if (index >= 0 && index < instance.options.count) {
+          bakedGapsRef.current.set(instance.options.getItemKey(index), gap);
+        }
+        return body + gap;
+      }
+    : options.measureElement;
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
-    estimateSize: options.estimateSize,
+    estimateSize,
     getItemKey,
-    measureElement: options.measureElement,
+    // A size change above the offset is corrected by writing `scrollOffset + delta`, and `scrollOffset` is what the last
+    // scroll event said. A wheel step moves `scrollTop` at once but its scroll event comes in the next frame, after
+    // this frame's ResizeObserver batch, so a row first measured in the frame the wheel moved was corrected from the
+    // offset before the step: the write undid the step and the rows in view held still for that frame (the scroll-up
+    // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
+    // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
+    measureElement: (element, entry, instance) => {
+      if (!offsetReadRef.current) {
+        offsetReadRef.current = true;
+        queueMicrotask(() => {
+          offsetReadRef.current = false;
+          visibleGrowth.current = false;
+        });
+        readOffsetIn(instance, readOffsetRef.current);
+      }
+      const size = measureElement(element, entry, instance);
+      if (entry && !visibleGrowth.current && instance.range) {
+        const index = instance.indexFromElement(element);
+        // Only growth with a visible successor can cover its text. Ignore ref measurements,
+        // unchanged boxes and overscan. TanStack sends one change after the whole batch.
+        if (index >= instance.range.startIndex && index < instance.range.endIndex) {
+          const item = instance.measurementsCache[index];
+          if (item && size > (instance.itemSizeCache.get(item.key) ?? item.size)) visibleGrowth.current = true;
+        }
+      }
+      return size;
+    },
+    // TanStack notifies once after measuring the whole batch. Without a scroll correction
+    // React can defer its render past paint while the next line still sits inside the reply.
+    // Supply the callback on every render, including renders that suspend before commit.
+    onChange: (_instance, sync) => {
+      if (!visibleGrowth.current) return;
+      visibleGrowth.current = false;
+      if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
+    },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -174,10 +386,26 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }),
     observeElementOffset: (instance, cb) => {
-      syncOffsetRef.current = (offset: number) => cb(offset, false);
-      const cleanup = observeElementOffset(instance, cb);
+      const reportOffset = (offset: number, scrolling: boolean) => {
+        const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
+        if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
+          // A growing row must not compete with a wheel gesture. At rest, let TanStack
+          // decide which rows are above the viewport and need to move the scroll position.
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
+            ? skipResizeAdjustmentDuringScroll
+            : undefined;
+        }
+        cb(offset, scrolling);
+      };
+      syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
+      readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
+        readOffsetRef.current = null;
+        if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
+          instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+        }
         cleanup?.();
       };
     },
@@ -194,6 +422,29 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     },
   });
 
+  // The scroll-up bench's probe (`resizeMovesScroll`): virtual-core reads the size-change rule from the instance, not
+  // from its options. `remeasureMounted` swaps it out and back while it runs. The app installs none.
+  useLayoutEffect(() => {
+    if ((globalThis as ResizeProbe).__cmuxResizeTrace)
+      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = resizeMovesScroll;
+  }, [virtualizer]);
+
+  useLayoutEffect(() => {
+    const getItemGap = options.getItemGap;
+    if (!getItemGap) return;
+    const state = gapStateRef.current;
+    const changed =
+      state.initialized &&
+      (state.token !== options.itemGapToken ||
+        state.count !== options.count ||
+        state.keyVersion !== options.itemKeyVersion);
+    state.initialized = true;
+    state.token = options.itemGapToken;
+    state.count = options.count;
+    state.keyVersion = options.itemKeyVersion;
+    if (changed) syncGapSizesInInstance(virtualizer, options.count, getItemKey, getItemGap, bakedGapsRef.current);
+  }, [virtualizer, options.getItemGap, options.itemGapToken, options.count, options.itemKeyVersion, getItemKey]);
+
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
   useLayoutEffect(() => {
@@ -206,6 +457,9 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     }
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);
+    }
+    for (const key of bakedGapsRef.current.keys()) {
+      if (!live.has(key)) bakedGapsRef.current.delete(key);
     }
   }, [virtualizer, options.count, getItemKey]);
 
@@ -238,6 +492,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
+    refreshItemSizes: (changes) => {
+      const instance = latestRef.current;
+      readOffsetIn(instance, readOffsetRef.current);
+      refreshItemSizesInInstance(instance, changes);
+    },
     cancelScroll: () => latestRef.current.cancelScroll(),
     disableEndAnchor: () => {
       const instance = latestRef.current;

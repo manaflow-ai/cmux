@@ -86,7 +86,6 @@ on:
   # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
   # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
   workflow_call:
-  merge_group:
   workflow_dispatch:
     inputs:
       cache_backend:
@@ -147,7 +146,7 @@ jobs:
     # (tests/test_ci_label_events_skip_full_ci.py). Other bases keep re-running,
     # since main's required ci-status must not be superseded by a skip.
     if: ${{ always() && !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) && !(vars.CI_CONTROLLER_PR_GATES == '1' && (vars.CI_LAND_TIER || '1') != '0' && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_DRAFT_CHEAP_TIER || '1') != '0' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'dev-build') && !contains(github.event.pull_request.labels.*.name, 'ready-to-land')) }}
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # The run's router mints GLAEDA_ROUTE_APP_KEY tokens for GitHub API reads only (no signing or release
     # secret). Fork pull requests stay on hosted Ubuntu. Trusted internal pull requests use the one-job JIT
     # runner to avoid the owned-pool admission tail; non-PR events keep the base's persistent light runner.
@@ -160,6 +159,7 @@ jobs:
       # (scripts/ci/next_line.sh); the legacy lanes below skip it.
       next_line: ${{ steps.line.outputs.next_line }}
       macos: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.next-route.outputs.macos || steps.detect.outputs.macos) }}
+      head_tier: ${{ steps.tier.outputs.tier }}
       # The last green head a merge-only head was routed from; empty otherwise.
       delta_base_sha: ${{ steps.delta.outputs.base_sha }}
       browser: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.standalone.outputs.browser) }}
@@ -473,7 +473,7 @@ jobs:
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
           # Empty unless the delta step found a green head to diff from.
@@ -498,7 +498,7 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           }
 
-          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             # Checkout depth 2 contains the synthetic merge commit and its
             # base parent, even when base/head histories are shallow boundaries.
             # The event's base SHA is where the pull request last synced. Once
@@ -596,7 +596,7 @@ jobs:
                 tests/test_ci_change_areas.py)
                   ci_router_changed=true
                   ;;
-                scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py)
+                scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py)
                   ci_router_changed=true
                   ghosttykit_guard_only=false
                   ;;
@@ -642,7 +642,7 @@ jobs:
               : > "$product_files"
               while IFS= read -r path; do
                 case "$path" in
-                  .github/workflows/ci.yml|.github/workflows/ci-guards.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
+                  .github/workflows/ci.yml|.github/workflows/ci-guards.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
                     ;;
                   *)
                     printf '%s\n' "$path" >> "$product_files"
@@ -706,13 +706,30 @@ jobs:
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
               fi
-              # The router imports its scripts/ci siblings (ci_process_tree's
-              # bounded process runs). A base without one keeps the router
-              # that does not import it.
+              # The router imports its scripts/ci siblings at top level
+              # (ci_process_tree, ci_source_refs, ci_package_closure, and
+              # whatever the base adds next). Copy each sibling module the
+              # copied files import, walking their imports too, so a split of
+              # the router never leaves the trusted copy failing on import.
+              # A name with no scripts/ci file (stdlib) is skipped.
               if [ "$trusted_ok" = true ]; then
-                git show "$trusted_base:scripts/ci/ci_process_tree.py" \
-                  > "$trusted_root/scripts/ci/ci_process_tree.py" 2>/dev/null \
-                  || rm -f "$trusted_root/scripts/ci/ci_process_tree.py"
+                trusted_pending=(detect_ci_change_areas select_package_tests)
+                trusted_seen=" detect_ci_change_areas select_package_tests "
+                while [ "${#trusted_pending[@]}" -gt 0 ]; do
+                  trusted_module="${trusted_pending[0]}"
+                  trusted_pending=(${trusted_pending[@]+"${trusted_pending[@]:1}"})
+                  for trusted_sibling in $(sed -nE 's/^(from|import)[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+                    "$trusted_root/scripts/ci/$trusted_module.py" | sort -u); do
+                    case "$trusted_seen" in *" $trusted_sibling "*) continue ;; esac
+                    trusted_seen="$trusted_seen$trusted_sibling "
+                    if git show "$trusted_base:scripts/ci/$trusted_sibling.py" \
+                      > "$trusted_root/scripts/ci/$trusted_sibling.py" 2>/dev/null; then
+                      trusted_pending+=("$trusted_sibling")
+                    else
+                      rm -f "$trusted_root/scripts/ci/$trusted_sibling.py"
+                    fi
+                  done
+                done
               fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2
@@ -1119,7 +1136,7 @@ jobs:
                   full_guard_matrix=true
                   other_full_guard_matrix=true
                   ;;
-                .github/workflows/ci.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
+                .github/workflows/ci.yml|scripts/ci/detect_ci_change_areas.py|scripts/ci/ci_source_refs.py|scripts/ci/ci_package_closure.py|scripts/ci/delta_since_green.py|scripts/ci/detect_linux_guard_changes.py|scripts/ci/workflow_guard_groups.py|tests/test_ci_change_areas.py|tests/test_ci_delta_since_green.py|tests/test_ci_linux_guard_routing.py|tests/test_ci_guard_workflow_structure.py)
                   routing_policy_changed=true
                   ;;
                 .github/workflows/ci-macos.yml)
@@ -1296,7 +1313,7 @@ jobs:
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: admitted-read-token-mint
         if: ${{ ((steps.inputs.outputs.fingerprint != '' && steps.suite.outputs.full_suite == 'false' && steps.unchanged_inputs.outputs.compile_admitted != 'true' && steps.next-route.outputs.macos != 'false') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.admitted-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -1338,9 +1355,10 @@ jobs:
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1366,7 +1384,7 @@ jobs:
       - name: Run the fast guard tests
         if: steps.line.outputs.next_line != 'true'
         env:
-          CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
+          CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
         run: scripts/ci/guards-local.sh --no-stamp --jobs 8
   static-preflight:
     name: Fast static checks
@@ -1377,9 +1395,10 @@ jobs:
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
@@ -1511,6 +1530,7 @@ jobs:
       web: ${{ needs.changes.outputs.web }}
       macos: ${{ needs.changes.outputs.macos }}
       agent_session_web: ${{ needs.changes.outputs.agent_session_web }}
+      head_tier: ${{ needs.changes.outputs.head_tier }}
 
   # macOS compile admission starts as soon as `changes` and the static stage
   # pass, beside the fast Linux-only jobs instead of behind them. Over 75 gated
@@ -1618,14 +1638,17 @@ jobs:
     # This job exists only to admit macOS work after the cheap layer passes.
     # This replaces the old unconditional `if: ${{ always() }}`: if the change
     # router explicitly says macOS is irrelevant, skip the runner allocation.
+    # A GhosttyKit-only dispatch deliberately skips the change router and the
+    # other Linux checks this job consumes.
     # Missing/invalid route output fails open by running the preflight.
-    if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}
+    if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     steps:
       - name: Check routed Linux results
         env:
@@ -1740,6 +1763,7 @@ jobs:
     steps:
       - name: Checkout the exact pull-request head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1

@@ -98,13 +98,16 @@ runs:
           exit 0
         fi
         rc=0
-        "$client" wait "$id" --deadline "$DEADLINE" --full-log "$log" || rc=$?
+        # A stalled transport can outlive the client deadline and leave a tracked process
+        # at the next signing fence. The Perl watchdog waits for its child even after KILL.
+        CI_TIMEOUT_IMPL=perl bash scripts/ci/timeout.sh --kill-after=2s "$DEADLINE" \
+          "$client" wait "$id" --deadline "$DEADLINE" --full-log "$log" || rc=$?
         case "$rc" in
           0) ;;
           1) say "### Signer shadow parity: MISMATCH (shadow step $id failed; its log's last lines follow)"
              { echo '```'; tail -n 30 "$log" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
              echo "::warning title=signer shadow::shadow step $id failed"; exit 1 ;;
-          2) say "### Signer shadow parity: not finished (shadow step $id queued or running after $DEADLINE)"; exit 0 ;;
+          2|124|137) say "### Signer shadow parity: not finished (shadow step $id queued or running after $DEADLINE)"; exit 0 ;;
           *) say "### Signer shadow parity: unknown (controller unreachable, wait exit $rc)"; exit 0 ;;
         esac
         python3 -I scripts/signed-app-manifest.py compare "$LIVE_APP" "$log" --summary "$GITHUB_STEP_SUMMARY" || rc=$?

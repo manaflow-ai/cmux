@@ -290,7 +290,7 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       await caughtUp(page, "queued prompts.");
       const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
       expect(await list.getAttribute("aria-label")).toBe("Queued prompts (2)");
-      expect(await list.locator(".acpmux-queued-text", { hasText: "the pr thing" }).innerText()).toBe(LONG);
+      expect(await list.locator(".cv-user__bubble", { hasText: "the pr thing" }).innerText()).toBe(LONG);
       await page.close();
     });
 
@@ -302,7 +302,7 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         [["mux", "queued", { text: fiveLines, promptId: "q-5", turnId: "turn-5" }]],
         "webkit",
       );
-      const text = page.locator(".acpmux-queued-text", { hasText: "alpha one" });
+      const text = page.locator(".acpmux-transcript-queue .cv-user__bubble", { hasText: "alpha one" });
       await text.waitFor();
       const line = await text.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
       expect((await text.boundingBox())!.height).toBeGreaterThanOrEqual(5 * line - 1);

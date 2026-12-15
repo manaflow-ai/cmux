@@ -393,6 +393,8 @@ public final class TerminalModel {
             break
         case .inputNotSent:
             composerNotice = TerminalConnectionState.inputNotSentNotice
+            inputNotSentNoticeAt = noticeNow()
+            keysArrivedUnderNotice = false
             // A composer send that waited out a blip and was dropped comes back to edit.
             if let held = heldComposerSend, !composerText.isEmpty, composerText == held.text {
                 // Refused inside `send` itself (the hold was full or already dropped): the
@@ -404,7 +406,7 @@ public final class TerminalModel {
             }
             heldComposerSend = nil
         case .inputSent:
-            composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice)
+            takeDownInputNotSentNotice(keysArrived: true)
         case .hostGrid, .hostGridOwner:
             break
         }
@@ -512,37 +514,40 @@ public final class TerminalModel {
         }
     }
 
-    /// Opens a web link on the Mac: a cmux browser tab beside the terminal in the workspace
-    /// (the page sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not
-    /// observed: the page sets it while SwiftUI builds it.
+    /// Opens a link in a cmux browser tab beside the terminal in the workspace (the page
+    /// sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not observed:
+    /// the page sets it while SwiftUI builds it.
     @ObservationIgnored public var linkOpener: (@MainActor (URL) -> Void)?
 
     /// Where this terminal's links open (``TerminalLinkRoute``).
     var linkRoute: TerminalLinkRoute { TerminalLinkRoute(opensOnMac: linkOpener != nil) }
 
-    /// Who can reach `url`: the Rust classifier (`link_open_side`) reads its host.
+    /// Who can reach `url`: a file is the Mac's; for an address the Rust classifier
+    /// (`link_open_side`) reads its host.
     func linkReach(_ url: URL) -> TerminalLinkReach {
+        if url.isFileURL { return .macFile }
         switch linkOpenSide(url: url.absoluteString) {
-        case .phone: .phone
-        case .mac: .mac
-        case .notWeb: .notWeb
+        case .phone: return .phone
+        case .mac: return .mac
+        case .notWeb: return .notWeb
         }
     }
 
-    /// The long-press menu's row for the device a tap does not open `url` on.
-    func otherLinkDevice(_ url: URL) -> TerminalLinkAction? {
-        linkRoute.otherDevice(for: linkReach(url))
+    /// The selection's edit menu rows for `url` (``TerminalLinkRoute/menu(for:reach:)``).
+    func linkMenu(_ url: URL) -> [TerminalLinkMenuItem] {
+        linkRoute.menu(for: url, reach: linkReach(url))
     }
 
-    /// Opens a web link the person tapped or picked in the menu, where
-    /// ``TerminalLinkRoute`` says: a public page on this iPhone in a Safari view (Safari's
-    /// passkeys, AutoFill and cookies work there, unlike in a web view or a page streamed
-    /// from the Mac), a page only the Mac reaches in a browser tab on the Mac.
+    /// Opens a link the person tapped or picked in the selection's menu, where
+    /// ``TerminalLinkRoute`` says: Open Link in a cmux browser tab beside the terminal (the
+    /// in-app browser, the Mac's Cmd-click); a tapped public page on this iPhone in a Safari
+    /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
+    /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)
-        case .mac(let page): linkOpener?(page)
+        case .browserTab(let page): linkOpener?(page)
         case .none: break
         }
     }
@@ -700,6 +705,9 @@ public final class TerminalModel {
         // no Mac daemon goes through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
+        #if DEBUG
+        ComposerKeyTrace.sent(text)
+        #endif
         composerSending = true
         let viaDaemon = submit.steps.first == .paste(text)
             && session.sendPasteAndSubmit(text, notSent: { [weak self] in self?.composerSendNotSent(text) })
@@ -780,6 +788,38 @@ public final class TerminalModel {
         finishComposerSend()
     }
 
+    /// When "keys were not sent" went up, on ``noticeNow``.
+    @ObservationIgnored private var inputNotSentNoticeAt: TimeInterval = 0
+    /// A typed key reached the Mac while the notice was still held on screen.
+    @ObservationIgnored private var keysArrivedUnderNotice = false
+    /// The clock the notice's hold is measured on (tests move it).
+    @ObservationIgnored var noticeNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// "Keys were not sent" goes once a typed key reached the Mac, but stays on screen for
+    /// ``TerminalConnectionState/inputNotSentNoticeHold`` first: a key that arrives sooner is
+    /// remembered and the notice goes when the hold ends (``inputNotSentNoticeHoldEnded()``).
+    private func takeDownInputNotSentNotice(keysArrived: Bool) {
+        guard composerNotice == TerminalConnectionState.inputNotSentNotice else { return }
+        if keysArrived { keysArrivedUnderNotice = true }
+        guard keysArrivedUnderNotice else { return }
+        let shownFor = noticeNow() - inputNotSentNoticeAt
+        composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice, shownFor: shownFor)
+        guard composerNotice != nil else { return }
+        let left = TerminalConnectionState.inputNotSentNoticeHold - shownFor
+        let shownAt = inputNotSentNoticeAt
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            // A notice that went up again since is a new one with its own hold.
+            guard let self, self.inputNotSentNoticeAt == shownAt else { return }
+            self.inputNotSentNoticeHoldEnded()
+        }
+    }
+
+    /// The notice's hold ended: it goes if a typed key reached the Mac meanwhile.
+    func inputNotSentNoticeHoldEnded() {
+        takeDownInputNotSentNotice(keysArrived: false)
+    }
+
     /// The Mac's terminal can take a command now. Otherwise the text stays in
     /// the composer, marked not sent: it is never queued to run whenever the
     /// Mac comes back (termfix-r13 D5: a command ran 15.4 minutes later).
@@ -813,6 +853,12 @@ public final class TerminalModel {
         composerText = text
     }
 
+    /// The composer's text taken at the Send tap, while its attachments upload: still the draft
+    /// until it went (``draftToKeep``), and the person's again if the upload fails.
+    @ObservationIgnored var textGoingWithUpload: String? {
+        didSet { if oldValue != textGoingWithUpload { onDraftChange?() } }
+    }
+
     private func sendAttachments(pressReturn: Bool) {
         guard !isUploading else { return }
         guard let uploader else {
@@ -820,6 +866,12 @@ public final class TerminalModel {
             return
         }
         let pending = attachments
+        // The text that goes is the text at the tap, as in a send without attachments: a key
+        // that reaches the composer while the files upload is neither sent with them nor
+        // cleared after them (pair run V9: 79 of 80 keys beside an upload).
+        let text = composerText
+        textGoingWithUpload = text
+        composerText = ""
         isUploading = true
         attachmentError = nil
         uploadTask = Task { [weak self] in
@@ -831,14 +883,17 @@ public final class TerminalModel {
                     guard let self else { return }
                     self.isUploading = false
                     self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
+                    // Nothing went: the text is the person's again, ahead of what they typed since.
+                    self.textGoingWithUpload = nil
+                    if !text.isEmpty { self.putBackComposerText(text + self.composerText) }
                     return
                 }
             }
             guard let self else { return }
             self.isUploading = false
-            let submit = ComposerSubmit(attachmentPaths: paths, text: self.composerText, pressReturn: pressReturn)
+            let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
             self.controller?.surface.perform(submit)
-            self.composerText = ""
+            self.textGoingWithUpload = nil
             self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
         }
     }

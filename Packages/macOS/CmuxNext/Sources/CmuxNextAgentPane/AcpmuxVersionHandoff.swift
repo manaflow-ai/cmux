@@ -241,7 +241,7 @@ nonisolated enum AcpmuxVersionHandoff {
     static let swapWithin: Duration = .seconds(45)
 
     /// For daemon `pid`, whose executable an update replaced: asks it to swap to the installed
-    /// build itself (``AcpmuxStatusClient/swapOrStop(socketPath:home:reason:deadline:)``) instead of
+    /// build itself (``AcpmuxStatusClient/swapOrStop(socketPath:home:expectedPid:reason:deadline:)``) instead of
     /// stopping it. The app cannot check that daemon, so cannot hand it this launch's person key;
     /// its stop left every chat with no daemon until the app's next one started (Leo's NIGHTLY,
     /// 2026-11-22 23:44Z, 4.6 s), and a new build that does not run then had none at all. The old
@@ -252,7 +252,7 @@ nonisolated enum AcpmuxVersionHandoff {
         let swapping: Bool
         do {
             swapping = try await AcpmuxStatusClient.swapOrStop(socketPath: environment.socketPath, home: environment.home,
-                                                               reason: reason, deadline: AcpmuxEnvironment.answerDeadline)
+                                                               expectedPid: pid, reason: reason, deadline: AcpmuxEnvironment.answerDeadline)
         } catch {
             logger.error("acpmux \(pid) swap request failed: \(String(describing: error), privacy: .public); stopping it instead")
             return false
@@ -275,11 +275,11 @@ nonisolated enum AcpmuxVersionHandoff {
     /// `reason` is logged by the daemon with its stop (every stop names why).
     @concurrent static func handOffShutdown(
         _ environment: AcpmuxEnvironment, pid: Int32, reason: String, deadline: Duration = .seconds(2),
-        shutdown: @Sendable (AcpmuxEnvironment, String, Duration) async throws -> Void = AcpmuxVersionHandoff.askShutdown,
+        shutdown: @Sendable (AcpmuxEnvironment, Int32, String, Duration) async throws -> Void = AcpmuxVersionHandoff.askShutdown,
         finish: @Sendable (AcpmuxEnvironment, Int32) async -> Bool = AcpmuxVersionHandoff.finishBySignal
     ) async throws {
         do {
-            try await shutdown(environment, reason, deadline)
+            try await shutdown(environment, pid, reason, deadline)
         } catch let missed as AgentPaneDeadlineExceeded {
             guard await finish(environment, pid) else { throw missed }
             logger.notice("acpmux \(pid): \(missed.description, privacy: .public); stopped by SIGTERM instead")
@@ -288,9 +288,9 @@ nonisolated enum AcpmuxVersionHandoff {
 
     // Named functions, not async closure literals, as default arguments (crash ratchet, cx-bsue).
     /// `_acpmux/shutdown` to `environment`'s daemon within `deadline` (``handOffShutdown``'s ask).
-    @Sendable static func askShutdown(_ environment: AcpmuxEnvironment, reason: String, deadline: Duration) async throws {
-        try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home, reason: reason,
-                                              deadline: deadline)
+    @Sendable static func askShutdown(_ environment: AcpmuxEnvironment, pid: Int32, reason: String, deadline: Duration) async throws {
+        try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,
+                                              expectedPid: pid, reason: reason, deadline: deadline)
     }
 
     /// SIGTERM to `environment`'s daemon `pid` (``handOffShutdown``'s fallback).

@@ -18,13 +18,13 @@ mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
 #[cfg(unix)]
-pub(crate) use lock::live_holder_pid;
-#[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
     DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
     wait_for_lock_release_with_budget,
 };
+#[cfg(unix)]
+pub(crate) use lock::{holder_cgroup, live_holder_pid};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -880,6 +880,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
     }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
+    }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.
     if !memory_store {
@@ -1364,13 +1367,25 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let _exe_watch = hub.scope.spawn_until_cancelled("exe-swap-watch", {
         let hub = Arc::downgrade(&hub);
         async move {
-            exe_watch.await;
+            let ended = exe_watch.await;
             if let Some(hub) = hub.upgrade() {
-                tracing::info!("update: exiting for launchd to start the verified replacement");
-                supervision::stopping(cmux_supervise_core::StopCause::Update(
-                    "launchd executable swap".into(),
-                ));
-                hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                match ended {
+                    exe_swap::Ended::ForLaunchd => {
+                        tracing::info!(
+                            "update: exiting for launchd to start the verified replacement"
+                        );
+                        supervision::stopping(cmux_supervise_core::StopCause::Update(
+                            "launchd executable swap".into(),
+                        ));
+                        hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    // Its app was deleted under it: a plain stop, never a restart from a path
+                    // nothing runs at any more.
+                    exe_swap::Ended::InstallGone(why) => {
+                        tracing::warn!("stopping: {why}");
+                        supervision::stopping(cmux_supervise_core::StopCause::Intentional(why));
+                    }
+                }
                 hub.shutdown.notify_waiters();
                 hub.shutdown.notify_one();
             }

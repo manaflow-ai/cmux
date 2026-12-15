@@ -66,7 +66,6 @@ import { useSentPrompts } from "./useSentPrompts";
 import { useTurnPointer } from "./useTurnPointer";
 
 const NO_RANGES: readonly { first: number; last: number }[] = [];
-const nothing = () => {};
 /// A ride the prompt rail asks for goes the whole way: it is given only for a row that is drawn, so
 /// every row on the way is mounted.
 const WHOLE_WAY = Number.POSITIVE_INFINITY;
@@ -558,7 +557,6 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         onAnchor={onAnchor}
         t={t}
         onScroll={engine.scrolled}
-        onWheel={nothing}
         renderScroll={{ top: frame.scrollTop }}
         origin={frame.origin}
         renderFollowing={following}

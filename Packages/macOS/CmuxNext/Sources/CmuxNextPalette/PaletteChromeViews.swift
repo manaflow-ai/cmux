@@ -21,6 +21,7 @@ final class PaletteClickView: NSView {
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
+    private var hoverArea: NSTrackingArea?
 
     override func mouseDown(with event: NSEvent) {
         onClick?()
@@ -35,9 +36,8 @@ final class PaletteClickView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        guard highlightsOnHover else { return }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        // Its own area only: removing every area also dropped AppKit's tool-tip areas.
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeAlways], enabled: highlightsOnHover)
     }
 
     override func mouseEntered(with event: NSEvent) {
