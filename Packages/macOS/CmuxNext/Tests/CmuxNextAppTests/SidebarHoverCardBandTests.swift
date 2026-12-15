@@ -97,7 +97,8 @@ import CmuxNextWakeupsTestSupport
         let clock = ManualClock()
         var f = try Self.fixture(clock: clock)
         defer { Self.tearDown(f) }
-        let rowFrame = f.list.frame(for: f.row)
+        // The fill the row draws: the margin beside it releases the hover (#78894, `SidebarLayout.hoverRow`).
+        let rowFrame = f.list.frame(for: f.row).insetBy(dx: SidebarStyle.horizontalInset, dy: 0)
         let key = f.row.key
 
         // Rest on the selected row until its card shows.

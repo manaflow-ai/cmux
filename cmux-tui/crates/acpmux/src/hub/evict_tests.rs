@@ -416,3 +416,31 @@ async fn held_batch_retries_only_untried_overflow_before_the_idle_period() {
     assert_eq!(hub.evict_idle_chats(), EVICT_AT_ONCE);
     assert_eq!(hub.next_evict_deadline(), None);
 }
+
+/// A count or a new name reads the tier with the map unlocked: held across the tier's lock, every
+/// reader of the map (a send's resolve, a delivery's `session_get`) waited behind each resolve's
+/// scan of the tier, and a starved daemon answered no `send` for 20 s (a delivery probe, 2026-12-15).
+#[tokio::test]
+async fn a_count_or_a_new_name_never_holds_the_map_while_it_waits_for_the_tier() {
+    let hub = hub_with(2);
+    assert_eq!(hub.evict_now_for_test("s0"), None, "s0 leaves memory");
+    for read in ["count", "name"] {
+        let tier = hub.evicted.lock();
+        let reader = {
+            let hub = hub.clone();
+            std::thread::spawn(move || match read {
+                "count" => hub.session_count().to_string(),
+                _ => hub.unique_name("claude"),
+            })
+        };
+        // Long enough for the reader to reach the tier's lock and wait there.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let map_free = hub.sessions.try_lock().is_ok();
+        drop(tier);
+        let answer = reader.join().unwrap();
+        assert!(map_free, "the {read} read held the map while it waited for the tier");
+        if read == "count" {
+            assert_eq!(answer, "2", "the evicted chat still counts");
+        }
+    }
+}

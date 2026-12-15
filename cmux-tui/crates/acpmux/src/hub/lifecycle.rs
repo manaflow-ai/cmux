@@ -814,7 +814,16 @@ impl Hub {
     }
 
     pub(super) fn unique_name(&self, agent: &str) -> String {
-        unique_name_with_evicted(&self.sessions.lock().unwrap(), &self.evicted, agent)
+        // The resident names first, then the tier's index with the map unlocked: one lock is
+        // never held while waiting on the other (`Hub::session_count`).
+        let resident: std::collections::HashSet<String> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| s.read_meta(|m| m.name.clone()))
+            .collect();
+        self.evicted.first_free_agent_name(&resident, agent)
     }
 
     /// The session's agent, for a request that came when the session had been stopped `stops`
