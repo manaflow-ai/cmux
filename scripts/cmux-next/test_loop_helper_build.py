@@ -89,5 +89,16 @@ class BuildAllowed(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
 
 
+class BuildEnvTag(unittest.TestCase):
+    """A tree cut before cmux#83703 ignores CMUX_NEXT_SCREEN_HELPER_BUILD, so the slot also names a fleet tag then."""
+
+    def test_the_tag_is_set_only_when_the_helper_changed(self):
+        src = (HERE / "loop.py").read_text(encoding="utf-8")
+        block = src[src.index("if helper_source_changed(p):"):]
+        block = block[:block.index("env.setdefault(\"CMUX_RELOAD_NO_GLOBAL_CLI_LINKS\"")]
+        self.assertIn("CMUX_NEXT_SCREEN_HELPER_BUILD", block)
+        self.assertIn("CMUX_FLEET_BUILD_TAG", block)
+
+
 if __name__ == "__main__":
     unittest.main()

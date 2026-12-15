@@ -158,18 +158,13 @@ Restore runs in the existing L2 respawn (`mux/terminal_respawn.rs`): when a
 host loss ends a placed terminal (crash, kill, daemon restart, update,
 reboot), the daemon starts a new shell under the same terminal id and types
 one command at the shell's own first prompt, once shell integration marks it
-and the shell holds the foreground. A prompt the new shell drew before the
-daemon attached reaches the daemon only in the host's snapshot, whose replay
-carries no OSC 133 marks; the snapshot's shell state restores the prompt
-phase (`Terminal::restore_prompt_phase`), so that prompt counts as marked too.
-The same holds for a parser rebuilt from a replay: a host's answer to a
-resize carries the phase over (`carry_prompt_phase_from`), and a parked
-mirror (a quiet terminal nobody views, `surface/mirror_park.rs`, the very
-case of a respawned shell waiting at its prompt) keeps its phases and gets
-them back when it is rebuilt. Such a phase has lost the input marks of the
-prompt line, so what the person typed after it would read as an empty
-prompt: a line typed with Return on it starts with ^U (the line kill of
-readline, zle and the tty), so the resume never runs joined to their text.
+and the shell holds the foreground. A host snapshot, resize replay or
+rebuilt parked mirror can restore the prompt phase without the input marks
+that distinguish an empty prompt from a draft. If that phase is still the
+only evidence at the time of prefill, the daemon skips this attempt
+(`no_marked_prompt`). This applies to commands with and without Return.
+A fresh shell integration mark restores the usual empty-prompt checks.
+
 The order of what it types:
 
 1. the resume command a person set for the terminal (`resume-command`);

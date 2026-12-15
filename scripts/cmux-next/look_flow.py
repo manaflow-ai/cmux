@@ -37,10 +37,14 @@ FIXTURE_TOKEN = "${look:fixture}"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
 KEYS = {"name", "why", "paths", "steps", "engine", "cleanup"}
 ENGINES = ("webkit", "chromium")
-# A GIF a comment embeds: GitHub shows one of a few MB; the look keeps its bound under that.
-GIF_MAX_BYTES = 2_500_000
+# A GIF a comment embeds: GitHub shows an image of up to 10 MB inline; the look keeps its bound under that.
+GIF_MAX_BYTES = 9_000_000
 GIF_WIDTH = 720
-GIF_FPS = 12
+# 50 fps, the fastest a GIF plays everywhere: its frame delay is in hundredths of a second, and browsers clamp a
+# delay of 0 or 1 cs to 10 cs, so 2 cs is the floor (Leo, 2026-12-14: "id like to have 120hz vids/gifs"; the MP4
+# carries the 120 fps). A GIF over the bound is made narrower first and slower only last (GIF_STEPS).
+GIF_FPS = 50
+GIF_STEPS = ((GIF_FPS, GIF_WIDTH), (GIF_FPS, 560), (GIF_FPS, 440), (25, 440), (25, 320), (10, 320))
 
 
 class FlowError(ValueError):
@@ -187,7 +191,7 @@ def make_gif(mp4: Path, gif: Path, ffmpeg: str | None = None) -> str | None:
     if not ffmpeg:
         return "no ffmpeg here to make a GIF"
     why = "no GIF made"
-    for fps, width in ((GIF_FPS, GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in GIF_STEPS:
         filters = (f"fps={fps},scale={width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
                    "[b][p]paletteuse=dither=bayer:bayer_scale=4")
         try:

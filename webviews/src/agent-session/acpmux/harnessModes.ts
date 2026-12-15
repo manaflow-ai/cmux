@@ -132,6 +132,7 @@ const FULL_ACCESS_MODE_IDS: ReadonlySet<string> = new Set([
   "agent-full-access",
   "full-access",
   "yolo",
+  "allowAll",
 ]);
 
 /** Mode a new chat starts in on the person's own Cloud machine when none was picked: the person's start level, carried by the start (`permission_mode`, cmux-tui agent_session_start.rs `start_policy`) and answered by this Mac's acpmux (`level`; `null`: none set; `undefined`: no answer yet). Full access, the default, gives the family's highest mode (Claude's Bypass permissions; 2026-12-02: "for the cloud chats, give all permissions please"), also before any answer or when acpmux has none for that agent. A level that asks gives [`remoteStartMode`]. None for unlisted harnesses. */

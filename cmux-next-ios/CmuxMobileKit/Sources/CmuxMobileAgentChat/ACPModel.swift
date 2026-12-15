@@ -624,7 +624,7 @@ public struct ACPMode: Hashable, Sendable, Codable, Identifiable {
 extension ACPMode {
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)
     /// and the Mac (`AgentPaneModeConfirmation`) apply.
-    static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"]
+    static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions", "allowall"]
 
     /// A mode that skips every approval: lowercased, without `-`, `_` or spaces, it contains a marker.
     public static func isFullAccess(_ id: String) -> Bool {
