@@ -8,6 +8,7 @@ const benches = [
   ["bench/search-engine.bench.ts"],
   ["bench/model-picker-search.bench.ts"],
   ["bench/webview-caches-worst-case.bench.ts"],
+  ["bench/artifacts-line-diff.bench.ts"],
 ] as const;
 
 let failed = false;
