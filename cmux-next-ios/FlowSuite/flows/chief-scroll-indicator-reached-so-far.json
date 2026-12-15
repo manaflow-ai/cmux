@@ -1,0 +1,20 @@
+{
+  "id": "chief-scroll-indicator-reached-so-far",
+  "title": "The scroll indicator of a Chief conversation counts the conversation as reached since it opened, as in Messages: it opens counting the rows shown, each older page reached makes the bar shorter and drops it back, history the phone holds from an earlier run counts only when it is reached, and the bar does not grow back when the window lets rows go",
+  "source": ["regression:chief-scroll-indicator-reached-so-far"],
+  "kit": [],
+  "ui": ["ChiefScrollKnobUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationHistoryPersistedFormatTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationTranscriptCache.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationHistoryDatabase.swift",
+    "cmux-next-ios/UITests/ChiefScrollKnobUITests.swift"
+  ]
+}

@@ -72,22 +72,29 @@ interface MenuRowActions {
   /** Closes the menu (an async row whose work settled, menu-row-states). */
   close(): void;
 }
-interface MenuContextValue {
+interface MenuStateValue {
   isOpen: boolean;
   /** Its page is hidden under another: the popup is not drawn (surfaceHidden.ts). */
   surfaceHidden: boolean;
   nativeAvailable: boolean;
-  /** The menu button, where Escape hands the keyboard back. */
-  trigger: RefObject<HTMLButtonElement | null>;
+}
+interface MenuActionsValue {
+  /** The menu button ref for pointer-menu anchoring; mutated only through setTrigger. */
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
+  /** Updates the menu button ref, where Escape hands the keyboard back. */
+  setTrigger(node: HTMLButtonElement | null): void;
+  getTrigger(): HTMLButtonElement | null;
   /** What had focus when the menu opened, where a pointer close puts it back. */
-  opener: RefObject<Element | null>;
+  getOpener(): Element | null;
   /** The last input in the open menu was a key (Base UI's close type names how it opened). */
-  keyed: RefObject<boolean>;
+  setKeyed(value: boolean): void;
+  isKeyed(): boolean;
   beginPointer(event: PointerEvent<HTMLElement>): void;
   /** Whether a mouse press already opened or closed the menu on its pointerdown (once per press). */
   takePress(): boolean;
 }
-const MenuContext = createContext<MenuContextValue | null>(null);
+const MenuStateContext = createContext<MenuStateValue | null>(null);
+const MenuActionsContext = createContext<MenuActionsValue | null>(null);
 const MenuRowContext = createContext<MenuRowActions | null>(null);
 
 /** A menu: a `MenuButton` and a `MenuPopup`. Non-modal, so the page keeps scrolling. */
@@ -132,10 +139,14 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
   // A page hidden under another keeps its state but not its portal: the menu shows closed there and
   // closes once the page shows (surfaceHidden.ts).
   const surfaceHidden = useClosesWhenSurfaceHidden(isOpen, () => setMenuOpen(false));
-  // The rows' actions close through this render's setMenuOpen, read when a row is picked.
-  const closeMenu = useRef(() => {});
+  // Read when a trigger or row acts, so context action objects stay referentially stable across renders.
+  const latest = useRef({
+    isOpen,
+    nativeAvailable,
+    setMenuOpen,
+  });
   useLayoutEffect(() => {
-    closeMenu.current = () => setMenuOpen(false);
+    latest.current = { isOpen, nativeAvailable, setMenuOpen };
   });
   const [rowActions] = useState<MenuRowActions>(() => ({
     movePointer(event) {
@@ -150,7 +161,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       if (current.handled) return true;
       current.handled = true;
       activate();
-      if (!keepOpen) closeMenu.current();
+      if (!keepOpen) latest.current.setMenuOpen(false);
       return true;
     },
     endPointer() {
@@ -158,28 +169,38 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       // remains selectable while the original trigger still owns pointer capture.
     },
     close() {
-      closeMenu.current();
+      latest.current.setMenuOpen(false);
     },
   }));
-  const context: MenuContextValue = {
-    isOpen,
-    surfaceHidden,
-    nativeAvailable,
-    trigger,
-    opener,
-    keyed,
+  const [menuActions] = useState<MenuActionsValue>(() => ({
+    triggerRef: trigger,
+    setTrigger(node) {
+      trigger.current = node;
+    },
+    getTrigger() {
+      return trigger.current;
+    },
+    getOpener() {
+      return opener.current;
+    },
+    setKeyed(value) {
+      keyed.current = value;
+    },
+    isKeyed() {
+      return keyed.current;
+    },
     beginPointer(event) {
       pressed.current = false;
       if (!isMousePress(event)) return;
       pressed.current = true;
-      const wasOpen = isOpen;
+      const { isOpen: wasOpen, nativeAvailable: isNative, setMenuOpen: setOpenNow } = latest.current;
       pointerCleanup.current?.();
       pointerCleanup.current = null;
       session.current = null;
       // A mouse press on an open trigger is a toggle. Base UI's click handler would
       // otherwise see the outside press close the menu and reopen it on the same click.
       if (wasOpen) {
-        setMenuOpen(false);
+        setOpenNow(false);
         return;
       }
       session.current = {
@@ -189,11 +210,11 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
         moved: false,
         handled: false,
       };
-      setMenuOpen(true);
+      setOpenNow(true);
       // The App draws this menu (a native popup): its panel follows the held press and picks the
       // row the release lands on (NativePopupHost's press-release). The page sees only that
       // release; a page row under the panel must not run, and the menu must not close on it.
-      if (nativeAvailable) {
+      if (isNative) {
         session.current = null;
         return;
       }
@@ -218,9 +239,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
         },
         // A row that keeps its menu open (`MenuItem` `closeOnClick={false}`) keeps it open here too.
         picked: (row) => {
-          if (!row.hasAttribute("data-keeps-open")) setMenuOpen(false);
+          if (!row.hasAttribute("data-keeps-open")) latest.current.setMenuOpen(false);
         },
-        close: () => setMenuOpen(false),
+        close: () => latest.current.setMenuOpen(false),
         end: () => {
           pointerCleanup.current = null;
           session.current = null;
@@ -232,7 +253,11 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       pressed.current = false;
       return taken;
     },
-  };
+  }));
+  const menuState = useMemo<MenuStateValue>(
+    () => ({ isOpen, surfaceHidden, nativeAvailable }),
+    [isOpen, surfaceHidden, nativeAvailable],
+  );
   // A menu opened through `open` (automation, a parent's state) skips setMenuOpen: record what has
   // focus now, unless the popup already took it, so a close never returns to a past session's opener.
   useLayoutEffect(() => {
@@ -247,19 +272,21 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     opener.current = active?.closest(".ui-popup") ? null : active;
   }, [isOpen]);
   return (
-    <MenuContext value={context}>
-      <MenuRowContext value={rowActions}>
-        <BaseMenu.Root
-          modal={false}
-          // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
-          open={isOpen && !surfaceHidden}
-          onOpenChange={setMenuOpen}
-          onOpenChangeComplete={onOpenChangeComplete}
-        >
-          {children}
-        </BaseMenu.Root>
-      </MenuRowContext>
-    </MenuContext>
+    <MenuStateContext value={menuState}>
+      <MenuActionsContext value={menuActions}>
+        <MenuRowContext value={rowActions}>
+          <BaseMenu.Root
+            modal={false}
+            // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
+            open={isOpen && !surfaceHidden}
+            onOpenChange={setMenuOpen}
+            onOpenChangeComplete={onOpenChangeComplete}
+          >
+            {children}
+          </BaseMenu.Root>
+        </MenuRowContext>
+      </MenuActionsContext>
+    </MenuStateContext>
   );
 }
 
@@ -304,9 +331,10 @@ export function MenuButton({
   size,
   children,
 }: MenuButtonProps) {
-  const context = use(MenuContext);
+  const menuState = use(MenuStateContext);
+  const menuActions = use(MenuActionsContext);
   const self = useRef<HTMLButtonElement | null>(null);
-  const isOpen = !!context?.isOpen;
+  const isOpen = !!menuState?.isOpen;
   // While open, its row keeps its actions shown (ui/popupWithin.ts), in the frame its
   // `data-popup-open` lands; cleared on close and on unmount.
   useLayoutEffect(() => (isOpen ? markPopupWithin(self.current) : undefined), [isOpen]);
@@ -316,8 +344,8 @@ export function MenuButton({
     <BaseMenu.Trigger
       ref={(node: HTMLButtonElement | null) => {
         self.current = node;
-        if (context) context.trigger.current = node;
-        if (buttonRef) buttonRef.current = node;
+        menuActions?.setTrigger(node);
+        assignRef(buttonRef, node);
       }}
       className={cx("ui-button", className)}
       aria-label={label}
@@ -330,7 +358,7 @@ export function MenuButton({
       data-field-trigger={fieldTrigger ? "" : undefined}
       data-variant={variant}
       data-size={size}
-      data-popup-open={context?.isOpen ? "" : undefined}
+      data-popup-open={isOpen ? "" : undefined}
       data-menu-join={joined ? "" : undefined}
       disabled={disabled}
       onKeyUp={(event) => {
@@ -344,7 +372,7 @@ export function MenuButton({
         active.click();
       }}
       onPointerDown={(event) => {
-        context?.beginPointer(event);
+        menuActions?.beginPointer(event);
         if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
       }}
       onMouseDown={(event: MouseEvent<HTMLButtonElement> & { preventBaseUIHandler?: () => void }) => {
@@ -354,10 +382,10 @@ export function MenuButton({
         // 3a63d6d), that toggle read it as open and closed it a frame later, and the click did
         // nothing. On a close, it would reopen it.
         if (event.button !== 0) return;
-        if (context?.takePress()) {
+        if (menuActions?.takePress()) {
           event.preventDefault();
           event.preventBaseUIHandler?.();
-        } else if (context?.isOpen) event.preventDefault();
+        } else if (isOpen) event.preventDefault();
       }}
       onClick={(event) => {
         // A mouse click has already opened on press; keep it open after release. Keyboard clicks
@@ -463,17 +491,17 @@ export function MenuPopup({
   const positionMethod = useOverlayPosition();
   const padding = usePopupPadding();
   const host = usePopupHost();
-  const menu = use(MenuContext);
+  const menuState = use(MenuStateContext);
+  const menuActions = use(MenuActionsContext);
   const nested = use(InPopup);
   // The boundary box, found from the menu button as the menu opens; a submenu inherits it.
   const inherited = use(PopupBoundary);
   const [own, setOwn] = useState<Element | undefined>(undefined);
-  const triggerRef = menu?.trigger;
-  const menuOpen = menu?.isOpen ?? false;
-  useNativeFinalFocus(Boolean(menu?.nativeAvailable && menuOpen), finalFocus);
+  const menuOpen = menuState?.isOpen ?? false;
+  useNativeFinalFocus(Boolean(menuState?.nativeAvailable && menuOpen), finalFocus);
   useLayoutEffect(() => {
-    if (menuOpen) setOwn(boundary ? (triggerRef?.current?.closest(boundary) ?? undefined) : undefined);
-  }, [boundary, triggerRef, menuOpen]);
+    if (menuOpen) setOwn(boundary ? (menuActions?.getTrigger()?.closest(boundary) ?? undefined) : undefined);
+  }, [boundary, menuActions, menuOpen]);
   const collisionBoundary = boundary ? own : inherited;
   // The experiments' arms (a Settings flip redraws live); a submenu draws its menu's.
   const parentArms = use(MenuArms);
@@ -633,22 +661,20 @@ export function MenuPopup({
   // open anchored over the checked item and grow smoothly into the open viewport room as the
   // user scrolls toward the clipped edge (macOS NSPopUpButton / Base UI Select behavior).
   const alignedOffsets = useRef<{ sideOffset: number; alignOffset: number } | null>(null);
-  if (!menuOpen) {
-    alignedOffsets.current = null;
-    growState.current = null;
-  }
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      alignedOffsets.current = null;
+      growState.current = null;
+    }
+  }, [menuOpen]);
   const resolveItemAligned = (alignSide: "start" | "center" | "end") => {
     if (alignedOffsets.current) return alignedOffsets.current;
     const node = popupNode.current;
-    const trigger = triggerRef?.current;
+    const trigger = menuActions?.getTrigger();
     if (!node || !node.isConnected || !trigger) return null;
     const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
     if (!checked) return null;
-    node.style.removeProperty("--item-align-max-h");
-    node.style.removeProperty("--item-align-h");
-    node.style.removeProperty("--item-align-shift-y");
-    const scroller = scrollerRef.current ?? node.querySelector<HTMLElement>(".ui-popup-scroll");
-    if (scroller) scroller.scrollTop = 0;
+    const scroller = resetItemAlignedNode(node, scrollerRef.current);
 
     const popRect = node.getBoundingClientRect();
     const trigRect = trigger.getBoundingClientRect();
@@ -721,10 +747,7 @@ export function MenuPopup({
     if (ceilAvailH < naturalH - 1) {
       node.style.setProperty("--item-align-h", `${ceilAvailH}px`);
       node.style.setProperty("--item-align-max-h", `${ceilAvailH}px`);
-      if (scroller) {
-        scroller.scrollTop = Math.round(initialScroll);
-        scroller.dispatchEvent(new Event("scroll"));
-      }
+      setScrollerTop(scroller, Math.round(initialScroll));
     }
     growState.current = {
       mode,
@@ -751,7 +774,7 @@ export function MenuPopup({
     resolveItemAligned(data.align)?.sideOffset ?? UI_ANCHOR_GAP;
   const itemAlignedAlignOffset = (data: { align: "start" | "center" | "end" }) =>
     resolveItemAligned(data.align)?.alignOffset ?? 0;
-  const pointPlace = usePointerMenuPosition(popup, atPointer ? (triggerRef ?? null) : null);
+  const pointPlace = usePointerMenuPosition(popup, atPointer ? (menuActions?.triggerRef ?? null) : null);
   // No room above or below in the page: past the window's edge (popupHost.ts). Side menus stay.
   useEscapingPopup(
     escapes && !itemAligned && (side === "top" || side === "bottom") ? host : null,
@@ -763,8 +786,8 @@ export function MenuPopup({
       gap: UI_ANCHOR_GAP,
     },
   );
-  if (menu?.nativeAvailable) return null;
-  if (menu?.surfaceHidden) return null;
+  if (menuState?.nativeAvailable) return null;
+  if (menuState?.surfaceHidden) return null;
   return (
     <BaseMenu.Portal container={container}>
       <BaseMenu.Positioner
@@ -831,10 +854,11 @@ export function MenuPopup({
             className,
           )}
           finalFocus={
-            finalFocus ?? (nested ? undefined : (closeType) => focusAfterClose(closeType, menu, popupNode.current))
+            finalFocus ??
+            (nested ? undefined : (closeType) => focusAfterClose(closeType, menuActions, popupNode.current))
           }
           onPointerDown={() => {
-            if (menu) menu.keyed.current = false;
+            menuActions?.setKeyed(false);
           }}
           onPointerMove={(event) => {
             if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
@@ -844,7 +868,7 @@ export function MenuPopup({
           }}
           onKeyDown={(event) => {
             if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
-            if (menu) menu.keyed.current = true;
+            menuActions?.setKeyed(true);
             // Escape puts the keyboard back on the menu button (escapeFocus.ts). Its own Escape
             // only, not a submenu's (React carries that one up through the portal).
             if (
@@ -853,7 +877,7 @@ export function MenuPopup({
               finalFocus === undefined &&
               event.currentTarget.contains(event.target as Node)
             )
-              focusAfterEscape(menu?.trigger.current);
+              focusAfterEscape(menuActions?.getTrigger());
             onKeyDown?.(event);
           }}
         >
@@ -959,23 +983,43 @@ export function MenuPopup({
 /// opened (the prompt), else on the trigger, never with a focus ring: a ring left on a chip after a
 /// click away read as a stuck focus state (Leo 2026-10-18). Focus the close left elsewhere on purpose
 /// (another chip's menu opened by the same press, a field clicked into) stays there.
+function assignRef<T>(ref: RefObject<T | null> | undefined, value: T | null): void {
+  if (ref) ref.current = value;
+}
+
+function resetItemAlignedNode(node: HTMLElement, scroller: HTMLElement | null): HTMLElement | null {
+  node.style.removeProperty("--item-align-max-h");
+  node.style.removeProperty("--item-align-h");
+  node.style.removeProperty("--item-align-shift-y");
+  const box = scroller ?? node.querySelector<HTMLElement>(".ui-popup-scroll");
+  if (box) box.scrollTop = 0;
+  return box;
+}
+
+function setScrollerTop(scroller: HTMLElement | null, top: number): void {
+  if (!scroller) return;
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event("scroll"));
+}
+
 function focusAfterClose(
   closeType: string,
-  menu: MenuContextValue | null,
+  menu: MenuActionsValue | null,
   popup: HTMLElement | null,
 ): boolean | HTMLElement | null {
   if (!menu) return true;
-  const active = menu.trigger.current?.ownerDocument.activeElement;
+  const trigger = menu.getTrigger();
+  const active = trigger?.ownerDocument.activeElement;
   if (active && active !== active.ownerDocument.body && !popup?.contains(active)) return false;
-  if (closeType === "keyboard" || menu.keyed.current) return menu.trigger.current ?? true;
-  const opener = menu.opener.current;
+  if (closeType === "keyboard" || menu.isKeyed()) return trigger ?? true;
+  const opener = menu.getOpener();
   const target =
     opener instanceof HTMLElement &&
     opener.isConnected &&
     opener !== opener.ownerDocument.body &&
     !opener.closest("[inert]")
       ? opener
-      : menu.trigger.current;
+      : trigger;
   if (target?.isConnected) focusWithRing(target, { preventScroll: true, focusVisible: false });
   return false;
 }
