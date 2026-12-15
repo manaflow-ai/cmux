@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Launch smoke from a fresh home",
+  "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
+}

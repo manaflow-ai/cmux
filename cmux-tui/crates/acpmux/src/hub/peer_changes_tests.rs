@@ -265,3 +265,86 @@ fn an_asks_change_never_folds_into_a_later_one() {
     let rows = hub.remote_sessions.read();
     assert_eq!(rows.find_mux(&p.name, "s4").unwrap().1.summary.updated_ms(), 33);
 }
+
+/// Deterministic benchmark of `Hub::apply_session_changes` writer-lock hold time across 2,000
+/// sessions (4 peers x 500 sessions) in `CHANGES_PER_HOLD` (256) batches.
+#[test]
+fn bench_apply_session_changes_2000_sessions() {
+    let (hub, peers) = linked();
+    let mut hold_us = Vec::new();
+    for turn in [2, 10, 20] {
+        let mut notices = round(&peers, turn).into_iter().peekable();
+        while notices.peek().is_some() {
+            let chunk: Vec<_> = notices.by_ref().take(CHANGES_PER_HOLD).collect();
+            let start = std::time::Instant::now();
+            let applied = hub.apply_session_changes(chunk);
+            hold_us.push(start.elapsed().as_micros());
+            assert!(!applied.is_empty());
+        }
+    }
+    hold_us.sort_unstable();
+    let p50 = hold_us[hold_us.len() / 2];
+    let p95 = hold_us[(hold_us.len() * 95 / 100).min(hold_us.len() - 1)];
+    let max = *hold_us.last().unwrap();
+    let total: u128 = hold_us.iter().sum();
+    eprintln!(
+        "BENCH apply_session_changes sessions={} batch={} holds={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} total_ms={:.3}",
+        PEERS * ROWS,
+        CHANGES_PER_HOLD,
+        hold_us.len(),
+        p50 as f64 / 1_000.0,
+        p95 as f64 / 1_000.0,
+        max as f64 / 1_000.0,
+        total as f64 / 1_000.0,
+    );
+}
+
+#[test]
+fn a_run_with_tools_and_time_breakdown_builds_nothing_under_the_writer_lock() {
+    let (hub, peers) = linked();
+    let peer = &peers[0];
+    let big_tools: Vec<Value> = (0..120)
+        .map(|i| json!({"id": format!("mcp:tool_{i}"), "description": "x".repeat(256)}))
+        .collect();
+    let big_chart = json!({"buckets": vec![1u64; 4096]});
+    // Seed 64 rows with heavy tools + timeBreakdown payloads.
+    let seeded: Vec<Value> = (0..64)
+        .map(|s| {
+            let mut r = row(s, 10);
+            r["tools"] = Value::Array(big_tools.clone());
+            r["toolsMutable"] = json!(true);
+            r["timeBreakdown"] = big_chart.clone();
+            r
+        })
+        .collect();
+    hub.apply_peer_notice(&peer.name, peer.generation, PeerNotice::sessions_from_values(seeded));
+    // Two non-folding changes per session (including a permission_request) so `previous != base`
+    // would have triggered JSON parse + PeerRow::new under remote_sessions.write().
+    let mut notices = Vec::with_capacity(128);
+    for s in 0..64 {
+        notices.push((peer.name.clone(), peer.generation, changed(row(s, 20), "status", 20)));
+        notices.push((
+            peer.name.clone(),
+            peer.generation,
+            changed(row(s, 21), "permission_request", 21),
+        ));
+    }
+    under_writer::take();
+    let start = std::time::Instant::now();
+    let applied = hub.apply_session_changes(notices);
+    let took = start.elapsed();
+    let cost = under_writer::take();
+    assert_eq!(applied.len(), 128);
+    assert_eq!(cost.holds, 1, "one writer lock hold for the batch");
+    assert_eq!(cost.built, 0, "zero PeerRow::new builds under remote_sessions.write()");
+    let stored = hub.remote_sessions.read().find_mux(&peer.name, "s0").unwrap().1.summary.value();
+    assert_eq!(stored["tools"].as_array().unwrap().len(), 120);
+    assert_eq!(stored["toolsMutable"], true);
+    assert_eq!(stored["timeBreakdown"]["buckets"].as_array().unwrap().len(), 4096);
+    eprintln!(
+        "BENCH apply_session_changes_heavy_rows count=128 holds={} built_under_lock={} took_ms={:.3}",
+        cost.holds,
+        cost.built,
+        took.as_secs_f64() * 1_000.0
+    );
+}

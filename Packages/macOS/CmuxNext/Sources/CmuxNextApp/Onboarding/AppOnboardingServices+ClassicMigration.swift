@@ -44,7 +44,7 @@ extension AppOnboardingServices {
         guard classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }
         let notice: String
         do {
-            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0, atLaunch: true) },
+            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
                                                                  imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
             guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
             notice = said
@@ -70,11 +70,11 @@ extension AppOnboardingServices {
         return try await run.value
     }
 
-    /// The one confirmation path for launch and manual migration. The launch's prompt says where the
-    /// import waits, so its Not Now needs no toast after it.
-    func confirmClassicImport(_ preview: ClassicImportPreview, atLaunch: Bool = false) async -> ClassicImportAnswer {
+    /// The one confirmation path for launch and manual migration: the same prompt for both. After the launch's
+    /// Not Now, its toast offers Import….
+    func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
         if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
-        return await ClassicImportConfirmation(preview: preview, services: services, atLaunch: atLaunch).ask()
+        return await ClassicImportConfirmation(preview: preview, services: services).ask()
     }
 
     /// The daemon's classic import operations on this Mac's connection.

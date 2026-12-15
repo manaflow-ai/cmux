@@ -45,8 +45,6 @@ def lays_overlay(step: dict) -> bool:
     name = str(step.get("name", ""))
     with_ = step.get("with") if isinstance(step.get("with"), dict) else {}
     dest = str(with_.get("path", "")).strip().strip('"').rstrip("/")
-    if "ci-infra-overlay" in str(with_.get("pattern", "")) or "ci-infra-overlay" in str(with_.get("name", "")):
-        return dest in ("scripts/ci", "./scripts/ci")
     return "ci-stable scripts/ci" in name and dest in ("", "scripts/ci", "./scripts/ci")
 
 
@@ -151,8 +149,8 @@ jobs:
   j:
     steps:
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@x
-        with: {pattern: ci-infra-overlay-*, merge-multiple: true, path: scripts/ci}
+        uses: ./.github/actions/ci-infra-lay
+        with: {path: scripts/ci}
       - run: |
           git add -A
           git diff --binary --ignore-submodules=all > out.patch
@@ -166,8 +164,8 @@ jobs:
     steps:
       - run: git add -A
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@x
-        with: {pattern: ci-infra-overlay-*, merge-multiple: true, path: scripts/ci}
+        uses: ./.github/actions/ci-infra-lay
+        with: {path: scripts/ci}
       - run: |
           git add -A -- . ':(exclude)scripts/ci'
           git diff --binary -- cmux-tui > clippy.patch

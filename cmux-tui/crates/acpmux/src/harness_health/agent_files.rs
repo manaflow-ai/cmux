@@ -25,7 +25,11 @@
 //!   provider (`core/auth-storage.ts`).
 //! - Cursor CLI: `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`; else
 //!   `<XDG_CONFIG_HOME or ~/.config>/cursor/auth.json` (Linux) or
-//!   `~/.cursor/auth.json` (where macOS keeps one outside the keychain).
+//!   `~/.cursor/auth.json` (where macOS keeps one outside the keychain); else
+//!   the account a login names in `<config dir>/cli-config.json` `authInfo`
+//!   (email and user id, no token; logout clears it), the config dir being
+//!   `CURSOR_CONFIG_DIR`, else `<XDG_CONFIG_HOME>/cursor`, else `~/.cursor`.
+//!   On macOS the token itself stays in the keychain, which is not read.
 //! - Copilot CLI: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`; else
 //!   a signed-in user in `<COPILOT_HOME or ~/.copilot>/config.json`
 //!   (`lastLoggedInUser`, `loggedInUsers`; the token itself is in the
@@ -40,8 +44,8 @@
 //!   Both keep the login in the keychain when one works (macOS "Antigravity
 //!   Safe Storage", a Linux secret service) and write the file only without
 //!   one, so a keychain sign-in stays unknown; the two logins are separate.
-//! - Muse Code: `META_API_KEY` (Muse's docs name no login file, so a
-//!   browser sign-in stays unknown).
+//! - Muse Code: `META_API_KEY`; else a provider in its launcher's login
+//!   file, `$MUSE_AUTH_PATH` or `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`.
 //! - DeepSeek Harness (`dsh`): `DEEPSEEK_API_KEY`, set or assigned in
 //!   `<DSH_HOME or ~/.dsh>/.env`, the Harness-home layer `dsh` loads at boot
 //!   (deepseek-ai/deepseek-harness `packages/boot/app-boot` `loadLayeredEnv`,
@@ -61,16 +65,19 @@
 //!   `HERMES_HOME` gets no answer, as Hermes resolves it from its own folder.
 
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use serde_json::Value;
 
 use super::Auth;
 
-/// Lightweight metadata fingerprint for a harness's known sign-in files on disk:
-/// each candidate path paired with `Some((len, modified_ns))` when present, or `None` when absent.
-/// Never reads file contents or touches the OS keychain; used to detect sign-ins, account switches,
-/// or logouts so cached model lists revalidate immediately.
+/// Fingerprint for a harness's known sign-in files on disk: each candidate path paired with
+/// `Some((len, modified_ns))` (or `Some((0, identity_hash))` for refreshing Google/Antigravity
+/// JSON OAuth token files) when present, or `None` when absent. Never hashes secret tokens or
+/// touches the OS keychain; used to detect sign-ins, account switches, or logouts so cached model
+/// lists revalidate immediately without re-probing on routine OAuth access-token refreshes.
 pub(crate) type AuthFingerprint = Vec<(PathBuf, Option<(u64, u64)>)>;
 
 /// Known sign-in / credential file paths for harness `family` in `env`.
@@ -103,8 +110,11 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
+            cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG),
         ],
-        "copilot" => vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")],
+        "copilot" | "github-copilot-cli" => {
+            vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
+        }
         "grok" => vec![
             dir("GROK_HOME", home.join(".grok")).join("auth.json"),
             home.join(".grok/user-settings.json"),
@@ -127,13 +137,125 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             };
             vec![folder.join(".env"), folder.join("auth.json")]
         }
+        "muse" => vec![muse_auth_file(env, &home)],
+        "openclaw" => vec![openclaw_config(env, &home)],
         "claude" => vec![dir("CLAUDE_CONFIG_DIR", home.join(".claude")).join(".credentials.json")],
         "codex" => vec![dir("CODEX_HOME", home.join(".codex")).join("auth.json")],
         _ => Vec::new(),
     }
 }
 
-/// Metadata-only fingerprint of `auth_file_paths(family, env)` (no file reads, no keychain).
+/// Sentinel `len` component in [`AuthFingerprint`] for a JSON OAuth token file fingerprinted by
+/// its non-secret account identity (`auth_method` + account email/subject) rather than raw file
+/// metadata. Zero never collides with `(meta.len(), modified_ns)` for a non-empty token file.
+const OAUTH_IDENTITY_TAG: u64 = 0;
+
+/// Maximum JSON OAuth token file size read when extracting non-secret account identity.
+const MAX_OAUTH_TOKEN_BYTES: u64 = 64 * 1024;
+
+/// Non-secret account identifier from a JSON OAuth token file: `email` or `id_token_email`,
+/// else the unverified `email` or `sub` claim of `id_token` / `/token/id_token`.
+/// Never reads, returns, or hashes secret token values.
+fn oauth_token_identity(v: &Value) -> Option<String> {
+    let pick_email = |val: Option<&Value>| {
+        val.and_then(Value::as_str).map(str::trim).filter(|s| s.contains('@')).map(str::to_owned)
+    };
+    if let Some(email) = pick_email(v.get("email")).or_else(|| pick_email(v.get("id_token_email")))
+    {
+        return Some(email);
+    }
+    let jwt = v
+        .get("id_token")
+        .and_then(Value::as_str)
+        .or_else(|| v.pointer("/token/id_token").and_then(Value::as_str))?;
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    let claims = serde_json::from_slice::<Value>(&bytes).ok()?;
+    if let Some(email) = pick_email(claims.get("email")) {
+        return Some(email);
+    }
+    claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("sub:{s}"))
+}
+
+/// Stable account-identity stamp for JSON OAuth token files whose access tokens refresh on disk
+/// while sessions run (`antigravity-oauth-token`, `acp_token.json`, `oauth_creds.json`).
+/// Returns `None` for non-JSON, oversized, or identity-less files (including brief non-atomic
+/// partial writes) so callers fall back to `(meta.len(), modified_ns)`.
+fn oauth_account_stamp(path: &Path, len: u64) -> Option<(u64, u64)> {
+    if len == 0 || len > MAX_OAUTH_TOKEN_BYTES {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut raw = zeroize::Zeroizing::new(Vec::with_capacity(usize::try_from(len).unwrap_or(0)));
+    file.take(MAX_OAUTH_TOKEN_BYTES + 1).read_to_end(&mut raw).ok()?;
+    if raw.len() as u64 > MAX_OAUTH_TOKEN_BYTES {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&raw).ok()?;
+    let obj = v.as_object()?;
+    let account = oauth_token_identity(&v)?;
+    let auth_method = obj.get("auth_method").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    Some((OAUTH_IDENTITY_TAG, identity_hash(&[auth_method.as_bytes(), &[0u8], account.as_bytes()])))
+}
+
+/// FNV-1a over `parts`: a stable stamp for a non-secret account identity.
+fn identity_hash(parts: &[&[u8]]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for &b in *part {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// Cursor CLI's settings file, which also names the signed-in account (`authInfo`).
+const CURSOR_CLI_CONFIG: &str = "cli-config.json";
+
+/// Cursor CLI's config folder, by its own rule: `CURSOR_CONFIG_DIR`, else
+/// `<XDG_CONFIG_HOME>/cursor`, else `~/.cursor`.
+fn cursor_config_dir(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    match (named("CURSOR_CONFIG_DIR"), named("XDG_CONFIG_HOME")) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(xdg)) => PathBuf::from(xdg).join("cursor"),
+        (None, None) => home.join(".cursor"),
+    }
+}
+
+/// The account a Cursor login names in `cli-config.json` (`authInfo` email, else user or auth
+/// id; never a token). None while signed out: logout clears `authInfo`.
+fn cursor_account(config: &Value) -> Option<String> {
+    let info = config.get("authInfo")?;
+    ["email", "userId", "authId"].iter().find_map(|key| match info.get(*key)? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+fn is_refreshing_oauth_token_file(family: &str, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    match family {
+        "antigravity" => matches!(name, "antigravity-oauth-token" | "acp_token.json"),
+        "gemini" => name == "oauth_creds.json",
+        _ => false,
+    }
+}
+
+/// Fingerprint of `auth_file_paths(family, env)` (no OS keychain access, never hashes secrets).
+/// For Google/Antigravity JSON OAuth token files, fingerprints non-secret account identity
+/// (`auth_method` + email/sub) so routine access-token refreshes do not re-probe or drain spares.
 /// Returns `None` when `family` has no known auth file paths.
 pub(crate) fn auth_fingerprint(
     family: &str,
@@ -147,6 +269,21 @@ pub(crate) fn auth_fingerprint(
         .into_iter()
         .map(|path| {
             let stamp = std::fs::metadata(&path).ok().and_then(|meta| {
+                if meta.is_file()
+                    && is_refreshing_oauth_token_file(family, &path)
+                    && let Some(identity) = oauth_account_stamp(&path, meta.len())
+                {
+                    return Some(identity);
+                }
+                // Cursor's settings share the file with its account: only the account counts.
+                if meta.is_file()
+                    && family == "cursor"
+                    && path.file_name().is_some_and(|n| n == CURSOR_CLI_CONFIG)
+                    && let Some(config) = read_json(&path)
+                {
+                    let account = cursor_account(&config).unwrap_or_default();
+                    return Some((OAUTH_IDENTITY_TAG, identity_hash(&[account.as_bytes()])));
+                }
                 let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
                 let modified_ns = u64::try_from(since.as_nanos()).ok()?;
                 Some((meta.len(), modified_ns))
@@ -159,7 +296,7 @@ pub(crate) fn auth_fingerprint(
 
 /// The sign-in evidence for harness `family` whose program is `program`, in
 /// the environment `env` it starts with. None: no evidence either way.
-pub(super) fn file_auth(
+pub(crate) fn file_auth(
     family: &str,
     program: &str,
     env: &BTreeMap<String, String>,
@@ -178,6 +315,7 @@ pub(super) fn file_auth(
         "deepseek" => &["dsh"],
         "prime" => &["prime-agent"],
         "hermes" => &["hermes"],
+        "openclaw" => &["openclaw"],
         _ => return None,
     };
     // Windows names them `gemini.exe`, `opencode.cmd` (an npm shim).
@@ -218,16 +356,16 @@ pub(super) fn file_auth(
             .into_iter()
             .find(|file| non_empty(file))
             .map(holds)
+            .or_else(|| {
+                let file = cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG);
+                cursor_account(&read_json(&file)?)
+                    .map(|_| signed_in(format!("{} names a signed-in account", file.display())))
+            })
         }),
         "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
             let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-            let config = read_json(&file)?;
-            let user = config.get("lastLoggedInUser").is_some_and(|u| u.is_object())
-                || config
-                    .get("loggedInUsers")
-                    .and_then(Value::as_array)
-                    .is_some_and(|users| !users.is_empty());
-            user.then(|| signed_in(format!("{} names a signed-in user", file.display())))
+            copilot_has_user(&file)
+                .then(|| signed_in(format!("{} names a signed-in user", file.display())))
         }),
         "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
             let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
@@ -285,8 +423,48 @@ pub(super) fn file_auth(
                 })
             })
         }
-        _ => set(&["META_API_KEY"]),
+        // OpenClaw's ACP command only bridges to its local Gateway, which `openclaw onboard` sets
+        // up and writes `openclaw.json` for. A fresh install has no such file and its `openclaw
+        // acp` exits at once (the refusal goes only to its log): setup owed, not a broken install.
+        // With the file present, the probe decides.
+        "openclaw" => {
+            let file = openclaw_config(env, &home);
+            (!file.exists()).then(|| {
+                (
+                    Auth::SignedOut,
+                    Some(format!(
+                        "OpenClaw is not set up yet: no {}; `openclaw onboard` sets it up",
+                        file.display()
+                    )),
+                )
+            })
+        }
+        "muse" => set(&["META_API_KEY"]).or_else(|| {
+            let file = muse_auth_file(env, &home);
+            let store = read_json(&file)?;
+            let providers = store.get("providers")?.as_object()?.values().any(Value::is_object);
+            providers.then(|| signed_in(format!("{} signs in a provider", file.display())))
+        }),
+        _ => None,
     }
+}
+
+/// Muse's login file: `$MUSE_AUTH_PATH`, else `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`
+/// (the `muse` launcher script, Muse 1.4.28), its providers under `providers`.
+fn muse_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    named("MUSE_AUTH_PATH").unwrap_or_else(|| {
+        named("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("muse/auth.json")
+    })
+}
+
+/// The `openclaw.json` `openclaw onboard` writes: `$OPENCLAW_CONFIG_PATH`, else
+/// `<OPENCLAW_STATE_DIR or ~/.openclaw>/openclaw.json`.
+fn openclaw_config(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    named("OPENCLAW_CONFIG_PATH").unwrap_or_else(|| {
+        named("OPENCLAW_STATE_DIR").unwrap_or_else(|| home.join(".openclaw")).join("openclaw.json")
+    })
 }
 
 /// A `.env` file that assigns one of `keys` a value (`KEY=v`, `export KEY="v"`;
@@ -305,6 +483,18 @@ fn dotenv_sets(file: &Path, keys: &[&str]) -> Option<(Auth, Option<String>)> {
         keys.iter().find(|k| **k == key.trim() && !value.is_empty())
     })?;
     Some(signed_in(format!("{} sets {key}", file.display())))
+}
+
+pub(crate) fn copilot_has_user(file: &Path) -> bool {
+    let Some(config) = read_json(file) else { return false };
+    let named = |user: &Value| {
+        user.get("login").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+    };
+    config.get("lastLoggedInUser").is_some_and(named)
+        || config
+            .get("loggedInUsers")
+            .and_then(Value::as_array)
+            .is_some_and(|users| users.iter().any(named))
 }
 
 fn signed_in(detail: String) -> (Auth, Option<String>) {

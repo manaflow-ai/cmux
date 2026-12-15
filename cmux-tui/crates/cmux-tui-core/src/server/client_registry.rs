@@ -12,6 +12,13 @@ mod record;
 pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;
 
+/// Declared by the Mac's mobile host on a paired phone's daemon lane, with the phone's link id
+/// (`set-client-info {remote, device_id, capabilities}`, before any line of the phone's): links
+/// this daemon opens to acpmux for that connection's agent verbs name the phone
+/// (`AcpmuxSocket::for_client`, unix only). Sticky, as every capability is. Here, not in the
+/// unix-only `agent_session_link.rs`, because this registry reads it on every platform.
+pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+
 use super::ClientIdentityWire;
 use super::EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY;
 use super::EVENT_SUBSCRIPTIONS_SERVER_CAPACITY;

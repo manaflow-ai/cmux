@@ -72,6 +72,19 @@ class RoutesTest(unittest.TestCase):
         with self.assertRaises(ui_routes.RouteError):
             ui_routes.expand(self.table, "nowhere")
 
+    def test_terminal_and_splits_use_the_cli_workspace_readback(self):
+        for target, shown in [
+            ("terminal", "terminal"),
+            ("split", "split/right"),
+            ("split/right", "split/right"),
+            ("split/grid", "split/grid"),
+        ]:
+            with self.subTest(target=target):
+                self.assertEqual(
+                    ui_routes.expand(self.table, target),
+                    (shown, [{"cmux": ["ui", "goto", shown, "--no-verify"], "wait": 0.0}], []),
+                )
+
 
 class LookTest(unittest.TestCase):
     @classmethod
@@ -87,6 +100,20 @@ class LookTest(unittest.TestCase):
     def test_chief_change_needs_no_steps(self):
         steps, info = self.hv.route_plan({"changed": [CHIEF]}, {"steps_source": "generic walk"})
         self.assertEqual((steps, info["arrived"]), ([], True))
+
+    def test_no_route_starts_both_sides_from_the_same_screen(self):
+        # cmux#82857 (2026-12-14): no route covered the change, so each side shot whatever its launch landed on: the
+        # nightly copy opened workspace-1 on a New Tab page, the head's fresh copy opened Chief, and the look compared
+        # two different screens. Both sides now run the same start steps: Chief plus workspace-1, on a New Tab page.
+        steps, info = self.hv.route_plan({"changed": ["Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Nowhere.swift"]},
+                                         {"steps_source": "generic walk"})
+        self.assertEqual(steps, self.hv.LOOK_START)
+        self.assertEqual(info["id"], "look-start")
+        words = [step["cmux"] for step in steps]
+        self.assertIn(["workspace", "look-start", "close", "--others"], words)
+        self.assertIn(["workspace", "look-start", "rename", "workspace-1"], words)
+        self.assertEqual(words[-1], ["tab", "new-page"])
+        self.assertIn("same screen", info["note"])
 
     def test_a_flow_keeps_the_launch_screen(self):
         steps, info = self.hv.route_plan({"changed": [SIDEBAR]}, {"steps_source": "look-flows/x.json"})

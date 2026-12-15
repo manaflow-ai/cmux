@@ -58,6 +58,53 @@ fn a_value_change_is_an_edit_that_names_only_the_changed_row() {
 }
 
 #[test]
+fn stable_key_order_edits_do_not_hash_keys() {
+    use std::cell::Cell;
+    use std::hash::Hasher;
+
+    thread_local! {
+        static HASH_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct CountedKey(u32);
+
+    impl Hash for CountedKey {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            HASH_CALLS.with(|calls| calls.set(calls.get() + 1));
+            self.0.hash(state);
+        }
+    }
+
+    let base = Rows::new((0..10_000).map(|key| (CountedKey(key), key)))
+        .expect("each key once");
+    let next = Rows::new((0..10_000).map(|key| {
+        let value = if key == 17 || key == 9999 { key + 1 } else { key };
+        (CountedKey(key), value)
+    }))
+    .expect("each key once");
+
+    // Building Rows still indexes every key. Measure the edit itself, after construction.
+    HASH_CALLS.with(|calls| calls.set(0));
+    assert!(edit_between(&base, &base).is_empty());
+    let diff = edit_between(&base, &next);
+    assert_eq!(HASH_CALLS.with(Cell::get), 0);
+    assert_eq!(
+        diff,
+        Edit {
+            removed: Vec::new(),
+            moved: Vec::new(),
+            inserted: Vec::new(),
+            changed: vec![
+                Placed { at: 17, key: CountedKey(17), row: 18 },
+                Placed { at: 9999, key: CountedKey(9999), row: 10_000 },
+            ],
+            count: 10_000,
+        }
+    );
+}
+
+#[test]
 fn a_row_that_changes_places_is_the_only_move() {
     let mut window = Window::new();
     assert!(window.next(rows(&[("x", 0), ("a", 1), ("b", 2), ("c", 3), ("d", 4)])).is_some());

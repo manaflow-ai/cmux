@@ -73,10 +73,7 @@ fn read_daemon_socket_falls_back_to_cloud_socket_only_on_cloud_hosts() {
     let stamp = dir.join(IMAGE_STAMP_FILE);
     std::fs::write(&stamp, "cmux-vm inputs=1\n").unwrap();
     std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(
-        read_daemon_socket_with_fallback(&etc, || fake_sock.clone()),
-        Some(fake_sock.clone())
-    );
+    assert_eq!(read_daemon_socket_with_fallback(&etc, || fake_sock.clone()), Some(fake_sock));
 
     // If the fallback socket does not exist, returns None.
     assert_eq!(read_daemon_socket_with_fallback(&etc, || dir.join("missing.sock")), None);

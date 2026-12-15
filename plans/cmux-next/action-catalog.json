@@ -10322,11 +10322,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 103,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -10396,11 +10396,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 104,
+            "rank" : 201,
             "style" : "item"
           }
         ],
@@ -18361,7 +18361,18 @@
         "canonical_action_id" : "equalizeSplits",
         "cli" : true,
         "default_aliases" : [
-
+          {
+            "keys" : [
+              {
+                "key" : "=",
+                "modifiers" : [
+                  "ctrl",
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : null
+          }
         ],
         "is_palette_visible" : true,
         "palette_family" : null,
@@ -18373,6 +18384,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
+          "shift",
           "cmd"
         ]
       },
@@ -26385,15 +26397,6 @@
         "cli" : "offered",
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          },
           {
             "context" : "newTab",
             "folder" : null,
@@ -99893,7 +99896,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
-          "shift",
+          "opt",
           "cmd"
         ]
       },
@@ -118798,9 +118801,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 100,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -118869,9 +118880,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 101,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -128226,6 +128245,25 @@
         "keys" : [
           {
             "key" : "",
+            "modifiers" : [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : null,
+        "when_text" : null
+      },
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "equalizeSplits",
+        "keys" : [
+          {
+            "key" : "=",
             "modifiers" : [
               "ctrl",
               "cmd"

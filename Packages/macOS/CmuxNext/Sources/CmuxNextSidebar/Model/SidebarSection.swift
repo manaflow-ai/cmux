@@ -240,7 +240,11 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
     }
 
     /// Every workspace in this section, in visual order.
-    public var workspaces: [SidebarWorkspace] { nodes.flatMap(\.workspaces) }
+    public var workspaces: [SidebarWorkspace] {
+        // A single group already holds the complete workspace array.
+        if nodes.count == 1 { return nodes[0].workspaces }
+        return nodes.flatMap(\.workspaces)
+    }
 
     /// The ids of `among` that `sections` list: one walk of the rows, no set of every listed workspace (the sidebar
     /// pass asks only about its pending rows' ids).
@@ -250,8 +254,16 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         for section in sections {
             for node in section.nodes {
                 switch node {
-                case let .workspace(ws): if among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
-                case let .group(group): for ws in group.workspaces where among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
+                case let .workspace(ws):
+                    if among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
+                case let .group(group):
+                    for ws in group.workspaces where among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
                 case .item: break
                 }
             }

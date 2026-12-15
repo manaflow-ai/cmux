@@ -11,9 +11,14 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 const DEFAULT_ID = "default";
 const DEFAULT_NAME = /^default\b/i;
 
+/// Whether a model or effort choice's name is the agent's own default.
+export function isDefaultChoiceName(name: string | undefined): boolean {
+  return name !== undefined && DEFAULT_NAME.test(name);
+}
+
 /// Whether a model or effort choice is the agent's own default.
 export function isDefaultChoice(choice: { id: string; name?: string }): boolean {
-  return choice.id.toLowerCase() === DEFAULT_ID || DEFAULT_NAME.test(choice.name ?? "");
+  return choice.id.toLowerCase() === DEFAULT_ID || isDefaultChoiceName(choice.name);
 }
 
 /// The agent a Cloud v2 model id names first (cloudV2.ts `CLOUD_V2_AGENTS`), as a prefix to read past.
@@ -25,12 +30,23 @@ const CLOUD_V2_AGENT = /^(?:claude|codex)\//i;
 /// Any other id is returned as it is.
 export function modelIdName(id: string, t: Translate): string {
   if (CLOUD_V2_AGENT.test(id)) return modelIdName(id.replace(CLOUD_V2_AGENT, ""), t);
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id.replace(VARIANT, ""));
   if (!claude) return id;
   const [, family, major, minor, wide] = claude;
   const name = `${family![0]!.toUpperCase()}${family!.slice(1).toLowerCase()} ${major}${minor ? `.${minor}` : ""}`;
   return wide ? t("model.wideContext", { name }) : name;
 }
+
+/// The session's own name for model `id`, unless it is only the id, or the id less a variant
+/// bracket (Cursor names `claude-opus-5-5[context=300k,…]` "claude-opus-5-5"): no name of its own.
+export function ownModelName(id: string, name: string | undefined): string | undefined {
+  if (!name || name === id || name === id.replace(VARIANT, "")) return undefined;
+  return name;
+}
+
+/// A variant bracket an agent's model id ends with (Cursor's `[context=300k,effort=medium]`),
+/// never the `[1m]` context size `modelIdName` names.
+const VARIANT = /\[(?!1m\])[^\]]*\]$/i;
 
 /// The model the session actually runs when it asked for the default: the agent reports it as
 /// its model option's current value once it starts (Claude Code's `init`), while the session's
