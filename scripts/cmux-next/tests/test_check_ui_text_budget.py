@@ -305,6 +305,54 @@ class BaseTests(unittest.TestCase):
             self.assertIn(f"{TABLE} is tracked but not checked out", out)
         self.assertEqual(self.fx.allowlist(), before)
 
+    def add_row(self, key: str, words: int, budget: int, reason: str | None) -> None:
+        line = f"{TABLE}\t{key}\t{words}\t{budget}" + ("" if reason is None else f"\t{reason}") + "\n"
+        (self.fx.root / lint.ALLOWLIST).write_text(self.fx.allowlist() + line, encoding="utf-8")
+
+    def test_added_row_for_unchanged_existing_copy_with_a_reason_passes(self):
+        self.fx.strings({"demo.status.running": LONG})  # over budget and unlisted at the base
+        self.fx.write(lint.ALLOWLIST, lint.HEADER)
+        self.fx.commit("base")
+        self.add_row("demo.status.running", 13, 12, "existing copy, over limit at check's introduction")
+        code, out = self.fx.run("--base", "HEAD")
+        self.assertEqual(code, 0, out)
+
+    def test_added_row_for_a_changed_string_fails_even_with_a_reason(self):
+        self.fx.strings({"demo.status.running": "Running"})
+        self.fx.run("--seed-allowlist")
+        self.fx.commit("base")
+        self.fx.strings({"demo.status.running": LONG})
+        self.add_row("demo.status.running", 13, 12, "existing copy")
+        code, out = self.fx.run("--base", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn(f"new row {TABLE}: demo.status.running: its text is new or changed since the base", out)
+
+    def test_added_row_with_no_reason_fails(self):
+        self.fx.strings({"demo.status.running": LONG})
+        self.fx.write(lint.ALLOWLIST, lint.HEADER)
+        self.fx.commit("base")
+        self.add_row("demo.status.running", 13, 12, None)
+        code, out = self.fx.run("--base", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn(f"new row {TABLE}: demo.status.running: the list only shrinks", out)
+
+    def test_added_row_with_an_empty_reason_fails(self):
+        self.fx.strings({"demo.status.running": LONG})
+        self.fx.write(lint.ALLOWLIST, lint.HEADER)
+        self.fx.commit("base")
+        self.add_row("demo.status.running", 13, 12, "  ")
+        code, out = self.fx.run("--base", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn(f"new row {TABLE}: demo.status.running: the list only shrinks", out)
+
+    def test_write_allowlist_keeps_each_rows_reason(self):
+        self.fx.strings({"demo.status.running": LONG + " fourteen"})
+        self.fx.write(lint.ALLOWLIST, lint.HEADER)
+        self.add_row("demo.status.running", 14, 12, "existing copy")
+        self.fx.strings({"demo.status.running": LONG})
+        self.fx.run("--write-allowlist")
+        self.assertIn(f"{TABLE}\tdemo.status.running\t13\t12\texisting copy\n", self.fx.allowlist())
+
     def test_unresolvable_base_exits_2(self):
         self.fx.strings({})
         self.fx.commit("base")
