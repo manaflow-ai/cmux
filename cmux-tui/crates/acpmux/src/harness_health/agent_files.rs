@@ -358,9 +358,8 @@ pub(crate) fn file_auth(
             .map(holds)
             .or_else(|| {
                 let file = cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG);
-                cursor_account(&read_json(&file)?).map(|_| {
-                    signed_in(format!("{} names a signed-in account", file.display()))
-                })
+                cursor_account(&read_json(&file)?)
+                    .map(|_| signed_in(format!("{} names a signed-in account", file.display())))
             })
         }),
         "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
