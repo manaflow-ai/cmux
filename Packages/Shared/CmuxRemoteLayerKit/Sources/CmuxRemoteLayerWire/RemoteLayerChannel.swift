@@ -13,8 +13,7 @@ import os
 /// work and memory onto `queue`. A line past ``RemoteLayerFraming/maxLine`` or a line that is no message closes it with
 /// ``CloseReason/protocolError(_:)``. `onMessage` and `onClose` run on `queue`, at most ``deliverySlice`` messages a
 /// turn of it; `onClose` runs once, after every message delivered before it.
-// crash-allow: mutable state is the lock's `State`; `framing`, `backlog` and `waitingClose` are touched on `ioQueue`
-// only, the rest is immutable
+// crash-allow: mutable state is the lock's `State`; `framing`, `backlog`, `waitingClose` are touched on `ioQueue` only
 public final class RemoteLayerChannel: @unchecked Sendable {
     /// 4 MiB of unread messages: thousands of input events, or a large drop.
     public static let maxPending = 4 * 1024 * 1024
@@ -89,7 +88,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
         readSource.setCancelHandler { group.leave() }
         writeSource.setCancelHandler { group.leave() }
         group.notify(queue: ioQueue) { Darwin.close(fd) }
-        outbox.drained = { [weak self] inFlight in
+        outbox.whenDrained { [weak self] inFlight in
             if inFlight <= Self.resumeAt { self?.resumeReading() }
         }
         readSource.activate()
@@ -254,8 +253,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
 
 /// The messages and the close a ``RemoteLayerChannel`` read, on their way to its queue in order, at most
 /// ``RemoteLayerChannel/deliverySlice`` messages a turn of the queue.
-// crash-allow: mutable state is the lock's `Pending`; `drained` is set once, before the channel reads
-final class RemoteLayerChannelOutbox: @unchecked Sendable {
+final class RemoteLayerChannelOutbox: Sendable {
     private enum Event: Sendable {
         case message(RemoteLayerMessage)
         case close(RemoteLayerChannel.CloseReason)
@@ -267,14 +265,14 @@ final class RemoteLayerChannelOutbox: @unchecked Sendable {
         var inFlight = 0
         var drainScheduled = false
         var closed = false
+        /// After each slice that handled a message, with the messages still in flight.
+        var drained: (@Sendable (Int) -> Void)?
     }
 
     private let pending = OSAllocatedUnfairLock(initialState: Pending())
     private let queue: DispatchQueue
     private let onMessage: @Sendable (RemoteLayerMessage) -> Void
     private let onClose: @Sendable (RemoteLayerChannel.CloseReason) -> Void
-    /// After each slice that handled a message, with the messages still in flight.
-    var drained: (@Sendable (Int) -> Void)?
 
     init(queue: DispatchQueue, onMessage: @escaping @Sendable (RemoteLayerMessage) -> Void,
          onClose: @escaping @Sendable (RemoteLayerChannel.CloseReason) -> Void) {
@@ -284,6 +282,11 @@ final class RemoteLayerChannelOutbox: @unchecked Sendable {
     }
 
     var inFlight: Int { pending.withLock { $0.inFlight } }
+
+    /// Calls `hook` after each slice that handled a message, with the messages still in flight.
+    func whenDrained(_ hook: @escaping @Sendable (Int) -> Void) {
+        pending.withLock { $0.drained = hook }
+    }
 
     /// Queues the first of `messages` while fewer than `limit` are in flight; returns how many it took.
     func send(_ messages: [RemoteLayerMessage], upTo limit: Int) -> Int {
@@ -341,10 +344,10 @@ final class RemoteLayerChannelOutbox: @unchecked Sendable {
             }
         }
         let handled = count
-        let (inFlight, more): (Int, Bool) = pending.withLock { pending in
+        let (inFlight, more, drained): (Int, Bool, (@Sendable (Int) -> Void)?) = pending.withLock { pending in
             pending.inFlight -= handled
             pending.drainScheduled = !pending.events.isEmpty
-            return (pending.inFlight, pending.drainScheduled)
+            return (pending.inFlight, pending.drainScheduled, pending.drained)
         }
         if more { scheduleDrain() }
         if handled > 0 { drained?(inFlight) }
