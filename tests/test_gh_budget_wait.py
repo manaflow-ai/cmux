@@ -889,6 +889,60 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("x-ratelimit-reset", script, step.get("name"))
             self.assertIn("deadline", script, step.get("name"))
 
+    def _run_failure_close(self, failures: int) -> dict:
+        # Runs the callee's github-script with a fake octokit whose first `failures` requests die like run 49608189814's
+        # ("HttpError: Connect Timeout Error": octokit's status 500, no response); setTimeout is instant.
+        import yaml
+        callee = yaml.safe_load((ROOT / ".github/workflows/nightly-close-failure-issue.yml").read_text(encoding="utf-8"))
+        step = next(s for s in callee["jobs"]["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", "")))
+        harness = r"""
+const script = require('fs').readFileSync(0, 'utf8');
+const failures = Number(process.argv[1]);
+const log = {warnings: [], notices: [], calls: [], closed: [], threw: null};
+let wrapper = null, sent = 0;
+const raw = async (options) => {
+  sent += 1;
+  log.calls.push(options.method + ' ' + options.url);
+  if (sent <= failures) { const e = new Error('Connect Timeout Error'); e.name = 'HttpError'; e.status = 500; throw e; }
+  if (options.url === '/issues') return {data: [{number: 7}]};
+  if (options.method === 'PATCH') log.closed.push(options.issue_number);
+  return {data: {}};
+};
+const send = (method, url) => (params) => wrapper(raw, {method, url, ...params});
+const github = {hook: {wrap: (name, fn) => { wrapper = fn; }},
+  rest: {issues: {listForRepo: send('GET', '/issues'), createComment: send('POST', '/comment'), update: send('PATCH', '/issue')}}};
+const core = {warning: (m) => log.warnings.push(m), notice: (m) => log.notices.push(m)};
+const context = {repo: {owner: 'o', repo: 'r'}, serverUrl: 'https://github.com', runId: 1};
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+new AsyncFunction('github', 'context', 'core', 'setTimeout', script)(github, context, core, (f) => f())
+  .catch((e) => { log.threw = String(e); })
+  .then(() => process.stdout.write(JSON.stringify(log)));
+"""
+        env = {**os.environ, "JOB_END_EPOCH": str(int(time.time()) + 15 * 60), "HEAD_SHA": "abc",
+               "CHANNEL_RELEASE_TAG": "nightly-next", "CHANNEL_APP_NAME": "cmux NEXT"}
+        out = subprocess.run(["node", "-e", harness, str(failures)], input=step["with"]["script"], env=env,
+                             capture_output=True, text=True, check=True, timeout=60)
+        return json.loads(out.stdout)
+
+    def test_the_failure_close_retries_a_dropped_connection(self) -> None:
+        # Run 49608189814: one connect timeout failed a published NEXT nightly's finish run. Two drops are retried.
+        log = self._run_failure_close(failures=2)
+        self.assertIsNone(log["threw"])
+        self.assertEqual(log["closed"], [7])
+        self.assertEqual(log["calls"][:3], ["GET /issues"] * 3)
+        self.assertEqual(len(log["warnings"]), 2, log["warnings"])
+        self.assertEqual(log["notices"], [])
+
+    def test_the_failure_close_never_fails_a_published_run(self) -> None:
+        # The API stays down: 5 tries (4 retries) per request, then a warning and a notice, never a thrown error.
+        log = self._run_failure_close(failures=1000)
+        self.assertIsNone(log["threw"])
+        self.assertEqual(log["calls"], ["GET /issues"] * 5)
+        self.assertEqual(log["closed"], [])
+        self.assertTrue(any("Failure issue left open" in w for w in log["warnings"]), log["warnings"])
+        self.assertEqual(len(log["notices"]), 1, log["notices"])
+        self.assertIn("nightly-next-failure", log["notices"][0])
+
     def test_the_shared_token_detector(self) -> None:
         mint = {"name": "Mint", "id": "mint", "uses": "actions/create-github-app-token@x"}
         jobs = {"j": {"steps": [
