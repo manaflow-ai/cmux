@@ -18,7 +18,8 @@
 #                 ROOT (LB-FAIL no before step), while kern.boottime is still the before step's (LB-FAIL not
 #                 rebooted: one claimed in those 20 s goes again once the host is back), and when the boot is more
 #                 than LB_MAX_BOOT_AGE_S (default 600) old (LB-FAIL booted too long ago): that launch is no longer
-#                 the first after a reboot.
+#                 the first after a reboot. A valid attempt consumes the before step, even if the reader or launch
+#                 fails. Run phase=before and reboot again for each arm.
 #                 LB-LOGIN: seconds since kern.boottime and since the loginwindow process started (login;
 #                 kern.boottime when there is none). Then, by arm:
 #     noread      at login+60 s one measured launch
@@ -76,7 +77,7 @@ main() {
     # login.
     local was boot age
     was="$(cat "$ROOT/before.boot" 2>/dev/null)"
-    [[ -n "$was" ]] || fail "no before step: $ROOT/before.boot is missing (run phase=before first)"
+    [[ -n "$was" ]] || fail "no before step: $ROOT/before.boot is missing or already used (run phase=before first)"
     # The shutdown runs after the before step returns. Its log is most useful
     # when the boot did not change or the worker came back too late.
     [[ -f "$ROOT/reboot.log" ]] && echo "LB-REBOOT-LOG reboot=$REBOOT $(tr '\n' ' ' <"$ROOT/reboot.log")"
@@ -87,6 +88,8 @@ main() {
     age=$(($(date +%s) - boot))
     ((age >= 0)) || fail "boot time is in the future"
     ((age <= ${LB_MAX_BOOT_AGE_S:-600})) || fail "booted too long ago: ${age} s, over ${LB_MAX_BOOT_AGE_S:-600}"
+    # Rename within ROOT so only one concurrent attempt can take this setup. Even a failed read can warm the copy.
+    mv -f "$ROOT/before.boot" "$ROOT/used.boot" || fail "cannot claim before step (run phase=before again)"
     login_times
     after
   else
