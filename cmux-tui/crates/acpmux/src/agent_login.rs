@@ -813,8 +813,11 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
             let nonempty_string =
                 |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
             match agent {
+                // grok 1.x's x.ai login, or Grok Build 2.x's Cursor one (`cursor::<id>`).
                 Agent::Grok => fields.iter().any(|(name, entry)| {
-                    name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                    ["https://auth.x.ai::", "cursor::"]
+                        .iter()
+                        .any(|p| name.strip_prefix(p).is_some_and(|id| !id.is_empty()))
                         && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
                             fields.get("refresh_token").is_some_and(nonempty_string)
                         })

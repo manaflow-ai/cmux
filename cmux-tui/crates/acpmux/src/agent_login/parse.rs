@@ -47,7 +47,9 @@ pub fn hosts(agent: Agent) -> &'static [&'static str] {
 /// else is theirs and stays. A link that is not an allowed one for `agent` answers no host, so
 /// nothing is closed for it.
 pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
-    let Some(url) = allowed_url_on(hosts(agent), url) else {
+    let url = allowed_url_on(hosts(agent), url)
+        .or_else(|| (agent == Agent::Grok).then(|| allowed_url_on(CURSOR_HOSTS, url)).flatten());
+    let Some(url) = url else {
         return Vec::new();
     };
     let own: &[&str] = match agent {
@@ -59,6 +61,7 @@ pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
             "auth.anthropic.com",
         ],
         Agent::Codex => &["auth.openai.com"],
+        // Grok 2.x's cursor.com link names its own host first (`offer`).
         Agent::Grok => &["accounts.x.ai", "auth.x.ai"],
         Agent::Cursor => CURSOR_HOSTS,
         Agent::Github => GITHUB_HOSTS,
@@ -264,9 +267,18 @@ pub fn github_code(plain: &str) -> Option<String> {
 }
 
 /// What `agent`'s sign-in output offers so far, once it is complete: Claude's
-/// link; Codex's and Grok's link and code; Cursor's link. Gemini signs in with a key only.
+/// link; Codex's link and code; Grok 1.x's x.ai link and code, or Grok 2.x's cursor.com link;
+/// Cursor's link. Gemini signs in with a key only.
 pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     let (plain, links) = strip_terminal(output);
+    // Grok Build 2.x on pipes signs in with Cursor: one cursor.com link and no code (grok 2.0.15,
+    // 2026-12-14). grok 1.x's x.ai device flow still needs its code.
+    if agent == Agent::Grok
+        && first_url_on(hosts(agent), &plain, &links).is_none()
+        && let Some(url) = first_url_on(CURSOR_HOSTS, &plain, &links)
+    {
+        return Some(Offer { url, user_code: None });
+    }
     let url = first_url_on(hosts(agent), &plain, &links)?;
     match agent {
         Agent::Claude | Agent::Cursor | Agent::Gemini | Agent::Antigravity => {
