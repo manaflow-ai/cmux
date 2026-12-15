@@ -664,6 +664,18 @@ impl Hub {
         if let Some(refusal) = owed {
             anyhow::bail!(refusal);
         }
+        if probed_family == "openrouter" && !resolved.env.contains_key("OPENROUTER_API_KEY") {
+            let (dir, state) = crate::routes::places(&*self.config.read().await);
+            let mut probe_env = resolved.env.clone();
+            if let Ok(updated) = tokio::task::spawn_blocking(move || {
+                early_options::apply_openrouter_route_env(dir.as_deref(), &state, &mut probe_env);
+                probe_env
+            })
+            .await
+            {
+                resolved.env = updated;
+            }
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);

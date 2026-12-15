@@ -314,9 +314,14 @@ The transcript holds a window of the conversation (about 1,500 messages at most)
 indicator shows the reader's place in the window: it jumps when a page lands and when the far side is
 trimmed, and its length is the window's, not the conversation's. The app draws its own bar
 (`ConversationScrollKnob`, on by default; the system's stays behind the developer switch
-`conversation.knob` and under VoiceOver) from a model of the whole conversation the phone knows
-(`ConversationScrollKnobModel`). Its rule: the bar moves when the reader scrolls and when a page nobody
-has seen before lands above; never because the window changed.
+`conversation.knob` and under VoiceOver) from a model of the conversation as reached since it opened
+(`ConversationScrollKnobModel`): from the oldest message a window has held to the newest. It opens
+counting the rows shown, so the bar starts long, and each older page reached makes it shorter and
+drops it back, as the system's does in Messages. History the phone holds from an earlier run counts
+when it is reached, like a page from the server (until 2026-12-14 the model counted all of it from the
+start, with row heights kept in the history file; Aziz: "I don't want us to prematurely make the scroll
+indicator be a reflection of the list from the very top"). Its rule: the bar moves when the reader
+scrolls and when a page not reached before lands above; never because the window changed.
 
 ### How it is measured
 
@@ -327,8 +332,8 @@ Every transcript update is bracketed and named for what it did:
 | Event | What changed | The bar may move |
 |---|---|---|
 | `trim-older`, `trim-newer` | The window dropped its far side | no (0.5 pt) |
-| `page-older-known`, `page-newer-known` | A page the phone has read before came back | no (0.5 pt) |
-| `page-older-new` | A page never seen landed above | yes: the conversation grew |
+| `page-older-known`, `page-newer-known` | A page reached before in this opening came back | no (0.5 pt) |
+| `page-older-new` | A page not reached before landed above | yes: the conversation reached grew |
 | `live`, `live-below` | A message arrived at the newest end (in the window, or below a window far up) | as the system's does |
 | `in-place` | A row changed height | by that row's change |
 | `jump` | The reader jumped to the newest message | yes |
@@ -347,39 +352,36 @@ writes every frame (each model's bar, the bar on screen, the system's) as the at
 | Test | What runs |
 |---|---|
 | `ChiefScrollKnobUITests/testTheIndicatorHoldsStillWhileTheWindowMoves` | 6,000 messages: 3,000 up (the newest side leaves memory), back down through the phone's history, up again through pages sent a second time, real flings, the jump |
+| `…/testTheIndicatorCountsOnlyTheConversationReached` | A relaunch over 2,200 messages an earlier run read: the bar counts the rows shown since it opened, each older page reached adds to it (never longer, the system's own bar while every row reached is held), and it does not grow back when the window lets its newest side go |
 | `…/testTheBarIsTheSystemsBar` | A conversation held whole (40 messages: a long bar; 400: the shortest bar), light and dark: at every stop from the first message to the newest the app's bar and the system's are in the same place and the same size, within 0.5 pt; both show after a flash and go |
 | `…/testARealFingerDragsTheIndicator` | A long press on the bar and a drag: the transcript follows, the bar stays under the finger |
 | `…/testAFingerOnTheIndicatorReachesRowsNotHeld` | The bar dragged to places whose rows the window does not hold: pages land until the place is reached; dragged to the end: the newest message |
 | `ChiefScrollKnobDeepUITests/testTenThousandMessagesUpAndBack` | The first scenario on 20,000 messages, 10,000 up and back |
-| `ChiefScrollKnobDeepUITests/testHistoryFromAnEarlierRunHoldsStill` | A relaunch over history an earlier run read: with the heights that run measured, and without them |
 | `ChiefScrollKnobTourUITests` | Real flings through page-ins with the app's bar and with the system's, light and dark, recorded (`video`) |
 
-The first four are the flow `chief-scroll-indicator-whole-conversation`.
+The first five are the flows `chief-scroll-indicator-whole-conversation` and `chief-scroll-indicator-reached-so-far`.
 
 ### The models tried
 
 Largest move of the bar's top across a change of the window alone (`trim-*`, `page-*-known`), in points,
 on one simulator run (iPhone 17 Pro, iOS 27.2); the bar may move 0.5.
 
-| Model | The bar's place | 6,000 messages, 3,000 up and back | 20,000 messages, 10,000 up and back | Relaunch over kept history | The same, heights not kept |
-|---|---|---|---|---|---|
-| `held` | The system's: the place in the rows held | 49.80 | 55.41 | 199.60 | 199.60 |
-| `mean` | Messages outside the window × the mean height of the rows held (the Workspaces list's way) | 3.49 | 1.52 | 4.86 | 4.86 |
-| `heights` | Every measured height as it is now; the rest at the running mean | 0.10 | 0.01 | 4.54 | 4.54 |
-| `extent` | The system's place over content padded above and below the window, the padding changed by exactly what leaves and comes back (a spacer's arithmetic) | 0.12 | 0.26 | 0.09 | 0.09 |
-| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else the earlier run's, else an estimate set once); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | 0.08 | 0.02 | 0.03 | 0.16 |
+| Model | The bar's place | 6,000 messages, 3,000 up and back | 20,000 messages, 10,000 up and back |
+|---|---|---|---|
+| `held` | The system's: the place in the rows held | 49.80 | 55.41 |
+| `mean` | Messages outside the window × the mean height of the rows held (the Workspaces list's way) | 3.49 | 1.52 |
+| `heights` | Every measured height as it is now; the rest at the running mean | 0.10 | 0.01 |
+| `extent` | The system's place over content padded above and below the window, the padding changed by exactly what leaves and comes back (a spacer's arithmetic) | 0.12 | 0.26 |
+| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else an estimate set once for messages that arrived below a reader far up); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | 0.08 | 0.02 |
 
 `mean` moves because the mean changes whenever rows come and go; `heights` because its estimate for
-what it has not measured keeps moving. `extent` holds as still as `anchored`, but its padding carries
-every estimate's error with it: 2,000 of 2,200 kept messages up on a relaunch, its bar came no higher
-than 111 pt of the track where every other model's reached 55 to 58 pt, and at the first message the
-padding is not zero. It
-was measured as arithmetic only; drawing it means changing the content's height under the reader at
-every page and trim. `anchored` is exact at both ends, and changes no layout.
+what it has not measured keeps moving. `extent` holds as still as `anchored`, but it was measured as
+arithmetic only; drawing it means changing the content's height under the reader at every page and
+trim. `anchored` is exact at both ends, and changes no layout.
 
 While nothing scrolls, every model's bar is still (0.000 pt), and none ever moved against a scroll.
 `anchored`'s step in a real scroll frame differs from the step its travel gives by at most 0.001 pt
-where heights were measured and 0.21 pt over history that weighs the estimate.
+where heights were measured.
 
 ### What the system's bar does (measured frame by frame on iOS 27.2)
 

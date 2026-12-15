@@ -7,8 +7,12 @@ import XCTest
 /// Chief's conversation holds a window of about 1,500 messages at most: the side far from the reader
 /// leaves memory and comes back as pages. The system's scroll indicator shows the place in the
 /// rows held, so it moved and changed length each time the window did. The app draws its own
-/// (`ConversationScrollKnob`), at the reader's place in the whole conversation the phone knows
-/// (`ConversationScrollKnobModel`).
+/// (`ConversationScrollKnob`), at the reader's place in the conversation as reached since it
+/// opened (`ConversationScrollKnobModel`): from the oldest message read so far to the newest, so
+/// the bar starts long and gets shorter as older pages are reached, as in Messages (Aziz,
+/// 2026-12-14: "in iMessage the indicator shrinks as I Scroll up to show an increased scroll
+/// capacity. This is what I want ours to be like. I don't want us to prematurely make the scroll
+/// indicator be a reflection of the list from the very top").
 ///
 /// The app's probe (`CMUX_CONVERSATION_KNOB_PROBE=1`) runs every way of placing the indicator
 /// over the same layouts: `anchored` (the one drawn), `held` (the system's place in the rows
@@ -28,7 +32,7 @@ class ChiefScrollKnobCase: ChiefBenchCase {
     // MARK: Steps
 
     /// `pages` pages up, a rest, back to the newest message through the phone's history, a rest,
-    /// `pages` up again (each page known now), real flings, and the jump.
+    /// `pages` up again (each page reached before), real flings, and the jump.
     @MainActor
     func trip(pages: Int) throws {
         let wait = TimeInterval(max(120, pages * 3))
@@ -48,13 +52,13 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         send("begin", ["name": "knob-rest-down", "still": true])
         pause(2)
         send("end")
-        // Up again as far as the phone knows the conversation, less two pages: every page on
-        // the way is one it has read before.
+        // Up again as far as the reader went, less two pages: every page on the way is one
+        // read before.
         let low = try XCTUnwrap(down["oldest"] as? Int), known = try XCTUnwrap(down["knownOldest"] as? Int)
         let again = (low - known) / 50 - 2
-        XCTAssertGreaterThan(again, 20, "back down, the window (from message \(low)) is far from the oldest message known (\(known))")
+        XCTAssertGreaterThan(again, 20, "back down, the window (from message \(low)) is far from the oldest message reached (\(known))")
         send("begin", ["name": "knob-up-again", "trace": true])
-        // Read half way: there the reader is in the middle of what the phone knows and at the top
+        // Read half way: there the reader is in the middle of what was reached and at the top
         // of the rows held. At the end of the way both bars are near the top of the track (two
         // pages short of the oldest message known), 5 to 7 pt apart, which says little.
         send("deep", ["pages": again / 2], timeout: wait)
@@ -87,7 +91,7 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         XCTAssertGreaterThan(abs(ours[0] - system[0]), 40, "half way up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
     }
 
-    /// 44 pages up (the phone knows 2,200 messages), the jump back to the newest message (the
+    /// 44 pages up (2,200 messages reached), the jump back to the newest message (the
     /// window holds the newest page again), then real flings up through the pages known, down
     /// again, a rest and a flash; then the same flings from the top of a window near its bound,
     /// which trims its newest side as the pages land. Returns each look's result.
@@ -234,6 +238,128 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         judge(result, still: ["knob-rest-up", "knob-rest-down"])
     }
 
+    /// The phone holds 2,200 messages of this conversation from an earlier run. Opened again, the
+    /// indicator counts the rows shown since it opened (the newest messages the phone kept, 200
+    /// at most, then the server's newest page) and nothing above them. Each older page reached
+    /// adds to what it counts: the bar is never longer, drops back as the page lands, and is the
+    /// system's own bar while every row reached is held, as in Messages. When the window lets its
+    /// newest side go far up, the bar does not grow back.
+    @MainActor
+    func testTheIndicatorCountsOnlyTheConversationReached() throws {
+        defer { app?.terminate() }
+        // The earlier run: 44 pages up and back, then the app leaves and is closed.
+        try launch(fresh: true, history: 6_000, environment: Self.probe)
+        send("open")
+        pause(2.5)
+        send("deep", ["pages": 44], timeout: 120)
+        send("bottom")
+        pause(2)
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+
+        try launch(fresh: false, history: 6_000, environment: Self.probe)
+        send("open")
+        send("wait", ["ms": 3000])
+        let opened = try XCTUnwrap(state(), "the runner's state")
+        let newest = try XCTUnwrap(opened["newest"] as? Int, "the newest message held (state \(opened))")
+        let counted = try XCTUnwrap(opened["knownOldest"] as? Int, "the indicator's model counts a stretch (state \(opened))")
+        XCTAssertGreaterThan(counted, newest - 250,
+                             "opened again, the indicator counts from the rows shown since it opened, not from the 2,200 messages the phone holds (from \(counted), newest \(newest); state \(opened))")
+        let track = try XCTUnwrap(opened["knobTrack"] as? [Double], "the bar's track (state \(opened))")
+        let openedBar = try XCTUnwrap(Self.knobNow(opened)["anchored"], "the app's bar (state \(opened))")
+        XCTAssertEqual(openedBar[0] + openedBar[1], track[1] - 3, accuracy: Self.bar, "on the newest message the bar ends at the end of its track (state \(opened))")
+        send("knob", ["stay": true])
+        send("wait", ["ms": 200])
+        shot("reached-opened")
+
+        // Up past the rows the phone showed when it opened: from here every page is one this
+        // opening has not reached, and the window holds everything reached.
+        send("deep", ["pages": 4], timeout: 60)
+        send("wait", ["ms": 300])
+        let past = try XCTUnwrap(state(), "the runner's state")
+        let first = try XCTUnwrap(past["rowsOldest"] as? Int, "the oldest row shown (state \(past))")
+        XCTAssertEqual(past["knownOldest"] as? Int, first, "four pages up, the indicator counts from the oldest row reached (state \(past))")
+        var bars = Self.knobNow(past)
+        var ours = try XCTUnwrap(bars["anchored"], "the app's bar (state \(past))")
+        var system = try XCTUnwrap(bars["held"], "the place in the rows held (state \(past))")
+
+        // Page by page: what the indicator counts grows with each, and the bar is the system's.
+        send("begin", ["name": "reached-pages", "trace": true])
+        var lines = ["opened counted=\(counted) newest=\(newest) bar=\(openedBar) all=\(opened["knobAll"] ?? "-")",
+                     "past oldest=\(first) bar=\(ours) system=\(system) all=\(past["knobAll"] ?? "-")"]
+        var length = ours[1], all = try XCTUnwrap(past["knobAll"] as? Double), oldest = first
+        for page in 1...10 {
+            send("deep", ["pages": 1], timeout: 30)
+            send("wait", ["ms": 300])
+            let now = try XCTUnwrap(state(), "the runner's state")
+            let rows = try XCTUnwrap(now["rowsOldest"] as? Int, "the oldest row shown (state \(now))")
+            XCTAssertLessThan(rows, oldest, "page \(page) landed (state \(now))")
+            XCTAssertEqual(now["knownOldest"] as? Int, rows, "page \(page): the indicator counts from the oldest row reached (state \(now))")
+            let grown = try XCTUnwrap(now["knobAll"] as? Double)
+            XCTAssertGreaterThan(grown, all + 100, "page \(page): what the indicator counts grew with the page (\(all) to \(grown))")
+            bars = Self.knobNow(now)
+            ours = try XCTUnwrap(bars["anchored"], "the app's bar (state \(now))")
+            system = try XCTUnwrap(bars["held"], "the place in the rows held (state \(now))")
+            XCTAssertLessThanOrEqual(ours[1], length + 0.01, "page \(page): the bar got longer (\(length) to \(ours[1]))")
+            XCTAssertEqual(ours[1], system[1], accuracy: 1, "page \(page): the bar is as long as the system's over the rows reached (state \(now))")
+            XCTAssertEqual(ours[0], system[0], accuracy: 1, "page \(page): the bar is where the system's is over the rows reached (state \(now))")
+            // The reader is a page down from the top of what was reached: the bar is off the
+            // top of its track, where it stood before the page landed.
+            XCTAssertGreaterThan(ours[0], 3 + 5, "page \(page): the bar dropped back as the page landed (state \(now))")
+            lines.append("page \(page) oldest=\(rows) bar=\(ours) system=\(system) all=\(grown)")
+            length = ours[1]
+            all = grown
+            oldest = rows
+        }
+        send("end")
+        XCTAssertLessThanOrEqual(length, openedBar[1] + 0.01, "fourteen pages up, the bar is longer than when the conversation opened (\(openedBar[1]) to \(length))")
+        send("knob", ["stay": true])
+        send("wait", ["ms": 200])
+        shot("reached-fourteen-pages")
+
+        // Far up: the window lets its newest side go. The bar does not grow back.
+        send("begin", ["name": "reached-far"])
+        send("deep", ["pages": 40], timeout: 120)
+        send("end")
+        send("begin", ["name": "reached-rest", "still": true])
+        pause(2)
+        send("end")
+        let far = try XCTUnwrap(state(), "the runner's state")
+        let reached = try XCTUnwrap(far["knownNewest"] as? Int) - (try XCTUnwrap(far["knownOldest"] as? Int)) + 1
+        XCTAssertGreaterThan(reached, (far["messages"] as? Int ?? .max) + 500, "54 pages up, more was reached than the window holds (state \(far))")
+        XCTAssertEqual(far["atNewest"] as? Bool, false, "54 pages up, the window let its newest side go (state \(far))")
+        let farBar = try XCTUnwrap(Self.knobNow(far)["anchored"], "the app's bar (state \(far))")
+        XCTAssertLessThanOrEqual(farBar[1], length + 0.01, "the bar grew back when rows were let go (\(length) to \(farBar[1]))")
+        lines.append("far reached=\(reached) held=\(far["messages"] ?? "-") bar=\(farBar)")
+        send("knob", ["stay": true])
+        send("wait", ["ms": 200])
+        shot("reached-far")
+
+        // Back at the newest message: the bar ends at the end of its track, as long as it was.
+        send("bottom")
+        pause(2)
+        let back = try XCTUnwrap(state(), "the runner's state")
+        let backBar = try XCTUnwrap(Self.knobNow(back)["anchored"], "the app's bar (state \(back))")
+        XCTAssertEqual(backBar[0] + backBar[1], track[1] - 3, accuracy: Self.bar, "back on the newest message the bar ends at the end of its track (state \(back))")
+        XCTAssertEqual(backBar[1], farBar[1], accuracy: Self.bar, "the jump to the newest message changed the bar's length (state \(back))")
+        lines.append("back bar=\(backBar)")
+        let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+        attachment.name = "chief-knob-reached"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let result = try finish("knob-reached")
+        judgeKnob(result, expecting: ["trim-newer"], system: false)
+        // History the phone held from the earlier run counted only as it was reached.
+        let pages = Self.knob(result, kind: "anchored", phases: ["reached-pages", "reached-far"])
+        XCTAssertNil(pages.events.first { $0.key.contains("page-older-known") }, "a page not reached in this opening counted as known already (\(pages.events))")
+        XCTAssertGreaterThan(pages.events.filter { $0.key.contains("page-older-new") }.reduce(0) { $0 + $1.value.count }, 40, "the pages read on the way up grew the conversation reached (\(pages.events))")
+        judge(result, still: ["reached-rest"])
+    }
+
     /// The app's bar is the system's bar: in a conversation held whole, where the system's
     /// place is right, both are drawn in the same place, the same size, from the first message
     /// to the newest, light and dark; in a short conversation (a long bar) and a long one (the
@@ -348,7 +474,7 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         XCTAssertLessThan(after[0], before[0] - 0.1, "a swipe that starts on the bar scrolled toward older messages (bar top \(before[0]) to \(after[0]))")
         let result = try finish("knob-finger")
         let finger = Self.knob(result, kind: "anchored", phases: ["finger-drag"])
-        XCTAssertNil(finger.events["page-older-new"], "every page on the way was known (\(finger.events))")
+        XCTAssertNil(finger.events["page-older-new"], "every page on the way was reached before (\(finger.events))")
         XCTAssertGreaterThan(finger.events.filter { $0.key.contains("page-older-known") }.reduce(0) { $0 + $1.value.count }, 5, "the drag read pages on its way (\(finger.events))")
     }
 
@@ -365,8 +491,8 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         pause(1.5)
         let start = try XCTUnwrap(state(), "the runner's state")
         let oldest = try XCTUnwrap(start["knownOldest"] as? Int), newest = try XCTUnwrap(start["knownNewest"] as? Int)
-        XCTAssertGreaterThan(newest - oldest, 2_900, "60 pages up and back, the phone knows 3,000 messages (state \(start))")
-        XCTAssertGreaterThan(start["oldest"] as? Int ?? 0, oldest + 1_000, "back at the newest message the window is away from the oldest known (state \(start))")
+        XCTAssertGreaterThan(newest - oldest, 2_900, "60 pages up and back, 3,000 messages were reached (state \(start))")
+        XCTAssertGreaterThan(start["oldest"] as? Int ?? 0, oldest + 1_000, "back at the newest message the window is away from the oldest reached (state \(start))")
         send("begin", ["name": "seek-up"])
         send("seek", ["place": 0.3, "tries": 600], timeout: 120)
         send("wait", ["ms": 600])
@@ -385,7 +511,7 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         let result = try finish("knob-seek")
         // The window moved under the finger; the conversation stayed what it was.
         let seek = Self.knob(result, kind: "anchored", phases: ["seek-up"])
-        XCTAssertNil(seek.events["page-older-new"], "every page on the way was known (\(seek.events))")
+        XCTAssertNil(seek.events["page-older-new"], "every page on the way was reached before (\(seek.events))")
         XCTAssertGreaterThan(seek.events["page-older-known"]?.count ?? 0, 10, "the drag read pages on its way (\(seek.events))")
     }
 }
@@ -405,73 +531,12 @@ final class ChiefScrollKnobDeepUITests: ChiefScrollKnobCase {
         judgeKnob(result, expecting: ["trim-older", "trim-newer", "page-older-known", "page-newer-known"])
         judge(result, still: ["knob-rest-up", "knob-rest-down"])
     }
-
-    /// A relaunch: the phone holds history this run has not measured. The indicator starts at
-    /// the place in all of it, and reading up through it changes nothing but the scroll, with
-    /// the heights the earlier run measured and without them.
-    @MainActor
-    func testHistoryFromAnEarlierRunHoldsStill() throws {
-        defer { app?.terminate() }
-        for (name, extra) in [("kept", [String: String]()), ("kept-estimated", ["CMUX_CONVERSATION_KNOB_NO_STORED_HEIGHTS": "1"])] {
-            try launch(fresh: true, history: 6_000, environment: Self.probe)
-            send("open")
-            pause(2.5)
-            send("deep", ["pages": 44], timeout: 120)
-            send("bottom")
-            pause(2)
-            let first = try XCTUnwrap(state(), "the runner's state")
-            let known = try XCTUnwrap(first["knownOldest"] as? Int, "the indicator's model knows a stretch (state \(first))")
-            XCTAssertLessThanOrEqual(known, 3_850, "44 pages up, the phone knows the conversation from message \(known)")
-            // The app leaves the foreground (history and the measured heights are kept), then a cold launch.
-            XCUIDevice.shared.press(.home)
-            _ = app.wait(for: .runningBackground, timeout: 10)
-            pause(1.5)
-            app.terminate()
-            removeChannel()
-
-            try launch(fresh: false, history: 6_000, environment: Self.probe.merging(extra) { $1 })
-            send("open")
-            send("wait", ["ms": 3000])
-            let opened = try XCTUnwrap(state(), "the runner's state")
-            let stored = try XCTUnwrap(opened["knownOldest"] as? Int, "the indicator's model knows a stretch (state \(opened))")
-            XCTAssertLessThanOrEqual(stored, known, "\(name): on a relaunch the indicator counts the history the phone holds, from message \(known); it counts from \(stored)")
-            send("begin", ["name": "\(name)-up"])
-            send("deep", ["pages": 40], timeout: 120)
-            send("end")
-            send("begin", ["name": "\(name)-rest", "still": true])
-            pause(2)
-            send("end")
-            send("begin", ["name": "\(name)-flings"])
-            for _ in 0..<5 {
-                fling(towardOlder: false)
-                pause(0.25)
-            }
-            for _ in 0..<5 {
-                fling(towardOlder: true)
-                pause(0.25)
-            }
-            pause(2)
-            send("end")
-            send("begin", ["name": "\(name)-down"])
-            send("deep", ["pages": 80, "newer": true], timeout: 120)
-            pause(1)
-            send("end")
-            let result = try finish("knob-\(name)")
-            judgeKnob(result, expecting: ["page-older-known", "trim-newer"], system: false)
-            // Every page read on the way up was known when the conversation opened.
-            let up = Self.knob(result, kind: "anchored", phases: ["\(name)-up"])
-            XCTAssertNil(up.events["page-older-new"], "\(name): a page of history the phone already held counted as new (\(up.events))")
-            judge(result, still: ["\(name)-rest"])
-            app.terminate()
-            removeChannel()
-        }
-    }
 }
 
 /// Recordings of each indicator (`video`).
 final class ChiefScrollKnobTourUITests: ChiefScrollKnobCase {
     /// The indicator through real flings, recorded (`video`) and traced frame by frame, light
-    /// and dark: pages the phone knows land under the flings, and the bar goes on as if the
+    /// and dark: pages reached before land under the flings, and the bar goes on as if the
     /// conversation were held whole.
     @MainActor
     func testTourOfTheAppsIndicator() throws {
