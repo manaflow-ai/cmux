@@ -112,6 +112,14 @@ pub fn blob_fingerprints(bytes: &[u8]) -> Vec<(String, String)> {
 }
 
 fn insert_blob_fingerprint(out: &mut Vec<(String, String)>, section: &[&str]) {
+    // The one intended change in #84266: fingerprint fields (index, modes, paths) come from the
+    // section's header, never from a hunk body line that looks like one (a removed line
+    // `-- a/x` reads `--- a/x`). The old parser also scanned the body, so a section whose header
+    // path it could not decode (a quoted non-UTF-8 name) took a bogus path from its body.
+    let section = match section.iter().position(|line| line.starts_with("@@")) {
+        Some(first_hunk) => &section[..first_hunk],
+        None => section,
+    };
     let index = section.iter().find(|line| line.starts_with("index ")).map(|line| line.trim_end());
     let Some(index) = index else { return };
     let modes: Vec<&str> = section
