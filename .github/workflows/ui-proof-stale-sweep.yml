@@ -53,10 +53,12 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: feat-cmux-next
-          # Every top-level scripts/ci module, not a hand list: the list missed gate_read.py (imported by
-          # ui_proof_verdict.py and proof_record.py since 2026-12-08), so every sweep died on import while the job
-          # read green (the tee hid the exit) and no stale pending ever turned failure.
+          # ci-infra/stable, where scripts/ci is published from cmux-infra (RFD 0284), not feat-cmux-next's stale copy:
+          # the 2026-12-12 fix that bounds a look-again pending (cmux-infra test_ui_proof_again_pending_bounded.py)
+          # never reached this sweep. And every top-level module, not a hand list: the list missed gate_read.py
+          # (imported by ui_proof_verdict.py and proof_record.py since 2026-12-08), so every sweep died on import
+          # while the job read green (the tee hid the exit) and no stale pending ever turned failure.
+          ref: ci-infra/stable
           sparse-checkout: |
             /.gitmodules
             /scripts/ci/*.py
