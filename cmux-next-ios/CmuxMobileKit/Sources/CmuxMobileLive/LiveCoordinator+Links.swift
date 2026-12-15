@@ -1721,6 +1721,15 @@ extension LiveCoordinator {
                 store.macConnection[macID] = .connecting
             }
         case .connected:
+            // The link is back under a part of the list: the part is still not the list, and its
+            // read goes on on this link (the bind that follows, or the read the kept link never
+            // stopped). Said here, in the step that takes "Reconnecting…" away, so nothing passes
+            // with the part on screen and no notice (pair G1, 2026-12-15: up to 1.36 s with 128 of
+            // 1,001 rows and no toast, until the bind said it). Only as the link comes back: a
+            // part failed with Retry on a link that stayed up keeps its Retry.
+            if store.macConnection[macID] != .connected, session.showsFirstRows || store.macListPartial.contains(macID) {
+                noteListReading(session, true)
+            }
             store.macConnection[macID] = .connected
             endOfflineHold(macID)
             // Every Mac's, not only the focused one's (`updateBanner`): its redial's grace needs it.

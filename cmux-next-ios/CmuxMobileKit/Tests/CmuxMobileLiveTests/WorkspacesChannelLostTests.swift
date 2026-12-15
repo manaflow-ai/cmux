@@ -423,6 +423,31 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 }
 
+/// Reads, in the first main-actor turn after the store says the Mac is connected again, whether its
+/// list says it is still being read. The step that says connected queues this read, so it runs before
+/// anything that step started (the bind on the new link).
+@MainActor final class ReadingWhenConnected {
+    private(set) var read: Bool?
+    private let rig: WorkspacesChannelLostTests.Rig
+
+    init(_ rig: WorkspacesChannelLostTests.Rig) {
+        self.rig = rig
+        watch()
+    }
+
+    private func watch() {
+        withObservationTracking { _ = rig.store.macConnection[rig.macID] } onChange: { [weak self] in
+            Task { @MainActor in self?.check() }
+        }
+    }
+
+    private func check() {
+        guard read == nil else { return }
+        guard rig.store.macConnection[rig.macID] == .connected else { return watch() }
+        read = rig.store.macListReading.contains(rig.macID)
+    }
+}
+
 #if DEBUG
 /// Reads, in the first main-actor turn after the Mac's list goes live, whether it is held from that
 /// moment (`MacSession.workspacesRebindHeldSince` is now; the test clock does not move meanwhile). The
@@ -1739,6 +1764,30 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         try await eventually("the list to go last-known, the Mac not reached", within: .seconds(30)) {
             rig.phase.isStale && rig.store.macConnection[macID] != .connected
+        }
+        // The link comes back: in the step that says so (and takes "Reconnecting…" away) the part
+        // says "Updating…" again, not a bind later (pair G1: up to 1.36 s with a part and no notice).
+        let back = ReadingWhenConnected(rig)
+        rig.dialer.silent = false
+        rig.dialer.holdsDials = false
+        rig.dialer.releaseDials()
+        try await eventually("the link to come back", within: .seconds(30)) { back.read != nil }
+        #expect(back.read == true, "the link came back over a part of the list with nothing saying it is still coming: \(listState(rig))")
+        #expect(rig.store.macListPartial.contains(macID))
+        // And it stays said until the list is whole.
+        rig.dialer.dripsDaemon = false
+        for channel in rig.dialer.channels(on: link) { channel.deliverAll() }
+        func rows() -> Int { rig.store.workspaces.filter { $0.macID == macID }.count }
+        var steps = 0
+        while !(rig.phase == .live && rows() == pages && !rig.session.showsFirstRows) {
+            if let now = rig.session.currentLink { for channel in rig.dialer.channels(on: now) { channel.deliverAll() } }
+            if rows() > 0, rows() < pages, rig.store.macConnection[macID] == .connected {
+                #expect(rig.store.macListReading.contains(macID), "\(rows()) of \(pages) rows with nothing said after the link came back: \(listState(rig))")
+            }
+            rig.clock.advance(by: .seconds(1))
+            try await letWokenTasksRun()
+            steps += 1
+            try #require(steps < 120, "the list never went whole after the link came back: \(listState(rig))")
         }
     }
 
