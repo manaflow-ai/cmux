@@ -164,6 +164,146 @@
             }
           ]
         },
+        "appearance": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "appearance.mode"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "sidebar": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "sidebar.side"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "tabs": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "tabs.barPosition"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "chat": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "agentPane.display.layout.composer"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "terminal": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "terminal.fontFamily"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "editor": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "editor.fontFamily"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "browser": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "browser.toolbarButtons"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "notifications": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "notifications.delivery.permissionRequest"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "agents": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "agentPane.newChatsIn"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "keyboard": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "app.keyStyle"
+              ],
+              "wait": 3
+            }
+          ]
+        },
         "extensions": {
           "steps": [
             {
@@ -191,7 +331,9 @@
       "paths": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings"
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings",
+        "webviews/src/pages/settings",
+        "schemas/settings"
       ],
       "gallery": [
         "density-overlay",

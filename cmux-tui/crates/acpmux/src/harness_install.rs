@@ -42,7 +42,8 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
         "pi" => &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")],
-        "deepseek" => &[("dsh", "@deepseek-ai/dsh")],
+        // Every dsh release is a prerelease: only its dist-tag names one (npm's `*` matches none).
+        "deepseek" => &[("dsh", "@deepseek-ai/dsh@latest")],
         "openclaw" => &[("openclaw", "openclaw")],
         _ => &[],
     }
