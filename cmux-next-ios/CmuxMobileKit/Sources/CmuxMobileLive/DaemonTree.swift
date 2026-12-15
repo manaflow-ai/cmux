@@ -502,6 +502,10 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
+            // under another surface number is the same tab to the person.
+            let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            terminal.terminalID = resource ?? (tab["terminal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
