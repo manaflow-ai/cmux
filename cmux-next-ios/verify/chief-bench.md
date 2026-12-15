@@ -44,6 +44,10 @@ inline code, one in seven with a table), styled by the steps the Mac's messages 
 tables), and one in three of mine is a paragraph with a list. A report is a screen or more tall on an
 iPhone, so a page of 50 is about 40,000 pt. The default history is mostly one-liners.
 
+`away=N` makes the server's copy of every Nth message not the reader's differ from the one the phone's
+history holds (a tapback of the reader's, as one made on the Mac while the phone was away), so the
+server's copy of a page read from the phone's history has rows to change.
+
 To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=20000`,
 `CMUX_MOBILE_CHIEF_BENCH_CHANNEL=/tmp/NAME` and `-cmux-mobile-demo chief-bench`, append JSON commands to
 `/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
@@ -111,8 +115,11 @@ in the same second was not the app's main thread (the render server, or the syst
 0.3 s while he flung into older messages. `ChiefBenchLongHistoryUITests` did not reproduce it on a
 simulator: with pages of 50 long messages landing 0.45 to 0.7 s apart, no frame of `long-walk-older` used
 more than 5.6 ms of main thread (a landing's own update: 2.2 ms at most), and of the phases with
-landings only one frame passed 8.3 ms, at the phase's start. The cause is not known; the recording
-above from his phone is what says.
+landings only one frame passed 8.3 ms, at the phase's start. The bench Chief has no pictures, and
+his has: each page read the pictures the phone holds on the main thread, inside the one lock a
+picture just read from the Mac was written under, with every kept file counted after it
+(`PreviewCopyCache`). That wait is gone (`KeptCopiesReadWaitTests`); whether it was his holds, the
+recording above from his phone is what says.
 
 ## Scenarios
 
@@ -145,8 +152,12 @@ as over a link): `long-fling-older` (real flings: long bubbles shown for the fir
 `long-walk-older` (a reader faster than the pages, two screens a display frame: 15 pages land under a
 moving transcript, each 250 ms after it is asked for, about 0.7 s apart), `long-walk-newer` (back down over rows in memory), `long-rest`, and
 after a relaunch `long-walk-kept` (up again: 20 pages about 0.45 s apart, the first ones from the phone's
-history, some a display frame after the one before). Read its page landings with the trace: a frame whose `msgs`
-grew is a landing.
+history, some a display frame after the one before), and after one more relaunch
+`long-walk-kept-away` (`away=5`: the server's copy of every fifth message not the reader's has a
+tapback the phone's history does not, as after a stretch away, so the server's copy of each page read
+from the phone changes rows above the reader: the transcript's update for it took 5 ms at most, and
+its frame 8.6 to 12.1 ms of main thread with 1,000 messages loaded, 2026-12-14). Read its page
+landings with the trace: a frame whose `msgs` grew is a landing.
 
 `ChiefBenchTopTapUITests` taps the status bar, twice a launch: from the newest message, and from where
 the first tap's pages left the reader. The tap goes to the top of what is loaded and no further; the page
