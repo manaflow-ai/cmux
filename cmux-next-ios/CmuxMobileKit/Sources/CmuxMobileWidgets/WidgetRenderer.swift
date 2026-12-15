@@ -284,6 +284,7 @@ struct WidgetBadge: View {
         .padding(.vertical, 2.5)
         .foregroundStyle(node.bool("filled") == true ? AnyShapeStyle(.white) : AnyShapeStyle(color))
         .background(Capsule().fill(node.bool("filled") == true ? color : color.opacity(0.16)))
+        .fixedSize() // A status word is never cut: the text beside it gives way instead.
     }
 }
 
