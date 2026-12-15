@@ -68,7 +68,7 @@ import { useHiddenRelease } from "./transcript/useHiddenRelease";
 import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
-import { firstChangedRow } from "./transcript/firstChangedRow";
+import { firstChangedRow, unchangedRowSuffix } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
 import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
@@ -2612,9 +2612,7 @@ function TranscriptView({
     // between kept head and kept tail is read. Walking every loaded row (frame key and drawn-key
     // lookup) per fling page cost O(loaded history) in the page's frame (Leo 2026-11-19: "we need to
     // be able to have infinite chats, infinitely long chats").
-    let to = rows.length;
-    for (let kept = previous.length; to > from && kept > from && rows[to - 1] === previous[kept - 1]; kept -= 1)
-      to -= 1;
+    const to = rows.length - unchangedRowSuffix(previous, rows, from);
     for (let index = from; index < to; index += 1) {
       const row = rows[index]!;
       const key = rowFrameKey(row);
@@ -3190,12 +3188,7 @@ function TranscriptView({
       }
       if (sameIds) return;
       // A page of older history above (or rows inserted between): every previous row is still here, the same objects in the kept head and tail, so no id left. Before, each prepend built a set of all loaded ids and swept the cache per page of a fling.
-      let tailKept = 0;
-      while (
-        tailKept < previous.length - start &&
-        rows[rows.length - 1 - tailKept] === previous[previous.length - 1 - tailKept]
-      )
-        tailKept += 1;
+      const tailKept = unchangedRowSuffix(previous, rows, start);
       if (start + tailKept >= previous.length) return;
     }
     const ids = new Set(rows.map((row) => row.id));
