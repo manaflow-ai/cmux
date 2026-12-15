@@ -223,11 +223,9 @@ pub fn rank_entry(
     harness: &str,
     home: Option<&str>,
 ) -> cmux_palette_ranker::Entry {
-    let subtitle = cwd.map(|cwd| match home {
-        Some(home) if !home.is_empty() && (cwd == home || cwd.starts_with(&format!("{home}/"))) => {
-            format!("~{}", &cwd[home.len()..])
-        }
-        _ => cwd.to_owned(),
+    let subtitle = cwd.map(|cwd| match under_home(cwd, home) {
+        Some(rest) => format!("~{rest}"),
+        None => cwd.to_owned(),
     });
     let mut keywords = vec![harness.to_owned()];
     keywords.extend(cwd.map(str::to_owned));
@@ -240,6 +238,91 @@ pub fn rank_entry(
     }
 }
 
+/// What follows `home` in `cwd` when `cwd` is `home` or a folder in it (`""` or `"/rest"`): the
+/// part a subtitle shows after `~`.
+fn under_home<'a>(cwd: &'a str, home: Option<&str>) -> Option<&'a str> {
+    let rest = cwd.strip_prefix(home.filter(|home| !home.is_empty())?)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// A chat's rank entry read in place from the index: what [`rank_entry`] would build, so a
+/// keystroke compares it with the installed entry without building one (at 11,000 chats a
+/// keystroke built ~100,000 strings only to find them equal to the installed ones).
+struct RankView<'a> {
+    harness: &'static str,
+    session_id: &'a str,
+    title: Option<&'a str>,
+    untitled: &'a str,
+    cwd: Option<&'a str>,
+    home: Option<&'a str>,
+}
+
+impl<'a> RankView<'a> {
+    fn of(chat: &'a IndexedChat, untitled: &'a str, home: Option<&'a str>) -> Self {
+        let entry = &chat.entry;
+        Self {
+            harness: entry.harness.id(),
+            session_id: &entry.session_id,
+            title: entry.title.as_deref(),
+            untitled,
+            cwd: entry.cwd.as_deref(),
+            home,
+        }
+    }
+
+    fn build(&self) -> cmux_palette_ranker::Entry {
+        rank_entry(
+            &chat_key(self.harness, self.session_id),
+            self.title,
+            self.untitled,
+            self.cwd,
+            self.harness,
+            self.home,
+        )
+    }
+
+    /// Whether `entry` is what [`RankView::build`] makes (every field `rank_entry` sets; it
+    /// leaves the rest default).
+    fn is(&self, entry: &cmux_palette_ranker::Entry) -> bool {
+        let title = self.title.filter(|t| !t.is_empty()).unwrap_or(self.untitled);
+        let subtitle = match (entry.subtitle.as_deref(), self.cwd) {
+            (None, None) => true,
+            (Some(subtitle), Some(cwd)) => match under_home(cwd, self.home) {
+                Some(rest) => subtitle.strip_prefix('~') == Some(rest),
+                None => subtitle == cwd,
+            },
+            _ => false,
+        };
+        let key = entry
+            .frecency_key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("chat:"))
+            .and_then(|key| key.strip_prefix(self.harness))
+            .and_then(|key| key.strip_prefix(':'));
+        entry.title == title
+            && subtitle
+            && key == Some(self.session_id)
+            && entry.keywords.len() == 1 + usize::from(self.cwd.is_some())
+            && entry.keywords[0] == self.harness
+            && entry.keywords.get(1).map(String::as_str) == self.cwd
+    }
+}
+
+/// A chat's key text ([`key_text`]) from its parts, without cloning its session id first.
+fn chat_key(harness: &str, session_id: &str) -> String {
+    let mut key = String::with_capacity(harness.len() + 1 + session_id.len());
+    write_key(&mut key, harness, session_id);
+    key
+}
+
+/// Writes a chat's key text into `buf`, so a walk reuses one buffer for every chat.
+fn write_key(buf: &mut String, harness: &str, session_id: &str) {
+    buf.clear();
+    buf.push_str(harness);
+    buf.push(':');
+    buf.push_str(session_id);
+}
+
 /// The indexes of `entries` the palette ranker finds for `query`, best match first, all of them,
 /// with the client's choice history (`frecency` at `now`) as the palette ranked with it.
 pub fn ranked(
@@ -249,12 +332,17 @@ pub fn ranked(
 ) -> Vec<usize> {
     let count = i64::try_from(entries.len()).unwrap_or(i64::MAX);
     let request = rank_request(query, Some(entries), count, history);
-    let mut rows: Vec<(i64, usize)> = Vec::new();
-    for section in cmux_palette_ranker::rank_request(&request) {
-        rows.extend(section.rows.into_iter().map(|row| (row.score, row.index)));
-    }
     // Every entry is in section 0, so this is the ranker's own order; kept stable by position.
-    rows.into_iter().map(|(_, index)| index).collect()
+    indexes(cmux_palette_ranker::rank_request(&request))
+}
+
+/// The ranked rows' entry indexes, in the ranker's order.
+fn indexes(sections: Vec<cmux_palette_ranker::RankedSection>) -> Vec<usize> {
+    let mut order = Vec::with_capacity(sections.iter().map(|s| s.rows.len()).sum());
+    for section in sections {
+        order.extend(section.rows.into_iter().map(|row| row.index));
+    }
+    order
 }
 
 /// A request for every one of `count` entries the query finds, without highlights.
@@ -285,19 +373,15 @@ fn rank_request(
 /// window keeps its own (keyed by `spec.window`), so two windows open at once (the sidebar and the
 /// palette) do not install over each other on every update; past [`TITLE_RANKER_WINDOWS`] windows
 /// it starts over.
+/// The ranker holds the only copy of a window's entries (`Ranker::installed_entries`): a keystroke
+/// compares the chats with them in place and builds entries only when they differ.
 #[derive(Default)]
 pub struct TitleRanker {
-    held: std::sync::Mutex<HashMap<String, Held>>,
+    held: std::sync::Mutex<HashMap<String, cmux_palette_ranker::Ranker>>,
 }
 
 /// The windows a [`TitleRanker`] keeps a ranker for; a new window past it clears the rest.
 pub(crate) const TITLE_RANKER_WINDOWS: usize = 8;
-
-struct Held {
-    version: i64,
-    entries: Vec<cmux_palette_ranker::Entry>,
-    ranker: cmux_palette_ranker::Ranker,
-}
 
 fn same_entries(a: &[cmux_palette_ranker::Entry], b: &[cmux_palette_ranker::Entry]) -> bool {
     a.len() == b.len()
@@ -318,23 +402,50 @@ impl TitleRanker {
         entries: Vec<cmux_palette_ranker::Entry>,
         history: Option<(f64, cmux_palette_ranker::Frecency)>,
     ) -> Vec<usize> {
+        self.rank_with(
+            window,
+            query,
+            move |held| match held {
+                Some(held) if same_entries(held, &entries) => None,
+                _ => Some(entries),
+            },
+            history,
+        )
+    }
+
+    /// [`TitleRanker::rank`] that builds entries only when `window`'s installed ones are not the
+    /// same: `entries` gets the installed entries (None when there are none) and answers None when
+    /// they are the ones to rank, or the entries to install.
+    fn rank_with(
+        &self,
+        window: &str,
+        query: &str,
+        entries: impl FnOnce(
+            Option<&[cmux_palette_ranker::Entry]>,
+        ) -> Option<Vec<cmux_palette_ranker::Entry>>,
+        history: Option<(f64, cmux_palette_ranker::Frecency)>,
+    ) -> Vec<usize> {
         let mut windows = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !windows.contains_key(window) && windows.len() >= TITLE_RANKER_WINDOWS {
             windows.clear();
         }
-        let held = windows.get(window);
-        let version = match held {
-            Some(h) if same_entries(&h.entries, &entries) => h.version,
-            other => {
-                let version = other.map_or(0, |h| h.version + 1);
+        let (installed, fresh) = match windows.get(window).and_then(|r| r.installed_entries()) {
+            Some((version, held)) => (Some(version), entries(Some(held))),
+            None => (None, entries(None)),
+        };
+        let version = match (installed, fresh) {
+            (Some(version), None) => version,
+            (installed, fresh) => {
+                let version = installed.map_or(0, |version| version + 1);
                 let mut ranker = cmux_palette_ranker::Ranker::new();
-                ranker.install(version, entries.clone());
-                windows.insert(window.to_owned(), Held { version, entries, ranker });
+                ranker.install(version, fresh.unwrap_or_default());
+                windows.insert(window.to_owned(), ranker);
                 version
             }
         };
         let Some(h) = windows.get(window) else { return Vec::new() };
-        let count = i64::try_from(h.entries.len()).unwrap_or(i64::MAX);
+        let held = h.installed_entries().map_or(0, |(_, entries)| entries.len());
+        let count = i64::try_from(held).unwrap_or(i64::MAX);
         let (now, frecency) =
             history.map_or((None, None), |(now, frecency)| (Some(now), Some(frecency)));
         let request = cmux_palette_ranker::RankRequest {
@@ -347,11 +458,14 @@ impl TitleRanker {
             highlight_limit: Some(0),
             ..Default::default()
         };
-        let mut rows: Vec<(i64, usize)> = Vec::new();
-        for section in h.ranker.rank(&request).unwrap_or_default() {
-            rows.extend(section.rows.into_iter().map(|row| (row.score, row.index)));
-        }
-        rows.into_iter().map(|(_, index)| index).collect()
+        indexes(h.rank(&request).unwrap_or_default())
+    }
+
+    /// The version `window`'s ranker installed, if it holds one.
+    #[cfg(test)]
+    pub(crate) fn version(&self, window: &str) -> Option<i64> {
+        let windows = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        windows.get(window)?.installed_entries().map(|(version, _)| version)
     }
 }
 
@@ -426,57 +540,82 @@ fn ranked_rows(
     text: Option<&ChatText>,
 ) -> WindowRows {
     let home = dirs::home_dir().map(|home| home.to_string_lossy().trim_end_matches('/').to_owned());
-    let mut candidates: Vec<(String, &IndexedChat)> = Vec::new();
-    let mut entries = Vec::new();
+    let home = home.as_deref();
+    // The walk allocates no string per chat: a chat's key is written into one buffer, and only
+    // for the exclusions and folds that read it; a row's key is made for a row shown.
+    let mut key = String::new();
+    let mut candidates: Vec<&IndexedChat> = Vec::new();
     let mut folded = HashSet::new();
     for chat in index.newest_first() {
         if !spec.filter.matches(chat) {
             continue;
         }
-        let key = key_text(&chat.entry.key());
-        if spec.exclude.contains(&key) {
-            continue;
+        if !spec.exclude.is_empty() || spec.top_level {
+            write_key(&mut key, chat.entry.harness.id(), &chat.entry.session_id);
+            if spec.exclude.contains(key.as_str()) {
+                continue;
+            }
+            if spec.top_level && activity.has_parent(&key) {
+                // Every one: one that unfolds counts in `total` (`WindowState::shows_activity_of`).
+                folded.insert(key.clone());
+                continue;
+            }
         }
-        if spec.top_level && activity.has_parent(&key) {
-            // Every one: one that unfolds counts in `total` (`WindowState::shows_activity_of`).
-            folded.insert(key);
-            continue;
-        }
-        let entry = &chat.entry;
-        entries.push(rank_entry(
-            &key,
-            entry.title.as_deref(),
-            &spec.untitled,
-            entry.cwd.as_deref(),
-            entry.harness.id(),
-            home.as_deref(),
-        ));
-        candidates.push((key, chat));
+        candidates.push(chat);
     }
+    let untitled = spec.untitled.as_str();
+    let build = || {
+        candidates.iter().map(|chat| RankView::of(chat, untitled, home).build()).collect::<Vec<_>>()
+    };
     let history = spec.history.as_ref().map(|h| (h.now, h.frecency.clone()));
     let order = match text {
-        Some(text) => text.titles().rank(&spec.window, query, entries, history),
-        None => ranked(query, entries, history),
+        // The entries the window's last keystroke installed are compared with the chats in
+        // place; they are built again only when a chat changed (renamed, added, filtered).
+        Some(text) => text.titles().rank_with(
+            &spec.window,
+            query,
+            |held| match held {
+                Some(held)
+                    if held.len() == candidates.len()
+                        && candidates
+                            .iter()
+                            .zip(held)
+                            .all(|(chat, e)| RankView::of(chat, untitled, home).is(e)) =>
+                {
+                    None
+                }
+                _ => Some(build()),
+            },
+            history,
+        ),
+        None => ranked(query, build(), history),
     };
+    let row_key = |chat: &IndexedChat| chat_key(chat.entry.harness.id(), &chat.entry.session_id);
     let mut total = order.len();
     let mut rows: Vec<Row> = order
         .iter()
         .take(spec.filter.limit)
         .filter_map(|&i| candidates.get(i))
-        .map(|(key, chat)| (key.clone(), row_value(chat, activity)))
+        .map(|chat| (row_key(chat), row_value(chat, activity)))
         .collect();
     let needle = text.filter(|_| spec.content).zip(Needle::of_words(spec.words.clone()).ok());
     let mut filling = false;
     if let Some((text, needle)) = needle {
         filling = !text.filled();
         let found = text.search(&needle);
-        let titled: HashSet<usize> = order.into_iter().collect();
+        let mut titled = vec![false; candidates.len()];
+        for &i in &order {
+            if let Some(t) = titled.get_mut(i) {
+                *t = true;
+            }
+        }
         // The candidates are in the index's order: newest first.
-        for (i, (key, chat)) in candidates.iter().enumerate() {
-            let Some(hit) = found.get(key) else { continue };
-            if titled.contains(&i) {
+        for (i, chat) in candidates.iter().enumerate() {
+            if titled[i] {
                 continue;
             }
+            write_key(&mut key, chat.entry.harness.id(), &chat.entry.session_id);
+            let Some(hit) = found.get(key.as_str()) else { continue };
             total += 1;
             if rows.len() >= spec.filter.limit {
                 continue;
