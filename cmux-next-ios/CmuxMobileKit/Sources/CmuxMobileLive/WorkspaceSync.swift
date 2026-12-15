@@ -406,6 +406,9 @@ public final class WorkspaceSync {
     @ObservationIgnored private var arrangementStale = true
     /// Why, counted and said with the read (`ArrangementReadReasons`).
     @ObservationIgnored let readReasons = ArrangementReadReasons()
+    /// How long the Mac's stream stays quiet before a coarse event that read nothing is checked (`settleCheck`).
+    @ObservationIgnored var arrangementSettleDelay: Duration = .seconds(3)
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
     /// The arrangement replies this line holds, and the follower of its sidebar document.
     @ObservationIgnored private var reads = ArrangementReads()
     /// Document events merged into the document held on this sync (tests).
@@ -874,6 +877,8 @@ public final class WorkspaceSync {
         setupTask?.cancel()
         setupTask = nil
         eventTask?.cancel()
+        settleTask?.cancel()
+        settleTask = nil
         refreshTask?.cancel()
         updateTask?.cancel()
         eventTask = nil
@@ -1217,12 +1222,16 @@ public final class WorkspaceSync {
                             if reads.coarseEventReads {
                                 arrangementStale = true
                                 readReasons.stale("coarse_event")
+                            } else {
+                                settleCheck(client)
                             }
                         case .sidebarDocument(let line):
+                            if settleTask != nil { settleCheck(client) }
                             try await mergeDocument(line, from: client, into: projection)
                             guard self.client === client, !Task.isCancelled else { return }
                             continue
                         case .personalRows(let line):
+                            if settleTask != nil { settleCheck(client) }
                             try await mergePersonal(line, from: client, into: projection)
                             guard self.client === client, !Task.isCancelled else { return }
                             continue
@@ -1779,6 +1788,30 @@ public final class WorkspaceSync {
         arrangementStale = true
         readReasons.stale("own_change")
         reads.documentStale = true
+    }
+
+    /// The backstop of a coarse event that read nothing (`ArrangementReads.coarseEventReads`): once
+    /// the Mac's stream has been quiet for `arrangementSettleDelay`, the list asks `list-personal`
+    /// with the revision it holds. A Mac whose personal state is the one held answers `unchanged`
+    /// in about a hundred bytes; any other answer is the whole reply, drawn as after any read. So a
+    /// personal change the Mac sent no event for is on the phone a few seconds after the Mac goes
+    /// quiet, where before it came with the coarse event's own read.
+    ///
+    /// After the quiet, not at the event: the Mac app's add is two personal commits around its
+    /// `tree-changed`, and a read between them is a whole reply the second event does not follow.
+    /// Each event of the arrangement that arrives meanwhile starts the wait again.
+    private func settleCheck(_ client: DaemonClient) {
+        settleTask?.cancel()
+        let delay = arrangementSettleDelay
+        // task-owner: one wait per line, replaced by the next event, cancelled with the line (`stopUpdates`).
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.client === client else { return }
+            settleTask = nil
+            arrangementStale = true
+            readReasons.stale("settle_check")
+            await refresh()
+        }
     }
 
     /// The document's rows from the Mac (`sidebar-doc-changed`): merged into the document held

@@ -254,6 +254,8 @@ import Testing
                                           personalBody: Self.personal(order, revision: 1),
                                           documentBody: SidebarDocumentFollowTests.document(rows, revision: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        // The check after the burst settles is its own test (below): not during these adds.
+        sync.arrangementSettleDelay = .seconds(600)
         await sync.bind(channel, macID: "mac", owner: MockMacLink())
         _ = try await sync.listNow()
         defer { channel.finish() }
@@ -294,6 +296,58 @@ import Testing
         #expect(sync.arrangement == SidebarDocumentFollowTests.fresh(personal: Self.personal(order, revision: revision),
                                                                     document: SidebarDocumentFollowTests.document(rows, revision: document)),
                 "not what fresh replies answer")
+        await sync.unbind()
+    }
+
+    /// The backstop of the test above. A coarse event reads nothing on a line that follows both
+    /// replies, because the Mac sends each change of them. Should the Mac change its personal state
+    /// and send no `personal-changed` for it (no such path is known), the phone must not keep the
+    /// old order: once the stream is quiet the list asks with the revision it holds, and ends
+    /// with what a cold read answers. A Mac that did not change answers `unchanged`.
+    @Test func afterACoarseEventSettlesTheListIsWhatAColdReadAnswers() async throws {
+        let capabilities = [ArrangementReads.documentDeltasCapability, ArrangementReads.personalKnownCapability,
+                            ArrangementReads.personalDeltasCapability]
+        let rows = [("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")]
+        let document = SidebarDocumentFollowTests.document(rows, revision: 5)
+        let channel = ReplayDaemonChannel(snapshotBody: WorkspaceMacOrderTests.four, capabilities: capabilities,
+                                          personalBody: Self.personal(["1", "2", "3", "4"], revision: 1), documentBody: document)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        sync.arrangementSettleDelay = .milliseconds(60)
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        defer { channel.finish() }
+        let personalReads = channel.listPersonalRequests, documentReads = channel.sidebarDocumentRequests
+
+        // Nothing changed on the Mac: the check costs one `unchanged` answer.
+        channel.emit(#"{"event":"tree-changed"}"#)
+        try await asked(channel, after: personalReads)
+        await sync.waitForUpdates()
+        #expect(channel.listPersonalRequests == personalReads + 1)
+        #expect(channel.unchangedPersonalReplies == 1, "a Mac that did not change was read whole")
+
+        // The Mac's personal order changes and no `personal-changed` says so; only a coarse event comes.
+        let silent = Self.personal(["4", "3", "2", "1"], revision: 2)
+        channel.replacePersonal(silent)
+        channel.emit(#"{"event":"layout-changed","screen":1}"#)
+        try await asked(channel, after: personalReads + 1)
+        var waited = 0
+        while Self.held(sync) != ["w4", "w3", "w2", "w1"], waited < 250 {
+            try await Task.sleep(for: .milliseconds(20)) // test: bounded wait for the settle check's read to be drawn
+            waited += 1
+        }
+        #expect(Self.held(sync) == ["w4", "w3", "w2", "w1"], "the list kept an order the Mac no longer has")
+        #expect(sync.arrangement == SidebarDocumentFollowTests.fresh(personal: silent, document: document), "not what a cold read answers")
+        #expect(channel.sidebarDocumentRequests == documentReads, "the document was read whole for the check")
+        #expect(sync.readReasons.reads.last?.causes["settle_check"] == 1)
+
+        // The reply that read brought is followed again: the next change arrives as its rows.
+        let next = Self.personal(["3", "4", "2", "1"], revision: 3)
+        channel.replacePersonal(next)
+        let reads = channel.listPersonalRequests
+        channel.emit(Self.changed(from: 2, to: 3, placed: [("3", after: nil)], order: ["3", "4", "2", "1"]))
+        try await merged(sync, 1)
+        #expect(channel.listPersonalRequests == reads)
+        #expect(Self.held(sync) == ["w3", "w4", "w2", "w1"])
         await sync.unbind()
     }
 
