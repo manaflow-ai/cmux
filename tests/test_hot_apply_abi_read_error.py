@@ -11,6 +11,8 @@ failure); None stays for a tree that has no web-abi.json.
 """
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import shutil
 import subprocess

@@ -2,6 +2,7 @@
 """scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red or a finding the base lacks fails."""
 from __future__ import annotations
 
+import sys
 import importlib.util
 import os
 import re

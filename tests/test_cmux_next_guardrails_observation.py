@@ -8,6 +8,7 @@ over every workspace or tab. Both rules judge only the lines a push adds.
 Not on CI (Lawrence 2026-10-23: no new CI gates, lifted 2026-11-18): run it yourself after a change to either rule:
 python3 tests/test_cmux_next_guardrails_observation.py
 """
+import os
 import importlib.util
 from pathlib import Path
 import sys

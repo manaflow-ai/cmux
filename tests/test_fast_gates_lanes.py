@@ -7,6 +7,7 @@ wall time and the order.
 """
 from __future__ import annotations
 
+import os
 import importlib.util
 import sys
 import tempfile
@@ -60,9 +61,8 @@ class GateLanes(unittest.TestCase):
 
     def test_every_check_left_to_web_lint_is_a_webviews_check_web_lint_runs(self) -> None:
         import json  # noqa: PLC0415
-        spec = importlib.util.spec_from_file_location("fgwc", ROOT / "scripts/ci/fast_gate_webviews_checks.py")
-        checks = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checks)
+        sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_webviews_checks.py")))
+        import fast_gate_webviews_checks as checks  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
         pieces = json.loads((ROOT / "webviews/package.json")
                             .read_text())["scripts"]["check:pieces"]

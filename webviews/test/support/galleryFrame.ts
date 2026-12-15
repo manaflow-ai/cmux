@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import type { ViteDevServer } from "vite";
 import { galleryFiles, SRC } from "../../scripts/gallery/entries";
 
@@ -63,6 +63,46 @@ export function dynamicImportFailed(message: string | null | undefined): boolean
   return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(
     message ?? "",
   );
+}
+
+/** At most this many failed requests are named in a mount failure; the rest are counted. */
+const NAMED_FAILURES = 8;
+
+/**
+ * A mount failure with the requests that failed under it. Chrome names only the root module of a
+ * failed dynamic import (`mountModel.tsx`), not the nested module, status or network error that
+ * failed it, so a log that says "Failed to fetch dynamically imported module" alone cannot tell a
+ * Vite 500 (a transform error), a 403 (outside server.fs.allow) or a dropped connection apart.
+ * `failed` lines read `<status> <statusText> <url>[: <body>]` or `<net::error> <url>`.
+ */
+export function mountFailure(message: string, failed: readonly string[]): string {
+  if (failed.length === 0 || !dynamicImportFailed(message)) return message;
+  const named = failed.slice(0, NAMED_FAILURES).map((line) => `  ${line}`);
+  if (failed.length > NAMED_FAILURES) named.push(`  ... ${failed.length - NAMED_FAILURES} more`);
+  return `${message}\nrequests that failed under it:\n${named.join("\n")}`;
+}
+
+/**
+ * Records into `failed` every request of `page` that failed: a status of 400 or more (with the
+ * start of its body, where Vite puts a transform error) or a network error.
+ */
+function watchFailedRequests(page: Page, failed: string[]): void {
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    const line = `${response.status()} ${response.statusText()} ${response.url()}`;
+    failed.push(line);
+    const at = failed.length - 1;
+    response
+      .text()
+      .then((body) => {
+        const head = body.replace(/\s+/g, " ").trim().slice(0, 300);
+        if (head) failed[at] = `${line}: ${head}`;
+      })
+      .catch(() => {});
+  });
+  page.on("requestfailed", (request) => {
+    failed.push(`${request.failure()?.errorText ?? "failed"} ${request.url()}`);
+  });
 }
 
 /** A goto that has not committed in this long is stuck on its page: the load starts again on a new one. */
@@ -163,9 +203,13 @@ export async function warmGalleryFrame(
   try {
     for (const entry of typeof entries === "string" ? [entries] : entries) {
       const target = browser ?? own!;
+      // The requests that failed on the current page's load, named when its stage fails to mount.
+      let failed: string[] = [];
       const open = async () => {
         const opened = await target.newPage();
         opened.on("request", () => requests++);
+        failed = [];
+        watchFailedRequests(opened, failed);
         return opened;
       };
       let page = await open();
@@ -213,7 +257,7 @@ export async function warmGalleryFrame(
           await page.close();
           page = await open();
         }
-        if (ready === "error") throw new Error(`warmGalleryFrame: ${entry}: ${message}`);
+        if (ready === "error") throw new Error(`warmGalleryFrame: ${entry}: ${mountFailure(message ?? "", failed)}`);
       } finally {
         await page.close();
       }

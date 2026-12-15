@@ -1,7 +1,6 @@
 //! Two hubs: B serves WebSocket, A mirrors B as a peer. Everything for B's
 //! sessions is driven through A's protocol handler.
 
-use crate::daemon_env;
 #[path = "../peer_integration/lying_peer_pendings.rs"]
 mod lying_peer_pendings;
 // This process runs stand-in agents (the fake agents under tests/).

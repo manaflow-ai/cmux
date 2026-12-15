@@ -3,6 +3,7 @@
 verdict on a throwaway repository (git only; no cargo, bun or network)."""
 from __future__ import annotations
 
+import os
 import importlib.util
 import json
 import subprocess

@@ -19,4 +19,23 @@ public protocol ConversationSendOutbox: AnyObject {
     func delivered(clientID: String)
     /// Deleted for me before it was delivered: never sent again.
     func dropped(clientID: String)
+    /// Why `messages` new messages with `mediaBytes` of attachments between them cannot be taken
+    /// now (the outbox keeps what it holds until it is delivered and has no room for more), or
+    /// nil when they can. Asked before a message leaves its composer, so a refused one stays there.
+    func refusal(messages: Int, mediaBytes: Int) -> ConversationSendRefusal?
+}
+
+extension ConversationSendOutbox {
+    public func refusal(messages: Int, mediaBytes: Int) -> ConversationSendRefusal? { nil }
+}
+
+/// Why a new message is not taken (``ConversationSendOutbox/refusal(messages:mediaBytes:)``). Nothing
+/// already waiting is let go to make room: the new one stays with its sender, who is told.
+public enum ConversationSendRefusal: Sendable, Hashable {
+    /// As many messages wait to be delivered as the outbox keeps.
+    case tooManyWaiting
+    /// The attachments of the messages waiting use the room kept for them.
+    case mediaRoomUsed
+    /// This message's own attachments are more than the outbox ever keeps.
+    case attachmentsTooLarge
 }

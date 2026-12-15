@@ -101,6 +101,7 @@ pub(crate) mod personal_mutations;
 mod personal_session_icon;
 pub(crate) mod personal_store;
 pub(crate) mod premigrate;
+mod projection_schema;
 mod projection_size;
 use projection_size::{
     MAX_PROJECTION_BYTES, MAX_RESOURCE_API_PROJECTION_BYTES, note_projection_size,
@@ -1529,6 +1530,7 @@ impl WorkspaceRegistry {
             stored.projection = projection.clone();
             return Ok(ProjectionCommit { projection: stored, replayed: true, recorded: false });
         }
+        projection_schema::writable_revision(&tx, frontend, scope, subject_key, schema_version)?;
         let stored_now = tx
             .query_row(
                 "SELECT projection_revision, octet_length(payload),

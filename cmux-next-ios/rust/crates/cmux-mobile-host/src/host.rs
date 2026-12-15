@@ -754,7 +754,7 @@ async fn answer_session(
         .phone(&peer.device_id)
         .hashed("link_id", &session_id)
         .code("path", crate::timeline::path_word(report.path.as_str()))
-        .id("transport", control::transport_name(kind))
+        .code("transport", crate::bandwidth::transport_word(kind))
         .id("route", report.path.as_str())
         .emit();
     // `cmux-mobile-host links` reads this phone's line until the link ends.
@@ -794,6 +794,17 @@ async fn answer_session(
             });
         }
     });
+    // What this Mac could send the phone and what waited behind what, in windows (the session timeline).
+    let bandwidth_watch = crate::bandwidth::watch(
+        connected.link.clone(),
+        crate::bandwidth::Tags {
+            phone: peer.device_id.clone(),
+            session: session_id.clone(),
+            transport: crate::bandwidth::transport_word(kind),
+        },
+        connected.path.clone(),
+        connected.peer.clone(),
+    );
     let auth = Arc::new(crate::pairing::LinkAuth::with_tunnel_keys(connected.tunnel_keys.clone()));
     // The phone may open a WebRTC media session for this link's video.
     let _hybrid = match (&peer.video, connected.webrtc_media) {
@@ -810,6 +821,34 @@ async fn answer_session(
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
     let removable = connected.link.clone();
     let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
+    // A replacement approved-device list can revoke or re-key this phone
+    // without a separate `drop_phone` message (for example, a new pairing).
+    // Check the newest list after auth too, so an update during pairing is not missed.
+    let trust_watch = context.services.pairing.as_ref().map(|pairing| {
+        let trust = pairing.trust.clone();
+        let auth = Arc::clone(&auth);
+        let removable = connected.link.clone();
+        let phone = peer.device_id.clone();
+        let activity = Arc::clone(&pairing.activity);
+        tokio::spawn(async move {
+            if crate::pairing::trust_watch_requires_reauthentication(&auth, &phone, trust).await {
+                // A machine's activity records the revocation that ends its link, before the
+                // link closes: no later open reaches the per-open `revoked` refusal.
+                if let Some((kind, _)) = auth.peer().filter(|(kind, _)| kind.is_machine()) {
+                    activity.record(crate::activity::Entry {
+                        at_ms: crate::activity::now_ms(),
+                        peer: phone.clone(),
+                        kind: kind.as_str(),
+                        direction: "in",
+                        service: "link".to_owned(),
+                        decision: "revoked".to_owned(),
+                        target: None,
+                    });
+                }
+                removable.close("removed");
+            }
+        })
+    });
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
         if first {
@@ -834,8 +873,13 @@ async fn answer_session(
         ));
     }
     let reason = connected.link.closed().await;
+    // The watcher records the window in progress on the link's close, then ends itself.
+    let _ = tokio::time::timeout(Duration::from_secs(1), bandwidth_watch).await;
     path_watch.abort();
     drop_watch.abort();
+    if let Some(trust_watch) = trust_watch {
+        trust_watch.abort();
+    }
     tracing::info!(session_id, reason, "link down");
     crate::timeline::Event::new("link", "down")
         .phone(&peer.device_id)

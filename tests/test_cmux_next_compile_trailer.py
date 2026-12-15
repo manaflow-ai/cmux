@@ -5,6 +5,8 @@ A push to feat-cmux-next that changes Swift names a passing app + package compil
 `Compiled: <job id>` trailer; the build controller is asked about the job (here a fake). Run:
 python3 -I tests/test_cmux_next_compile_trailer.py
 """
+import sys
+import importlib
 import importlib.util
 import os
 import subprocess

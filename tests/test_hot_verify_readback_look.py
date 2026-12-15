@@ -9,6 +9,8 @@ shot: no merged change could be read back on screen. --readback (scripts/measure
 """
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import tempfile
 import unittest

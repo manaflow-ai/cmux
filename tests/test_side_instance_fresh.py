@@ -8,6 +8,8 @@ new id, HOME=NAME/home (the account's login PATH, so installed agent CLIs stay f
 again. PlistBuddy, codesign, xattr, defaults, security and tccutil are stand-ins.
 """
 
+import os
+import sys
 import importlib.util
 import plistlib
 import subprocess

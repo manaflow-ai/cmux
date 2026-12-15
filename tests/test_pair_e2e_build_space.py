@@ -4,6 +4,8 @@ A tagged dev Mac's hostd registers in dev:<tag> (CMUX_BUILD_SPACE); a phone list
 The plain Demo phone build is in the default space, lists 0 Macs and refuses the Mac's code, which the rig
 reported as "the phone took the code" (GHA run 45045971899 and every VM run since #49943).
 """
+import os
+import sys
 import importlib.util
 from pathlib import Path
 import re

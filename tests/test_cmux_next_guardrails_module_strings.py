@@ -4,6 +4,7 @@
 Not on CI (Lawrence 2026-10-23: no new CI gates): run it yourself after a change to the rule:
 python3 tests/test_cmux_next_guardrails_module_strings.py
 """
+import os
 import importlib.util
 from pathlib import Path
 import sys

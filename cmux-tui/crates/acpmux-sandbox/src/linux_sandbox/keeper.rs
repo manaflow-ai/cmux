@@ -327,7 +327,10 @@ fn stat_fd(fd: RawFd) -> Result<(u64, u64)> {
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
         return Err(io::Error::last_os_error().to_string());
     }
-    Ok((stat.st_dev as u64, stat.st_ino as u64))
+    // st_dev and st_ino are u64 on 64-bit Linux, not on every libc target.
+    #[allow(clippy::unnecessary_cast)]
+    let ids = (stat.st_dev as u64, stat.st_ino as u64);
+    Ok(ids)
 }
 fn listener_in_keeper_namespace(fd: RawFd) -> Result<bool> {
     // SAFETY: fd is a live socket; SIOCGSKNS returns a descriptor, not an output buffer.

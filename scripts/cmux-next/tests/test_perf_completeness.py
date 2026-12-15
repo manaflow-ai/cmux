@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fast deterministic checks for the perf gate's incomplete-data contract."""
+import os
 import importlib.util
 import json
 import re

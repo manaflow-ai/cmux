@@ -4,6 +4,7 @@ and failed the plan on cmux-next UI PRs (#17602, #17609) that change no SQL."""
 
 from __future__ import annotations
 
+import sys
 import os
 import subprocess
 import tempfile

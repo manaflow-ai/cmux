@@ -20,6 +20,7 @@ spelled out (listed in the PR), so fixing the selector turns it into an unexpect
 
 from __future__ import annotations
 
+import os
 import importlib.util
 import json
 import sys

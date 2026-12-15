@@ -48,8 +48,8 @@ def load(name: str, path: Path):
 
 
 health = load("cmux_next_codebase_health", SOURCE / "scripts/cmux-next/codebase-health.py")
-guardrails = load("cmux_next_guardrails_for_health", SOURCE / "scripts/cmux-next/guardrails.py")
-arch_counts = load("cmux_next_arch_counts_for_health_test", SOURCE / "scripts/cmux-next/arch_counts.py")
+guardrails = load("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
+arch_counts = load("cmux_next_arch_counts", SOURCE / "scripts/cmux-next/arch_counts.py")
 
 BENCHES = """{"paths": {
   "key-dispatch": {"bench": "scripts/cmux-next/bench-typing.py", "owner": "PL-typing"},

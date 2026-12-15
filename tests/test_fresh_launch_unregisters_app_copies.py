@@ -10,6 +10,8 @@ before it deletes the root.
 """
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 from pathlib import Path
 import re

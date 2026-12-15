@@ -6,6 +6,7 @@ credentials.json with the rest of its state, so every try started signed out. --
 own credentials.json files and puts them back only into the same bundle id; never another build's session.
 """
 
+import os
 import importlib.util
 import subprocess
 import sys

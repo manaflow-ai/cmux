@@ -7,6 +7,7 @@ each commit that changes it carries `Freeze-Token: <the FREEZE line's token>` (t
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import subprocess

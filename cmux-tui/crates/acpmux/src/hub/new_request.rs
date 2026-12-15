@@ -100,7 +100,7 @@ impl AdoptShown {
     /// starts the harness (`hub/adoption.rs`): `{sessionId, harness, agentSessionId}`, to the
     /// creating connection only, once. The session can be read from then on; the reply follows
     /// on its own once the harness runs, and a start that fails removes the session.
-    pub const METHOD: &'static str = "_acpmux/adopt_shown";
+    pub const METHOD: &'static str = crate::rpc::method::MUX_ADOPT_SHOWN;
 
     pub fn new(tell: impl Fn(Value) + Send + Sync + 'static) -> Self {
         Self(Arc::new(tell))

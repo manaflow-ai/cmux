@@ -229,6 +229,38 @@
       ]
     },
     {
+      "id": "infra.github_api_rate_limit",
+      "class": "infra",
+      "any": [
+        "API rate limit exceeded for (?:installation|user) ID \\d+",
+        "You have exceeded a secondary rate limit",
+        "GitHub rate limit: all \\d+ tokens spent for "
+      ],
+      "why": "the job's GitHub token ran out of API calls (an App installation's hourly budget); the code was never judged",
+      "fixture": "github_api_rate_limit.log",
+      "none": [
+        "error\\[E\\d{4}\\]",
+        "^error: could not compile .*due to",
+        "test result: FAILED",
+        "^\\s*FAIL(?:ED)?[: ]",
+        "^FAILED \\((?:failures|errors)=",
+        "^(?:FAIL|ERROR): test\\w* \\(",
+        "^\\(fail\\) ",
+        "AssertionError",
+        "assertion .*failed",
+        "panicked at",
+        "error TS\\d+:",
+        "\\S+\\.(?:swift|m|mm|c|h|ts|tsx|js|py|rs|zig):\\d+:\\d+: error: ",
+        "\\.swift:\\d+: error: -\\[",
+        "^✘ (?:Test|Suite) .+ (?:recorded an issue|failed after)",
+        "^RATCHET_NEW_FAILURE ",
+        "^--- FAIL: ",
+        "^FAIL\\t",
+        "^FAIL$",
+        "^panic: "
+      ]
+    },
+    {
       "id": "infra.cache_service",
       "class": "infra",
       "any": [
@@ -341,6 +373,45 @@
         "glaeda-cmux-runner-hook: refused: "
       ],
       "why": "an owned runner's job-started hook refused the job (host busy or out of capacity); from cmux classify_failures runner-hook-refused"
+    },
+    {
+      "id": "infra.runner_hook_no_machine",
+      "class": "infra",
+      "any": [
+        "cmux runner-hook: no machine took the job within \\d+ s"
+      ],
+      "fixture": "runner_hook_no_machine.log",
+      "why": "a hook-routed slot (RFD 0030) found no pool machine by the lease's placement deadline (or the slot's cap, pull.py CTL_QUEUE_TIMEOUT_S) and failed the job before any step: the controller still had the lease queued, so re-run (docs/handbook/hook-wait-shorter-than-placement.md)"
+    },
+    {
+      "id": "infra.runner_hook_lost_mid_job",
+      "class": "infra",
+      "any": [
+        "cmux runner-hook: the controller no longer knows this job's step channel \\(it restarted mid-step\\)",
+        "cmux runner-hook: cannot send the step to the controller: .*EOF",
+        "cmux runner-hook: the job's machine \\S+ is gone \\(its session ended earlier in this job\\)"
+      ],
+      "fixture": "runner_hook_lost_mid_job.log",
+      "why": "a hook-routed slot (RFD 0030) lost its job mid-step: a controller restart or deploy dropped the step channel, or the job's pool machine went away (docs/handbook/cannot-send-the-step-to-the-controller-eof.md). The code never failed; act_retry re-runs the job on a fresh slot and machine (cmuxterm-hq#55073 lazy-regex-sweep, job 150439767306, 2026-12-12)"
+    },
+    {
+      "id": "infra.runner_hook_source_not_ready",
+      "class": "infra",
+      "any": [
+        "cmux runner-hook: the controller's step source was not ready within \\d+ s",
+        "cmux runner-hook: the controller refused the job's lease: controller answered 503: ci-step source not ready"
+      ],
+      "fixture": "runner_hook_source_not_ready.log",
+      "why": "a hook-routed slot's lease request met the controller's 503 'ci-step source not ready' (the hook script's commit still being fetched and bundled) past the hook's start budget; the hook waits out Retry-After and logs each wait (build-fleet/cmd/runner-hook/source_wait.go), so this is a slow controller source, not the PR: re-run (2026-12-10 03:44-05:40Z, controller hq cache slot held)"
+    },
+    {
+      "id": "infra.runner_hook_env_not_allowlisted",
+      "class": "infra",
+      "any": [
+        "cmux runner-hook: the controller refused the job's lease: controller answered 400: invalid ci-step: env [A-Z0-9_]+ is not on the ci-step allowlist"
+      ],
+      "fixture": "runner_hook_env_not_allowlisted.log",
+      "why": "version skew, not the PR: runner slots shipped a hook sending a new ci-step env before the controller allowing it was deployed, so hook-routed leases were refused 400 until the controller caught up (hq 2d9e3285 CMUX_GHA_RUNNER_LABELS: 37 refusals 02:59-03:01Z 2026-12-13, cmux run 49059206315 job 150906637798, healed by controller 11e588f7): re-run"
     },
     {
       "id": "infra.product_restore_failed",

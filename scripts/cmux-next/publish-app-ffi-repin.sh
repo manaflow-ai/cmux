@@ -380,7 +380,12 @@ proven_pr_pin() {
   # 48459257677 (cancelled 02:47:04Z) beside the newer runs' skipped ones; each re-pin run read that as a failed
   # fast tier and kept the pin on the pull request while the app FFI pin fell 300 min behind main.
   runs="$(jq '[.[] | select(.name | startswith("cmux-next fast tier"))] | group_by(.name) | map(max_by(.id))' < <(printf '%s\n' "$runs"))" || return 1
-  if jq -e 'any(.[]; .conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")' < <(printf '%s\n' "$runs") >/dev/null; then
+  # A cancelled fast tier is no verdict, not a failure: the build fleet's own fast tier read below decides. 2026-12-13:
+  # #81892's head 080b073c had its fleet compile pass, but the build fleet's Swift test compile died on a Linux pool VM
+  # ("mkdir /srv/cmux-ci/work/jobs: Permission denied", no compile ran), the run's head fail-fast cancelled every
+  # cmux-next fast tier check at 01:15:15Z, and each re-pin run read that as a failed fast tier, kept the pin on the
+  # pull request and moved its head (00:37Z, 01:10Z, 01:46Z) while the app FFI pin fell 124 min behind (bound 120).
+  if jq -e 'any(.[]; .conclusion == "failure" or .conclusion == "timed_out")' < <(printf '%s\n' "$runs") >/dev/null; then
     echo "the re-pin branch's head ${previous:0:12} has a failed cmux-next fast tier; its pin stays on the pull request"
     return 1
   fi

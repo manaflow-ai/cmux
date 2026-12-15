@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Read whether the kept Zig package cache is complete",
+  "plumbing": true,
+  "note": "zig-cache-kept.sh check: skips the restore over the Mac's kept ~/.cache/zig once a source archive of this key completed; tests/test_nightly_next_one_job.py"
+}

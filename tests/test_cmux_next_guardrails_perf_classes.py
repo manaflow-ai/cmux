@@ -9,6 +9,7 @@ the tree has. Every false-positive shape found in the tree when the rules were w
 Lane linux-guard (2026-12-06): CI runs these rules over the whole tree through scripts/cmux-next/main-thread-ratchet.py,
 so a change to them runs this suite. By hand: python3 -I tests/test_cmux_next_guardrails_perf_classes.py
 """
+import os
 import importlib.util
 from pathlib import Path
 import sys

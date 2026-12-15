@@ -61,7 +61,7 @@ def load(name: str, path: Path):
 
 counts = load("cmux_next_arch_counts", SCRIPTS / "arch_counts.py")
 ratchet = load("cmux_next_arch_ratchet_under_test", SCRIPTS / "arch-ratchet.py")
-guardrails = load("cmux_next_guardrails_under_test", SCRIPTS / "guardrails.py")
+guardrails = load("cmux_next_guardrails", SCRIPTS / "guardrails.py")
 
 STATEFUL = "public final class Store {\n    private var items: [String] = []\n    public init() {}\n}\n"
 MANIFEST = """// swift-tools-version: 6.2
