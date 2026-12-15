@@ -972,6 +972,19 @@ jobs:
             offline=(-skipPackageUpdates)
           fi
           rm -f "$stamp"
+          # Which route a download not in the seeded cache takes: the runner's
+          # HTTPS proxy when it is set and answers, else the direct line.
+          proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+          route=direct
+          if [ -n "$proxy" ]; then
+            hostport="${proxy#*://}"; hostport="${hostport%%/*}"
+            if /usr/bin/nc -z -G 2 "${hostport%:*}" "${hostport##*:}" >/dev/null 2>&1; then
+              route="proxy $hostport"
+            else
+              route="direct (proxy $hostport set but not answering)"
+            fi
+          fi
+          echo "resolve: downloads go $route" | tee "$IOS_DERIVED_DATA/logs/resolve-route.log"
           xcodebuild -workspace ios/cmux.xcworkspace \
             -scheme cmux-ios \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
