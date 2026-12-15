@@ -68,6 +68,16 @@ impl<'a> RecordHead<'a> {
             std::str::from_utf8(field).ok().filter(|s| !s.contains('\\') && !s.is_empty())
         };
         let host_seq = record_host_seq(body);
+        if let Some((seq, at, dir, kind)) = parse_canonical_prefix(body) {
+            return Some(Self {
+                seq,
+                at,
+                dir: text(dir)?,
+                kind: text(kind)?,
+                host_seq,
+                body: HeadBody::Line(body),
+            });
+        }
         // A `hostSeq` anywhere but last is not the daemon's field order.
         let head = body.get(..160).unwrap_or(body);
         let head = head.get(..MSG_KEY.0.find(head)?).unwrap_or_default();
@@ -168,27 +178,60 @@ fn record_head_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     rest.get(..len)
 }
 
+/// Parses 1..=19 ASCII digits followed by `,` directly into a `u64`, returning the value and
+/// the slice starting at the comma. 19 decimal digits cannot overflow `u64`.
+#[inline]
+fn parse_u64_before_comma(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let mut val = 0u64;
+    let mut digits = 0usize;
+    for &b in bytes {
+        if b.is_ascii_digit() {
+            if digits == 19 {
+                return None;
+            }
+            val = val * 10 + u64::from(b - b'0');
+            digits += 1;
+        } else if b == b',' && digits > 0 {
+            return Some((val, &bytes[digits..]));
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+/// Single-pass parser for the canonical daemon line prefix
+/// `{"seq":N,"at":N,"dir":"...","kind":"...","msg":...}`.
+/// Returns `None` for any other field order or escaped quotes so callers fall back safely.
+#[inline]
+fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
+    let rest = line.strip_prefix(b"{\"seq\":")?;
+    let (seq, rest) = parse_u64_before_comma(rest)?;
+    let rest = rest.strip_prefix(b",\"at\":")?;
+    let (at, rest) = parse_u64_before_comma(rest)?;
+    let rest = rest.strip_prefix(b",\"dir\":\"")?;
+    let dir_end = memchr::memchr(b'"', rest)?;
+    let dir = &rest[..dir_end];
+    let rest = rest[dir_end + 1..].strip_prefix(b",\"kind\":\"")?;
+    let kind_end = memchr::memchr(b'"', rest)?;
+    let kind = &rest[..kind_end];
+    rest[kind_end + 1..].strip_prefix(b",\"msg\":")?;
+    Some((seq, at, dir, kind))
+}
+
 /// The `seq` of one serialized record, read without parsing it: records are written
 /// `{"seq":N,...}`. None for a line that does not start that way; the caller parses it.
 pub(super) fn record_seq(line: &[u8]) -> Option<u64> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 19 || rest.get(digits) != Some(&b',') {
-        return None;
-    }
-    std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok()
+    Some(parse_u64_before_comma(rest)?.0)
 }
 
 /// The `at` of one serialized record, read without parsing it: `{"seq":N,"at":N,...`.
 fn record_at(line: &[u8]) -> Option<u64> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
-    let rest = rest.get(rest.iter().take_while(|b| b.is_ascii_digit()).count()..)?;
+    let (_, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"at\":")?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 19 || rest.get(digits) != Some(&b',') {
-        return None;
-    }
-    std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok()
+    Some(parse_u64_before_comma(rest)?.0)
 }
 
 /// The `hostSeq` of one serialized record, read without parsing it: the daemon writes it last
@@ -201,7 +244,30 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
     }
     let (rest, number) = rest.split_at(rest.len() - digits);
     rest.strip_suffix(b",\"hostSeq\":")?;
-    std::str::from_utf8(number).ok()?.parse().ok()
+    let mut val = 0u64;
+    for &b in number {
+        val = val * 10 + u64::from(b - b'0');
+    }
+    Some(val)
+}
+
+/// Internal single-pass `(seq, dir, kind)` head parser without incrementing `HEADS_READ`.
+#[inline]
+pub(super) fn parse_line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
+    if let Some((seq, _, dir, kind)) = parse_canonical_prefix(line) {
+        return Some((seq, dir, kind));
+    }
+    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+}
+
+/// Extracts `(seq, dir, kind)` in one pass for canonical daemon lines, falling back per field
+/// only on non-canonical shapes so reverse scans never re-scan the prefix multiple times.
+#[inline]
+pub(super) fn line_head_parts(line: &[u8]) -> (Option<u64>, Option<&[u8]>, Option<&[u8]>) {
+    if let Some((seq, _, dir, kind)) = parse_canonical_prefix(line) {
+        return (Some(seq), Some(dir), Some(kind));
+    }
+    (record_seq(line), record_dir(line), record_kind(line))
 }
 
 /// The `seq`, `dir` and `kind` of one serialized record, read without parsing it; None for a
@@ -210,7 +276,7 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
 pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
     #[cfg(test)]
     HEADS_READ.with(|n| n.set(n.get() + 1));
-    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+    parse_line_head(line)
 }
 
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
@@ -275,7 +341,7 @@ pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
             let filled = fill(file, &mut buf, from, want)?;
             let data = buf.get(..filled).unwrap_or_default();
             let body = data.strip_suffix(b"\n").unwrap_or(data);
-            if let Some(nl) = body.iter().rposition(|&b| b == b'\n') {
+            if let Some(nl) = memchr::memrchr(b'\n', body) {
                 if body.get(nl + 1..).and_then(record_seq).is_some_and(|seq| seq < before) {
                     return Ok(len);
                 }
@@ -290,11 +356,8 @@ pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
         for want in [HEAD, PROBE] {
             let filled = fill(file, &mut buf, pos, want)?;
             let data = buf.get(..filled).unwrap_or_default();
-            let start = if pos == 0 {
-                Some(0)
-            } else {
-                data.iter().position(|&b| b == b'\n').map(|nl| nl + 1)
-            };
+            let start =
+                if pos == 0 { Some(0) } else { memchr::memchr(b'\n', data).map(|nl| nl + 1) };
             // A line that starts in the head but whose header runs past it reads again whole.
             let seq = start.and_then(|start| data.get(start..)).and_then(record_seq);
             found = start.map(|start| (start, seq, data.len()));
@@ -381,8 +444,7 @@ pub(super) fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
                 break;
             }
             if newline.is_none() {
-                newline =
-                    buf.get(at..).and_then(|b| b.iter().position(|&b| b == b'\n')).map(|i| at + i);
+                newline = buf.get(at..).and_then(|b| memchr::memchr(b'\n', b)).map(|i| at + i);
             }
         }
         let Some(start) = newline.map(|nl| nl + 1).filter(|start| *start < buf.len()) else {
@@ -436,45 +498,57 @@ pub(super) fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
     if end <= floor {
         return Ok(());
     }
-    // The blocks of a line whose start is in an earlier block, newest first: each block is read
-    // and scanned once, so a line of many megabytes costs its length, not its length squared.
-    let mut carry: Vec<Vec<u8>> = Vec::new();
-    let joined = |head: &[u8], carry: &mut Vec<Vec<u8>>| {
-        let mut line = head.to_vec();
-        for piece in carry.drain(..).rev() {
-            line.extend_from_slice(&piece);
-        }
-        line
-    };
+    // Reuse one block buffer, one flat carry buffer (segments stored newest-first with lengths),
+    // and one assembled-line buffer so scanning multi-megabyte logs makes zero per-block or
+    // per-straddling-line allocations while staying O(line_len) for multi-block lines.
+    let mut block = vec![0u8; (end - floor).min(BLOCK) as usize];
+    let mut carry_buf: Vec<u8> = Vec::new();
+    let mut carry_lens: Vec<usize> = Vec::new();
+    let mut line_buf: Vec<u8> = Vec::new();
+    let join_into =
+        |head: &[u8], carry_buf: &mut Vec<u8>, carry_lens: &mut Vec<usize>, out: &mut Vec<u8>| {
+            out.clear();
+            out.reserve(head.len() + carry_buf.len());
+            out.extend_from_slice(head);
+            let mut pos = carry_buf.len();
+            for &piece_len in carry_lens.iter().rev() {
+                pos -= piece_len;
+                out.extend_from_slice(&carry_buf[pos..pos + piece_len]);
+            }
+            carry_buf.clear();
+            carry_lens.clear();
+        };
     while end > floor {
         let start = end.saturating_sub(BLOCK).max(floor);
-        let mut block = vec![0u8; (end - start) as usize];
+        let chunk_len = (end - start) as usize;
+        let slice = &mut block[..chunk_len];
         file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut block)?;
-        let mut cut = block.len();
-        while let Some(newline) =
-            block.get(..cut).unwrap_or_default().iter().rposition(|&b| b == b'\n')
-        {
-            let head = block.get(newline + 1..cut).unwrap_or_default();
-            let whole;
-            let line = if carry.is_empty() {
+        file.read_exact(slice)?;
+        let mut cut = chunk_len;
+        while let Some(newline) = memchr::memrchr(b'\n', &slice[..cut]) {
+            let head = &slice[newline + 1..cut];
+            let line = if carry_lens.is_empty() {
                 head
             } else {
-                whole = joined(head, &mut carry);
-                whole.as_slice()
+                join_into(head, &mut carry_buf, &mut carry_lens, &mut line_buf);
+                line_buf.as_slice()
             };
             if !line.iter().all(u8::is_ascii_whitespace) && !visit(line) {
                 return Ok(());
             }
             cut = newline;
         }
-        block.truncate(cut);
-        carry.push(block);
+        if cut > 0 {
+            carry_buf.extend_from_slice(&slice[..cut]);
+            carry_lens.push(cut);
+        }
         end = start;
     }
-    let line = joined(&[], &mut carry);
-    if !line.iter().all(u8::is_ascii_whitespace) {
-        visit(&line);
+    if !carry_lens.is_empty() {
+        join_into(&[], &mut carry_buf, &mut carry_lens, &mut line_buf);
+        if !line_buf.iter().all(u8::is_ascii_whitespace) {
+            visit(&line_buf);
+        }
     }
     Ok(())
 }

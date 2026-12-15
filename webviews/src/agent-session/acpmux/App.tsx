@@ -1,4 +1,5 @@
 import { loginTerminal } from "./loginTerminal";
+import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -212,6 +213,7 @@ import {
 import {
   createPaneQueryClient,
   harnessCatalogKey,
+  rereadHarnesses,
   useHarnessCatalog,
   useHarnessesListed,
   type HarnessCatalogSource,
@@ -735,6 +737,7 @@ import {
   boundFamilyRoutes,
   harnessAuthStates,
   isHarnessUnsigned,
+  listedHarnessesKey,
   shortUnsignedBrand,
   signedOutHarnesses,
 } from "./signIn";
@@ -2237,7 +2240,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's folder, where a login terminal opens.
   const cwdRef = useRef(snapshot.summary?.cwd);
   cwdRef.current = snapshot.summary?.cwd;
+  const loginCatalog = useRef(pickerState.catalog);
+  loginCatalog.current = pickerState.catalog;
+  // A Log In's terminal is followed until the harness reads signed in or lists models, each look
+  // re-reading the lists (acpmux re-probes a harness whose sign-in files changed), then auth is
+  // read at once: a login in a split beside the composer never takes the pane's focus.
+  const followLogin = useCallback(
+    (harness: string) =>
+      watchLogin(harness, {
+        check: async (id) => {
+          const { health } = await readHarnessHealth({ id, refresh: true });
+          await rereadHarnesses(queryClient).catch(() => undefined);
+          return health ?? undefined;
+        },
+        listed: (id) =>
+          loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
+        signedIn: recheckAuth,
+      }),
+    [readHarnessHealth, recheckAuth, queryClient],
+  );
+  const openLogIn = useCallback(
+    (harness: string, login: string) => {
+      healthStale.current = true;
+      followLogin(harness);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+    },
+    [followLogin],
+  );
   const signedOutRechecked = useRef(0);
+  // A sign-in in any terminal re-probes its harness, which then lists models: read the rows again.
+  const listedKey = listedHarnessesKey(pickerState.catalog);
   useEffect(() => {
     const client = directClient.current;
     // A read matching what the pane holds keeps its objects: each new copy redrew the whole pane,
@@ -2263,7 +2295,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, listedKey]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(
@@ -2458,17 +2490,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           () => callNative("action.run", { id: CONNECT_ACTIONS.cloudSignIn }),
         ).catch(() => undefined);
       },
-      logIn: (_harness, login) => {
-        healthStale.current = true;
-        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
-      },
-      openLogIn: (_harness, login) => {
-        healthStale.current = true;
-        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
-          () => true,
-          () => false,
-        );
-      },
+      logIn: (harness, login) => void openLogIn(harness, login),
+      openLogIn,
     }),
     [
       signedOut,
@@ -2484,6 +2507,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       healthRecheck,
       authObservation,
       snapshot.summary?.cwd,
+      openLogIn,
     ],
   );
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
@@ -2529,6 +2553,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             // terminal tab on this click; coming back to the chat checks the harnesses again.
             logIn: (harness) => {
               healthStale.current = true;
+              followLogin(harness);
               return openAccountLogin(
                 healthRowsRef.current,
                 catalogRef.current,
@@ -2539,7 +2564,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth],
+    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.

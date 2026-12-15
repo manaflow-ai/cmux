@@ -26,7 +26,7 @@ fn muse_signs_in_with_the_official_cli() {
 
 #[test]
 fn deepseek_opens_dsh_web_sign_in() {
-    assert_eq!(super::builtin_login("deepseek"), Some("dsh web"));
+    assert_eq!(super::builtin_login("deepseek"), Some("dsh web --port 0"));
 }
 
 /// Cursor found on PATH (no profile) still shows a Sign In: its CLI's own login.
@@ -473,6 +473,8 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
         ("openclaw", "openclaw onboard"),
         ("gemini", "gemini"),
         ("copilot", "copilot login"),
+        // Prime Agent signs in from its own app's /login (it names no login command).
+        ("prime", "prime-agent"),
     ] {
         assert_eq!(super::builtin_login(family), Some(command), "{family}");
     }

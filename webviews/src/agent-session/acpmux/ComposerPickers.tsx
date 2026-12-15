@@ -30,6 +30,7 @@ import {
   loadResolvedAlias,
   loadResolvedDefaults,
   modelIdName,
+  ownModelName,
   rememberResolvedAlias,
   rememberResolvedDefault,
   resolvedModel,
@@ -1115,7 +1116,7 @@ export function ComposerPickers({
   // name read off the id ("Opus 5.5").
   // A v2 chat's own name for its model is the bridge's, often the id again (cloudV2.ts `cloudV2ModelName`).
   const ownName =
-    model?.name && model.name !== model.id
+    model?.name && ownModelName(model.id, model.name)
       ? isCloudV2Chat(summary)
         ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
         : model.name
@@ -3273,6 +3274,7 @@ const SHORT_LEVEL_KEYS: Record<string, StringKey> = {
   medium: "effort.short.medium",
   high: "effort.short.high",
   xhigh: "effort.short.xhigh",
+  "extra-high": "effort.short.xhigh",
   max: "effort.short.max",
 };
 
