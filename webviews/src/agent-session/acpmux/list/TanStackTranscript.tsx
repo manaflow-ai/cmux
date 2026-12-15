@@ -95,6 +95,7 @@ import { useTranscriptView } from "../conversation/transcriptView";
 import { viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
+import { pageScrollQuiet } from "../scrollQuiet";
 import { ReservePlanner } from "./reservePlanner";
 import { useListArrivals } from "./useListArrivals";
 import { KeepFrom, SeenRows, unloadedTurns } from "./useListClient";
@@ -901,18 +902,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
       const measuredId = element.getAttribute("data-row-id");
       if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
-      return body + gapBelow;
+      return body;
     },
     [estimate.heights, estimateGaps, measuredGaps, sessionId],
   );
 
   const estimateRowSize = useCallback(
-    (index: number) => {
-      const body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
-      const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
-      return body + gapBelow;
-    },
-    [estimate.heights, estimateGaps],
+    (index: number) => (index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56),
+    [estimate.heights],
+  );
+
+  const getRowGap = useCallback(
+    (index: number) => (index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0),
+    [estimateGaps],
   );
 
   const getRowKey = useCallback((index: number) => `${sessionId ?? ""}:${rows[index]?.id ?? index}`, [sessionId, rows]);
@@ -952,6 +954,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     estimateSize: estimateRowSize,
     getItemKey: getRowKey,
     itemKeyVersion,
+    getItemGap: getRowGap,
     measureElement: measureRowElement,
     followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
@@ -1718,10 +1721,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     checkOlder,
   ]);
 
-  // Compensate `scrollTop` when `olderRoomPx` changes without an edge-key change (e.g. `promptIndex`
-  // or `canLoadOlder` settling without prepending rows). Always anchor from the absolute visible row
-  // (`pinnedAnchorRef ?? readingAnchorRef`) or pre-clamp `lastScrollTopRef`, never from post-clamp
-  // `el.scrollTop + deltaOlder`, so Chromium spacer clamping can never double-subtract and teleport.
+  // Keep the reader's place when only the older room changes (a page that settles its reserve without new rows) and
+  // when a pinned anchor (an open or a jump that landed) holds its row. Nothing else here moves the offset: a row that
+  // changes size is corrected by the list's resize rule as it is measured, and a page that lands is re-anchored by
+  // virtual-core from the live offset (useChatVirtualizer). A second pass from a snapshot taken at the commit corrected
+  // those again: a ResizeObserver correction moves `scrollTop` between commits, after the snapshot's rows were read,
+  // so every such resize moved the view twice (the scroll-up duress gate, WebKit: 79 reversals, up to 3256 px).
   useLayoutEffect(() => {
     const prev = prevAppliedOlderRef.current;
     prevAppliedOlderRef.current = { sessionId, room: olderRoomPx };
@@ -1737,67 +1742,81 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       lastId: rows.at(-1)?.id,
       length: rows.length,
     };
-    if (prev.sessionId !== sessionId) return;
-    const deltaOlder = olderRoomPx - prev.room;
-    if (Math.abs(deltaOlder) <= 0.5) return;
-    const pendingClamp = pendingClampRetryRef.current;
-    if (pendingClamp && pendingClamp.sessionId === sessionId) {
-      const clampAnchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
-      const clampIdx = clampAnchor ? rowIndexOf(rows, clampAnchor.rowId) : undefined;
-      if (clampAnchor && clampIdx !== undefined) {
-        const measurements = virtualApi.getMeasurements();
-        const item = clampIdx < measurements.length ? measurements[clampIdx] : undefined;
-        if (item) {
+    const deltaOlder = prev.sessionId === sessionId ? olderRoomPx - prev.room : 0;
+    const olderChanged = Math.abs(deltaOlder) > 0.5;
+    if (olderChanged) {
+      const pendingClamp = pendingClampRetryRef.current;
+      if (pendingClamp && pendingClamp.sessionId === sessionId) {
+        const clampAnchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
+        const clampIdx = clampAnchor ? rowIndexOf(rows, clampAnchor.rowId) : undefined;
+        if (clampAnchor && clampIdx !== undefined) {
+          const measurements = virtualApi.getMeasurements();
+          const item = clampIdx < measurements.length ? measurements[clampIdx] : undefined;
+          if (item) {
+            pendingClampRetryRef.current = {
+              sessionId,
+              targetTop: Math.max(olderRoomPx, item.start - holdOffsetRef.current - clampAnchor.screenY),
+            };
+          }
+        } else if (!edgeKeysChanged) {
           pendingClampRetryRef.current = {
             sessionId,
-            targetTop: Math.max(olderRoomPx, item.start - holdOffsetRef.current - clampAnchor.screenY),
+            targetTop: Math.max(olderRoomPx, pendingClamp.targetTop + deltaOlder),
           };
         }
-      } else if (!edgeKeysChanged) {
-        pendingClampRetryRef.current = {
-          sessionId,
-          targetTop: Math.max(olderRoomPx, pendingClamp.targetTop + deltaOlder),
-        };
       }
     }
-    if (released || pendingScroll || followingRef.current || pendingRailJumpRef.current || draggingThumbRef.current)
-      return;
-    // A page landed or rows were trimmed: virtual-core re-anchored the row at the offset already, from the new
-    // measurements, room included (`setOptions`, anchorTo "end"), and wrote or held that move. A second write here
-    // from `readingAnchorRef` landed a wheel step late: that anchor is read at the last scroll event, and a wheel
-    // step moves `scrollTop` a frame before its scroll event, so the write undid the reader's newest step (the
-    // scroll-up duress gate: "drift -30 wheel -30 (write anchor 30)"; Leo, 2026-12-15, "it snaps back a tiny bit").
-    // A pinned anchor (an open or a jump that landed, cleared by the reader's first scroll) was placed by code, not
-    // read a frame late, so it still holds its row where it put it.
-    const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
-    if (edgeKeysChanged && !pinned) return;
+
+    const now = performance.now();
+    const canAdjust =
+      prev.sessionId === sessionId &&
+      !released &&
+      !pendingScroll &&
+      !followingRef.current &&
+      !pendingRailJumpRef.current &&
+      !draggingThumbRef.current &&
+      !activeGlideRef.current &&
+      now >= resizingUntilRef.current &&
+      now >= disclosureOpenUntilRef.current &&
+      now >= openAtSettleUntilRef.current &&
+      rows.length > 0;
     const el = scroller.current;
-    if (!el || el.clientHeight <= 0 || rows.length === 0) return;
-    const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
-    const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
-    const ceiling = Math.max(olderRoomPx, totalH - newerRoomRef.current - viewH);
-    const pinnedIdx = pinned ? rowIndexOf(rows, pinned.rowId) : undefined;
-    const pinnedItem = pinnedIdx !== undefined ? virtualApi.getMeasurements()[pinnedIdx] : undefined;
-    // Only the room moved, so every row moved by `deltaOlder`: move the offset by exactly that from where the reader
-    // is now. `el.scrollTop` is now unless the browser clamped it to a shorter end, where the last offset that was
-    // not clamped stands for it (Chromium clamps before this effect; that double-subtracted once and teleported).
-    const live = el.scrollTop;
-    const clamped = live >= el.scrollHeight - viewH - 0.5 && lastScrollTopRef.current > live + 0.5;
-    const nextTop = Math.max(
-      olderRoomPx,
-      Math.min(
-        ceiling,
-        pinned && pinnedItem
-          ? pinnedItem.start - holdOffsetRef.current - pinned.screenY
-          : (clamped ? lastScrollTopRef.current : live) + deltaOlder,
-      ),
-    );
-    if (Math.abs(el.scrollTop - nextTop) <= 0.5) return;
-    const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
-    applySubpixelLift(landed - nextTop);
-    const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
-    virtualApi.syncOffset(synced);
-    minimapPlaced.current?.(nextTop);
+
+    if (canAdjust && el && el.clientHeight > 0 && !userScrollIntent(el).isScrollbarDragging()) {
+      const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
+      const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
+      const ceiling = Math.max(olderRoomPx, totalH - newerRoomRef.current - viewH);
+      const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
+      let nextTop: number | undefined;
+      if (pinned && olderChanged) {
+        const pinnedIdx = rowIndexOf(rows, pinned.rowId);
+        if (pinnedIdx !== undefined) {
+          const measurements = virtualApi.getMeasurements();
+          const item = pinnedIdx < measurements.length ? measurements[pinnedIdx] : undefined;
+          if (item) {
+            nextTop = Math.max(olderRoomPx, Math.min(ceiling, item.start - holdOffsetRef.current - pinned.screenY));
+          }
+        }
+      } else if (olderChanged && !edgeKeysChanged) {
+        // Only the room moved, so every row moved by `deltaOlder`: move the offset by exactly that from where the
+        // reader is now. Not from `readingAnchorRef`: it is read at the last scroll event, and a wheel step moves
+        // `scrollTop` a frame before its scroll event, so a write from it undid the reader's newest step (the scroll-up
+        // duress gate: "drift -30 wheel -30 (write anchor 30)"; Leo, 2026-12-15, "it snaps back a tiny bit"). When
+        // edge keys changed, virtual-core re-anchored the row at the offset already, room included (`setOptions`,
+        // anchorTo "end"). `el.scrollTop` is now unless the browser clamped it to a shorter end, where the last offset
+        // that was not clamped stands for it.
+        const live = el.scrollTop;
+        const clamped = live >= el.scrollHeight - viewH - 0.5 && lastScrollTopRef.current > live + 0.5;
+        nextTop = Math.max(olderRoomPx, Math.min(ceiling, (clamped ? lastScrollTopRef.current : live) + deltaOlder));
+      }
+      if (nextTop !== undefined && Math.abs(el.scrollTop - nextTop) > 0.5) {
+        const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
+        applySubpixelLift(landed - nextTop);
+        const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
+        virtualApi.syncOffset(synced);
+        minimapPlaced.current?.(nextTop);
+      }
+    }
   }, [
     sessionId,
     olderRoomPx,
@@ -2213,6 +2232,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (Math.abs(delta) > 0.5) scrollLeadRef.current = { delta, at: now };
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
+        pageScrollQuiet()?.scrolled();
         // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
         // scrollbar-thumb drag scrub freely across the full track.
         if (!draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
@@ -2289,9 +2309,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         setBehind(nextBehind);
       }
 
-      if (!fromScrollEvent || clampedOlder || clampedNewer) {
-        minimapPlaced.current?.(top);
-      }
+      // The rail's band follows every scroll from the offset read above: no second layout read here.
+      minimapPlaced.current?.(top);
       if (reservePlanner.noteUnder(followingRef.current ? undefined : Math.max(0, top - olderRoomRef.current))) {
         setReserveTick((t) => t + 1);
       }
@@ -2466,6 +2485,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       resizeRestorePendingRef.current = false;
       openAtSettleUntilRef.current = 0;
       adapter.noteMove(true);
+      pageScrollQuiet()?.scrolled();
       const viewH = clientH > 0 ? clientH : lastClientSizeRef.current.h;
       if (px < 0) {
         scrollIntentDirRef.current = "up";

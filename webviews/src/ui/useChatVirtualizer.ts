@@ -26,6 +26,10 @@ export type ChatVirtualizerOptions = {
   initialRect?: Rect;
   /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
   itemKeyVersion?: string | number;
+  /** Trailing inter-row gap (px) added to each item's body height; tracked separately so cached sizes stay accurate when zero-height dividers (DATE, SINCE_DIVIDER) are inserted, moved, or removed. */
+  getItemGap?: (index: number) => number;
+  /** Token whose identity changes whenever `getItemGap` may return different values. */
+  itemGapToken?: unknown;
   onProgrammaticWrite?: (landed: number) => void;
 };
 
@@ -131,6 +135,61 @@ function refreshItemSizesInInstance(
   }
 }
 
+/// The count and key version the virtualizer last re-anchored against, and the instance (set after each commit): when
+/// either changes, the element's offset is read in before `setOptions` re-anchors (`useChatVirtualizer`).
+class AnchorInputs {
+  instance: Virtualizer<HTMLDivElement, Element> | null = null;
+  /// The offset observer's report for a scroll (`observeElementOffset` below), while it is attached.
+  report: ((offset: number) => void) | null = null;
+  constructor(
+    private count: number,
+    private version: string | number | undefined,
+  ) {}
+
+  readBeforeReanchor(count: number, version: string | number | undefined) {
+    if (count === this.count && version === this.version) return;
+    this.count = count;
+    this.version = version;
+    if (this.instance) readOffsetIn(this.instance, this.report);
+  }
+}
+
+/// Updates cached row sizes after a gap changes for a keyed row. This runs after React commits so
+/// TanStack's cache is never mutated while options are being read during render. A row wholly above the offset moves
+/// the offset with its gap in the same pass (the list's rule, `adjustsScrollOnResize`): nothing native anchors it, and
+/// with the rule off every page that landed while the reader scrolled up moved the rows in view by one gap (the
+/// scroll-up duress gate, WebKit: three -22.75 px frames with no offset write). The element's offset is read in first,
+/// since a wheel step may have moved it since the last scroll event.
+function syncGapSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  count: number,
+  getItemKey: (index: number) => string | number,
+  getItemGap: (index: number) => number,
+  bakedGaps: Map<VirtualItem["key"], number>,
+  report: ((offset: number) => void) | null,
+): void {
+  const prevOnChange = instance.options.onChange;
+  if (prevOnChange) instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  readOffsetIn(instance, report);
+  try {
+    let changed = false;
+    for (let index = 0; index < count; index += 1) {
+      const key = getItemKey(index);
+      const oldGap = bakedGaps.get(key);
+      const oldSize = instance.itemSizeCache.get(key);
+      if (oldGap === undefined || oldSize === undefined) continue;
+      const nextGap = getItemGap(index);
+      if (nextGap === oldGap) continue;
+      bakedGaps.set(key, nextGap);
+      instance.resizeItem(index, Math.max(0, oldSize + (nextGap - oldGap)));
+      changed = true;
+    }
+    if (changed) freshMeasurements(instance);
+  } finally {
+    instance.options.onChange = prevOnChange;
+  }
+}
+
 class StableKeyHolder {
   private version: string | number | undefined;
   private box: { read: (index: number) => string | number };
@@ -185,6 +244,9 @@ export function adjustsScrollOnResize(
 export type ResizeTraceEntry = {
   at: number;
   index: number;
+  key: VirtualItem["key"];
+  live?: number;
+  hold?: number;
   first: boolean;
   start: number;
   size: number;
@@ -215,6 +277,9 @@ export function resizeMovesScroll(
     trace.push({
       at: performance.now(),
       index: item.index,
+      key: item.key,
+      live: instance.scrollElement?.scrollTop,
+      hold: (instance as unknown as { _holdOffset?: number })._holdOffset,
       first,
       start: item.start,
       size: item.size,
@@ -254,16 +319,49 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const offsetReadRef = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
+  const bakedGapsRef = useRef(new Map<VirtualItem["key"], number>());
+  const gapStateRef = useRef<{
+    initialized: boolean;
+    token: unknown;
+    count: number;
+    keyVersion: string | number | undefined;
+  }>({
+    initialized: false,
+    token: undefined,
+    count: -1,
+    keyVersion: undefined,
+  });
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
+  // A page that lands or a trim changes the count or the keys, and virtual-core re-anchors the row at the offset in
+  // this render (`setOptions`, anchorTo "end"). It reads the offset from the last scroll event, which a wheel step that
+  // moved `scrollTop` since has not sent yet: the re-anchor then dropped that step, and the rows jumped back by it
+  // (the scroll-up duress gate, Chromium: "drift -319 wheel -342" as an older page landed). Read the element's offset
+  // in first, only on those renders: one `scrollTop` read a page.
+  const [anchorInputs] = useState(() => new AnchorInputs(options.count, options.itemKeyVersion));
+  anchorInputs.readBeforeReanchor(options.count, options.itemKeyVersion);
   const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
+  const estimateSize = options.getItemGap
+    ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
+    : options.estimateSize;
+  const measureElement = options.getItemGap
+    ? (element: Element, _entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
+        const body = options.measureElement(element);
+        const index = instance.indexFromElement(element);
+        const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
+        if (index >= 0 && index < instance.options.count) {
+          bakedGapsRef.current.set(instance.options.getItemKey(index), gap);
+        }
+        return body + gap;
+      }
+    : options.measureElement;
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
-    estimateSize: options.estimateSize,
+    estimateSize,
     getItemKey,
     // A size change above the offset is corrected by writing `scrollOffset + delta`, and `scrollOffset` is what the last
     // scroll event said. A wheel step moves `scrollTop` at once but its scroll event comes in the next frame, after
@@ -277,7 +375,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         queueMicrotask(() => (offsetReadRef.current = false));
         readOffsetIn(instance, readOffsetRef.current);
       }
-      return options.measureElement(element);
+      return measureElement(element, _entry, instance);
     },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
@@ -301,10 +399,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const reportOffset = (offset: number, scrolling: boolean) => cb(offset, scrolling);
       syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
       readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      anchorInputs.report = readOffsetRef.current;
       const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        anchorInputs.report = null;
         cleanup?.();
       };
     },
@@ -327,6 +427,30 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = resizeMovesScroll;
   }, [virtualizer]);
 
+  useLayoutEffect(() => {
+    const getItemGap = options.getItemGap;
+    if (!getItemGap) return;
+    const state = gapStateRef.current;
+    const changed =
+      state.initialized &&
+      (state.token !== options.itemGapToken ||
+        state.count !== options.count ||
+        state.keyVersion !== options.itemKeyVersion);
+    state.initialized = true;
+    state.token = options.itemGapToken;
+    state.count = options.count;
+    state.keyVersion = options.itemKeyVersion;
+    if (changed)
+      syncGapSizesInInstance(
+        virtualizer,
+        options.count,
+        getItemKey,
+        getItemGap,
+        bakedGapsRef.current,
+        readOffsetRef.current,
+      );
+  }, [virtualizer, options.getItemGap, options.itemGapToken, options.count, options.itemKeyVersion, getItemKey]);
+
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
   useLayoutEffect(() => {
@@ -340,11 +464,15 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);
     }
+    for (const key of bakedGapsRef.current.keys()) {
+      if (!live.has(key)) bakedGapsRef.current.delete(key);
+    }
   }, [virtualizer, options.count, getItemKey]);
 
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
     latestRef.current = virtualizer;
+    anchorInputs.instance = virtualizer;
   });
 
   const [api] = useState<ChatVirtualizerApi>(() => ({

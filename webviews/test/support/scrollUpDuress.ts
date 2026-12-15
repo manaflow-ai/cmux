@@ -38,7 +38,15 @@ const lead: PapercutStep[] = log.events.map((event) => [
 ]);
 const prompts = log.events.filter((event) => event.kind === "user_message").length + 1;
 
-export type DuressFrame = { drift: number | null; wheel: number; readAt: number; why?: string };
+export type DuressFrame = {
+  drift: number | null;
+  wheel: number;
+  readAt: number;
+  why?: string;
+  room?: number;
+  top?: number;
+  anchor?: string | null;
+};
 
 /** A frame's unexplained move, by kind: `reversal` against the wheel, `jump` with it or in a quiet frame. */
 export function judgeFrames(frames: DuressFrame[], limit = 1) {
@@ -166,6 +174,27 @@ export async function runDuress(engine: BrowserType, name: string) {
         // installs its own resize rule, and the gate measures the app's.
         (globalThis as Record<string, unknown>).__cmuxScrollTrace = [];
       });
+      // DURESS_STACKS=1: the call stack of each offset write to the chat scroller, to tell its writers apart.
+      if (process.env.DURESS_STACKS)
+        await page.addInitScript(() => {
+          const stacks: { at: number; stack: string }[] = [];
+          (globalThis as Record<string, unknown>).__duressStacks = stacks;
+          const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+          Object.defineProperty(Element.prototype, "scrollTop", {
+            configurable: true,
+            get(this: Element) {
+              return own.get!.call(this);
+            },
+            set(this: Element, value: number) {
+              if (this.classList.contains("acpmux-scroll") && stacks.length < 20_000)
+                stacks.push({
+                  at: performance.now(),
+                  stack: (new Error().stack ?? "").split("\n").slice(2, 9).join(" <- "),
+                });
+              own.set!.call(this, value);
+            },
+          });
+        });
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const view = (await page.locator(".acpmux-scroll").boundingBox())!;
@@ -202,19 +231,66 @@ export async function runDuress(engine: BrowserType, name: string) {
         const holder = globalThis as unknown as {
           __cmuxScrollTrace: { writer: string; from: number; to: number; at: number }[];
         };
-        return { writes: holder.__cmuxScrollTrace.splice(0) };
-      })) as { writes: { writer: string; from: number; to: number; at: number }[] };
+        const stacks = (globalThis as unknown as { __duressStacks?: { at: number; stack: string }[] }).__duressStacks;
+        const resizes = (
+          globalThis as unknown as {
+            __cmuxResizeTrace?: {
+              at: number;
+              index: number;
+              key: string;
+              live?: number;
+              hold?: number;
+              start: number;
+              size: number;
+              delta: number;
+              offset: number;
+              adjusted: boolean;
+            }[];
+          }
+        ).__cmuxResizeTrace;
+        return {
+          writes: holder.__cmuxScrollTrace.splice(0),
+          stacks: stacks ? stacks.splice(0) : [],
+          resizes: resizes ? resizes.splice(0) : [],
+        };
+      })) as {
+        writes: { writer: string; from: number; to: number; at: number }[];
+        stacks: { at: number; stack: string }[];
+        resizes: {
+          at: number;
+          index: number;
+          key: string;
+          live?: number;
+          hold?: number;
+          start: number;
+          size: number;
+          delta: number;
+          offset: number;
+          adjusted: boolean;
+        }[];
+      };
       let since = -Infinity;
       for (const sample of trace.samples) {
         const inFrame = <T extends { at: number }>(list: T[]) =>
           list.filter((each) => each.at > since && each.at <= sample.readAt);
         const why = inFrame(causes.writes).map((each) => `write ${each.writer} ${(each.to - each.from).toFixed(2)}`);
+        why.push(...inFrame(causes.stacks).map((each) => `at ${each.stack.replace(/\s+/g, " ")}`));
+        // DURESS_RULE=anchor (the list's own rule, so nothing changes) also records each size change in the frame.
+        why.push(
+          ...inFrame(causes.resizes).map(
+            (each) =>
+              `resize #${each.index} ${String(each.key).split(":").at(-1)} ${each.delta.toFixed(2)} at ${(each.start - each.offset).toFixed(0)}..${(each.start + each.size - each.offset).toFixed(0)}${each.adjusted ? " moved" : ""} off ${each.offset.toFixed(0)} live ${each.live?.toFixed(0)} hold ${each.hold?.toFixed(0)}`,
+          ),
+        );
         since = sample.readAt;
         frames.push({
           drift: sample.drift,
           wheel: sample.wheelPixels,
           readAt: sample.readAt,
-          why: why.slice(0, 6).join("; "),
+          why: why.slice(0, 16).join("; "),
+          room: sample.room,
+          anchor: sample.anchorId,
+          top: sample.scrollTop,
         });
       }
       topPosInSet = await page.evaluate(() =>
@@ -251,7 +327,7 @@ export async function runDuress(engine: BrowserType, name: string) {
     console.log(`transcript-scroll-up-duress ${JSON.stringify(summary)}`);
     for (const jump of jumps.slice(0, 20))
       console.log(
-        `transcript-scroll-up-duress ${name} ${jump.kind} frame ${jump.frame} drift ${jump.drift.toFixed(2)} wheel ${jump.wheel.toFixed(2)} (${frames[jump.frame]?.why || "no offset write in frame"})`,
+        `transcript-scroll-up-duress ${name} ${jump.kind} frame ${jump.frame} drift ${jump.drift.toFixed(2)} wheel ${jump.wheel.toFixed(2)} (${frames[jump.frame]?.why || "no offset write in frame"}) anchor ${frames[jump.frame]?.anchor} room ${frames[jump.frame - 1]?.room}>${frames[jump.frame]?.room} top ${Math.round(frames[jump.frame - 1]?.top ?? 0)}>${Math.round(frames[jump.frame]?.top ?? 0)}`,
       );
     // The position-error trace, one value a frame (null: the anchor left the view), for the before/after plot.
     if (process.env.DURESS_TRACE)

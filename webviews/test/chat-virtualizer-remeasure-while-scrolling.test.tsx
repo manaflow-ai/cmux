@@ -160,20 +160,16 @@ test("jump-to-latest stays pinned when an offscreen row refreshes its size", asy
   expect(latestRow).not.toBeNull();
   expect(element.querySelector('[data-index="0"]')).toBeNull();
 
-  // Native scroll anchoring has already carried the viewport down by the height delta. The
-  // replacement must update placement without a second correction to that jump-to-latest offset.
+  // The scroller sets `overflow-anchor: none` and WebKit has no scroll anchoring, so nothing native carries the
+  // viewport when a row above grows: the list moves the offset by the change itself, once, and the latest row stays.
   drawn[0] = 420;
-  const nativeAdjustedLatest = latest + (drawn[0]! - 48);
   act(() => {
-    element.scrollTop = nativeAdjustedLatest;
-    element.dispatchEvent(new window.Event("scroll"));
-    api.syncOffset(nativeAdjustedLatest);
     api.refreshItemSizes([{ index: 0, size: drawn[0]! }]);
   });
 
   expect(api.getMeasurements()[0]!.size).toBe(420);
   expect(api.getMeasurements()[1]!.start).toBe(420);
-  expect(element.scrollTop).toBe(nativeAdjustedLatest);
+  expect(element.scrollTop).toBe(latest + (drawn[0]! - 48));
   expect(element.querySelector('[data-index="29"]')).toBe(latestRow);
   expect([...element.querySelectorAll("article")].every((row) => row.getBoundingClientRect().height >= 0)).toBe(true);
 });
