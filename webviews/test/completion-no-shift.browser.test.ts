@@ -39,12 +39,12 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
 await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
-const PAGE = "/__completion-no-shift.html";
-const HARNESS = "/__completion-no-shift.harness.js";
+  const PAGE = "/__completion-no-shift.html";
+  const HARNESS = "/__completion-no-shift.harness.js";
 
-/// The pane's transcript as App.tsx draws it for a chat at a detail level. Plain JS (no JSX), so Vite
-/// serves it from memory with no React transform. `window.__completion.show(rows, working, sync)`.
-const HARNESS_SOURCE = `
+  /// The pane's transcript as App.tsx draws it for a chat at a detail level. Plain JS (no JSX), so Vite
+  /// serves it from memory with no React transform. `window.__completion.show(rows, working, sync)`.
+  const HARNESS_SOURCE = `
 import { createElement as h } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -134,23 +134,23 @@ window.__completion = {
 };
 `;
 
-const harnessPlugin = (): Plugin => ({
-  name: "completion-no-shift-harness",
-  resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
-  load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
-  configureServer(server) {
-    server.middlewares.use(async (request, response, next) => {
-      if (request.url?.split("?")[0] !== PAGE) return next();
-      const html = await server.transformIndexHtml(
-        PAGE,
-        `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>completion no shift</title></head>` +
-          `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
-      );
-      response.setHeader("Content-Type", "text/html");
-      response.end(html);
-    });
-  },
-});
+  const harnessPlugin = (): Plugin => ({
+    name: "completion-no-shift-harness",
+    resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
+    load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (request.url?.split("?")[0] !== PAGE) return next();
+        const html = await server.transformIndexHtml(
+          PAGE,
+          `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>completion no shift</title></head>` +
+            `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
+        );
+        response.setHeader("Content-Type", "text/html");
+        response.end(html);
+      });
+    },
+  });
 
   setDefaultTimeout(120_000);
   const engines: [string, BrowserType][] = [];

@@ -2260,7 +2260,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (harness: string, login: string) => {
       healthStale.current = true;
       followLogin(harness);
-      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(
+        () => true,
+        () => false,
+      );
     },
     [followLogin],
   );
