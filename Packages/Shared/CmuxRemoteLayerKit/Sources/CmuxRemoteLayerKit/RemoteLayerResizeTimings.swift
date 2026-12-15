@@ -148,8 +148,13 @@ final class RemoteLayerResizeTimings {
 /// DEV switches that bring back the helper's earlier resize path, to compare the two in one build: names separated by
 /// commas in `CMUX_REMOTE_LAYER_TUNING` (or the arguments `--remote-layer-tuning NAMES`). Release builds read none.
 /// - `two-hops`: each size is drawn a main-queue turn after it is handled, never in the turn that delivered it.
+/// - `no-activity`: no user-initiated activity while a pane is connected (macOS may nap the helper: its window is never
+///   seen, so it counts as hidden).
+/// - `default-qos`: the channel's queue at the default QoS, not user-interactive.
 struct RemoteLayerResizeTuning: Equatable {
     var twoHops = false
+    var noActivity = false
+    var defaultQoS = false
 
     static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment,
                                 arguments: [String] = CommandLine.arguments) -> RemoteLayerResizeTuning {
@@ -158,7 +163,8 @@ struct RemoteLayerResizeTuning: Equatable {
             ?? arguments.firstIndex(of: "--remote-layer-tuning").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             ?? ""
         let set = Set(names.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
-        return RemoteLayerResizeTuning(twoHops: set.contains("two-hops"))
+        return RemoteLayerResizeTuning(twoHops: set.contains("two-hops"), noActivity: set.contains("no-activity"),
+                                       defaultQoS: set.contains("default-qos"))
         #else
         return RemoteLayerResizeTuning()
         #endif

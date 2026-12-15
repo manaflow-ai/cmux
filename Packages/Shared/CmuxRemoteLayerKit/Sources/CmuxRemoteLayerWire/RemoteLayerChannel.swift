@@ -64,8 +64,9 @@ public final class RemoteLayerChannel: @unchecked Sendable {
     /// Takes ownership of `fd` and starts reading. `queue` gets the messages and the close. `peek` sees each message
     /// as soon as it is read, on the channel's own queue, before `queue` gets it: for a reader that waits on `queue`'s
     /// thread for a reply (a pane holding a resize for its helper). While `queue` is ``maxInFlight`` behind, nothing
-    /// is read, so `peek` too sees a message only once `queue` catches up.
-    public init(fd: Int32, queue: DispatchQueue, label: String = "cmux.remote-layer.channel",
+    /// is read, so `peek` too sees a message only once `queue` catches up. `qos`: the channel's own queue's, which reads
+    /// and writes (a helper reads cmux's new sizes there, each with a frame's deadline).
+    public init(fd: Int32, queue: DispatchQueue, label: String = "cmux.remote-layer.channel", qos: DispatchQoS = .unspecified,
                 peek: (@Sendable (RemoteLayerMessage) -> Void)? = nil,
                 onMessage: @escaping @Sendable (RemoteLayerMessage) -> Void,
                 onClose: @escaping @Sendable (CloseReason) -> Void) {
@@ -74,7 +75,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
         var on: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         state = OSAllocatedUnfairLock(initialState: State(fd: fd))
-        ioQueue = DispatchQueue(label: label)
+        ioQueue = DispatchQueue(label: label, qos: qos)
         outbox = RemoteLayerChannelOutbox(queue: queue, onMessage: onMessage, onClose: onClose)
         self.peek = peek
         readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)

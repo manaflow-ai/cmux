@@ -88,6 +88,10 @@ public final class RemoteLayerHelper {
     private var pendingTiming: RemoteLayerResizeTimings.Sample?
     /// DEV: the inbox's fences let go as of the last size measured.
     private var releasedBefore = 0
+    /// Held while a pane is connected (``RemoteLayerHelper/connect(fd:exitWhenClosed:)``).
+    private var activity: (any NSObjectProtocol)?
+    /// The helper runs as an app on screen does: a pane is connected (tests).
+    var holdsActivity: Bool { activity != nil }
     /// Until when the accessibility tree waits: 0.15 seconds after the last resize.
     private var resizeQuiet: DispatchTime?
     /// Pointer motion not replayed yet (``RemoteLayerMotionBurst``).
@@ -190,7 +194,9 @@ public final class RemoteLayerHelper {
         // Each geometry is counted as it is read, off the main thread: the main thread draws one at once when no newer
         // one is on its way.
         let arrivals = arrivals
-        let channel = RemoteLayerMainChannel(fd: fd, label: "cmux.remote-layer.helper", peek: { message in
+        // User-interactive: cmux's new sizes are read here, each with a frame's deadline.
+        let channel = RemoteLayerMainChannel(fd: fd, label: "cmux.remote-layer.helper", qos: tuning.defaultQoS ? .unspecified : .userInteractive,
+                                             peek: { message in
             if case .geometry = message { arrivals.arrived() }
         }, onMessage: { [weak self] message in
             self?.handle(message)
@@ -211,6 +217,14 @@ public final class RemoteLayerHelper {
             RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
         }
         channel.send(.ready(.init(pid: getpid(), name: name, fenceInbox: fenceInbox?.name)))
+        // The helper's window is never seen (its alpha is 0), so macOS takes the app for a hidden one and may nap it:
+        // its threads then run at a background priority, on the efficiency cores, and its timers are put off. Its
+        // picture is on screen, in cmux's pane, and is drawn in step with cmux's frames: while a pane is connected it
+        // runs as an app on screen does. Idle, it still sleeps (nothing wakes its run loop), and the Mac may still sleep.
+        if activity == nil, !tuning.noActivity {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
+                                                             reason: "\(name) draws a pane cmux shows")
+        }
         onConnection?(true)
     }
 
@@ -227,6 +241,8 @@ public final class RemoteLayerHelper {
         fenceInbox = nil
         pendingGeometry = nil
         pendingTiming = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
         timings?.flush()
         motion = RemoteLayerMotionBurst()
         window.hostActive = false

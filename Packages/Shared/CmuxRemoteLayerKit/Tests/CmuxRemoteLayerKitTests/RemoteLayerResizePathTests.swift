@@ -77,6 +77,8 @@ struct RemoteLayerResizePathTests {
         #expect(RemoteLayerResizeTuning.fromEnvironment([:], arguments: []) == RemoteLayerResizeTuning())
         #expect(RemoteLayerResizeTuning.fromEnvironment(["CMUX_REMOTE_LAYER_TUNING": "x, two-hops"], arguments: []).twoHops)
         #expect(RemoteLayerResizeTuning.fromEnvironment([:], arguments: ["--remote-layer-tuning", "two-hops"]).twoHops)
+        let all = RemoteLayerResizeTuning.fromEnvironment(["CMUX_REMOTE_LAYER_TUNING": "no-activity,default-qos"], arguments: [])
+        #expect(all == RemoteLayerResizeTuning(twoHops: false, noActivity: true, defaultQoS: true))
     }
 
     @MainActor @Test("kept samples are appended to the file once flushed")
@@ -157,6 +159,15 @@ struct RemoteLayerResizePathHelperTests {
 
     static func geometry(width: Double) -> RemoteLayerMessage {
         .geometry(.init(width: width, height: 300, screenX: 100, screenY: 100, scale: 2))
+    }
+
+    @Test func aConnectedHelperIsNeverNappedAndLetsGoWhenThePaneCloses() async throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        let (helper, channel, _, path) = try await Self.connected()
+        defer { unlink(path) }
+        #expect(helper.holdsActivity)
+        channel.close()
+        try await Self.until { !helper.holdsActivity }
     }
 
     @Test func aBurstOfSizesIsDrawnOnceAtTheNewest() async throws {
