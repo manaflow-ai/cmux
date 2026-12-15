@@ -6,7 +6,7 @@
 // event `account.watch`); the app never runs the router and never polls.
 
 import { statusJSON, type StatusArgs } from "./status.ts"
-import { load, paces, problem, refreshNow, staleMs, state, attach, usage } from "./store.ts"
+import { attach, load, meter, meterProblem, meterState, meterUpdatedAt, paces, problem, refreshNow, staleMs, state, usage } from "./store.ts"
 import { cycleVariant as cycle, loadVariantOverride, variant } from "./variant.ts"
 import { metersPane, metersSection, metersStatus } from "./views/meters.ts"
 import { quietPane, quietSection, quietStatus } from "./views/quiet.ts"
@@ -35,7 +35,18 @@ export const cycleVariant = () => cycle()
 export async function status(args: StatusArgs = {}) {
   if (args.refresh) await refreshNow()
   else await load()
-  return statusJSON(usage(), paces(), { now: Date.now(), staleMs: staleMs(), state: state(), problem: problem(), provider: args.provider, accounts: args.accounts === true })
+  return statusJSON(usage(), paces(), {
+    now: Date.now(),
+    staleMs: staleMs(),
+    state: state(),
+    problem: problem(),
+    meter: meter(),
+    meterState: meterState(),
+    meterProblem: meterProblem(),
+    meterUpdatedAt: meterUpdatedAt(),
+    provider: args.provider,
+    accounts: args.accounts === true
+  })
 }
 
 const actions = { refresh: () => refresh(), show: () => show() }

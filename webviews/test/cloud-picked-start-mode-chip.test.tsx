@@ -112,7 +112,7 @@ type Summary = NonNullable<Snapshot["summary"]>;
 const FOLDER = "/home/dev/cloud-proof";
 
 async function catalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
     id: harness.id,
     name: harness.name,

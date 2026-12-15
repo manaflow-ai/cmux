@@ -44,8 +44,9 @@ extension AgentPaneView {
         // 250 ms race, leaving the pane empty until acpmux's attach answered. So does where the
         // reader left the chat: the page awaited `chat.scrollAnchor.get` (the same 250 ms race)
         // before its switch on every sidebar open.
+        let subagentTone = model.shownSubagent.flatMap { SubagentTabTitles.shared.tone(of: $0.subagent, of: $0.session) }
         let json = Self.adoptEventDetail(session: session, revealTurn: revealTurn, tail: AgentPaneTailCache.shared.tail(for: session),
-                                         place: place ?? Self.adoptedPlace(session: session, tab: tab))
+                                         place: place ?? Self.adoptedPlace(session: session, tab: tab), subagentTone: subagentTone)
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-session-adopt', {detail: \(json)}))")
         return true
     }
@@ -88,12 +89,13 @@ extension AgentPaneView {
     /// is no place store (left out: the page asks `chat.scrollAnchor.get`, as before). Linear in the
     /// tail's size, which the cache bounds.
     nonisolated static func adoptEventDetail(session: String, revealTurn: String?, tail: JSONValue?,
-                                             place: AgentPaneScrollAnchor?? = nil) -> String {
+                                             place: AgentPaneScrollAnchor?? = nil, subagentTone: Int? = nil) -> String {
         var detail: [String: JSONValue] = ["sessionId": .string(session)]
         if let revealTurn { detail["revealTurn"] = .string(revealTurn) }
+        if let subagentTone, (0..<5).contains(subagentTone) { detail["subagentTone"] = .number(Double(subagentTone)) }
         if let tail { detail["tail"] = tail }
         if let place {
-            detail["scrollAnchor"] = place.map { .object(["rowId": .string($0.rowId), "offset": .number($0.offset)]) } ?? .null
+            detail["scrollAnchor"] = place.map { .object($0.pageObject) } ?? .null
         }
         return JSONValue.object(detail).compactText
     }
@@ -122,5 +124,14 @@ extension AgentPaneView {
             needsLayout = true
             moved?()
         }
+    }
+}
+
+extension AgentPaneScrollAnchor {
+    /// The place as the page reads it (`chat.scrollAnchor.get`, the adopt event): `seq` only when kept.
+    nonisolated var pageObject: [String: JSONValue] {
+        var object: [String: JSONValue] = ["rowId": .string(rowId), "offset": .number(offset)]
+        if let seq { object["seq"] = .number(Double(seq)) }
+        return object
     }
 }

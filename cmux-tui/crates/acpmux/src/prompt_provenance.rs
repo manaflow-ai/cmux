@@ -1141,6 +1141,9 @@ pub fn stamp_declared(mut provenance: Value, label: Option<&str>) -> Value {
     provenance
 }
 
+#[path = "prompt_provenance_links.rs"]
+pub(crate) mod links;
+
 /// The additive sender projection carried by an inbox message.  `legacy_session` is the old
 /// `from`/`fromSession` value and is retained for historical records, but it never upgrades a
 /// record to authenticated.  Only `fromSessionId` (stamped by this daemon or an authenticated
@@ -1252,6 +1255,9 @@ pub fn sender_record_with_auth(
         "delegator": delegator,
         "verification": verification,
     });
+    if let Some(id) = stamped_session.as_deref() {
+        links::inbox(&mut record, id, provenance, meta);
+    }
     // The sending subagent ([`FROM_SUBAGENT`]) only where there is one: other records stay as
     // they were.
     if let Some(sub) = provenance.get(FROM_SUBAGENT).filter(|s| s.is_object()) {
