@@ -128,6 +128,12 @@ if [ "${1:-}" = "notarytool" ]; then
   [ "$key_id" = FIXTUREKEY ] && [ "$issuer" = fixture-issuer ] || { echo "fake xcrun: key id or issuer" >&2; exit 94; }
   printf 'notary-key %s\n' "$key" >> "$CMUX_TEST_CALL_LOG"
 fi
+# A signed second DMG reaches Apple, but the submit and every wait lose their replies.
+if [ -n "${CMUX_TEST_LOST_SECOND:-}" ] && [ "${1:-}" = notarytool ] && \
+  { [ "${2:-}" = wait ] || { [ "${2:-}" = submit ] && [[ "${3:-}" == */stapled-app/* ]]; }; }; then
+  echo "NSURLErrorDomain Code=-1200 https://appstoreconnect.apple.com/notary/v2/submissions/$CMUX_TEST_LOST_SECOND?" >&2
+  exit 1
+fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "wait" ]; then
   printf '{"id":"%s","status":"%s"}\n' "${3:-}" "${CMUX_TEST_WAIT_STATUS:-Accepted}"
   exit 0
@@ -585,6 +591,23 @@ if [ ! -f "$DMG" ] || [ ! -f "$IMMUTABLE" ] || ! cmp -s "$DMG" "$IMMUTABLE" || [
   exit 1
 fi
 echo "PASS: the shipped DMG carries the stapled app and its own ticket"
+
+# No third upload or new signature. Recovery must still staple the actual second
+# image and validate the enclosed app before copying the immutable bytes.
+lost_id=03950565-9cb1-4246-9188-5475d18f0208
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+CMUX_TEST_LOST_SECOND="$lost_id" NOTARY_RECOVER_SLEEP_SECONDS=0 run_stapled
+if [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" -ne 2 ] \
+  || [ "$(grep -c "^xcrun notarytool wait $lost_id " "$LOG")" -ne 3 ] \
+  || [ "$(grep -c "^xcrun notarytool info $lost_id " "$LOG")" -ne 1 ] \
+  || ! grep -q '^xcrun stapler staple .*/stapled-app/cmux-nightly-immutable-stapled-app.dmg$' "$LOG" \
+  || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG" \
+  || ! cmp -s "$DMG" "$IMMUTABLE" || [ -e "$DMG.notarization.state" ]; then
+  echo "FAIL: confirm the same second submission and keep both staples after a lost wait" >&2
+  exit 1
+fi
+echo "PASS: lost second wait recovers the exact accepted DMG with two submissions"
 
 # Replay nightly-next-one job 150663662385 at the workflow entry point.
 for failures in 1 2; do

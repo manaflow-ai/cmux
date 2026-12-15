@@ -55,7 +55,22 @@ source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"
 cmux_signing_runtime_guard
 
 [ -f "$DMG" ] || { echo "DMG not found: $DMG" >&2; exit 1; }
-actual="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+# Each call opens the image afresh. Keep the two reads on opposite sides of verification.
+dmg_sha256() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -I -c '
+import hashlib, sys
+digest = hashlib.sha256()
+for block in iter(lambda: sys.stdin.buffer.read(1024 * 1024), b""):
+    digest.update(block)
+print(digest.hexdigest())
+' < "$DMG"
+  else
+    shasum -a 256 "$DMG" | awk '{print $1}'
+  fi
+}
+actual="$(dmg_sha256)"
+[[ "$actual" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid SHA-256 for $DMG" >&2; exit 1; }
 expected_lower="$(printf '%s' "$EXPECTED" | tr '[:upper:]' '[:lower:]')"
 if [ -n "$EXPECTED" ] && [ "$actual" != "$expected_lower" ]; then
   echo "$DMG SHA-256 $actual does not match the expected $EXPECTED" >&2
@@ -167,6 +182,6 @@ fi
 detach
 trap - EXIT
 
-after="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+after="$(dmg_sha256)"
 [ "$after" = "$actual" ] || { echo "$DMG changed during verification" >&2; exit 1; }
 printf 'verified %s %s\n' "$actual" "$(basename "$DMG")" >&4

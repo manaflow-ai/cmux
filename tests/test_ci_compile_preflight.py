@@ -493,6 +493,14 @@ class PreflightWeb(unittest.TestCase):
         self.assertFalse(self.web(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift", "scripts/foo.py"]))
         self.assertFalse(self.web(["docs/handbook/x.md", ".github/workflows/rust-tests.yml"]))
 
+    def test_measure_scripts_skip_only_when_the_other_paths_are_non_web(self) -> None:
+        files = ["scripts/measure/launch-matrix.sh", ".github/workflows/changed-tests.yml"]
+        self.assertFalse(self.web(files))
+        self.assertTrue(self.web(files, ("full-ci",)))
+        for path in ("scripts/measure/input.json", "scripts/cmux-next/build-web-bundles.sh",
+                     "webviews/src/App.tsx", ".github/workflows/pr-router.yml"):
+            self.assertTrue(self.web([*files, path]), path)
+
     def test_a_possible_bundle_input_builds_when_exact_inputs_are_unreadable(self) -> None:
         for path in ("webviews/src/App.tsx", "webviews/README.md", "webviews/scripts/x.py",
                      "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",

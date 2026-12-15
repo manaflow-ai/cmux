@@ -423,6 +423,7 @@
     "!tests/test_ci_compile_preflight.py",
     "!tests/test_webviews_no_duplicate_import_names.py",
     "!cmux-tui/crates/cmux-github-refs/**",
+    "scripts/measure/**.sh",
     "docs/**.md",
     "plans/**.md",
     ".github/workflows/**",

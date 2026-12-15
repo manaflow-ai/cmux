@@ -6,7 +6,11 @@ reach any host but loopback, or upload what it signed.
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +21,26 @@ class NightlySignShadowStepTest(unittest.TestCase):
     def setUp(self):
         self.text = SCRIPT.read_text(encoding="utf-8")
         self.code = "\n".join(l for l in self.text.splitlines() if not l.lstrip().startswith("#"))
+
+    def test_submission_uses_the_archive_digest_for_upload_and_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "prepared-app-handoff/cmux-prepared-app.tar.gz"
+            app.parent.mkdir()
+            app.write_bytes(bytes(range(256)) * 4096 + b"tail")
+            digest = hashlib.sha256(app.read_bytes()).hexdigest()
+            client = root / "client"
+            client.write_text('#!/bin/bash\necho "$@" >> calls\n')
+            client.chmod(0o755)
+            env = dict(os.environ, CMUX_CI_CLIENT=str(client), RUNNER_TEMP=tmp,
+                       GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1",
+                       REF="abc", SHADOW_SUMMARY_FILE=str(root / "summary"))
+            subprocess.run(["bash", str(SCRIPT.parent / "nightly-steps/sign-shadow-submit.sh")],
+                           cwd=root, env=env, check=True, capture_output=True)
+            upload, run = (root / "calls").read_text().splitlines()
+            self.assertIn(f"artifact-put --sha256 {digest} ", upload)
+            self.assertIn(f"--input prepared-app=sha256:{digest} ", run)
+            self.assertIn(f"--key nightly-sign-shadow-123-1-{digest[:12]} ", run)
 
     def test_signer_is_pinned_to_loopback(self):
         self.assertIn('export CMUX_SIGNER_URL="http://127.0.0.1:8790"', self.code)

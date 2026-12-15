@@ -68,7 +68,7 @@ def step(name: str = STEP) -> dict:
     raise AssertionError(f"nightly-next-one has no step {name!r}")
 
 
-def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int, str]:
+def run(*, app_stapled: bool, staple_mode: str | None, copy_mode: str = "", **env_over) -> tuple[int, str]:
     s = step()
     with tempfile.TemporaryDirectory() as d:
         ws, bin_ = Path(d) / "ws", Path(d) / "bin"
@@ -93,6 +93,11 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
             (stage / APP / "Contents/.ticket").write_text("")
         (stage / ".dmg-ticket").write_text("")
         subprocess.run(["tar", "-cf", str(ws / f"{PREFIX}-arm64.dmg"), "-C", str(stage), "."], check=True)
+        if copy_mode:
+            alias = ws / f"{PREFIX}-arm64-123.dmg"
+            shutil.copyfile(ws / f"{PREFIX}-arm64.dmg", alias)
+            if copy_mode == "corrupt":
+                alias.write_bytes(b"changed")
         env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": d, "LC_ALL": "C", "RUNNER_TEMP": d,
                "GITHUB_ENV": f"{d}/env", "CHANNEL_DMG_PREFIX": PREFIX, "NIGHTLY_VARIANT": "arm64",
                "SIGN_CHANNEL": "next", "PUBLISH_TOOLING": str(ws / "scripts")}
@@ -111,6 +116,17 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
 class VerifyFinalDmgStapleModes(unittest.TestCase):
     def test_the_step_sets_the_mode(self):
         self.assertIn("CMUX_STAPLE_APP_IN_DMG", step().get("env") or {})
+
+    def test_receipts_cover_both_dmg_names(self):
+        rc, out = run(app_stapled=True, staple_mode=None, copy_mode="same")
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertIn(f"  {PREFIX}-arm64.dmg", out)
+        self.assertIn(f"  {PREFIX}-arm64-123.dmg", out)
+
+    def test_refuses_a_different_immutable_copy(self):
+        rc, out = run(app_stapled=True, staple_mode=None, copy_mode="corrupt")
+        self.assertNotEqual(rc, 0, out[-3000:])
+        self.assertIn(f"{PREFIX}-arm64-123.dmg differs", out)
 
     def test_default_mode_passes_a_stapled_app(self):
         rc, out = run(app_stapled=True, staple_mode=None)
