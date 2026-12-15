@@ -26,7 +26,14 @@ for c in "${CRATES[@]}"; do
   awk '/macro-stats/' "$log" | head -40 | sed "s/^/RUST-MACRO $c /"
   if [ -n "${SELF_PROFILE:-}" ]; then
     # rustc's self-profile, summarized by measureme's `summarize` (query-level times, e.g. which coherence query).
-    command -v summarize >/dev/null || cargo install -q --locked --git https://github.com/rust-lang/measureme --tag "${MEASUREME_TAG:-12.0.1}" summarize 2>&1 | tail -2
+    # Installed from outside the workspace, with this script's target dir and RUSTC_BOOTSTRAP unset, so the
+    # workspace's .cargo/config and toolchain pin do not apply to it.
+    if ! command -v summarize >/dev/null; then
+      (cd / && env -u CARGO_TARGET_DIR -u RUSTC_BOOTSTRAP -u RUSTFLAGS cargo install -q --locked --root "$OUT/.tools" \
+        --git https://github.com/rust-lang/measureme --tag "${MEASUREME_TAG:-12.0.1}" summarize) >"$OUT/summarize-install.log" 2>&1 \
+        || { echo "summarize install failed:"; grep -E '^error' -A12 "$OUT/summarize-install.log" | head -40; }
+      export PATH="$OUT/.tools/bin:$PATH"
+    fi
     prof="$OUT/$c-self-profile"; rm -rf "$prof"; mkdir -p "$prof"
     touch "$(cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys;print([p['manifest_path'] for p in json.load(sys.stdin)['packages'] if p['name']=='$c'][0])")"
     cargo rustc -p "$c" --lib -- -Zself-profile="$prof" -Zself-profile-events=default >/dev/null 2>&1
