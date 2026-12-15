@@ -3,13 +3,93 @@
 // Motion check both use. One scroll runs per scroller; the reader's own wheel, touch, pointer or key
 // ends it where it is.
 import { bezierAt, type CubicBezier } from "../../../ui/cubicBezier";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { HIGHLIGHT_EASING, HIGHLIGHT_MS } from "./model";
 import { railOwnsWheel } from "./railWheel";
 import { userScrollIntent } from "../conversation/userScroll";
 import { holdMomentum } from "./momentumHold";
-import { writeScrollBy, writeScrollTop } from "../conversation/scrollController";
+import { scrollWrites, writeScrollTop } from "../conversation/scrollController";
 
 const running = new WeakMap<HTMLElement, () => void>();
+
+type CachedWheelScroll = {
+  top: number | undefined;
+  max: number | undefined;
+  expectedWrites: number;
+};
+
+type ActiveWheelRide = {
+  scroll: CachedWheelScroll;
+  retarget(
+    duration: number,
+    curve: CubicBezier,
+    write: (progress: number) => boolean,
+    then?: () => void,
+    cancelled?: () => void,
+  ): void;
+};
+
+const activeWheelRides = new WeakMap<HTMLElement, ActiveWheelRide>();
+
+type ScrollerHeightState = {
+  height: number;
+  ends: Set<() => void>;
+};
+
+const heightObservers = new WeakMap<object, ResizeObserver>();
+const observedHeights = new WeakMap<Element, ScrollerHeightState>();
+
+function isDomElement(node: HTMLElement): boolean {
+  const Element_ =
+    (node.ownerDocument?.defaultView as (Window & typeof globalThis) | null)?.Element ?? globalThis.Element;
+  return typeof Element_ === "function" && node instanceof Element_;
+}
+
+function observerFor(view: Window & typeof globalThis): ResizeObserver | undefined {
+  if (typeof view.ResizeObserver !== "function") return undefined;
+  let observer = heightObservers.get(view);
+  if (observer) return observer;
+  observer = new view.ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const state = observedHeights.get(entry.target);
+      if (!state) continue;
+      const box = entry.borderBoxSize?.[0];
+      const nextHeight = box ? box.blockSize : entry.contentRect.height;
+      state.height = nextHeight;
+      const ride = activeWheelRides.get(entry.target as HTMLElement);
+      if (ride) ride.scroll.max = undefined;
+      if (nextHeight <= 0 && state.ends.size > 0) {
+        for (const end of Array.from(state.ends)) end();
+      }
+    }
+  });
+  heightObservers.set(view, observer);
+  return observer;
+}
+
+function trackScrollerHeight(
+  node: HTMLElement,
+  onCollapse: () => void,
+): { state: ScrollerHeightState; release(): void } | undefined {
+  if (!isDomElement(node)) return undefined;
+  const view = node.ownerDocument?.defaultView as (Window & typeof globalThis) | null;
+  if (!view) return undefined;
+  const observer = observerFor(view);
+  if (!observer) return undefined;
+  let state = observedHeights.get(node);
+  if (!state) {
+    state = { height: node.clientHeight, ends: new Set() };
+    observedHeights.set(node, state);
+    observer.observe(node);
+  }
+  state.ends.add(onCollapse);
+  return {
+    state,
+    release: () => {
+      state.ends.delete(onCollapse);
+    },
+  };
+}
 
 /// Whether a scroll from code is running on `node` (the momentum hold leaves the offset to it).
 export const scrollRunning = (node: HTMLElement) => running.has(node);
@@ -27,7 +107,9 @@ export function announceScroll(node: HTMLElement): void {
   const Event_ = node.ownerDocument?.defaultView?.Event ?? globalThis.Event;
   if (Event_) node.dispatchEvent(new Event_(MOTION_SCROLL_EVENT));
 }
+
 const READER_INPUTS = ["wheel", "pointerdown", "touchstart", "keydown"] as const;
+const WHEEL_READER_INPUTS = ["pointerdown", "touchstart", "keydown"] as const;
 
 /// The most of its curve a paced ride plays in one painted frame (and the follow chase integrates,
 /// followChase.ts): a longer frame gap (a page drawing few frames, a commit that started the ride
@@ -39,7 +121,11 @@ export const MAX_FRAME_STEP_MS = 1000 / 30;
 export function reducedMotion(): boolean {
   if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--agent-motion-in").trim();
+    const root = document.documentElement;
+    if (!root) return false;
+    const value = document.defaultView
+      ? motionToken(root, "--agent-motion-in", document)
+      : getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
     return value === "0s" || value === "0ms";
   } catch {
     return false;
@@ -84,6 +170,7 @@ export function animateScroll(
       const next = from + (target() - from) * progress;
       writeScrollTop(node, next, "glide");
       last = next;
+      return true;
     },
     then,
     cancelled,
@@ -106,9 +193,18 @@ export function animateScrollBy(
   toEnd: boolean,
   finished: () => void,
 ): { remaining(): number } {
+  const domElement = isDomElement(node);
+  const scrollState: CachedWheelScroll = activeWheelRides.get(node)?.scroll ?? {
+    top: undefined,
+    max: undefined,
+    expectedWrites: -1,
+  };
   let done = 0;
   let previous = 0;
-  const left = () => (toEnd ? Math.max(0, node.scrollHeight - node.clientHeight - node.scrollTop) : distance - done);
+  const left = () => {
+    const height = observedHeights.get(node)?.height ?? node.clientHeight;
+    return toEnd ? Math.max(0, node.scrollHeight - height - node.scrollTop) : distance - done;
+  };
   runScroll(
     node,
     duration,
@@ -119,13 +215,54 @@ export function animateScrollBy(
       // so WebKit cannot floor a fractional tail past the target and bounce back. The live
       // offset (including the row-id anchor's own corrections) is never rounded or replaced.
       const next = Math.round(distance * progress);
-      writeScrollBy(node, toEnd ? left() * fraction : next - done, "glide");
+      const stepDelta = next - done;
       done = next;
       previous = progress;
+      if (toEnd) {
+        const height = observedHeights.get(node)?.height ?? node.clientHeight;
+        const currentTop = node.scrollTop;
+        const max = Math.max(0, node.scrollHeight - height);
+        scrollState.max = max;
+        const remaining = Math.max(0, max - currentTop);
+        const nextTop = currentTop > max ? max : currentTop + remaining * fraction;
+        if (currentTop <= max && Math.abs(nextTop - currentTop) < 1e-6) return false;
+        writeScrollTop(node, nextTop, "glide");
+        scrollState.top = Math.max(0, Math.min(max, nextTop));
+        scrollState.expectedWrites = scrollWrites(node);
+        return true;
+      }
+      if (stepDelta === 0) return false;
+      const canUseCachedTop =
+        domElement &&
+        scrollState.top !== undefined &&
+        scrollState.max !== undefined &&
+        scrollWrites(node) === scrollState.expectedWrites &&
+        scrollState.top + stepDelta > 0 &&
+        scrollState.top + stepDelta < scrollState.max;
+      let baseTop: number;
+      if (canUseCachedTop) {
+        baseTop = scrollState.top!;
+      } else {
+        baseTop = node.scrollTop;
+        if (domElement) {
+          const height = observedHeights.get(node)?.height ?? node.clientHeight;
+          scrollState.max = Math.max(0, node.scrollHeight - height);
+        }
+      }
+      const nextTop = baseTop + stepDelta;
+      writeScrollTop(node, nextTop, "glide");
+      if (domElement && scrollState.max !== undefined) {
+        scrollState.top = Math.max(0, Math.min(scrollState.max, nextTop));
+        scrollState.expectedWrites = scrollWrites(node);
+      }
+      return true;
     },
     finished,
     finished,
     true,
+    false,
+    false,
+    scrollState,
   );
   return { remaining: left };
 }
@@ -137,15 +274,23 @@ function runScroll(
   node: HTMLElement,
   duration: number,
   curve: CubicBezier,
-  write: (progress: number) => void,
+  write: (progress: number) => boolean,
   then?: () => void,
   cancelled?: () => void,
   wheel = false,
   explicit = false,
   paced = false,
+  wheelScroll?: CachedWheelScroll,
 ): void {
   const intent = wheel ? undefined : userScrollIntent(node);
   if (intent?.isHeld() && !explicit) return;
+  if (wheel && duration > 0 && typeof requestAnimationFrame === "function") {
+    const existing = activeWheelRides.get(node);
+    if (existing) {
+      existing.retarget(duration, curve, write, then, cancelled);
+      return;
+    }
+  }
   stopScroll(node);
   if (duration <= 0 || typeof requestAnimationFrame !== "function") {
     write(1);
@@ -154,14 +299,20 @@ function runScroll(
   }
   const doc = node.ownerDocument;
   const owner = wheel ? (doc.defaultView ?? node) : node;
-  const inputs = wheel ? READER_INPUTS.filter((input) => input !== "wheel") : READER_INPUTS;
-  const start = performance.now();
+  const inputs = wheel ? WHEEL_READER_INPUTS : READER_INPUTS;
+  let currentDuration = duration;
+  let currentCurve = curve;
+  let currentWrite = write;
+  let currentThen = then;
+  let currentCancelled = cancelled;
+  let start = performance.now();
   // A paced ride's clock: the time it has played, at most MAX_FRAME_STEP_MS a frame.
   let played = 0;
   let last = start;
   let frame = 0;
   let active = true;
   let unsubscribeIntent: (() => void) | undefined;
+  let heightTrack: { state: ScrollerHeightState; release(): void } | undefined;
   const hidden = () => {
     if (doc.hidden) end();
   };
@@ -170,17 +321,45 @@ function runScroll(
     cancelAnimationFrame(frame);
     for (const name of inputs) owner.removeEventListener(name, end, wheel);
     if (wheel) doc.removeEventListener("visibilitychange", hidden);
+    heightTrack?.release();
     unsubscribeIntent?.();
     if (running.get(node) === end) running.delete(node);
+    if (wheel && activeWheelRides.get(node) === wheelHandle) activeWheelRides.delete(node);
   };
   const end = () => {
     if (!active) return;
     cleanup();
-    cancelled?.();
+    currentCancelled?.();
   };
+  const wheelHandle: ActiveWheelRide = {
+    scroll: wheelScroll ?? { top: undefined, max: undefined, expectedWrites: -1 },
+    retarget(nextDuration, nextCurve, nextWrite, nextThen, nextCancelled) {
+      const previousCancelled = currentCancelled;
+      currentDuration = nextDuration;
+      currentCurve = nextCurve;
+      currentWrite = nextWrite;
+      currentThen = nextThen;
+      currentCancelled = nextCancelled;
+      start = performance.now();
+      played = 0;
+      last = start;
+      previousCancelled?.();
+    },
+  };
+  if (wheel) {
+    heightTrack = trackScrollerHeight(node, end);
+    if (heightTrack && (!node.isConnected || heightTrack.state.height <= 0)) {
+      heightTrack.release();
+      currentCancelled?.();
+      return;
+    }
+  }
   if (intent) unsubscribeIntent = intent.subscribe(end);
   const step = (now: number) => {
-    if (wheel && (doc.hidden || node.clientHeight === 0)) {
+    if (
+      wheel &&
+      (doc.hidden || (heightTrack ? !node.isConnected || heightTrack.state.height <= 0 : node.clientHeight === 0))
+    ) {
       end();
       return;
     }
@@ -188,18 +367,22 @@ function runScroll(
       played += Math.min(MAX_FRAME_STEP_MS, Math.max(0, now - last));
       last = Math.max(last, now);
     }
-    const progress = Math.min(1, Math.max(0, (paced ? played : now - start) / duration));
-    write(bezierAt(curve, progress));
-    announceScroll(node);
+    const progress = Math.min(1, Math.max(0, (paced ? played : now - start) / currentDuration));
+    const moved = currentWrite(bezierAt(currentCurve, progress));
+    if (moved) announceScroll(node);
     if (!active) return;
     if (progress < 1) frame = requestAnimationFrame(step);
     else {
+      const finish = currentThen;
       cleanup();
-      then?.();
+      finish?.();
     }
   };
   for (const name of inputs) owner.addEventListener(name, end, { capture: wheel, passive: true });
-  if (wheel) doc.addEventListener("visibilitychange", hidden);
+  if (wheel) {
+    doc.addEventListener("visibilitychange", hidden);
+    activeWheelRides.set(node, wheelHandle);
+  }
   running.set(node, end);
   frame = requestAnimationFrame(step);
 }
@@ -246,19 +429,24 @@ export function settleScroll(
   unsubscribeIntent = intent.subscribe(end);
   const step = () => {
     // A scroller with no layout (hidden, or a DOM without one) has nothing to measure.
-    const laidOut = node.clientHeight > 0;
+    const clientHeight = node.clientHeight;
+    const laidOut = clientHeight > 0;
     const by = laidOut ? offset() : undefined;
     if (by !== undefined) measured = true;
+    // Read scrollHeight once if needed for either the unmeasured estimate or clamping.
+    let scrollHeight: number | undefined;
+    const readScrollHeight = () => (scrollHeight ??= node.scrollHeight);
     // Only before the row is first measured, and only in a scroller with layout to scroll in.
     const estimate =
-      laidOut && by === undefined && !measured && node.scrollHeight > node.clientHeight
+      laidOut && by === undefined && !measured && readScrollHeight() > clientHeight
         ? options.unmeasured?.()
         : undefined;
     const move = by ?? estimate;
     if (move !== undefined && Number.isFinite(move)) {
-      const max = Math.max(0, node.scrollHeight - node.clientHeight);
-      const to = Math.max(0, Math.min(max, node.scrollTop + move));
-      if (Math.abs(to - node.scrollTop) > 0.5) {
+      const currentTop = node.scrollTop;
+      const max = Math.max(0, readScrollHeight() - clientHeight);
+      const to = Math.max(0, Math.min(max, currentTop + move));
+      if (Math.abs(to - currentTop) > 0.5) {
         writeScrollTop(node, to, "glide");
         announceScroll(node);
         steady = 0;
