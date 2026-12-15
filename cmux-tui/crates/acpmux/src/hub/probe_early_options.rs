@@ -75,11 +75,28 @@ impl Drop for EndGroupOnDrop {
     }
 }
 
+/// Injects the active cmux Models OpenRouter connection's `OPENROUTER_API_KEY` into a probe's
+/// environment when the profile itself does not carry one, matching `route_switch.rs`.
+/// Without this, `agent::harness_command` refuses every `openrouter` probe with
+/// "Connect OpenRouter in Models" even after the user connects OpenRouter in Settings > Models.
 pub(super) fn apply_openrouter_route_env(
-    _dir: Option<&std::path::Path>,
-    _state: &std::path::Path,
-    _env: &mut std::collections::BTreeMap<String, String>,
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &mut std::collections::BTreeMap<String, String>,
 ) {
+    if env.contains_key("OPENROUTER_API_KEY") {
+        return;
+    }
+    let bindings = crate::routes::bindings(state);
+    let Some(id) = crate::routes::automatic_connection(dir, &bindings, "openrouter") else {
+        return;
+    };
+    let Ok(route) = crate::routes::find(dir, &id) else {
+        return;
+    };
+    if let Ok(route_env) = crate::routes::env_for(&route, "openrouter", state) {
+        crate::routes::apply(env, &route_env);
+    }
 }
 
 #[cfg(test)]
