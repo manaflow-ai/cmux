@@ -111,6 +111,41 @@ class BotScope(unittest.TestCase):
         self.assertIn("inputs.bot-app-id != ''", s["bot-scope"]["if"])
 
 
+class RouteOnlyWhenBotCannot(unittest.TestCase):
+    """glaeda-route (the build controller's installation, which mints the runners) is minted only when cmux-bot
+    cannot serve: an unused glaeda-route token still spent a revoke on that installation after every job."""
+
+    def run_left(self, token: str) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "bin").mkdir()
+            curl = Path(d) / "bin" / "curl"
+            curl.write_text(CURL)
+            curl.chmod(0o755)
+            out = Path(d) / "out"
+            out.write_text("")
+            script = Path(d) / "left.sh"
+            script.write_text(steps()["bot-left"]["run"])
+            subprocess.run(["bash", "-e", str(script)], check=True, capture_output=True, env={
+                "PATH": f"{d}/bin:/usr/bin:/bin", "GITHUB_OUTPUT": str(out), "BOT_TOKEN": token,
+                "ROUTE_FLOOR": "4500"})
+            return dict(line.split("=", 1) for line in out.read_text().splitlines() if line)
+
+    def test_cmux_bot_is_minted_and_read_before_glaeda_route(self) -> None:
+        ids = [s["id"] for s in yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"]]
+        self.assertLess(ids.index("bot"), ids.index("bot-left"))
+        self.assertLess(ids.index("bot-left"), ids.index("route"))
+        self.assertLess(ids.index("route"), ids.index("pick"))
+
+    def test_glaeda_route_mints_only_without_a_serving_bot(self) -> None:
+        cond = " ".join(steps()["route"]["if"].split())
+        self.assertIn("steps.bot.outputs.token == '' || steps.bot-left.outputs.low == '1'", cond)
+
+    def test_low_is_under_the_floor_only(self) -> None:
+        self.assertEqual(self.run_left("tokA"), {"low": "1"})  # 4200 < 4500
+        self.assertEqual(self.run_left("tokB"), {"low": "0"})  # 4800
+        self.assertEqual(self.run_left("expired"), {"low": "0"})  # unread: cmux-bot still wins the pick
+
+
 class Callers(unittest.TestCase):
     def test_read_only_spread_callers_pass_the_pool(self) -> None:
         for name, job, step_id in (("ci.yml", "changes", "admitted-read-token"),
