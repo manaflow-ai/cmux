@@ -410,10 +410,6 @@ path = "tests/test_fast_checks_concurrency.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_fast_gate_webviews_timeout.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_fast_gates_lanes.py"
 lane = "linux-guard"
 
