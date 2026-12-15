@@ -63,7 +63,10 @@ jobs:
           # Resolve ancestry on the trusted branch before checking out any input.
           # testflight-build.sh archives the commit with `git archive`, and
           # check-tabskit-sync.sh compares packages with their upstream branches.
-          fetch-depth: 0
+          # Fetch only NEXT history. Materialize files for the working tree
+          # on demand. An older release pin fails the ancestry check safely.
+          fetch-depth: 1024
+          filter: blob:none
 
       # One commit for the whole run: the build, the signature and the review
       # package all come from it, whatever `ref` moves to meanwhile.
@@ -107,7 +110,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch shared-package upstream branches
-        run: git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
+        run: git fetch --no-tags --depth=1 --filter=blob:none origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
 
       # Use the newest installed stable Xcode 27 on each runner.
       - name: Select Xcode 27 (iOS 27 SDK)
@@ -225,7 +228,10 @@ jobs:
         with:
           ref: refs/heads/feat-cmux-next
           persist-credentials: false
-          fetch-depth: 0
+          # Fetch only NEXT history. Materialize files for the working tree
+          # on demand. An older release pin fails the ancestry check safely.
+          fetch-depth: 1024
+          filter: blob:none
 
       - name: Record app source
         run: |
@@ -234,7 +240,7 @@ jobs:
           git checkout --detach "$SHA"
           [[ "$(git rev-parse HEAD)" == "$SHA" ]] || exit 1
           [[ "$(python3 -I cmux-next-ios/scripts/app_review_gate.py version --lane appstore)" == "$VERSION" ]] || exit 1
-          git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
+          git fetch --no-tags --depth=1 --filter=blob:none origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
           echo "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # This workflow's own helpers (the certificate check) come from the
