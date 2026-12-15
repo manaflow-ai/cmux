@@ -732,3 +732,46 @@ fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
     assert_ne!(local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Gemini CLI with no sign-in (0.73.0, 2026-12-14) refuses its probe with "Gemini API key is
+/// missing or not configured." and the person's health row read `auth: unknown`, so no picker
+/// surface offered its Log In (`gemini`). With no key and no login file that refusal reads signed
+/// out; a login file outranks it; another family's missing key never does.
+#[test]
+fn geminis_missing_key_refusal_reads_signed_out_until_it_signs_in() {
+    let root = std::env::temp_dir().join(format!("cmux-gemini-signed-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["gemini", "opencode"] {
+        let program = bin.join(name);
+        std::fs::write(&program, "#!/bin/sh\necho 0.73.0\n").unwrap();
+        let mut perms = std::fs::metadata(&program).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&program, perms).unwrap();
+    }
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    let subject = |family: &str, error: Option<&str>| Subject {
+        copilot_cli: false,
+        codex_cli: false,
+        id: family.into(),
+        program: bin.join(family).display().to_string(),
+        family: family.into(),
+        check: vec![],
+        env: BTreeMap::from([("HOME".to_owned(), home.display().to_string())]),
+        login: None,
+        unresolved: vec![],
+        probe_error: error.map(str::to_owned),
+    };
+    let refused = "Gemini API key is missing or not configured. (code -32000)";
+    let row = local(subject("gemini", Some(refused)), &home);
+    assert_eq!(row.auth, Auth::SignedOut);
+    assert_eq!(row.login.as_deref(), Some("gemini"));
+    // Signed in with Google: its login file outranks the earlier probe's refusal.
+    std::fs::write(home.join(".gemini/oauth_creds.json"), "{\"refresh_token\":\"x\"}").unwrap();
+    assert_eq!(local(subject("gemini", Some(refused)), &home).auth, Auth::SignedIn);
+    // Another family's missing key is a provider key set up elsewhere, not a sign-in.
+    assert_ne!(local(subject("opencode", Some(refused)), &home).auth, Auth::SignedOut);
+    let _ = std::fs::remove_dir_all(&root);
+}
