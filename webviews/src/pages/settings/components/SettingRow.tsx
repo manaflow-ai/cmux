@@ -22,6 +22,7 @@ import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, useLocalGitHubAccountName } from "./clou
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
+import { TabSizePreview } from "../editors/TabSizeEditor";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
 
@@ -166,6 +167,7 @@ const SettingRowBody = memo(function SettingRowBody({
       )}
       {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLoginRowBody />}
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
+      {!searching && row.key === "editor.tabSize" && <TabSizePreview value={state.value} />}
     </RowFrame>
   );
 });
