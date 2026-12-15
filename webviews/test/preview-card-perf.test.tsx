@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { PreviewCard, resetTimeLabelCache, timeLabel } from "../src/agent-session/acpmux/threadMinimap/PreviewCard";
+import { PreviewCard } from "../src/agent-session/acpmux/threadMinimap/PreviewCard";
+import { resetTimeLabelCache, timeLabel } from "../src/agent-session/acpmux/threadMinimap/previewCardTime";
 import { intl } from "../src/ui/intl";
 
 test("timeLabel uses a bounded minute-keyed LRU cache across hover renders", () => {

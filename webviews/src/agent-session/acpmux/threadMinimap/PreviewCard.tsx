@@ -27,13 +27,12 @@ import { hostGlassCover } from "../chatUnderGlass";
 import { useSenderIdentity } from "../subagents/subsessions";
 import { SenderIdentityLabel } from "../SenderIdentityLabel";
 import { PromptMarksSession } from "./promptMarks";
-import { intl } from "../../../ui/intl";
+import { timeLabel } from "./previewCardTime";
 import { writeScrollBy } from "../conversation/scrollController";
 
 const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/;
 const LONG_TOKEN_RE = /(\S{40,})/;
 const PATH_OR_HEX_RE = /[/.\\]|^[a-f\d]+$/i;
-const MAX_TIME_LABEL_CACHE = 256;
 
 const middleEllipsis = (value: string, max = 36) => {
   if (value.length <= max) return value;
@@ -45,41 +44,6 @@ const linkLabel = (href: string) => {
   const match = GITHUB_PR_RE.exec(href);
   return match ? `${match[1]}/${match[2]}#${match[3]}` : href;
 };
-
-/// One formatter and bounded minute-keyed LRU cache for every card: `hour: "numeric", minute: "2-digit"`
-/// is invariant within each clock minute, so sweeping across rail ticks reuses formatted labels in O(1)
-/// without allocating `Date` objects or invoking `Intl.DateTimeFormat.format` on every hover frame.
-let timeFormat: Intl.DateTimeFormat | undefined;
-const timeLabelCache = new Map<number, string>();
-
-export function timeLabel(at: number): string {
-  const formatter = (timeFormat ??= intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  }));
-  if (!Number.isFinite(at)) return formatter.format(new Date(at));
-  const minute = Math.floor(at / 60_000);
-  const hit = timeLabelCache.get(minute);
-  if (hit !== undefined) {
-    // Refresh recency for LRU ordering.
-    timeLabelCache.delete(minute);
-    timeLabelCache.set(minute, hit);
-    return hit;
-  }
-  const formatted = formatter.format(new Date(at));
-  if (timeLabelCache.size >= MAX_TIME_LABEL_CACHE) {
-    const oldest = timeLabelCache.keys().next().value;
-    if (oldest !== undefined) timeLabelCache.delete(oldest);
-  }
-  timeLabelCache.set(minute, formatted);
-  return formatted;
-}
-
-/// Clears the bounded time-label LRU cache (tests).
-export function resetTimeLabelCache(): void {
-  timeFormat = undefined;
-  timeLabelCache.clear();
-}
 
 function sameReplyBlocks(a: readonly ReplyBlock[], b: readonly ReplyBlock[]): boolean {
   if (a === b) return true;
