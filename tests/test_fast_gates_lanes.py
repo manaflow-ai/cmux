@@ -72,6 +72,8 @@ def read_span(path: Path) -> tuple[float, float]:
 class WebviewsCheckTimeout(unittest.TestCase):
     def test_hung_check_is_terminated_with_a_diagnostic(self):
         checks = load_head_webview_checks()
+        if not hasattr(checks, "WEBVIEWS_CHECK_TIMEOUT_SECONDS"):
+            self.skipTest("ci-infra/stable replaces the generated copy in land-gates")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             webviews = root / "webviews"
