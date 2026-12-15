@@ -112,6 +112,11 @@ public final class MacScreenSession {
 
     /// The display to show in the next session (nil: the host's main display).
     @ObservationIgnored var wantedDisplay: Int?
+    /// The one window to show in the next session instead of a display (a CGWindowID; nil: a display): the app
+    /// pane. The host streams it alone and drives its app in the background.
+    @ObservationIgnored public var wantedWindow: UInt32?
+    /// The host's windows a viewer may show one of (its answer's list), for the app pane's picker.
+    @ObservationIgnored public var onStreamWindows: (([MacScreenAppWindow]) -> Void)?
     /// The display a run's screen link names (a CGDirectDisplayID): every session asks for it
     /// until the person picks a display.
     @ObservationIgnored public var linkedDisplay: UInt32?
@@ -253,6 +258,7 @@ public final class MacScreenSession {
                     logger.info("cmux rd: answer received (\(answer.candidates.count, privacy: .public) candidates)")
                     reach(.link)
                     if !answer.displays.isEmpty { onStreamDisplays?(answer.displays, answer.currentDisplay ?? 0) }
+                    onStreamWindows?(answer.windows.map { MacScreenAppWindow(id: $0.id, size: $0.size, title: $0.title) })
                     if let linked = linkedDisplay {
                         let gone = answer.lacksDisplay(linked)
                         if linkedDisplayGone != gone { linkedDisplayGone = gone }
@@ -322,6 +328,7 @@ public final class MacScreenSession {
                 offer.customize(preferences)
                 offer.encodeProfile = encodeProfile
                 offer.displayID = wantedDisplay == nil ? linkedDisplay : nil
+                offer.window = wantedWindow
                 stats.targetFps = wish.maxFps
                 pendingAnswer = { [weak self] answer in self?.sendAnswer(answer, sessionID: sessionID, servers: servers, to: process) }
                 // The signaling socket opens on its own task: the offer waits for its `hello`.
@@ -622,7 +629,15 @@ public final class MacScreenSession {
         restart()
     }
 
+    /// Shows one window (the app pane), or the display again (nil): the next session asks for it (now, when one runs).
+    public func selectWindow(_ id: UInt32?) {
+        wantedWindow = id
+        guard phase == .connected || phase == .connecting else { return }
+        restart()
+    }
+
     public func selectDisplay(_ index: Int) {
+        wantedWindow = nil
         wantedDisplay = index
         linkedDisplay = nil
         linkedDisplayGone = false

@@ -28,6 +28,9 @@ public nonisolated final class RemoteRdLineReader {
         public var displays: [[UInt32]]?
         public var current: Int?
         public var error: String?
+        /// The windows a viewer may show alone (the app pane), one `ID WxH TITLE` each, the title percent-encoded;
+        /// nil when the line lists none.
+        public var windowLines: [String]?
     }
 
     private let handle: OpaquePointer
@@ -83,6 +86,9 @@ public nonisolated final class RemoteRdLineReader {
             line.displays = stride(from: 0, to: flat.count, by: 2).map { [flat[$0], flat[$0 + 1]] }
         }
         if has(CMUX_RD_LINE_CURRENT) { line.current = Int(clamping: raw.current) }
+        if let windows = text(raw.windows, raw.windows_len, CMUX_RD_LINE_WINDOWS) {
+            line.windowLines = windows.isEmpty ? [] : windows.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        }
         return line
     }
 }
