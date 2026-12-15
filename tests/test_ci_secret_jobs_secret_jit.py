@@ -66,8 +66,6 @@ EXCEPTIONS = {
     "inside a JIT VM's boot; tests/test_ci_fork_runner_routing.py pins its exact expression",
     ("ci-queue-janitor.yml", "sweep"): "queue janitor's on_fleet recovery dispatch; defaults to repair JIT",
     ("ci-queue-janitor-watchdog.yml", "watch"): "watches the repair JIT label from the fleet label and dispatches the on_fleet sweep",
-    ("ci-cloud-overflow-probe.yml", "watch"): "the overflow watch flips routing when the fleet stalls, so it may not "
-    "wait on a fleet VM; main pins its frozen label (tests/test_ci_cloud_overflow_switch.py WATCH_FROZEN)",
     **{job: AD_HOC_SIGN for job in (("ci-guards.yml", "workflow-guard-tests"), ("cmux-next-dev-daily.yml", "rcodesign"),
                                     ("cmux-next-dev-daily.yml", "drop-signed-handoff"),
                                     ("rcodesign-parity-proof.yml", "rcodesign"),

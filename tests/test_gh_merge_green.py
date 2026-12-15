@@ -25,6 +25,8 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 # No helper run reaches the real repository: merged-head checks use a fixture clone.
 os.environ["GH_MERGE_GREEN_REPO_DIR"] = os.path.join(tempfile.gettempdir(), "gh-merge-green-no-repo")
+# Nor does the no-API read (merge_check_paths.py public-read): the fixtures' workflows and check paths answer.
+os.environ["GH_MERGE_GREEN_PUBLIC_READ"] = "0"
 # Under GH_MERGE_GREEN_TEST the freeze check reads GH_MERGE_GREEN_FREEZE_ISSUES and
 # GH_MERGE_GREEN_FREEZE_EVENTS, never the repository's issues. Every run gets empty
 # fixtures (no freezes); a test run without them refuses.
@@ -539,6 +541,12 @@ class InstalledHelperRegression(unittest.TestCase):
                             + shlex.quote(json.dumps({"resources": rate_limit})) + "; exit 0; fi\n") if rate_limit else ""
         gh.write_text(
             "#!/bin/sh\n"
+            # SOURCE_GUARD=1: the gh-quota wrapper (cmux-gh) on a host holding a cmux checkout, which refuses a
+            # contents-API read of its source (exit 2) unless GLAEDA_GH_ALLOW_API_SOURCE=1 passes it.
+            # SOURCE_GUARD=strict refuses even with that pass: only local git can answer.
+            "if [ -n \"${SOURCE_GUARD:-}\" ] && { [ \"$SOURCE_GUARD\" = strict ] || [ -z \"${GLAEDA_GH_ALLOW_API_SOURCE:-}\" ]; } && [ \"$1\" = api ] && "
+            "printf '%s' \"$*\" | grep -q '/contents/'; then echo 'cmux-gh: reading manaflow-ai/cmux source through the GitHub API "
+            "spends the quota every agent on this account shares' >&2; exit 2; fi\n"
             + rate_limit_route + mergeable_route +
             "if [ \"$1 $2\" = 'pr view' ] && printf '%s' \"$*\" | grep -q statusCheckRollup; then "
             "printf '%s\\n' " + rollup_payload + "; exit 0; fi\n"
@@ -808,6 +816,29 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
 
+    def test_a_newer_skipped_cmux_next_run_does_not_hide_a_run_that_ran(self):
+        """cmux-bot labelling #83927 made pull_request run 49449336597, every job
+        skipped, after success 49435894127 on the same head; the gate read only the
+        newest and refused. A skipped run judges no code: the run that ran decides,
+        a failure still refuses, and only skipped runs still refuse."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, cmux_next_runs=[("completed", "success", 1), ("completed", "skipped", 1)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+        cases = {
+            "failure then skipped": [("completed", "failure", 1), ("completed", "skipped", 1)],
+            "only skipped runs": [("completed", "skipped", 1), ("completed", "skipped", 1)],
+            "a newer failure after a skipped run": [("completed", "success", 1), ("completed", "skipped", 1), ("completed", "failure", 1)],
+        }
+        for label, runs in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, cmux_next_runs=runs)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertIn("cmux-next run", result.stderr)
+
     def test_a_failed_cmux_next_run_needs_an_override(self):
         """A red native lane on the base stays waivable, as its check run is."""
         with tempfile.TemporaryDirectory() as directory:
@@ -855,6 +886,21 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertIn("fast gate", summary[0])
             self.assertIn("cmux-next fast tier", summary[0])
             self.assertIn("waited", summary[0])
+
+    def test_the_fast_gate_reads_its_workflows_where_the_wrapper_refuses_api_source_reads(self):
+        """2026-12-14: on a no-local-git host whose cmux checkout makes cmux-gh refuse contents-API
+        reads of cmux source, every fast gate refused "cannot read .github/workflows/cmux-next.yml" (cmux#80968,
+        cmux#83927). Where git cannot answer, the read carries the wrapper's GLAEDA_GH_ALLOW_API_SOURCE pass."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            with mock.patch.dict(os.environ, {"SOURCE_GUARD": "1"}):
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         cmux_next_runs=[("in_progress", None, 1)],
+                                         extra_checks=[("cmux-next swift test", "in_progress", "")])
+            self.assertNotIn("cannot read .github/workflows", result.stderr)
+            self.assertNotIn("cannot read the feat-cmux-next paths filter", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
 
     def test_one_run_reads_the_changed_file_list_once(self):
         """2026-12-12: one fast-gate merge read the same pulls/N/files list several times, each
@@ -2711,6 +2757,11 @@ class MergedHeadChecksRegression(unittest.TestCase):
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
                   partial=False, no_local_git=False, broken_origin=False, **kwargs):
         global HEAD
+        check_list = (helper_kwargs or {}).get("check_paths")
+        if check_list is not None:
+            # The check-path gate reads the list from local git first: the fixture base carries the one the fake
+            # API answers, as feat-cmux-next carries scripts/ci/check-paths.txt.
+            kwargs["base_files"] = {**(kwargs.get("base_files") or {}), "scripts/ci/check-paths.txt": check_list}
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         lazy = os.environ.get("GIT_NO_LAZY_FETCH")
         xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -2770,13 +2821,32 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertEqual(log, "")
 
+    def test_the_fast_gate_reads_its_workflows_from_local_git_first(self):
+        """2026-12-14: cmux-gh refuses a contents-API read of source a checkout here holds, and git has the same
+        bytes for nothing. With a cmux clone named, the fast gate reads the head's and the base's workflows from it."""
+        workflows = {".github/workflows/cmux-next.yml": CMUX_NEXT_WORKFLOW, ".github/workflows/ci.yml": CI_WORKFLOW,
+                     ".github/workflows/ci-web.yml": CI_WEB_WORKFLOW}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"SOURCE_GUARD": "strict"}):
+            result, marker, _ = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"},
+                                               full=False, base_files=workflows)
+            self.assertNotIn("cannot read .github/workflows", result.stderr)
+            self.assertNotIn("cannot read the feat-cmux-next paths filter", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
+                                  capture_output=True, text=True, check=True).stdout
+            self.assertEqual(refs, "", "the workflow read left a ref behind")
+
     def test_the_fast_gate_runs_the_merged_tree_checks_for_a_pr_touching_gate_paths(self):
         """leoli-f6 2026-10-19: a PR touching workflows, shared CI scripts, gh-merge-green
         or gate config gets the merged-tree checks back on the fast gate."""
         for protected in (".github/workflows/cmux-next.yml", "scripts/ci/merge_freeze.py", "scripts/gh-merge-green"):
             with self.subTest(protected=protected), tempfile.TemporaryDirectory() as directory:
                 result, marker, log = self.run_merge(
-                    directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n", protected: "# changed\n"}, full=False)
+                    # The head's workflow is read from the fixture clone's git: a changed one still names the lanes.
+                    directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n",
+                                protected: (CMUX_NEXT_WORKFLOW if protected.endswith(".yml") else "") + "# changed\n"},
+                    full=False)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse(marker.exists())
                 self.assertIn("--only swift --base", log)

@@ -1628,6 +1628,10 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-shard-${CMUX_APP_HOST_SHARD}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Publish the physical path: a runner whose _work is a link to its
+          # own volume fails the app-host guard "DerivedData path changed
+          # identity" on the spelling alone (run 49455556372).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Restore compiled app-host test product
@@ -2161,6 +2165,10 @@ jobs:
           DERIVED_DATA_PATH="$RUNNER_TEMP/cmux-derived-data-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-shard-${{ matrix.shard }}"
           rm -rf "$DERIVED_DATA_PATH"
           mkdir -p "$DERIVED_DATA_PATH"
+          # Publish the physical path: a runner whose _work is a link to its
+          # own volume fails the app-host guard "DerivedData path changed
+          # identity" on the spelling alone (run 49455556372).
+          DERIVED_DATA_PATH="$(cd "$DERIVED_DATA_PATH" && pwd -P)"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Try node-local compiled product cache
@@ -3155,6 +3163,7 @@ jobs:
               cp "Resources/$resource" "$(dirname "$cli")/$resource"
             fi
           done
+          bash scripts/ci/stage-cli-version-source.sh "$cli" "$PWD"
           echo "CMUX_CLI_PATH=$cli" >> "$GITHUB_ENV"
           echo "Testing $cli"
 
@@ -3557,6 +3566,7 @@ jobs:
               cp "Resources/$resource" "$(dirname "$cli")/$resource"
             fi
           done
+          bash scripts/ci/stage-cli-version-source.sh "$cli" "$PWD"
           echo "CMUX_CLI_PATH=$cli" >> "$GITHUB_ENV"
           echo "Testing $cli"
 

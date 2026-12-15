@@ -335,14 +335,14 @@
     }
   },
   "ios": {
-    "metaTitle": "cmux iOS — your terminals on iPhone and iPad",
-    "metaDescription": "The cmux iOS app mirrors your Mac terminals to iPhone and iPad in realtime, over your own Tailscale or local network. Drive your coding agents from anywhere.",
+    "ctaAppStore": "Download on the App Store",
+    "metaTitle": "cmux iOS — chats, terminals, and browsers on iPhone and iPad",
+    "metaDescription": "The cmux iOS app mirrors your Mac’s agent chats and terminals to iPhone and iPad in real time, over your own Tailscale or local network. Drive your coding agents from anywhere.",
     "title": "cmux iOS",
-    "tagline": "Your terminals, in your pocket.",
-    "subtitle": "The cmux iOS app mirrors your Mac terminals to iPhone and iPad in realtime. Drive your coding agents, watch builds, and switch workspaces from anywhere, over your own Tailscale or local network.",
-    "ctaBeta": "Download on TestFlight",
-    "ctaDocs": "Read the iOS docs",
-    "screenshotAlt": "cmux iOS app showing a live agent terminal",
+    "tagline": "Keep agents moving from your phone.",
+    "subtitle": "The cmux iOS app mirrors your Mac’s agent chats and terminals to iPhone and iPad in real time. Drive your coding agents, watch builds, and switch workspaces from anywhere, over your own Tailscale or local network.",
+    "chiefAlt": "Chat with Chief about projects on the Mac",
+    "workspacesAlt": "List of Mac workspaces in cmux on iPhone",
     "features": "Features",
     "realtimeSync": "Realtime sync",
     "realtimeSyncDesc": ": your terminals stream to iPhone and iPad the instant they change",
@@ -356,11 +356,12 @@
     "keyboardDesc": ": hardware shortcuts and a terminal-grade input bar with arrows, tab, and modifiers",
     "native": "Native and fast",
     "nativeDesc": ": GPU-accelerated rendering on the same engine as the Mac app",
-    "howTitle": "How it works",
-    "howBody": "Pair your iPhone with your Mac from the Mobile Connect window, then attach to any workspace. The connection runs over your own Tailscale or local network, so your terminals never touch a third-party server.",
-    "galleryTitle": "Run anything in your terminal",
-    "backToMac": "cmux for Mac",
-    "galleryItemAlt": "{name} running in a cmux terminal on iPhone"
+    "galleryTitle": "Inside cmux for iPhone",
+    "terminalLabel": "{name} in the terminal",
+    "chatLabel": "Chat with {name}",
+    "browserLabel": "Browser",
+    "tabsLabel": "Tab overview",
+    "galleryItemAlt": "{name} in cmux on iPhone"
   },
   "browserDownloads": {
     "eyebrow": "cmux Browser",
@@ -449,6 +450,7 @@
     "readTheDocs": "Read the Docs",
     "viewChangelog": "View Changelog",
     "otherPlatforms": "Other platforms",
+    "otherBuilds": "Other builds:",
     "copyCode": "Copy code",
     "copied": "Copied"
   },
@@ -5317,7 +5319,6 @@
         ]
       },
       "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
-      "requirements": "Apple silicon · macOS 14 or later",
       "heroAlt": "cmux: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
       "showcases": {
