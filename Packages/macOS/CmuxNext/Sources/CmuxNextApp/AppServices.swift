@@ -763,8 +763,8 @@ final class AppServices {
         (NSApp as? CmuxApplication)?.assistiveClientsChanged = { [weak self] active in self?.cache.cef.setAssistiveClientActive(active) }
         (NSApp as? CmuxApplication)?.keyDownInterceptor = { [weak self] event, window in
             guard let self else { return false }
-            if self.sleepyMode.consumesKeyDown() { return true } // A key on Sleepy Mode's scene only wakes it.
-            if self.onboarding.immersiveController?.interceptKeyDown(event) == true { return true }
+            // Sleepy Mode and immersive onboarding consume key-downs before KeyRouter sees them.
+            if self.sleepyMode.consumesKeyDown() || self.onboarding.immersiveController?.interceptKeyDown(event) == true { return true }
             return self.keyRouter.interceptKeyDown(event, in: window)
         }
         (NSApp as? CmuxApplication)?.keyUpOrClickInterceptor = { [weak self] in self?.linkHints.inputWillDispatch($0) ?? false }
