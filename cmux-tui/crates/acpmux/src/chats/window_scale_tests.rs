@@ -198,7 +198,7 @@ fn a_kept_window_shows_the_rows_a_fresh_rank_shows() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "manual opt-level-3 latency/allocation benchmark at 1k and 11k chats"]
+#[ignore = "manual latency/allocation benchmark at 1k and 11k chats (scripts/measure/acpmux-chats-window-keystroke.sh)"]
 fn bench_keystroke_latency_and_allocations_at_scale() {
     use crate::hub::peer_snapshot::{thread_allocations, thread_peak_bytes};
     use std::time::Instant;
