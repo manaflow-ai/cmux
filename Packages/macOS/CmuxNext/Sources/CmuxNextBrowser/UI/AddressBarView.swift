@@ -58,8 +58,12 @@ public final class AddressBarView: NSView {
     private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
     lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, zoomButton, annotateButton, starButton])
     // Built on first use in init (no IUO).
-    private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
-    private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
+    // The field's end follows the density, as every other gap of the bar does (``DensityBinding``): a constant read once
+    // kept the density of the moment it was made, so after a density change the address ended half a point off the star
+    // (base red: BrowserTabRowFieldTests.theButtonsStartWhereTheFirstTabDidAndTheFieldAfterThem, Compact's 4.5 pt gap
+    // against Default's 5).
+    private lazy var fieldToEdge = density.bind(field.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.trailingPadding }
+    private lazy var fieldToBadge = density.bind(field.trailingAnchor.constraint(equalTo: badges.leadingAnchor)) { -OmnibarStyle.fieldTrailingGap }
     let panel = OmniboxSuggestionPanel()
     /// The card stays over a close onto another blank tab until that tab's rows show (`BrowserChromeView.endOmnibarEditing(closingOnto:)`).
     let keptCard = OmnibarKeptCard()

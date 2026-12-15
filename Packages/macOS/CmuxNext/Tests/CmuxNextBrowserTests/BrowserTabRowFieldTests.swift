@@ -350,7 +350,11 @@ import Testing
         #expect(page.chrome.showsNavigation && !page.chrome.navigationGroup.isHidden)
         #expect(!page.chrome.backButton.isEnabled && !page.chrome.forwardButton.isEnabled && !page.chrome.reloadButton.isEnabled)
         let newTabFillAlpha = page.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0
-        #expect(newTabFillAlpha == 0, "the New Tab omnibar is bare and transparent at rest")
+        let pill = page.chrome.addressBar.pill
+        #expect(newTabFillAlpha == 0, """
+            the New Tab omnibar is bare and transparent at rest: state \(pill.state), look \(pill.look), new tab row \(pill.isInNewTabRow), \
+            shell compact \(pill.isShellCompactTab), hovering \(pill.isHovering), fill \(String(describing: pill.layer?.backgroundColor))
+            """)
         let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                     windowNumber: pageWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         #expect(page.chrome.reloadButton.menu(for: click) == nil, "disabled Reload on New Tab opens no context menu")
