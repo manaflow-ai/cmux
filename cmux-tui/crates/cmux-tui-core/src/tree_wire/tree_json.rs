@@ -126,6 +126,12 @@ pub(crate) fn pane_json(
                     state.resource_indexes.content_ids.get(sid).map(|content| content.as_str())
                 });
             let directory = notifications.directories.get(sid);
+            // A terminal on its way: what it showed last (mux/terminal_respawn/shown.rs).
+            let shown = match state.resource_indexes.content_ids.get(sid) {
+                Some(ContentPublicId::Terminal(id)) => notifications.pending_shown.get(id.as_str()),
+                _ => None,
+            };
+            let directory = directory.or(shown.map(|shown| &shown.directory));
             let frontend_browser = surface
                 .and_then(|surface| surface.resource_identity())
                 .and_then(|identity| match &identity.content_id {
@@ -244,6 +250,7 @@ pub(crate) fn pane_json(
                     .map(|s| s.title())
                     .filter(|title| !title.is_empty())
                     .or_else(|| kept.and_then(|k| k.title.clone()))
+                    .or_else(|| shown.and_then(|shown| shown.title.clone()))
                     .unwrap_or_default(),
                 "size": surface.map(|s| {
                     let (c, r) = s.size();
