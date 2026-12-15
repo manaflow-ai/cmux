@@ -251,6 +251,11 @@ function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDevi
     case "network":
       if (provider !== "chatgpt") return t("settingsWindow.models.device.network", providerNames[provider]);
       break;
+    case "no_url": {
+      // The CLI ran but printed no link this app knows (a new CLI's sign-in page, say).
+      const name = provider === "grok" ? "Grok" : providerNames[provider];
+      return t("settingsWindow.models.device.noLink", name, name);
+    }
     case "storage":
       return t("settingsWindow.models.device.storage");
     case "port_busy":
