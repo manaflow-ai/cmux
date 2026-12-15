@@ -362,6 +362,9 @@ struct FirstLaunchOnboardingTests {
             #expect(state.isExpandingFromSplash)
             state.cancelInFlightWork()
         }
+        // WebKit-driven Splash cues must fire on their exact visual frame via `playCue`, never pre-scheduled ahead on CoreAudio.
+        #expect(!OnboardingSoundEngine.splashScheduledCues.contains(.textBreak))
+        #expect(!OnboardingSoundEngine.splashScheduledCues.contains(.logoSwoosh))
     }
 
     @Test func newMessageSpotlightComputesWindowCircleAndHonorsBounds() {
@@ -422,7 +425,9 @@ struct FirstLaunchOnboardingTests {
         #expect(overlay.rootLayer.isHidden)
         #expect(overlay.currentCircle == nil)
 
-        // Reduced-motion spotlight invokes the bloom sound hook immediately.
+        // Reduced-motion spotlight invokes the optional bloom hook immediately and keeps prominent contrast constants.
+        #expect(NewMessageSpotlightOverlay.scrimAlpha >= 0.80)
+        #expect(NewMessageSpotlightOverlay.featherWidth <= 32)
         var bloomed = 0
         overlay.present(circle: circle, in: bounds, reduceMotion: true, autoDismiss: false) { bloomed += 1 }
         #expect(bloomed == 1)

@@ -1494,7 +1494,7 @@ impl Hub {
             // Startup phases, memory, list rebuilds and each connection's queued bytes
             // (`gauges.rs`, `server/queue_gauge.rs`): atomics and short locks no request holds.
             "gauges": ({
-                let mut gauges = crate::gauges::daemon_status();
+                let mut gauges = crate::server::queue_gauge::daemon_status();
                 gauges["v2SnapshotDamagedFrames"] = json!(self.events.damaged_snapshot_frames());
                 // The v2 list stream on peer links: frames dropped, held bytes (`link_v2.rs`).
                 if let Some(gauges) = gauges.as_object_mut() {
