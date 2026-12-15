@@ -134,7 +134,9 @@ final class UploadProgressUITests: XCTestCase {
             shot(app, id, "4-retrying")
         }
         if item.fail != nil {
-            XCTAssertTrue(retry.firstMatch.waitForExistence(timeout: 30), "\(id): a failed upload offers Retry")
+            // It retries by itself first, out of sight for the 10 s quiet bound; the demo "Mac" keeps
+            // refusing it that long, so the chip then says it failed.
+            XCTAssertTrue(retry.firstMatch.waitForExistence(timeout: 60), "\(id): a failed upload offers Retry")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, id, "3-failed")
             XCTAssertFalse(send.isEnabled, "\(id): a failed attachment holds Send")

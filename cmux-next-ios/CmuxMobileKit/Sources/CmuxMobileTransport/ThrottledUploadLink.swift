@@ -8,18 +8,22 @@ import Foundation
 /// does on a slow network, from the bytes the link took (no Mac, no timer standing in for one).
 ///
 /// A file whose name contains one of `failing` is refused by the "Mac" after 40% of it arrived,
-/// as a link that drops past the resume's patience is: its first try only, so Retry sends it.
+/// as a link that drops past the resume's patience is: every try that starts within `failFor` of
+/// its first, so the composer's own retries (inside its 10 s quiet bound) fail too and the chip
+/// shows the failure; a try after that goes.
 public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
     public let transport: TransportKind = .webRTC
     public let states: AsyncStream<LinkState>
     private let bytesPerSecond: Int
     private let failing: Set<String>
     private let lock = NSLock()
-    private var failed: Set<String> = []
+    private let failFor: Duration
+    private var firstTry: [String: ContinuousClock.Instant] = [:]
 
-    public init(bytesPerSecond: Int, failing: Set<String> = []) {
+    public init(bytesPerSecond: Int, failing: Set<String> = [], failFor: Duration = .seconds(10)) {
         self.bytesPerSecond = max(1, bytesPerSecond)
         self.failing = failing
+        self.failFor = failFor
         states = AsyncStream { continuation in
             continuation.yield(.connected(.webRTC, .direct, rttMillis: 40))
         }
@@ -37,7 +41,14 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         guard service == "upload" else { throw LinkError(code: "unknown_service", message: service) }
         let name = args["name"] ?? "file"
         let size = Int(args["size"] ?? "") ?? 0
-        let fails = failing.contains { name.contains($0) } && lock.withLock { failed.insert(name).inserted }
+        let fails = failing.contains { name.contains($0) } && lock.withLock { () -> Bool in
+            let now = ContinuousClock.now
+            guard let first = firstTry[name] else {
+                firstTry[name] = now
+                return true
+            }
+            return first.duration(to: now) < failFor
+        }
         return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil)
     }
 

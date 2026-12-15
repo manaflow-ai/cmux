@@ -868,6 +868,8 @@ public final class TerminalModel {
     /// right after it stays in the composer (pair run V9, #82030).
     private func sendAttachments(pressReturn: Bool) {
         guard !uploads.blocksSend else {
+            // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
+            // bound (AttachmentUploads retries by itself until then, and in the background after).
             attachmentError = uploads.isUploading ? nil : "Retry or remove the attachments that didn't upload."
             return
         }

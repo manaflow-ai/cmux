@@ -97,6 +97,9 @@ import Testing
     @Test func aFailedUploadHoldsSendUntilRetried() async {
         let gate = Gate()
         let model = model(gate)
+        // Failures show at once and do not retry by themselves (AttachmentUploadsTests covers that).
+        model.uploads.retryPolicy.quiet = .zero
+        model.uploads.sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
         await started(gate)
         gate.fail()
         await settle(model)
@@ -129,7 +132,8 @@ import Testing
         let model = TerminalModel(session: StubSession(), artifactSource: MockArtifactSource(), title: "tap")
         model.addAttachment(ComposerAttachment(kind: .file, name: "early.log", data: Data(count: 8)))
         let id = model.attachments[0].id.uuidString
-        #expect(model.uploads.phase(id) == .failed(message: model.uploads.offlineMessage))
+        #expect(model.uploads.phase(id) == .waiting, "it waits for the Mac, retrying quietly")
+        #expect(model.attachmentsBlockSend)
         model.uploader = { _, name, _ in "/tmp/" + name }
         for _ in 0..<1_000 where model.uploads.path(id) == nil { await Task.yield() }
         #expect(model.uploads.path(id) == "/tmp/early.log")

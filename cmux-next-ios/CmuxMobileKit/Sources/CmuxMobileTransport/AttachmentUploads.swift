@@ -12,7 +12,8 @@ public enum AttachmentUploadPhase: Equatable, Sendable {
     /// On the Mac at `path`; nil for an attachment that goes inside the message (an image in the
     /// agent chat) and needs no upload.
     case done(path: String?)
-    /// The Mac or the link refused it; the chip offers Retry.
+    /// It kept failing past the quiet bound (``AttachmentUploads/RetryPolicy``); the chip says so
+    /// and offers Retry, while the upload keeps retrying by itself for a while.
     case failed(message: String)
     /// The person stopped it; the chip offers Retry.
     case cancelled
@@ -41,6 +42,10 @@ public enum AttachmentUploadPhase: Equatable, Sendable {
 /// ``AttachmentUploadPhase/waiting`` in the order they came. Progress is the link's own (the
 /// bytes ``LinkUpload`` handed to a link that waits while its outbox is full), never a timer.
 /// Send waits for ``blocksSend``: an upload still running, failed or cancelled holds it.
+///
+/// A failed try is tried again by itself, on a jittered backoff (``RetryPolicy``): the chip stays
+/// waiting for the first ``RetryPolicy/quiet`` (a link blip heals under it), then says it failed
+/// and keeps retrying in the background until ``RetryPolicy/giveUp``. Its Retry only skips the wait.
 @MainActor
 @Observable
 public final class AttachmentUploads {
@@ -54,9 +59,40 @@ public final class AttachmentUploads {
     /// The uploads that run at once; the rest wait their turn.
     public let maxConcurrent: Int
     /// What sends one; nil: none can start (the attachment fails with ``offlineMessage``).
-    @ObservationIgnored public var uploader: Uploader?
+    /// A new one (the Mac's link came back) starts every upload waiting out a backoff now.
+    @ObservationIgnored public var uploader: Uploader? {
+        didSet { if uploader != nil { endBackoffs() } }
+    }
     /// Said on an attachment added with no ``uploader``.
     @ObservationIgnored public var offlineMessage = String(localized: "mobile.upload.offline", defaultValue: "Connect to your Mac to send this.", bundle: .module)
+
+    /// How a failed upload retries by itself.
+    public struct RetryPolicy: Sendable {
+        /// How long failures stay out of sight (the chip keeps waiting): the shared
+        /// connection-quiet bound, schemas/notice-timing/notice-timing.json `connectionQuietMs`.
+        public var quiet: Duration = .seconds(10)
+        /// After this long failing, it stops retrying by itself; Retry starts it again.
+        public var giveUp: Duration = .seconds(120)
+        /// The first wait; each next one doubles, up to ``longest``.
+        public var first: Duration = .milliseconds(500)
+        public var longest: Duration = .seconds(8)
+
+        public init() {}
+
+        /// The wait before automatic try `attempt` (0-based), within plus or minus 25%.
+        public func delay(attempt: Int, jitter: Double) -> Duration {
+            let doubled = first * Int(1 << min(attempt, 16))
+            let base = min(doubled, longest)
+            return base * (0.75 + 0.5 * min(1, max(0, jitter)))
+        }
+    }
+
+    /// How a failed try is retried; tests shorten it.
+    @ObservationIgnored public var retryPolicy = RetryPolicy()
+    /// Waits between automatic tries; tests drive it.
+    @ObservationIgnored public var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored var clock: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
+    @ObservationIgnored var jitter: @MainActor () -> Double = { Double.random(in: 0...1) }
 
     private struct Job {
         var payload: LinkUpload.Payload
@@ -69,6 +105,11 @@ public final class AttachmentUploads {
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     /// Moves on every start of an id: a late progress or result from an earlier start is dropped.
     @ObservationIgnored private var generation: [String: Int] = [:]
+    /// When each id's run of failures began, and how many automatic tries it has had since.
+    @ObservationIgnored private var failingSince: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var autoTries: [String: Int] = [:]
+    /// Ids waiting out a backoff before their next automatic try.
+    @ObservationIgnored private var backoffs: [String: Task<Void, Never>] = [:]
 
     public init(maxConcurrent: Int = 3, uploader: Uploader? = nil) {
         self.maxConcurrent = max(1, maxConcurrent)
@@ -133,13 +174,16 @@ public final class AttachmentUploads {
     public func cancel(_ id: String) {
         guard let phase = phases[id], phase.isActive else { return }
         stop(id)
+        forgetFailures(id)
         phases[id] = .cancelled
         pump()
     }
 
-    /// Sends a failed or cancelled `id` again from its first byte (or where the Mac holds it).
+    /// Sends a failed or cancelled `id` again now, from its first byte (or where the Mac holds it).
     public func retry(_ id: String) {
         guard let phase = phases[id], !phase.isActive, !phase.isDone, jobs[id] != nil else { return }
+        stop(id)
+        forgetFailures(id)
         // Back of the queue, as a new attachment would be.
         order.removeAll { $0 == id }
         order.append(id)
@@ -150,6 +194,7 @@ public final class AttachmentUploads {
     /// Forgets `id`, stopping its upload.
     public func remove(_ id: String) {
         stop(id)
+        forgetFailures(id)
         phases[id] = nil
         jobs[id] = nil
         generation[id] = nil
@@ -175,23 +220,79 @@ public final class AttachmentUploads {
         generation[id, default: 0] += 1
     }
 
+    private func endBackoffs() {
+        for (id, task) in backoffs {
+            task.cancel()
+            backoffs[id] = nil
+            guard case .failed? = phases[id], let job = jobs[id], tasks[id] == nil, running < maxConcurrent else { continue }
+            run(id, job)
+        }
+        pump()
+    }
+
+    private func forgetFailures(_ id: String) {
+        backoffs.removeValue(forKey: id)?.cancel()
+        failingSince[id] = nil
+        autoTries[id] = nil
+    }
+
     private func pump() {
         for id in order where running < maxConcurrent {
-            guard phases[id] == .waiting, tasks[id] == nil, let job = jobs[id] else { continue }
+            guard phases[id] == .waiting, tasks[id] == nil, backoffs[id] == nil, let job = jobs[id] else { continue }
             run(id, job)
+        }
+    }
+
+    /// A try of `id` failed with `message`: it waits a jittered backoff and tries again. Inside the
+    /// quiet bound the chip keeps waiting; past it the chip says it failed (its ring comes back when
+    /// a background try moves bytes); past ``RetryPolicy/giveUp`` it stops and waits for Retry.
+    private func failed(_ id: String, message: String) {
+        let now = clock()
+        let since = failingSince[id] ?? now
+        failingSince[id] = since
+        let elapsed = since.duration(to: now)
+        let shown = phases[id]
+        if elapsed >= retryPolicy.quiet || shown.map({ !$0.isActive }) == true {
+            phases[id] = .failed(message: message)
+        } else {
+            phases[id] = .waiting
+        }
+        guard elapsed < retryPolicy.giveUp else { return }
+        let attempt = autoTries[id, default: 0]
+        autoTries[id] = attempt + 1
+        let wait = retryPolicy.delay(attempt: attempt, jitter: jitter())
+        let sleep = self.sleep
+        backoffs[id] = Task { @MainActor [weak self] in
+            do { try await sleep(wait) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.backoffs[id] = nil
+            guard let job = self.jobs[id], self.tasks[id] == nil else { return }
+            switch self.phases[id] {
+            case .waiting?:
+                self.pump()
+            case .failed?:
+                // Past the quiet bound: try in the background; the chip keeps saying it failed
+                // until bytes move. It waits its turn if the queue is full.
+                if self.running < self.maxConcurrent { self.run(id, job) } else { self.failed(id, message: message) }
+            default:
+                return
+            }
         }
     }
 
     private func run(_ id: String, _ job: Job) {
         guard let uploader else {
-            phases[id] = .failed(message: offlineMessage)
+            failed(id, message: offlineMessage)
             return
         }
         generation[id, default: 0] += 1
         let started = generation[id, default: 0]
         let meter = ProgressMeter { [weak self] sent, total in
             Task { @MainActor [weak self] in
-                guard let self, self.generation[id] == started, self.phases[id]?.isActive == true else { return }
+                guard let self, self.generation[id] == started else { return }
+                // A background try after the chip said it failed shows its ring again once bytes move.
+                if case .failed? = self.phases[id], sent > 0 { self.phases[id] = .waiting }
+                guard self.phases[id]?.isActive == true else { return }
                 // Reports hop to the main actor on tasks of their own, which may land out of order:
                 // the ring never runs backwards.
                 if case .uploading(let shown, _)? = self.phases[id], sent < shown { return }
@@ -199,19 +300,25 @@ public final class AttachmentUploads {
             }
         }
         tasks[id] = Task { @MainActor [weak self] in
-            let outcome: AttachmentUploadPhase
+            let outcome: Result<String, any Error>
             do {
-                let path = try await uploader(job.payload, job.name, meter.report)
-                outcome = .done(path: path)
-            } catch is CancellationError {
-                outcome = .cancelled
+                outcome = .success(try await uploader(job.payload, job.name, meter.report))
             } catch {
-                outcome = .failed(message: Self.message(error))
+                outcome = .failure(error)
             }
             // A cancel or remove moved the generation: its phase is set already.
             guard let self, self.generation[id] == started else { return }
             self.tasks[id] = nil
-            self.phases[id] = outcome
+            switch outcome {
+            case .success(let path):
+                self.forgetFailures(id)
+                self.phases[id] = .done(path: path)
+            case .failure(is CancellationError):
+                self.forgetFailures(id)
+                self.phases[id] = .cancelled
+            case .failure(let error):
+                self.failed(id, message: Self.message(error))
+            }
             self.pump()
         }
     }

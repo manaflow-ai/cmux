@@ -232,6 +232,8 @@ struct TerminalComposer: View {
             }
         }
         .accessibilityLabel(model.isUploading ? "Uploading attachments" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
+        // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
+        // bound (AttachmentUploads retries by itself until then, and in the background after).
         .accessibilityHint(waiting && !model.isUploading ? "Retry or remove the attachments that didn't upload" : "")
         .accessibilityIdentifier("terminal.composer.send")
     }

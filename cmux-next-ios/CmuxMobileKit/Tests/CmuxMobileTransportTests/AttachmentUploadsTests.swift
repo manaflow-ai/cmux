@@ -40,6 +40,29 @@ import Testing
         for _ in 0..<10_000 where !until() { await Task.yield() }
     }
 
+    /// A clock the test moves, and backoffs that end at once: the automatic retries run in order.
+    @MainActor final class Time {
+        var now = ContinuousClock.now
+        func advance(_ by: Duration) { now = now.advanced(by: by) }
+    }
+
+    /// Uploads whose failures show at once (no quiet bound) and whose automatic retries wait an hour:
+    /// the tests of the manual Retry path.
+    private func showingFailures(_ uploader: AttachmentUploads.Uploader?) -> AttachmentUploads {
+        let uploads = AttachmentUploads(uploader: uploader)
+        uploads.retryPolicy.quiet = .zero
+        uploads.sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
+        return uploads
+    }
+
+    private func driven(_ uploader: AttachmentUploads.Uploader?, _ time: Time) -> AttachmentUploads {
+        let uploads = AttachmentUploads(uploader: uploader)
+        uploads.clock = { time.now }
+        uploads.jitter = { 0.5 }
+        uploads.sleep = { _ in await Task.yield() }
+        return uploads
+    }
+
     @Test func anAttachmentUploadsAsItIsAddedAndHoldsSendUntilItIsOnTheMac() async {
         let gate = Gate()
         let uploads = AttachmentUploads(uploader: gate.uploader)
@@ -93,7 +116,7 @@ import Testing
 
     @Test func aFailureSaysWhyAndRetryRecovers() async {
         let gate = Gate()
-        let uploads = AttachmentUploads(uploader: gate.uploader)
+        let uploads = showingFailures(gate.uploader)
         uploads.add(id: "a", payload: .data(Data(count: 10)), name: "a.log")
         await settle { !gate.started.isEmpty }
         gate.fail("a.log")
@@ -171,9 +194,76 @@ import Testing
     }
 
     @Test func withoutAnUploaderAnAttachmentFailsSayingSo() {
-        let uploads = AttachmentUploads()
+        let uploads = showingFailures(nil)
         uploads.add(id: "a", payload: .data(Data(count: 1)), name: "a")
         #expect(uploads.phase("a") == .failed(message: uploads.offlineMessage))
+    }
+
+    @Test func aFailureInsideTheQuietBoundRetriesByItselfWhileTheChipKeepsWaiting() async {
+        let gate = Gate(), time = Time()
+        let uploads = driven(gate.uploader, time)
+        uploads.add(id: "a", payload: .data(Data(count: 10)), name: "a.log")
+        await settle { gate.started.count == 1 }
+        gate.fail("a.log")
+        await settle { gate.started.count == 2 }
+        #expect(gate.started.count == 2, "it tried again by itself")
+        #expect(uploads.phase("a")?.isActive == true, "a blip inside the quiet bound never shows as a failure")
+        time.advance(.seconds(3))
+        gate.fail("a.log")
+        await settle { gate.started.count == 3 }
+        #expect(uploads.phase("a")?.isActive == true)
+        gate.finish("a.log")
+        await settle { uploads.phase("a")?.isDone == true }
+        #expect(!uploads.blocksSend)
+    }
+
+    @Test func pastTheQuietBoundTheChipSaysItFailedAndABackgroundTryBringsItBack() async {
+        let gate = Gate(), time = Time()
+        let uploads = driven(gate.uploader, time)
+        uploads.add(id: "a", payload: .data(Data(count: 100)), name: "a.log")
+        await settle { gate.started.count == 1 }
+        gate.fail("a.log")
+        await settle { gate.started.count == 2 }
+        time.advance(.seconds(11))
+        gate.fail("a.log")
+        await settle { gate.started.count == 3 }
+        #expect(uploads.phase("a") == .failed(message: "The connection dropped."), "past the bound it says so")
+        #expect(uploads.blocksSend)
+        gate.report("a.log", 0, of: 100)
+        await settle { false }
+        #expect(uploads.phase("a") == .failed(message: "The connection dropped."), "a background try that moves no bytes stays quiet")
+        gate.report("a.log", 40, of: 100)
+        await settle { uploads.phase("a") == .uploading(sent: 40, total: 100) }
+        #expect(uploads.phase("a") == .uploading(sent: 40, total: 100), "bytes moving again bring the ring back")
+        gate.finish("a.log")
+        await settle { uploads.phase("a")?.isDone == true }
+        #expect(uploads.path("a") == "/mac/a.log")
+    }
+
+    @Test func pastGiveUpItStopsRetryingUntilTheTap() async {
+        let gate = Gate(), time = Time()
+        let uploads = driven(gate.uploader, time)
+        uploads.add(id: "a", payload: .data(Data(count: 10)), name: "a.log")
+        await settle { gate.started.count == 1 }
+        gate.fail("a.log")
+        await settle { gate.started.count == 2 }
+        time.advance(.seconds(121))
+        gate.fail("a.log")
+        await settle { false }
+        #expect(gate.started.count == 2, "no more tries by itself")
+        #expect(uploads.phase("a") == .failed(message: "The connection dropped."))
+        uploads.retry("a")
+        await settle { gate.started.count == 3 }
+        #expect(gate.started.count == 3, "Retry starts it again")
+    }
+
+    @Test func theBackoffDoublesWithJitterUpToItsLongest() {
+        let policy = AttachmentUploads.RetryPolicy()
+        #expect(policy.delay(attempt: 0, jitter: 0.5) == .milliseconds(500))
+        #expect(policy.delay(attempt: 1, jitter: 0.5) == .seconds(1))
+        #expect(policy.delay(attempt: 0, jitter: 0) == .milliseconds(375))
+        #expect(policy.delay(attempt: 0, jitter: 1) == .milliseconds(625))
+        #expect(policy.delay(attempt: 30, jitter: 0.5) == .seconds(8))
     }
 
     @Test func theMeterPostsOncePerPercentAndTheLastByte() {
@@ -218,7 +308,7 @@ import Testing
 
     @Test func theThrottledDemoLinkMovesTheRingAndRefusesAFailingName() async throws {
         let ok = Sent()
-        let link = ThrottledUploadLink(bytesPerSecond: 64 << 20, failing: ["bad"])
+        let link = ThrottledUploadLink(bytesPerSecond: 64 << 20, failing: ["bad"], failFor: .zero)
         let path = try await LinkUpload.upload(.data(Data(count: 1 << 20)), name: "good.log", cwd: nil, over: link,
                                                progress: { bytes, _ in ok.add(bytes) })
         #expect(path.hasSuffix("/good.log"))

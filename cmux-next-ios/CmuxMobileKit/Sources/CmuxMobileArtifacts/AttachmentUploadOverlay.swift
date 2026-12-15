@@ -202,6 +202,8 @@ extension View {
                     Button(String(localized: "Cancel upload"), action: cancel)
                 }
                 if phase == .cancelled || AttachmentUploadModifier.failureMessage(phase) != nil {
+                    // retry-prompt-ok: shown only for an upload the person cancelled (sending it again is
+                    // their call) or one still failing past the quiet bound, which retries by itself anyway.
                     Button(String(localized: "Retry upload"), action: retry)
                 }
             }
