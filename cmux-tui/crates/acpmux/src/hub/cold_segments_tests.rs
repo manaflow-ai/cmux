@@ -214,10 +214,11 @@ fn warm_is_refused_while_the_setting_is_on_and_brings_a_chat_back_with_it_off() 
     assert_eq!((all(hub.store.as_ref(), "parent"), all(hub.store.as_ref(), "fork")), before);
 }
 
-/// The store budget (`session_store.rs`): a chat writing past its budget is told once and has its
-/// sealed segments compressed, every record still read back, and its store shrinks.
+/// The store budget (`session_store.rs`): a chat writing past its budget has its sealed segments
+/// compressed, every record still read back, and its store shrinks. It is never told: nothing
+/// is held for its next prompt (the model's input) and nothing lands in its log, pass after pass.
 #[test]
-fn a_chat_past_its_store_budget_is_told_and_compressed_losslessly() {
+fn a_chat_past_its_store_budget_is_compressed_losslessly_and_never_told() {
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");
     let hub = hub(Box::new(LocalStore::new(sessions.clone(), SEGMENT).unwrap()));
@@ -231,22 +232,21 @@ fn a_chat_past_its_store_budget_is_told_and_compressed_losslessly() {
     let (before, _) = crate::session_store::measure(Some(&dir), &root.path().join("no-bg"));
     let budget = before / 2;
     let actions = hub.session_store_pass_of(vec!["w".into()], budget, true);
-    assert!(actions.contains(&("w".into(), crate::session_store::Action::Compress)), "{actions:?}");
-    assert!(
-        actions.iter().any(
-            |(_, a)| matches!(a, crate::session_store::Action::Warn { bytes } if *bytes >= before)
-        ),
-        "{actions:?}"
-    );
+    assert_eq!(actions, vec![("w".into(), crate::session_store::Action::Compress)]);
     assert_eq!(hot_sealed(&sessions, "w"), 0, "every sealed segment compressed");
     assert!(cold(&sessions, "w") > 4);
     let (after, _) = crate::session_store::measure(Some(&dir), &root.path().join("no-bg"));
     eprintln!("store budget: {before} bytes before, {after} after, budget {budget}");
     assert!(after < before, "{after} < {before}");
     assert_eq!(all(hub.store.as_ref(), "w"), before_records, "nothing a person reads is lost");
-    // A second pass still over (or under now): never told twice for the same size.
-    let again = hub.session_store_pass_of(vec!["w".into()], budget, true);
-    assert!(!again.iter().any(|(_, a)| matches!(a, crate::session_store::Action::Warn { .. })));
+    // More passes, the budget passed many times over (it was told again at each doubling
+    // before): still nothing for the chat, in its next prompt or its log.
+    let records = all(hub.store.as_ref(), "w").len();
+    for budget in [budget, budget / 4, 1] {
+        hub.session_store_pass_of(vec!["w".into()], budget, true);
+    }
+    assert_eq!(crate::hub::session_budget_watch::take_held("w"), None, "nothing for the model");
+    assert_eq!(all(hub.store.as_ref(), "w").len(), records, "nothing in the transcript");
 }
 
 /// A prompt-heavy record: most of a coordinator chat's bytes are kinds the log load indexes
