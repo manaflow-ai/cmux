@@ -1352,7 +1352,7 @@ export function SplashBezelBounceStage({
           if (prevT < BREAK_STARTED_AT && nextT > BREAK_STARTED_AT) {
             nextT = BREAK_STARTED_AT;
             wallOriginTs = ts - nextT;
-          } else if (prevT >= BREAK_STARTED_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
+          } else if (prevT >= BREAK_STARTED_AT && prevT < ARRIVE_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
             nextT = prevT + MAX_VISIBLE_BREAK_STEP_MS;
             wallOriginTs = ts - nextT;
           }

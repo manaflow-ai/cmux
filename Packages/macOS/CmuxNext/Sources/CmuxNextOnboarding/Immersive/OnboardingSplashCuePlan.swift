@@ -96,14 +96,3 @@ nonisolated final class SplashPlanBox: Sendable {
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "onboarding.audio")
 }
-
-extension OnboardingSoundEngine {
-    /// Whisper-soft cinema focus bloom for Beat 4's `"1 new message"` radial spotlight opening:
-    /// slow attacks (75..120ms) swell in sync with the 380ms aperture in the Tour's warm G/Cmaj9 key.
-    nonisolated static let spotlightFocusVoices: [VoiceSpec] = [
-        VoiceSpec(freq: 392.00, amp: 0.036, attack: 0.090, decay: 1.25, delay: 0.000, overtone: 0.06, pan: 0.00),  // G4 warm velvet anchor
-        VoiceSpec(freq: 587.33, amp: 0.042, attack: 0.075, decay: 1.35, delay: 0.025, overtone: 0.16, pan: -0.14), // D5 smooth focus lift
-        VoiceSpec(freq: 880.00, amp: 0.032, attack: 0.095, decay: 1.45, delay: 0.075, overtone: 0.20, pan: 0.14),  // A5 luminous 9th gleam
-        VoiceSpec(freq: 987.77, amp: 0.018, attack: 0.120, decay: 1.55, delay: 0.130, overtone: 0.14, pan: 0.00),  // B5 hushed glass halo
-    ]
-}
