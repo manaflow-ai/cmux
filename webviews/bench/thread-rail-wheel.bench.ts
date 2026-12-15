@@ -297,6 +297,7 @@ async function wheel(page: Page, arm: string): Promise<Omit<Run, "busy">> {
 const results: Record<string, Run[]> = {};
 const releases: Array<[string, () => unknown]> = [];
 const frameChecks: string[] = [];
+let browser!: Browser;
 try {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "rail-wheel-bench-"));
   releases.push(["traces", () => fs.rmSync(tmp, { recursive: true, force: true })]);
@@ -305,12 +306,12 @@ try {
     ["webkit", webkit],
   ] as const) {
     try {
-      const browser = await type.launch({ headless: true });
-      const { scrolls, same } = await sameFrame(browser);
+      const check = await type.launch({ headless: true });
+      const { scrolls, same } = await sameFrame(check);
       frameChecks.push(
         `${name}: ${same}/${scrolls} scroll events ran their animation frame callback in the same frame`,
       );
-      await browser.close();
+      await check.close();
     } catch (error) {
       frameChecks.push(`${name}: not checked (${String(error).split("\n")[0]})`);
     }
@@ -350,7 +351,7 @@ try {
   });
   releases.push(["static server", () => statics.stop(true)]);
   url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
-  const browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true });
   releases.push(["browser", () => browser.close()]);
   await (await open(browser, "strip")).close();
   for (let round = 0; round < ROUNDS; round++) {
@@ -364,6 +365,34 @@ try {
       await browser.stopTracing();
       (results[arm] ??= []).push({ ...run, busy: busyPerFrame(file) });
       await page.close();
+    }
+  }
+  // SHOTS_OUT: a picture of the rail mid-wheel (the wheel's 40th event, no pause before it) in each browser, named
+  // by SHOTS_LABEL (before, after): the rows must reach both edges of the list's view.
+  if (process.env.SHOTS_OUT) {
+    fs.mkdirSync(process.env.SHOTS_OUT, { recursive: true });
+    for (const [name, type] of [
+      ["chromium", chromium],
+      ["webkit", webkit],
+    ] as const) {
+      try {
+        const shots = name === "chromium" ? browser : await type.launch({ headless: true });
+        const page = await open(shots, "ticks");
+        const box = await page.evaluate(() => {
+          const r = document.querySelector<HTMLElement>(".acpmux-minimap__rail")!.getBoundingClientRect();
+          return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: r.width + 360, height: r.height + 16 };
+        });
+        await page.mouse.move(box.x + 12, box.y + box.height / 2);
+        await page.waitForTimeout(300);
+        for (let step = 0; step < 40; step++) await page.mouse.wheel(0, -DELTA * 2);
+        const file = path.join(process.env.SHOTS_OUT, `rail-wheel-${name}-${process.env.SHOTS_LABEL ?? "shot"}.png`);
+        await page.screenshot({ path: file, clip: box });
+        log(`wrote ${file}`);
+        await page.close();
+        if (shots !== browser) await shots.close();
+      } catch (error) {
+        log(`no ${name} picture: ${String(error).split("\n")[0]}`);
+      }
     }
   }
 } finally {
