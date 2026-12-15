@@ -57,7 +57,7 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   const { canRender, renderFrameURL } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
 
   expect(canRender()).toBe(true);
-  expect(renderFrameURL()).toBe("cmux-page://cmux.agent/__artifact");
+  expect(renderFrameURL()).toBe("cmux-page://cmux.render/__artifact");
 
   let resolvePending: (() => void) | undefined;
   const received: RenderActionPayload[] = [];
@@ -71,16 +71,20 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     root!.render(
       <RenderActionContext.Provider value={{ sessionId: "s-local", onAction }}>
-        <RenderCard call={{ title: "Dev Build", html: "<button data-cmux-open='http://127.0.0.1:17320/pr-1'>Open</button>" }} />
+        <RenderCard
+          call={{ title: "Dev Build", html: "<button data-cmux-open='http://127.0.0.1:17320/pr-1'>Open</button>" }}
+        />
       </RenderActionContext.Provider>,
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"))!;
+  const runBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+  )!;
   act(() => runBtn.click());
 
   const iframe = host.querySelector("iframe")!;
-  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(iframe.getAttribute("allow")).toBe("");
 
@@ -107,7 +111,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "open-url", url: "http://127.0.0.1:17320/evil" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "open-url",
+          url: "http://127.0.0.1:17320/evil",
+        },
         source: target,
         origin: "https://evil.example",
       }),
@@ -126,7 +135,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: "wrong-token", action: "run-command", command: "echo forged-bad-token" },
+        data: {
+          type: "cmux-render-action",
+          token: "wrong-token",
+          action: "run-command",
+          command: "echo forged-bad-token",
+        },
         source: target,
         origin: "null",
       }),
@@ -138,7 +152,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo hidden-frame-blocked" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "echo hidden-frame-blocked",
+        },
         source: target,
         origin: "null",
       }),
@@ -148,20 +167,40 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
 
   // Make the iframe visible in the viewport for normal action delivery
   iframe.getBoundingClientRect = () =>
-    ({ top: 10, left: 10, bottom: 130, right: 410, width: 400, height: 120, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+    ({
+      top: 10,
+      left: 10,
+      bottom: 130,
+      right: 410,
+      width: 400,
+      height: 120,
+      x: 10,
+      y: 10,
+      toJSON: () => ({}),
+    }) as DOMRect;
 
   // Opaque origin WITH valid capability token forwards once, blocks concurrent second action, and freezes resize while pending
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "cmux open http://127.0.0.1:17320/pr-1" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "cmux open http://127.0.0.1:17320/pr-1",
+        },
         source: target,
         origin: "null",
       }),
     );
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo concurrent-blocked" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "echo concurrent-blocked",
+        },
         source: target,
         origin: "null",
       }),
@@ -195,9 +234,8 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
 
 test("Pinned artifact from another session or missing sourceSessionId fails closed (actionsEnabled: false)", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
-  const { RenderActionContext, ranRenders, rememberRanRender, renderRunKey } = await import(
-    "../src/agent-session/acpmux/conversation/renderFrame"
-  );
+  const { RenderActionContext, ranRenders, rememberRanRender, renderRunKey } =
+    await import("../src/agent-session/acpmux/conversation/renderFrame");
 
   for (const sourceSessionId of ["s-remote-other", undefined]) {
     const called: unknown[] = [];
@@ -369,7 +407,7 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
     kind: "other",
     status: "completed",
     inputSummary: JSON.stringify({
-      code: 'const res = await tools.cmux.cmux_exec({ script: "return await cmux.render({ html, title: \'Action Test\' });" }); return res;',
+      code: "const res = await tools.cmux.cmux_exec({ script: \"return await cmux.render({ html, title: 'Action Test' });\" }); return res;",
     }),
     output: JSON.stringify({
       call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],
@@ -486,4 +524,161 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
   expect(iframe.style.height).toBe("40px");
+});
+
+test("file-backed renders wait for Run and load the selected file instead of starting an empty frame", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const loads: unknown[] = [];
+  setChipHost(async (method, params) => {
+    loads.push([method, params]);
+    return { html: "<p>File preview</p>" };
+  });
+  try {
+    for (const path of ["/tmp/first.html", "/tmp/second.html", "/tmp/first.html"]) {
+      const tool =
+        path === "/tmp/first.html"
+          ? { title: "mcp__cmux__render", inputSummary: JSON.stringify({ path }) }
+          : {
+              title: "mcp__cmux__cmux_exec",
+              output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { path } }] }),
+            };
+      const previous = loads.length;
+      await act(async () => {
+        root!.render(<RenderInlineToolCall tool={{ id: "file-preview", status: "completed", ...tool }} />);
+      });
+      expect(loads).toHaveLength(previous);
+      expect(host.querySelector("iframe")).toBeNull();
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Run"]')!.click());
+      expect(loads.slice(previous)).toEqual([["render.load", { path }]]);
+      expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
+    }
+  } finally {
+    setChipHost(undefined);
+  }
+});
+
+test("scripted render calls wait for Run even in the native Chromium pane", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  for (const html of ["<script>void 0</script>", '<button onclick="void 0">Test</button>']) {
+    const tool = {
+      id: "active",
+      title: "mcp__cmux__render",
+      status: "completed" as const,
+      inputSummary: JSON.stringify({ html }),
+    };
+    act(() => root!.render(<RenderInlineToolCall tool={tool} />));
+    expect(host.querySelector("iframe")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Run"]')!.click());
+    expect(host.querySelector(".acpmux-render-card iframe")).not.toBeNull();
+  }
+});
+
+test("on cmux.agent a passive render drafts a reply and scrolls tall pages without an Expand button", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const html = "<title>Tall</title><button data-cmux-draft='Ship the thicker jaw'>Thicker</button>";
+  const received: RenderActionPayload[] = [];
+  const opened: unknown[] = [];
+  act(() => {
+    root!.render(
+      <ArtifactContext.Provider value={(artifact) => opened.push(artifact)}>
+        <RenderActionContext.Provider
+          value={{ sessionId: "s-inline", onAction: async (payload) => void received.push(payload) }}
+        >
+          <RenderInlineToolCall
+            tool={{
+              id: "toolu_inline",
+              title: "mcp__cmux__render",
+              status: "completed",
+              inputSummary: JSON.stringify({ html }),
+            }}
+          />
+        </RenderActionContext.Provider>
+      </ArtifactContext.Provider>,
+    );
+  });
+  // No card and no Run: the frame is there from the first draw, on the out-of-process endpoint.
+  expect(host.querySelector(".acpmux-render-card")).toBeNull();
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Run"))).toBe(false);
+  const iframe = host.querySelector(".acpmux-render-inline iframe") as HTMLIFrameElement;
+  expect(iframe.title).toBe("Tall");
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
+  expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  iframe.getBoundingClientRect = () =>
+    ({
+      top: 10,
+      left: 10,
+      bottom: 130,
+      right: 410,
+      width: 400,
+      height: 120,
+      x: 10,
+      y: 10,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  const target = iframe.contentWindow!;
+  const posted: { type: string; css: string; actionToken?: string; html?: string }[] = [];
+  target.postMessage = ((msg: (typeof posted)[number]) => posted.push(msg)) as typeof target.postMessage;
+  const send = (data: Record<string, unknown>) =>
+    act(
+      () =>
+        void dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data, source: target, origin: "null" })),
+    );
+
+  send({ type: "cmux-render-ready" });
+  expect(posted[0]!.html).toContain("script-src 'none'");
+  expect(posted[0]!.html).toContain("data-cmux-draft");
+  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { renderFrameCSS } = await import("../src/agent-session/acpmux/conversation/renderBase");
+  for (const [isDark, accent] of [
+    [true, "teal"],
+    [true, "purple"],
+    [false, "blue"],
+  ] as const) {
+    const previous = posted.length;
+    await act(async () => applyAgentTheme({ isDark, accent } as never));
+    expect(host.querySelector(".acpmux-render-inline iframe")).toBe(iframe);
+    expect(renderFrameCSS()).toContain(`--cmux-accent:${accent}`);
+    expect(posted.slice(previous)).toEqual([
+      { type: "cmux-render-theme", css: `${renderFrameCSS()}:where(body){margin:2px 0 4px}` },
+    ]);
+    send({ type: "cmux-render-ready" });
+    await act(async () => applyAgentTheme({ isDark, accent } as never));
+    expect(posted).toHaveLength(previous + 1);
+  }
+  send({
+    type: "cmux-render-action",
+    token: posted[0]!.actionToken,
+    action: "draft-reply",
+    text: "Ship the thicker jaw",
+  });
+  expect(received).toEqual([{ action: "draft-reply", text: "Ship the thicker jaw" }]);
+  // The frame's size is frozen while an action is pending; let it settle.
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const viewport = iframe.closest(".cv-scroll-box") as HTMLElement;
+  expect(viewport.tabIndex).toBe(-1);
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 480 },
+    scrollHeight: { get: () => Number.parseInt(iframe.style.height, 10) },
+  });
+  send({ type: "cmux-render-size", height: 3000 });
+  expect(viewport.tabIndex).toBe(0);
+  expect(iframe.style.height).toBe("3000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  viewport.scrollTop = 2520;
+  viewport.dispatchEvent(new dom.window.Event("scroll"));
+  expect(viewport.hasAttribute("data-more-below")).toBe(false);
+  send({ type: "cmux-render-size", height: 9000 });
+  expect(iframe.style.height).toBe("6000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  send({ type: "cmux-render-size", height: 300 });
+  expect(viewport.tabIndex).toBe(-1);
+  expect(host.textContent).not.toContain("Expand");
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Open preview"]')!.click());
+  expect(opened).toEqual([{ kind: "html", lang: "html", code: html }]);
 });

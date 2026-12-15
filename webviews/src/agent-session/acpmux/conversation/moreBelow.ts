@@ -15,19 +15,25 @@ export const moreBelow = (box: Element) => box.scrollTop + box.clientHeight < bo
 /// A ref for such a box that keeps `MORE_BELOW` current: once each time `content` changes (a
 /// streamed response), on each of its scrolls, and when it or what it holds resizes. Its listener
 /// and observer end when the box unmounts or `content` changes; nothing runs while it sits still.
-export function useMoreBelow<T extends HTMLElement>(content: unknown) {
+export function useMoreBelow<T extends HTMLElement>(content: unknown, focusOnOverflow = false) {
   const ref = useRef<T>(null);
-  useMoreBelowOn(ref, content);
+  useMoreBelowOn(ref, content, focusOnOverflow);
   return ref;
 }
 
 /// The same for a box the caller already holds a ref to (a Shell block's output, which its sideways
 /// edge and its follow-the-end watch through the same ref).
-export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unknown) {
+export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unknown, focusOnOverflow = false) {
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const update = () => box.toggleAttribute(MORE_BELOW, moreBelow(box));
+    const update = () => {
+      box.toggleAttribute(MORE_BELOW, moreBelow(box));
+      if (focusOnOverflow) {
+        const index = box.scrollHeight > box.clientHeight + 1 ? 0 : -1;
+        if (box.tabIndex !== index) box.tabIndex = index;
+      }
+    };
     update();
     box.addEventListener("scroll", update, { passive: true });
     const view = box.ownerDocument.defaultView;
@@ -38,5 +44,5 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
       box.removeEventListener("scroll", update);
       resize?.disconnect();
     };
-  }, [ref, content]);
+  }, [ref, content, focusOnOverflow]);
 }

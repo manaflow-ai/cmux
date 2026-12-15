@@ -242,7 +242,7 @@ function Block({
       // A diagram draws once its fence closes; a Mermaid source still streaming stays code.
       if (isChart(block.lang, block.code) && !(block.open && block.lang.toLowerCase() === "mermaid"))
         return <DiagramBlock lang={block.lang} code={block.code} actions={trailing} />;
-      // A closed ```cmux-render fence gets the same card and execution policy as a render call.
+      // A page in a closed ```cmux-render fence runs in the render frame; the dev server has none.
       const render = !block.open ? renderFence(block.lang, block.code) : undefined;
       if (render) return <RenderCard call={render} actions={trailing} />;
       // A closed ```html or ```svg fence draws as its document in a sandboxed frame (InlinePreview.tsx);

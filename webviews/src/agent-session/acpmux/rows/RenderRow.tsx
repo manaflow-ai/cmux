@@ -1,12 +1,12 @@
 import { memo } from "react";
-import { RenderToolCard } from "../conversation/RenderCard";
+import { RenderInlineToolCall } from "../conversation/RenderInline";
 import { type RowProps } from "./rowProps";
 
-/// A completed render call, live (conversation/RenderCard.tsx).
+/// An ended turn's render call, live in the reply (conversation/RenderInline.tsx).
 export const RenderRow = memo(
   function RenderRow({ row }: RowProps) {
     const tool = row.items?.[0]?.tool;
-    return tool ? <RenderToolCard tool={tool} /> : null;
+    return tool ? <RenderInlineToolCall tool={tool} /> : null;
   },
   (a, b) => a.row.id === b.row.id && a.row.version === b.row.version,
 );

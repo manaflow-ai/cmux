@@ -1,0 +1,17 @@
+.acpmux-render-inline {
+  position: relative;
+  margin: 0 0 var(--ds-space-2);
+}
+.acpmux-render-inline-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: var(--layer-raised);
+  opacity: 0;
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+}
+.acpmux-render-inline:hover .acpmux-render-inline-tools,
+.acpmux-render-inline:has([data-popup-open]) .acpmux-render-inline-tools,
+.acpmux-render-inline:focus-within .acpmux-render-inline-tools {
+  opacity: 1;
+}

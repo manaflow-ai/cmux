@@ -1,14 +1,16 @@
 // Shared native render-frame transport and the session-scoped Run permission cache.
-import { createContext, useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 
+/// The tallest a frame draws unless its caller passes `maxHeight` (RenderInline.tsx passes 6000).
 const EXPANDED_MAX_HEIGHT = 4000;
 const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
 
 export type RenderActionPayload =
   | { action: "run-command"; command: string; cwd?: string }
-  | { action: "open-url"; url: string };
+  | { action: "open-url"; url: string }
+  | { action: "draft-reply"; text: string };
 
 export type RenderActionContextValue = {
   /// The active chat's session id; used to scope Run permissions and verify provenance.
@@ -73,10 +75,15 @@ function isFrameVisibleInViewport(element: HTMLIFrameElement): boolean {
 function parseRenderAction(data: Record<string, unknown>): RenderActionPayload | undefined {
   if (data.action === "run-command" && typeof data.command === "string" && data.command.trim().length > 0) {
     const cwd = typeof data.cwd === "string" && data.cwd.length > 0 ? data.cwd : undefined;
-    return cwd ? { action: "run-command", command: data.command, cwd } : { action: "run-command", command: data.command };
+    return cwd
+      ? { action: "run-command", command: data.command, cwd }
+      : { action: "run-command", command: data.command };
   }
   if (data.action === "open-url" && typeof data.url === "string" && data.url.trim().length > 0) {
     return { action: "open-url", url: data.url };
+  }
+  if (data.action === "draft-reply" && typeof data.text === "string" && data.text.trim().length > 0) {
+    return { action: "draft-reply", text: data.text.slice(0, 4000) };
   }
   return undefined;
 }
@@ -91,23 +98,55 @@ function createActionToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const themeListeners = new Set<(css: string) => void>();
+let themeObserver: MutationObserver | undefined;
+
+function subscribeFrameTheme(listener: (css: string) => void) {
+  themeListeners.add(listener);
+  if (!themeObserver) {
+    themeObserver = new window.MutationObserver(() => {
+      const css = renderFrameCSS();
+      for (const update of themeListeners) update(css);
+    });
+    themeObserver.observe(document.documentElement, { attributeFilter: ["style", "data-theme"] });
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (!themeListeners.size) {
+      themeObserver?.disconnect();
+      themeObserver = undefined;
+    }
+  };
+}
+
 /// Feeds `html` to a render frame once it asks for it (one-shot per mount), follows the height
 /// the frame reports (frozen while an action confirmation is in flight), and forwards allowlisted
 /// `cmux-render-action` messages only when `onAction` is explicitly provided by a local owner chat
 /// and the message carries this mount's private capability `actionToken`.
 export function useRenderFrame(
   html: string,
-  options?: { onAction?: (payload: RenderActionPayload) => Promise<void> },
+  options?: {
+    onAction?: (payload: RenderActionPayload) => Promise<void>;
+    /// Rules after the base stylesheet (RenderInline.tsx's seamless margins).
+    extraCss?: string;
+    /// The tallest the frame draws (default `EXPANDED_MAX_HEIGHT`).
+    maxHeight?: number;
+  },
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
-  const onActionRef = useRef(options?.onAction);
-  onActionRef.current = options?.onAction;
+  const onAction = options?.onAction;
+  const onActionRef = useRef(onAction);
+  useLayoutEffect(() => {
+    onActionRef.current = onAction;
+  }, [onAction]);
+  const extraCss = options?.extraCss;
+  const maxHeight = options?.maxHeight ?? EXPANDED_MAX_HEIGHT;
   const actionsEnabled = Boolean(options?.onAction);
   const actionPending = useRef(false);
 
   useEffect(() => {
-    let sent = false;
+    let unsubscribeTheme: (() => void) | undefined;
     const actionToken = actionsEnabled ? createActionToken() : undefined;
     const onMessage = (event: MessageEvent) => {
       const element = frame.current;
@@ -118,13 +157,18 @@ export function useRenderFrame(
       if (!data || typeof data !== "object") return;
       const message = data as Record<string, unknown>;
       if (message.type === "cmux-render-ready") {
-        if (sent) return;
-        sent = true;
+        if (unsubscribeTheme) return;
+        let currentCss = renderFrameCSS();
+        unsubscribeTheme = subscribeFrameTheme((css) => {
+          if (css === currentCss || frame.current?.contentWindow !== target) return;
+          currentCss = css;
+          target.postMessage({ type: "cmux-render-theme", css: css + (extraCss ?? "") }, "*");
+        });
         target.postMessage(
           {
             type: "cmux-render",
             html,
-            css: renderFrameCSS(),
+            css: currentCss + (extraCss ?? ""),
             actionsEnabled,
             ...(actionToken ? { actionToken } : {}),
           },
@@ -136,7 +180,8 @@ export function useRenderFrame(
         Number.isFinite(message.height)
       ) {
         if (actionPending.current) return;
-        setHeight(Math.min(EXPANDED_MAX_HEIGHT, Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height))));
+        const measured = Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height));
+        setHeight(Math.min(maxHeight, measured));
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
         if (!handler || !actionToken || message.token !== actionToken || actionPending.current) return;
@@ -152,7 +197,14 @@ export function useRenderFrame(
       }
     };
     addEventListener("message", onMessage);
-    return () => removeEventListener("message", onMessage);
-  }, [html, actionsEnabled]);
-  return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
+    return () => {
+      unsubscribeTheme?.();
+      removeEventListener("message", onMessage);
+    };
+  }, [html, actionsEnabled, extraCss, maxHeight]);
+  return {
+    frame,
+    height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT,
+    reported: reportedHeight !== undefined,
+  };
 }

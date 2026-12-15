@@ -22,8 +22,13 @@ import {
   readShippedThemes,
   readWebThemeBootstrap,
 } from "../../dev-server/galleryHost";
-import { readGoldenLooks } from "../../dev-server/goldenLooks";
+import { lookFromSetup, readGoldenLooks, schemeFromThemeFile } from "../../dev-server/goldenLooks";
+import { lookDisplay, lookTheme, type GoldenLook } from "../../src/gallery/golden/look";
+import { parseThemeSpec, themeFor } from "../../src/pages/settings/themeSpec";
+import { WIDTHS } from "../../src/gallery/env";
+import { NO_PLAYWRIGHT_ON_MACS, playwrightRefusedHere, useSystemChrome } from "../../test/support/systemChrome";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
+import { artifactRuntimeVite } from "../agent-pane/artifactRuntimePlugin.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
@@ -59,6 +64,8 @@ export type RenderCardOptions = {
   lightTheme: string;
   width?: string;
   bare: boolean;
+  snapshot: boolean;
+  setup?: string;
   out?: string;
   json: boolean;
   compress: "auto" | "always" | "never";
@@ -138,6 +145,8 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
   let lightTheme = DEFAULT_LIGHT_THEME;
   let width: string | undefined;
   let bare = false;
+  let snapshot = false;
+  let setup: string | undefined;
   let out: string | undefined;
   let json = false;
   let compress: "auto" | "always" | "never" = "auto";
@@ -173,6 +182,11 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
       if (!width) throw new Error("--width requires a value");
     } else if (arg === "--bare") {
       bare = true;
+    } else if (arg === "--snapshot") {
+      snapshot = true;
+    } else if (arg === "--setup") {
+      setup = argv[++i];
+      if (!setup || setup.startsWith("-")) throw new Error("--setup requires a setup directory");
     } else if (arg === "--out" || arg === "-o") {
       out = argv[++i];
       if (!out) throw new Error(`${arg} requires a file path`);
@@ -198,6 +212,7 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
   }
 
   if (!target) throw new Error(`Missing gallery entry id.\n${usage()}`);
+  if (setup && !snapshot) throw new Error("--setup requires --snapshot so settings stay out of the shared card");
   const slash = target.indexOf("/");
   const entry = slash >= 0 ? target.slice(0, slash) : target;
   const inlineVariant = slash >= 0 ? target.slice(slash + 1) : undefined;
@@ -209,7 +224,9 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     darkTheme,
     lightTheme,
     width,
-    bare,
+    bare: bare || snapshot,
+    snapshot,
+    setup,
     out,
     json,
     compress,
@@ -226,6 +243,8 @@ function usage(): string {
     "  --light-theme <name>  Ghostty light theme name",
     "  --width <px|narrow|normal|wide|full>  optional stage width constraint",
     "  --bare                omit the interactive variant/theme preview bar",
+    "  --snapshot            embed a still of the mounted surface instead of its scripts (Playwright Chromium)",
+    "  --setup <dir>         apply an exported cmux setup to an agent-pane snapshot only",
     "  --out, -o <file.html> write self-contained HTML to a file",
     "  --json                print JSON metadata to stdout",
     "  --compress            always gzip+DecompressionStream the JS payload",
@@ -340,14 +359,43 @@ export function hostImportSpec(
   }
 }
 
-function selectThemes(darkName: string, lightName: string): { dark: GhosttyTheme; light: GhosttyTheme } {
+export function snapshotLook(look: GoldenLook): GoldenLook {
+  const direct = schemeFromThemeFile(look.settings, look.source);
+  const appTheme = look.settings["appearance.appTheme"];
+  const appSpec = appTheme === "followTerminal" ? null : parseThemeSpec(appTheme);
+  const schemes = { ...look.schemes };
+  for (const side of ["dark", "light"] as const) {
+    const file = schemes[side];
+    const spec = appSpec ?? parseThemeSpec(file.theme ?? direct.theme);
+    const accent = file.accent ?? direct.accent;
+    schemes[side] = {
+      ...file,
+      ...(spec && { theme: themeFor(spec, side, "") }),
+      ...(accent && { accent }),
+      surfaces: { ...direct.surfaces, ...file.surfaces },
+    };
+  }
+  const result = { ...look, schemes, settings: lookDisplay(look) };
+  delete result.setupDir;
+  return result;
+}
+
+function selectThemes(
+  darkName: string,
+  lightName: string,
+  look?: GoldenLook,
+): { dark: GhosttyTheme; light: GhosttyTheme } {
   const shipped = readShippedThemes();
   const byName = new Map(shipped.map((theme) => [theme.name, theme]));
   const dark = byName.get(darkName) ?? byName.get(DEFAULT_DARK_THEME);
   const light = byName.get(lightName) ?? byName.get(DEFAULT_LIGHT_THEME);
   if (!dark) throw new Error(`No shipped Ghostty dark theme named ${JSON.stringify(darkName)}`);
   if (!light) throw new Error(`No shipped Ghostty light theme named ${JSON.stringify(lightName)}`);
-  return { dark, light };
+  if (!look) return { dark, light };
+  return {
+    dark: lookTheme(look.schemes.dark, dark, (name) => byName.get(name)),
+    light: lookTheme(look.schemes.light, light, (name) => byName.get(name)),
+  };
 }
 
 async function resolveEntryFile(entryId: string): Promise<{ relPath: string; absPath: string; host: GalleryHostKind }> {
@@ -371,6 +419,7 @@ export function resolveHostModulePath(host: Exclude<GalleryHostKind, "native">):
 }
 
 function generateVirtualEntry(input: {
+  look?: GoldenLook;
   entryAbsPath: string;
   host: Exclude<GalleryHostKind, "native">;
   needsPaneCss: boolean;
@@ -385,7 +434,8 @@ function generateVirtualEntry(input: {
   const paneStringsImport = input.needsPaneCss
     ? `import { installPaneStrings } from ${JSON.stringify(paneStringsPath)};`
     : "";
-  const mountHostExpr = spec ? `(variant, context) => ${spec.exportName}(variant as never, context)` : "undefined";
+  const state = input.look ? `{ ...variant, look: ${JSON.stringify(input.look)} }` : "variant";
+  const mountHostExpr = spec ? `(variant, context) => ${spec.exportName}(${state} as never, context)` : "undefined";
   const paneStringsExpr = input.needsPaneCss ? "installPaneStrings" : "undefined";
   const bootConfig = {
     initialVariant: input.options.variant,
@@ -393,6 +443,7 @@ function generateVirtualEntry(input: {
     darkThemeName: input.options.darkTheme,
     lightThemeName: input.options.lightTheme,
     width: input.options.width,
+    accents: input.look && { dark: input.look.schemes.dark.accent, light: input.look.schemes.light.accent },
     bare: input.options.bare,
   };
   return [
@@ -407,6 +458,7 @@ function generateVirtualEntry(input: {
 }
 
 function galleryCardPlugin(input: {
+  look?: GoldenLook;
   entryId: string;
   entryRelPath: string;
   entryAbsPath: string;
@@ -441,6 +493,7 @@ function galleryCardPlugin(input: {
     load(id) {
       if (id === CARD_ENTRY_ID) {
         return generateVirtualEntry({
+          look: input.look,
           entryAbsPath: input.entryAbsPath,
           host: input.host,
           needsPaneCss: input.needsPaneCss,
@@ -498,9 +551,57 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** Builds one real gallery entry into a self-contained offline interactive HTML card. */
+async function snapshotCard(source: string, title: string, options: RenderCardOptions) {
+  const preset = options.width;
+  const width =
+    preset === "narrow" || preset === "normal" || preset === "wide"
+      ? WIDTHS[preset]
+      : !preset || preset === "full"
+        ? 680
+        : Number(preset);
+  if (!Number.isInteger(width) || width < 1 || width > 4096)
+    throw new Error("Snapshot width must be 1–4096 pixels or a gallery width preset");
+  const { chromium } = await import("playwright");
+  useSystemChrome(chromium);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      offline: true,
+      viewport: { width, height: 800 },
+      locale: options.locale,
+      deviceScaleFactor: 2,
+      colorScheme: options.scheme === "light" ? "light" : "dark",
+    });
+    await page.route("**/*", (route) =>
+      route.request().url() === "https://gallery.invalid/"
+        ? route.fulfill({ contentType: "text/html", body: source })
+        : route.abort(),
+    );
+    await page.goto("https://gallery.invalid/");
+    const ready = await page
+      .locator("html[data-gallery-card-ready]")
+      .getAttribute("data-gallery-card-ready", { timeout: 15_000 });
+    if (ready !== "1") throw new Error(await page.locator("[data-cmux-card-error]").innerText({ timeout: 2000 }));
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const image = await page.locator("#root").screenshot({ animations: "disabled" });
+    const label = escapeHtmlText(title);
+    const html = `<!doctype html><meta charset="utf-8"><title>${label}</title><style>body{margin:0}img{display:block;max-width:100%;height:auto}</style><img width="${image.readUInt32BE(16) / 2}" height="${image.readUInt32BE(20) / 2}" alt="${label}" src="data:image/png;base64,${image.toString("base64")}">`;
+    const bytes = Buffer.byteLength(html);
+    if (bytes > options.maxBytes)
+      throw new Error(`Gallery snapshot (${bytes} B) exceeds --max-bytes ${options.maxBytes}.`);
+    return { html, bytes, rawBytes: bytes, compressed: false };
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Builds one real gallery entry into a self-contained offline HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
   const started = performance.now();
+  if (options.snapshot && playwrightRefusedHere()) throw new Error(NO_PLAYWRIGHT_ON_MACS);
   const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
@@ -511,7 +612,11 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   }
   const sourceText = fs.readFileSync(resolved.absPath, "utf8");
   const needsPaneCss = resolved.host === "agent-pane" || /\bpane\s*:\s*true\b/.test(sourceText);
-  const { dark, light } = selectThemes(options.darkTheme, options.lightTheme);
+  if (options.setup && (!options.snapshot || resolved.host !== "agent-pane")) {
+    throw new Error("--setup is only supported for agent-pane snapshots");
+  }
+  const look = options.setup ? snapshotLook(lookFromSetup(path.resolve(options.setup))) : undefined;
+  const { dark, light } = selectThemes(options.darkTheme, options.lightTheme, look);
 
   const exportedAt = sourceText.indexOf("export default");
   const titleMatch =
@@ -525,6 +630,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     root: webviewsRoot,
     base: "./",
     logLevel: "error",
+    oxc: { jsx: { development: false } },
     define: {
       ...base.define,
       "process.env.NODE_ENV": JSON.stringify("production"),
@@ -539,8 +645,10 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
         needsPaneCss,
         darkTheme: dark,
         lightTheme: light,
-        options,
+        look,
+        options: { ...options, darkTheme: dark.name, lightTheme: light.name },
       }),
+      artifactRuntimeVite(),
       react(),
       jsonDevSourceMap(),
       tailwindcss(),
@@ -548,7 +656,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     ],
     build: {
       write: false,
-      minify: true,
+      minify: !options.snapshot,
       sourcemap: false,
       cssCodeSplit: false,
       assetsInlineLimit: 100_000_000,
@@ -576,13 +684,14 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   }
   if (!js) throw new Error(`Vite build for ${options.entry} produced no entry script.`);
 
-  const assembled = assembleCardHtml({
+  const document = assembleCardHtml({
     title: cardTitle,
     css: cssParts.join("\n"),
     js,
-    compress: options.compress,
-    maxBytes: options.maxBytes,
+    compress: options.snapshot ? "never" : options.compress,
+    maxBytes: options.snapshot ? Infinity : options.maxBytes,
   });
+  const assembled = options.snapshot ? await snapshotCard(document.html, cardTitle, options) : document;
 
   if (options.out) {
     fs.mkdirSync(path.dirname(path.resolve(options.out)), { recursive: true });

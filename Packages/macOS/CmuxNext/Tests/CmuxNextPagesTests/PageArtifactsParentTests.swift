@@ -6,7 +6,7 @@ import Testing
 /// to any other resource on the agent origin, and the document gets no native capability.
 @MainActor
 struct PageArtifactsParentTests {
-    private let endpoint = URL(string: "cmux-page://cmux.agent/__artifact")
+    private let endpoint = URL(string: "cmux-page://cmux.render/__artifact")
     private let pane = PageDescriptor(id: "cmux.artifacts", resource: "artifacts", namespaces: [])
     private let root = URL(fileURLWithPath: "/missing")
 
@@ -24,8 +24,8 @@ struct PageArtifactsParentTests {
         }
         #expect(PageSchemeHandler.route(for: endpoint, page: pane, root: root) == .artifact)
         for text in ["cmux-page://cmux.agent/", "cmux-page://cmux.agent/bridge.js",
-                     "cmux-page://cmux.agent/__artifact?copy=1", "cmux-page://cmux.agent/__artifact#copy",
-                     "cmux-page://cmux.agent:443/__artifact", "cmux-page://user@cmux.agent/__artifact",
+                     "cmux-page://cmux.render/__artifact?copy=1", "cmux-page://cmux.render/__artifact#copy", "cmux-page://cmux.agent/__artifact",
+                     "cmux-page://cmux.render:443/__artifact", "cmux-page://user@cmux.render/__artifact",
                      "cmux-page://cmux.agent/%5f%5fartifact"] {
             let url = try #require(URL(string: text))
             #expect(await handler.reply(to: url) == nil)
