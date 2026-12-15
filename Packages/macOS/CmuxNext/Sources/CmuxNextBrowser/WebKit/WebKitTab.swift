@@ -16,7 +16,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public let engineKind: BrowserEngineKind = .webkit
     public let presentation: BrowserPresentation = .inView
 
-    public var state: BrowserTabState { machine.state }
+    public var state: BrowserTabState { machine.state }; public var loadProgress: Double { machine.loadProgress }
     public private(set) var favicon: NSImage?
     public private(set) var pendingPrompts: [BrowserPrompt] = []
 
@@ -39,7 +39,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// The agent session that last drove this page (``noteAgentSession(_:)``).
     @ObservationIgnored public internal(set) var agentSessionID: String?
 
-    private var machine = BrowserTabStateMachine()
+    @ObservationIgnored private let machine = ObservableBrowserTabState()
     @ObservationIgnored private(set) weak var engine: WebKitEngine?
     /// Permission use and certificate failures of the current document (Page Info).
     @ObservationIgnored public let pageInfoActivity = PageInfoActivity()

@@ -19,6 +19,9 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     var contentView: NSView { get }
 
     var state: BrowserTabState { get }
+    /// Observable load progress in `0...1`, tracked separately from `state` so
+    /// high-frequency progress ticks do not wake observers of non-progress tab state.
+    var loadProgress: Double { get }
     var favicon: NSImage? { get }
     /// Unanswered permission requests and JavaScript dialogs, oldest first.
     var pendingPrompts: [BrowserPrompt] { get }
@@ -166,6 +169,7 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
 }
 
 extension BrowserTab {
+    public var loadProgress: Double { state.progress }
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }

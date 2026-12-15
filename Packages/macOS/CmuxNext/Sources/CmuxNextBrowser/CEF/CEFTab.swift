@@ -21,7 +21,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         InTreePages.shared.isActive && host.hostView.inTree.isAllowed && !host.hostView.inTree.fellBack ? .inTree : .childWindow
     }
 
-    public var state: BrowserTabState { machine.state }
+    public var state: BrowserTabState { machine.state }; public var loadProgress: Double { machine.loadProgress }
     public internal(set) var favicon: NSImage?
     public internal(set) var pendingPrompts: [BrowserPrompt] = []
     public internal(set) var extensionActions: [CEFExtensionAction] = []
@@ -106,7 +106,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// change reaches the page (`CEFTab+ColorScheme`).
     @ObservationIgnored var colorScheme: BrowserColorScheme = .system
 
-    var machine = BrowserTabStateMachine()
+    @ObservationIgnored let machine = ObservableBrowserTabState()
     /// The one automatic reload a memory end of the renderer owes (``BrowserExitRecovery``).
     @ObservationIgnored var exitRecovery = BrowserExitRecovery()
     /// Ends the renderer of a page that stays hung while hidden, where no one sees its "Page unresponsive"

@@ -6,6 +6,7 @@ final class ProgressLineView: NSView {
     private let bar = CALayer()
     private var progress: Double = 0
     private var visible = false
+    private var observation: ObservationLoop?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -18,6 +19,20 @@ final class ProgressLineView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Follows `tab.loadProgress` only while `browser.showLoadingBar` is enabled, so default
+    /// browser loads incur zero progress-bar observation wakes.
+    func bind(tab: any BrowserTab, design: DesignSettings, isAwaitingTab: @escaping @MainActor () -> Bool) {
+        observation?.cancel()
+        observation = ObservationLoop { [weak self, weak tab] in
+            guard let self, !isAwaitingTab() else { return }
+            guard design.browserShowsLoadingBar, let tab else {
+                self.set(progress: 0, visible: false)
+                return
+            }
+            self.set(progress: tab.loadProgress, visible: tab.state.showsLoad)
+        }
+    }
 
     func set(progress: Double, visible: Bool) {
         // The chrome re-renders on any change of the tab's state (a title, a favicon); unchanged

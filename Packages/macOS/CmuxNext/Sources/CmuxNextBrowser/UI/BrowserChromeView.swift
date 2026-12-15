@@ -436,6 +436,7 @@ public final class BrowserChromeView: NSView {
             self?.updateOcclusion()
         }
         linkStatusObservation = ObservationLoop { [weak self] in self?.renderLinkStatus() }
+        progressLine.bind(tab: tab, design: design) { [weak self] in self?.isAwaitingTab ?? true }
     }
 
     /// Permission prompts in the bar; JavaScript dialogs as cmux dialogs on this tab.
@@ -461,8 +462,6 @@ public final class BrowserChromeView: NSView {
         }
         let shown = updateAddress(for: state)
         BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
-        // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
-        progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
         pageStatus.render(state)
 
