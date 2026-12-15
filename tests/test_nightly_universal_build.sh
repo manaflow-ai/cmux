@@ -1598,14 +1598,28 @@ legacy_feed "$legacy_dir/next.xml" 3851000000001 3850073942601
 # cx-x7hwx class guard: notarize-nightly-dmg.sh runs the bundle notice check,
 # which reads ghostty-next/build.zig.zon. Every job that calls it must
 # initialize that submodule first (run 38669958906 lost an accepted submission
-# without it).
+# without it). A signer with no checkout instead downloads the signer kit,
+# whose pack step reads ghostty-next into .signer/license-source-facts.env
+# (2026-12-14-signer-license-facts.md); that pack step is checked below.
 notary_guard="$(awk '
   /^  [a-z0-9-]+:$/ { job=$1; seen_init=0; next }
   /init-submodule\.sh ghostty-next/ && !/^ *#/ { seen_init=1 }
+  index($0, "name: Download the signer\047s scripts") { seen_init=1 }
   /scripts\/ci\/notarize-nightly-dmg\.sh/ && !/^ *#/ { if (!seen_init) print job }
 ' "$WORKFLOW_FILE" | sort -u)"
 if [ -n "$notary_guard" ]; then
   echo "FAIL: these jobs call notarize-nightly-dmg.sh without initializing ghostty-next first: $notary_guard"
+  exit 1
+fi
+if ! awk '
+  index($0, "- name: Pack the signer\047s scripts and license source facts") { in_pack=1; packs++; next }
+  in_pack && substr($0, 1, 8) == "      - " { in_pack=0 }
+  in_pack && index($0, "init-submodule.sh ghostty-next") && !/^ *#/ { saw_init=1 }
+  in_pack && index($0, "verify-app-bundle-licenses.sh --source-facts") && index($0, ".signer/license-source-facts.env") { saw_facts=1 }
+  in_pack && index($0, "tar -rf ") && index($0, ".signer/license-source-facts.env") { saw_packed=1 }
+  END { exit !(packs && saw_init && saw_facts && saw_packed) }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: the signer kit pack must initialize ghostty-next and pack its license source facts"
   exit 1
 fi
 
