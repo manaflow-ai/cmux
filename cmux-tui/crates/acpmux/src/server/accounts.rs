@@ -503,6 +503,10 @@ pub(crate) struct Login {
     /// That organization's own id (Claude's `organizationUuid`, ChatGPT's account id): two logins
     /// with one email and one org id are the same account.
     pub(crate) org_id: Option<String>,
+    /// The account the login is for, stable across sign-ins and sources (never shown): ChatGPT's
+    /// `chatgpt_account_id` and user `sub`, Claude's `accountUuid` and `organizationUuid`.
+    /// Settings > Models lists one row per account (`connections/same_account.rs`).
+    pub(super) account: Option<String>,
 }
 
 /// An organization name as a row shows it: Claude names a person's own one
@@ -535,10 +539,16 @@ pub(crate) fn codex_login(folder: &Path) -> Login {
     let text_at = |v: &Value, pointer: &str| {
         v.pointer(pointer).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
     };
+    let workspace = text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+        .or_else(|| text_at(&auth, "/tokens/account_id"));
     Login {
         signed_in: crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, folder),
         plan: text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_plan_type"),
         email: text_at(&claims, "/email"),
+        account: super::connections::chatgpt_account(
+            workspace.as_deref(),
+            text_at(&claims, "/sub").as_deref(),
+        ),
         org: claims
             .pointer("/https:~1~1api.openai.com~1auth/organizations")
             .and_then(Value::as_array)
@@ -601,6 +611,10 @@ pub(crate) fn claude_login(folder: Option<&Path>) -> Login {
         signed_in: credentials || account.is_some_and(|a| !a.is_null()),
         plan: plan_tier(account).or_else(|| plan_tier(Some(&v))),
         email: text_at("emailAddress"),
+        account: text_at("accountUuid").map(|id| match text_at("organizationUuid") {
+            Some(org) => format!("{id}:{org}"),
+            None => id,
+        }),
         org: org_name(text_at("organizationName")),
         org_id: text_at("organizationUuid"),
     }

@@ -140,6 +140,13 @@ pub(super) struct Connection {
     pub cloud_families: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_harness: Option<&'static str>,
+    /// The account behind it (`Login::account`, never sent): rows of one account are one row.
+    #[serde(skip)]
+    pub account: Option<String>,
+    /// The other connections of this account folded into this row (`same_account::merge`), in
+    /// list order: their routes stay, as this row's fallbacks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub merged_ids: Vec<String>,
     /// An endpoint that runs Particle's inference (`byo_endpoint::is_particle`): the app lists it
     /// only while Particle's release gate is open.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -341,6 +348,7 @@ struct Facts {
     email: Option<String>,
     plan: Option<String>,
     builtin: bool,
+    account: Option<String>,
 }
 
 /// Whether a connection can serve a Cloud chat (Revision 2: its credential goes to the
@@ -425,6 +433,8 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
                 if provider.family() == "github-copilot" { "opencode" } else { provider.family() }
             })
         }),
+        account: facts.account,
+        merged_ids: Vec::new(),
         particle: false,
     }
 }
@@ -515,6 +525,8 @@ fn endpoint_connection(
         endpoint_credentials: can_serve_cloud.then_some(true),
         cloud_families: None,
         launch_harness: can_serve_cloud.then(|| kind.harness()),
+        account: None,
+        merged_ids: Vec::new(),
         particle: byo_endpoint::is_particle(id, profile),
     })
 }
@@ -544,6 +556,7 @@ fn list(
             email: login.email,
             plan: login.plan,
             builtin: true,
+            account: login.account,
         };
         out.push(connection(&codex, facts, b));
     }
@@ -577,6 +590,7 @@ fn list(
                     email: login.email,
                     plan: login.plan,
                     builtin: false,
+                    account: login.account,
                 }
             }
             RouteKind::ChatgptPlan => {
@@ -589,6 +603,9 @@ fn list(
                     email: record.and_then(|r| r.email.clone()),
                     plan: record.and_then(|r| r.plan.clone()),
                     builtin: false,
+                    account: record.and_then(|r| {
+                        chatgpt_account(r.workspace.as_deref(), Some(r.sub.as_str()))
+                    }),
                 }
             }
             RouteKind::GrokPlan | RouteKind::CopilotPlan | RouteKind::KimiPlan => {
@@ -608,6 +625,7 @@ fn list(
                     email: provider.login(home, &route.id),
                     plan: None,
                     builtin: false,
+                    account: None,
                 }
             }
             RouteKind::DirectApiKey => {
@@ -627,6 +645,7 @@ fn list(
                     email: None,
                     plan: None,
                     builtin: false,
+                    account: None,
                 }
             }
             RouteKind::ClaudeToken => Facts {
@@ -637,6 +656,7 @@ fn list(
                 email: None,
                 plan: None,
                 builtin: false,
+                account: None,
             },
             _ => continue,
         };
@@ -676,6 +696,7 @@ fn list(
         email: claude.email,
         plan: claude.plan,
         builtin: true,
+        account: claude.account,
     };
     out.push(connection(&route, facts, b));
     for (id, (profile, meta)) in config::profiles::load(sources).profiles {
@@ -766,7 +787,7 @@ fn state(dir: Option<&Path>, home: &Path, sources: &ProfileSources) -> Value {
     }
     b.disconnected_credentials.retain(|_, instances| !instances.is_empty());
     let mut state = json!({
-        "connections": ordered(connections, &b.connection_order),
+        "connections": same_account::merge(ordered(connections, &b.connection_order)),
         "spread": b.spread.unwrap_or(false),
         "order_explicit": !b.connection_order.is_empty(),
     });
@@ -1216,6 +1237,8 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         endpoint_credentials: None,
         cloud_families: None,
         launch_harness: None,
+        account: None,
+        merged_ids: Vec::new(),
         particle: false,
     })
 }
@@ -1290,10 +1313,12 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
 }
 
 mod announce;
+mod same_account;
 use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]
 pub(super) use announce::announce_scope;
+pub(super) use same_account::chatgpt_account;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
 /// remote relay and the web listener never reach a login file here) and unless the daemon's
