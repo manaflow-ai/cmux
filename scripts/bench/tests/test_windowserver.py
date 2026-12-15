@@ -26,6 +26,7 @@ _spec = spec_from_file_location("windowserver_harness", BENCH_DIR.parent / "cmux
 assert _spec and _spec.loader
 _harness = module_from_spec(_spec)
 _spec.loader.exec_module(_harness)
+from bench_launch import tag_of  # noqa: E402
 import windowserver_gpu as gpu_module  # noqa: E402
 
 
@@ -140,7 +141,7 @@ class WindowServerTest(unittest.TestCase):
             "cycle_evidence", "measure_workspace_cycle"}, dict(
                 rpc=rpc, focused_workspace=lambda: "wrong" if invalid[0] == "focus" else focused[0],
                 never_lock=threading.Lock(), never_connections=set(),
-                select=SimpleNamespace(select=lambda *a: ([1] if invalid[0] == "request" else [], [], [])),
+                _readable=lambda fds, timeout: fds if invalid[0] == "request" else [],
                 switch_workspace=switch, opts=SimpleNamespace(settle_s=0), time=Mock(),
                 measure=lambda pid, phase: {"phase": phase}))
         rows = []
@@ -200,14 +201,29 @@ class WindowServerTest(unittest.TestCase):
             self.assertEqual(before["harness_sha256"], after["harness_sha256"])
             self.assertEqual(after["declared_app_source_sha"], "b" * 40)
 
-    def test_wrapper_reuses_app_without_building(self) -> None:
+    def test_wrapper_prepares_ghostty_only_when_building(self) -> None:
         wrapper = BENCH_DIR.parent / "measure/windowserver-cost.sh"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app, output = root / "existing app.app", root / "output"
             app.mkdir()
+            (root / "scripts").mkdir()
             for name, source in {
-                "git": '#!/bin/sh\nprintf "%s\\n" "$FAKE_ROOT"\n',
+                "git": '''#!/bin/sh
+case "$*" in
+    "rev-parse --show-toplevel") echo "$FAKE_ROOT" ;;
+    "rev-parse HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+    "submodule update --init --depth 1 ghostty ghostty-next") mkdir ghostty ghostty-next ;;
+    *) exit 1 ;;
+esac
+''',
+                "scripts/reload.sh": '''#!/bin/sh
+test -d ghostty && test -d ghostty-next || exit 1
+app="$PWD/cmux DEV $2.app"
+mkdir "$app"
+echo "App path:"
+echo "  $app"
+''',
                 "python3": '#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_ROOT/args"\nprintf "{}" > "$FAKE_ROOT/output/report.json"\n',
             }.items():
                 path = root / name
@@ -222,6 +238,11 @@ class WindowServerTest(unittest.TestCase):
             args = (root / "args").read_text().splitlines()
             self.assertEqual(args[args.index("--app") + 1], str(app))
             self.assertEqual(args[args.index("--app-source-sha") + 1], "a" * 40)
+            self.assertFalse((root / "ghostty-next").exists())
+            built = subprocess.run(["bash", str(wrapper), f"--out={output}"], env=env, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            args = (root / "args").read_text().splitlines()
+            self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
 
     def test_pair_wrapper_validates_arms_and_preserves_receipts(self) -> None:
         wrapper = BENCH_DIR.parent / "measure/windowserver-cost-pair.sh"
@@ -238,14 +259,17 @@ PY
 }
 measure_app_at_commit() {
 echo "built exact source $1" >&2
-printf '%s\\n' "$3.app"
+while [[ $# -gt 0 && "$1" != --keep-app ]]; do shift; done
+mkdir "$2"
+printf '%s\\n' "$2"
 }
 ''',
                 "scripts/measure/windowserver-cost.sh": '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = dict(item[2:].split("=", 1) for item in sys.argv[1:])
 failed = os.environ.get("FAIL_FIXED") and args["out"].endswith("fixed")
-report = {"verdict": "failed" if failed else "passed", "failures": [], "harness_exit_code": int(bool(failed)),
+report = {"app": args["app"], "verdict": "failed" if failed else "passed",
+          "failures": [], "harness_exit_code": int(bool(failed)),
           "provenance": {"declared_app_source_sha": args["app-source-sha"], "executable_sha256": "binary",
                          "harness_sha256": {"probe": "identical"}}}
 (pathlib.Path(args["out"]) / "report.json").write_text(json.dumps(report))
@@ -270,7 +294,10 @@ report = {"verdict": "failed" if failed else "passed", "failures": [], "harness_
                     receipt = json.loads((output / arm / "build-receipt.json").read_text())
                     self.assertEqual(receipt["declared_source_sha"], sha)
                     self.assertIn(sha, (output / arm / "build.log").read_text())
-                    self.assertTrue((output / arm / "report.json").is_file())
+                    report = json.loads((output / arm / "report.json").read_text())
+                    self.assertEqual(report["app"], receipt["app"])
+                    scenario_cmd, _ = _harness.scenario_command("typing", report["app"], output, 20, 5, 40)
+                    self.assertEqual(tag_of(scenario_cmd[scenario_cmd.index("--app") + 1]), f"ws887{arm}")
 
     def test_registered(self) -> None:
         self.assertIs(load_all()["windowserver"], BENCH)

@@ -48,11 +48,12 @@ export function SourcesSection({
   const fold = useFoldMotion<HTMLUListElement>(expanded, (list) =>
     heightAbove(list, list.children[folders.length + SOURCES_SHOWN]),
   );
+  const { ref: foldRef } = fold;
   const shown = folds && !fold.drawn ? sources.slice(0, SOURCES_SHOWN) : sources;
   const labels = sourceLabels(t, sources);
   return (
     <>
-      <ul ref={fold.ref} className="acpmux-session-info-list" data-section="sources">
+      <ul ref={foldRef} className="acpmux-session-info-list" data-section="sources">
         {folders.map((folder) => (
           <FolderRow key={`folder:${folder}`} folder={folder} onRemove={navigation.onRemoveFolder} />
         ))}

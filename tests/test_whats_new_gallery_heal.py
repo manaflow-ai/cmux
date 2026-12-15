@@ -63,6 +63,30 @@ class HealTests(unittest.TestCase):
                                       "--log", clean], capture_output=True, text=True)
                 self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
 
+    def test_plan_distinguishes_new_highlights_from_the_shallow_boundary(self):
+        from pathlib import Path
+        spec = _git_fixture_importlib.spec_from_file_location("whats_new_gallery", SCRIPT)
+        gallery = _git_fixture_importlib.module_from_spec(spec)
+        spec.loader.exec_module(gallery)
+        with tempfile.TemporaryDirectory() as repo:
+            git(repo, "init", "-q")
+            gallery.ROOT = Path(repo)
+            note = "category: improved\ngallery: pane.row/selected\n\nA highlight.\n"
+            folder = gallery.notes.HIGHLIGHTS
+            commit(repo, {f"{folder}/old.md": note}, "existing highlight")
+            boundary = commit(repo, {"README": "unrelated"}, "shallow boundary")
+            head = commit(repo, {f"{folder}/fresh.md": note}, "new highlight")
+            (gallery.ROOT / ".git/shallow").write_text(boundary + "\n")
+            self.assertEqual(git(repo, "rev-parse", "--is-shallow-repository"), "true")
+            try:
+                rows = gallery.plan(days=7, everything=True)
+            except subprocess.CalledProcessError as error:
+                self.fail(f"planning must not resolve a shallow boundary's parent: {error}")
+            self.assertEqual(sorted((row["id"], row["role"]) for row in rows),
+                             [("fresh", "after"), ("fresh", "before")])
+            before = next(row for row in rows if row["role"] == "before")
+            self.assertEqual((before["commit"], before["parent"]), (head, boundary))
+
     def test_the_parent_loop_heals_its_build_at_most_twice(self):
         text = open(WORKFLOW).read()
         loop = text.split("for parent in", 1)[1].split("\n      - name:", 1)[0]
