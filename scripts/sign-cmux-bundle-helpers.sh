@@ -27,6 +27,7 @@ HELPER_ENTITLEMENTS="$2"
 IDENTITY="$3"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILE_TOOL="${CMUX_FILE_TOOL:-/usr/bin/file}"
+SERVER_HELPER_STAMP_TOOL="${CMUX_BUNDLE_SERVER_HELPER_TOOL:-$SCRIPT_DIR/cmux-next/bundle-server-helper.sh}"
 if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then
   TS_FLAG=(--timestamp=none)
 else
@@ -37,9 +38,13 @@ COMMON=(--force --options runtime "${TS_FLAG[@]}" --sign "$IDENTITY")
 # 0. The cmux server's LaunchDaemon (helper) and LaunchAgent (server) plists
 # follow the FINAL bundle id (nightly and RC rename the bundle after the build,
 # and release jobs install the cmux CLI after it); stable drops both.
-"$SCRIPT_DIR/cmux-next/bundle-server-helper.sh" --stamp "$APP_PATH"
+"$SERVER_HELPER_STAMP_TOOL" --stamp "$APP_PATH"
 
-# 1. CLI and private helpers
+# 1. CLI and private helpers (independent sibling binaries signed in parallel).
+# shellcheck source=codesign-parallel.sh
+source "$SCRIPT_DIR/codesign-parallel.sh"
+trap 'cmux_codesign_parallel_cleanup' EXIT
+cmux_codesign_parallel_init
 for helper_dir in bin libexec; do
   for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
     # bin/cmux-tui and bin/acpmux are relative symlinks to bin/cmux, which is
@@ -56,10 +61,11 @@ for helper_dir in bin libexec; do
     if [[ "$helper_dir/$(basename "$helper")" == "libexec/cmux-server-helper" ]]; then
       # A root LaunchDaemon gets no entitlements (no JIT, no library validation opt-out).
       echo "==> signing root helper $helper_dir/cmux-server-helper (no entitlements)"
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --identifier cmux-server-helper "$helper"
+      cmux_codesign_parallel_run "$helper_dir/cmux-server-helper"         "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --identifier cmux-server-helper "$helper"
       continue
     fi
     echo "==> signing helper $helper_dir/$(basename "$helper")"
-    "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$helper"
+    cmux_codesign_parallel_run "$helper_dir/$(basename "$helper")"       "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$helper"
   done
 done
+cmux_codesign_parallel_wait
