@@ -43,6 +43,9 @@ import Testing
         updater.installStaged = { effects.installs += 1 }
         updater.cancelStaged = { effects.cancels += 1; return true }
         updater.preflightOverride = { nil }
+        // A build is staged, as Sparkle reports one: a Restart to Update over a ready phase with
+        // nothing staged is the DEV simulation (cmux#77305), which relaunches instead of installing.
+        updater.stagedBuild = { "200" }
         updater.configure(checkAutomatically: true, checkInterval: 3600,
                           downloadAutomatically: optIn ?? identity.track.downloadsAutomaticallyByDefault)
         updater.applyDownloadPolicy() // the driver's configure runs it; this updater has no driver
