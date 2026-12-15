@@ -64,10 +64,17 @@ final class WorkspacePaneShapeView: NSView {
 
     // MARK: Pictures
 
-    /// Asks for each tile's newest picture now and keeps asking while the card shows (the card calls this on each
-    /// show). The last pictures draw meanwhile.
+    /// Schedules the first picture request after the card has had a chance to present. Preview capture can touch the
+    /// main actor, so starting it while the card is being built makes the card's show path wait on cold tabs.
     func refreshThumbnails() {
-        guard let shape, thumbnails.provider != nil else { return stopRefreshing() }
+        guard shape != nil, thumbnails.provider != nil else { return stopRefreshing() }
+        refreshTimer.scheduleIfIdle(after: .milliseconds(250)) { @MainActor [weak self] in self?.refreshThumbnailsNow() }
+    }
+
+    private func refreshThumbnailsNow() {
+        guard let shape, thumbnails.provider != nil, let window, window.isVisible, !isHiddenOrHasHiddenAncestor else {
+            return stopRefreshing()
+        }
         for tab in shape.tabs {
             Task { [weak self, thumbnails] in  // task-owner: one bounded picture request; a closed card ignores it
                 if await thumbnails.refresh(tab, maxPixelSize: Self.pictureSize) { self?.needsDisplay = true }
@@ -108,14 +115,14 @@ final class WorkspacePaneShapeView: NSView {
     private func refreshTick() {
         // A card put away (ordered out, hidden or closed) stops asking; its next show starts again.
         guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return stopRefreshing() }
-        refreshThumbnails()
+        refreshThumbnailsNow()
     }
 
     private func stopRefreshing() { refreshTimer.cancel() }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopRefreshing() }
+        if window == nil { stopRefreshing() } else if shape != nil { refreshThumbnails() }
     }
 
     // MARK: Drawing
