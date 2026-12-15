@@ -1267,11 +1267,8 @@ export function playTurnEnd(
   const firstFrame = View?.requestAnimationFrame(() => {
     startedAt = now();
     movesAt = startedAt + lead;
-    // Before this frame WebKit can start the fade but leave a replacement move pending. Both
-    // must count from here, the same origin later rows use to decide when the move clears them.
-    for (const animation of fold.animations) {
-      if (animation.startTime !== startedAt) animation.startTime = startedAt;
-    }
+    // Release moves, clips and fades together, from the origin later rows use for clearance.
+    for (const animation of fold.animations) animation.startTime = startedAt;
     // The fold's clock starts here, so its backstop does too: armed only at the swap, a late first frame
     // (busy main thread, 130 ms+: entranceClock.ts) let the timer finish the fold part way in one jump
     // (Leo, 2026-11-21: "sometimes animations sprint for no reason"). A hidden page paints no frame
@@ -1294,16 +1291,19 @@ export function playTurnEnd(
     clearTimeout(fold.timer);
     fold.timer = setTimeout(() => settleTurnEnd(thread, fold), Math.max(0, wait + ms + tail + 50));
   };
+  const track = (animation: Animation) => {
+    // animate() schedules playback. Clear that pending start so WebKit cannot advance one row
+    // before the first frame. Later additions already include elapsed time in their delay.
+    animation.startTime = startedAt === undefined ? null : now();
+    fold.animations.add(animation);
+  };
   const play = (node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions = {}) => {
     // On the fold's clock: a pass after its first frame starts each animation part way, in step.
     const delay = (timing.delay ?? 0) + toMove();
     const fill: FillMode | undefined =
       lead > 0 ? (timing.fill === "forwards" || timing.fill === "both" ? "both" : "backwards") : timing.fill;
     const animation = node.animate(keyframes, { duration: ms, easing, ...timing, delay, ...(fill && { fill }) });
-    // The first frame pins the initial animations together. Pin later additions immediately so their
-    // negative delays stay in step with the moves already running.
-    if (startedAt !== undefined) animation.startTime = now();
-    fold.animations.add(animation);
+    track(animation);
     // A row the fold carries up from above everything the swap changed is played, never declared.
     if (risen.has(node)) {
       const at = played.indexOf(node);
@@ -1334,7 +1334,7 @@ export function playTurnEnd(
       easing: EXIT_EASING,
       fill: "both",
     });
-    fold.animations.add(animation);
+    track(animation);
     if (!played.includes(copy)) played.push(copy);
     return animation;
   };
@@ -2244,7 +2244,7 @@ export function playTurnEnd(
           easing: EXIT_EASING,
           fill: "both",
         });
-        fold.animations.add(comesIn);
+        track(comesIn);
       }
       for (const animation of card.animations) {
         animation.cancel();
