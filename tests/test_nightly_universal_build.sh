@@ -1590,12 +1590,12 @@ if [ -n "$notary_guard" ]; then
   exit 1
 fi
 if ! awk '
-  $0 == "      - &signer-scripts-pack" { in_pack=1; next }
+  index($0, "- name: Pack the signer\047s scripts and license source facts") { in_pack=1; packs++; next }
   in_pack && substr($0, 1, 8) == "      - " { in_pack=0 }
   in_pack && index($0, "init-submodule.sh ghostty-next") && !/^ *#/ { saw_init=1 }
   in_pack && index($0, "verify-app-bundle-licenses.sh --source-facts") && index($0, ".signer/license-source-facts.env") { saw_facts=1 }
   in_pack && index($0, "tar -rf ") && index($0, ".signer/license-source-facts.env") { saw_packed=1 }
-  END { exit !(saw_init && saw_facts && saw_packed) }
+  END { exit !(packs && saw_init && saw_facts && saw_packed) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the signer kit pack must initialize ghostty-next and pack its license source facts"
   exit 1
