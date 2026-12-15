@@ -879,7 +879,7 @@ impl Hub {
                 .request(method::SESSION_SET_MODEL, {
                     // A level the model lists on itself goes with it (`meta_effort.rs`).
                     let mut params = json!({"sessionId": sid, "modelId": model});
-                    if let Some(tier) = super::meta_effort::current(&saved) {
+                    if let Some(tier) = super::meta_effort::current(saved) {
                         params["_meta"] = json!({"reasoningEffort": tier});
                     }
                     params
