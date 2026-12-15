@@ -38,8 +38,8 @@ jobs:
   archive:
     name: Archive cmux-next-ios (unsigned, no secrets)
     if: github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
-    # Keep the unsigned archive on a supported macOS runner with no release secrets.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    # Always require an owned Mac. The second label selects the installed Xcode image.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-mac",{0}]', toJSON(vars.CMUX_IOS_ARCHIVE_XCODE_LABEL || 'xcode-27.2'))) }}
     timeout-minutes: 120
     env:
       ASC_APP_ID: '6783338052'
