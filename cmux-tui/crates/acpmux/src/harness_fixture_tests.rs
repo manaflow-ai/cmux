@@ -61,6 +61,7 @@ async fn a_fixture_service_serves_its_rows_and_runs_no_update() {
         login: None,
         unresolved: vec![],
         probe_error: None,
+        connection: None,
     };
     assert_eq!(service.check(vec![subject], true).await, fixture.health);
     assert!(service.run_auto_updates().await.is_empty());

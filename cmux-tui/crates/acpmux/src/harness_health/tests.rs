@@ -78,6 +78,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
             login: login.map(str::to_owned),
             unresolved: vec![],
             probe_error: None,
+            connection: None,
         };
     let home = std::path::Path::new("/nonexistent-home");
     let login = |s| local(s, home).login;
@@ -144,6 +145,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
         login: Some("codex login".into()),
         unresolved: vec![],
         probe_error: None,
+        connection: None,
     };
     let rows = service.first_check(vec![subject]).await;
     assert_eq!(rows[0].login.as_deref(), Some("CODEX_HOME=/tmp/codex-sr codex login"));
@@ -734,6 +736,7 @@ fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
         login: None,
         unresolved: vec![],
         probe_error: error.map(str::to_owned),
+        connection: None,
     };
     let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
     // Fresh install: no openclaw.json yet. Signed out, whatever the probe said.
