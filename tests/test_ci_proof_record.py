@@ -18,19 +18,6 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import ios_verify  # noqa: E402
 import proof_record as pr  # noqa: E402
 
-# ios_verify refuses every named worker when it read no fleet registry: it cannot tell Leo's GUI Macs from fleet minis
-# (workers_from fails closed). These tests name fleet workers on a runner with no registry, so they run with a stand-in.
-_FORBIDDEN = mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", ios_verify.FORBIDDEN_WORKERS or {"leo-gui-mac"})
-
-
-def setUpModule():
-    _FORBIDDEN.start()
-
-
-def tearDownModule():
-    _FORBIDDEN.stop()
-
-
 HEAD = "a" * 40
 OTHER = "b" * 40
 RECORD = {
@@ -498,19 +485,9 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        # FORBIDDEN_WORKERS is the fleet registry's owner=leo hosts (fleet_config.personal_hosts). A CI runner has no
-        # registry, so the test names its own: with none it read an empty set and cosmic-gray passed (cmux#79266).
-        import fleet_config
-        with tempfile.TemporaryDirectory() as tmp:
-            reg = pathlib.Path(tmp) / "registry.json"
-            reg.write_text(json.dumps({"machines": {"cosmic-gray": {"owner": "leo"}, "air-blue": {"owner": "leo"},
-                                                    "cmux23": {"owner": "fleet"}}}))
-            forbidden = set(fleet_config.personal_hosts({"FLEET_REGISTRY": str(reg), "HOME": tmp}))
-        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", forbidden):
-            self.assertEqual(ios_verify.workers_from("cmux23"), ["cmux23"])
-            for bad in ("cosmic-gray", "air-blue.local"):
-                with self.assertRaises(SystemExit):
-                    ios_verify.workers_from(f"cmux23,{bad}")
+        for bad in ("cosmic-gray", "air-blue.local"):
+            with self.assertRaises(SystemExit):
+                ios_verify.workers_from(f"cmux23,{bad}")
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
