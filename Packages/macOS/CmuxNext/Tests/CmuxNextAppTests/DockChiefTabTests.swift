@@ -14,7 +14,7 @@ struct DockChiefTabTests {
             let daemon = services.daemon
             #expect(DockChiefTab.opens(conversation: "chief-conversation", on: daemon), "this Mac's daemon shows conversation tabs")
             #expect(!DockChiefTab.opens(conversation: nil, on: daemon), "no Chief: no Open Chief")
-            let key = WorkspaceKey(rawValue: "dock-chief-\(UUID().uuidString.prefix(8).lowercased())")
+            let key = WorkspaceKey(rawValue: UUID().uuidString.lowercased()) // the daemon takes only lowercase UUID keys
             _ = try await connection.createWorkspaceWaitingForReply(name: "Dock", key: key)
             try await PinnedPageTests.until({ daemon.store.workspace(key: key) != nil })
 
