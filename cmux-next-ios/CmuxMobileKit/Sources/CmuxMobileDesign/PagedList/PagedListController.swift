@@ -66,18 +66,28 @@ public struct PagedListSection<Item: Identifiable>: Identifiable {
     /// into the middle of another run splits it rather than leaving its place.
     public static func runs(of items: [Item], key: (Item) -> String, header: (String) -> String? = { _ in nil },
                             footer: (String) -> String? = { _ in nil }) -> [PagedListSection<Item>] {
+        // Called on every change of a long list: the run's key is compared as a string and its rows
+        // gathered apart, so a row costs its key and an append (no boxing, no section copy).
         var sections: [PagedListSection<Item>] = []
         var seen: [String: Int] = [:]
-        for item in items {
-            let k = key(item)
-            if let last = sections.last, last.info == AnyHashable(k) {
-                sections[sections.count - 1].items.append(item)
-                continue
-            }
+        var runKey: String?
+        var run: [Item] = []
+        func close() {
+            guard let k = runKey else { return }
             let n = seen[k, default: 0] + 1
             seen[k] = n
-            sections.append(PagedListSection(n == 1 ? k : "\(k)#\(n)", items: [item], header: header(k), footer: footer(k), info: AnyHashable(k)))
+            sections.append(PagedListSection(n == 1 ? k : "\(k)#\(n)", items: run, header: header(k), footer: footer(k), info: AnyHashable(k)))
         }
+        for item in items {
+            let k = key(item)
+            if k != runKey {
+                close()
+                runKey = k
+                run = []
+            }
+            run.append(item)
+        }
+        close()
         return sections
     }
 }
