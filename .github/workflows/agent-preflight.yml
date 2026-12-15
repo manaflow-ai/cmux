@@ -135,8 +135,9 @@ jobs:
           timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
             -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
           if [ -s "$RUNNER_TEMP/changed-paths.txt" ]; then
+            mapfile -t changed_paths < "$RUNNER_TEMP/changed-paths.txt"
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-              diff -U0 "$BASE_SHA" "$HEAD_SHA" --pathspec-from-file="$RUNNER_TEMP/changed-paths.txt" >/dev/null
+              diff -U0 "$BASE_SHA" "$HEAD_SHA" -- "${changed_paths[@]}" >/dev/null
           fi
 
       - name: Run parity checks and publish agent-preflight Check Run
