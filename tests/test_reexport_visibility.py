@@ -91,6 +91,22 @@ class ReexportVisibility(unittest.TestCase):
         (src / "hub/probe_early_options.rs").write_text("pub(in crate::hub) struct EndGroupOnDrop;\n")
         self.assertEqual(rv.check(probe), [])
 
+    def test_nested_path_uses_the_declared_parent_scope(self):
+        src = crate({
+            "lib.rs": "mod server;\n",
+            "server.rs": "mod attach;\n",
+            "server/attach.rs": '#[path = "agent_start.rs"]\npub(super) mod start;\n',
+            "server/agent_start.rs": '#[path = "agent_prewarm.rs"]\npub(crate) mod prewarm;\n'
+                                     "pub(super) use prewarm::prewarm;\n",
+            "server/agent_prewarm.rs": "pub(in crate::server::attach) fn prewarm() {}\n",
+        })
+        start = src / "server/agent_start.rs"
+        self.assertEqual(rv.check(start), [])
+        start.write_text(start.read_text().replace("pub(super) use", "pub(crate) use"))
+        found = rv.check(start)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("in crate::server::attach::start::prewarm", found[0])
+
     def test_unresolved_path_does_not_fall_back_to_a_namesake(self):
         src = crate({
             "lib.rs": '#[path = "generated.rs"]\npub(crate) mod child;\npub use child::Item;\n',

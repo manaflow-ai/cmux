@@ -20,6 +20,7 @@ from __future__ import annotations
 import bisect
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 WORLD = ("<world>",)
@@ -50,24 +51,58 @@ def module_of(path: Path, src: Path) -> tuple[str, ...]:
     return ("crate", *parts)
 
 
+@lru_cache(maxsize=8)
+def path_modules(src: Path):
+    """Index literal #[path] declarations once per crate for this scan, in both directions.
+
+    The file containing the re-export can itself be a #[path] child. Its physical
+    directory then says nothing about which module a pub(super) reaches.
+    """
+    children: dict[tuple[Path, str], Path | None] = {}
+    parents: dict[Path, tuple[Path, str] | None] = {}
+    for parent in src.rglob("*.rs"):
+        if parent.is_symlink() or not parent.is_file():
+            continue
+        raw = parent.read_text(errors="replace")
+        if "path" not in raw or "#[" not in raw:
+            continue
+        text = strip_comments(raw)
+        for m in PATH_MODULE.finditer(text):
+            if text.count("{", 0, m.start()) != text.count("}", 0, m.start()):
+                continue  # inside an inline module or function
+            key = (parent, m["name"])
+            child = (parent.parent / m["path"]).resolve()
+            # Never guess between conditional declarations or fall back to a namesake.
+            children[key] = child if key not in children and child.is_relative_to(src) else None
+            parents[child] = key if child not in parents else None
+    return children, parents
+
+
+def declared_module(path: Path, src: Path) -> tuple[str, ...] | None:
+    children, parents = path_modules(src)
+    seen = set()
+    names = []
+    while path in parents:
+        key = parents[path]
+        if key is None or children[key] is None or path in seen:
+            return None
+        seen.add(path)
+        path, name = key
+        names.append(name)
+    return module_of(path, src) + tuple(reversed(names))
+
+
 def file_of(module: tuple[str, ...], src: Path) -> Path | None:
     if module == ("crate",):
         for name in ("lib.rs", "main.rs"):
             if (src / name).exists():
                 return src / name
         return None
-    # A literal #[path] is relative to the file declaring the module. Even if
-    # the named file is unavailable, a conventional namesake is unrelated.
     parent = file_of(module[:-1], src)
-    if parent is not None:
-        text = strip_comments(parent.read_text(errors="replace"))
-        paths = [m["path"] for m in PATH_MODULE.finditer(text) if m["name"] == module[-1]
-                 and text.count("{", 0, m.start()) == text.count("}", 0, m.start())]
-        if paths:
-            if len(paths) != 1:  # conditional declarations, no single target
-                return None
-            candidate = (parent.parent / paths[0]).resolve()
-            return candidate if candidate.is_relative_to(src) and candidate.is_file() else None
+    children, _ = path_modules(src)
+    if parent is not None and (parent, module[-1]) in children:
+        candidate = children[parent, module[-1]]
+        return candidate if candidate is not None and candidate.is_file() else None
     rel = Path(*module[1:])
     for candidate in (src / rel.with_suffix(".rs"), src / rel / "mod.rs"):
         if candidate.is_file():
@@ -245,8 +280,12 @@ def check(path: Path) -> list[str]:
     if src is None:
         return []
     path = path.resolve()
-    module = module_of(path, src)
     text = strip_comments(path.read_text(errors="replace"))
+    if not USE.search(text):
+        return []
+    module = declared_module(path, src)
+    if module is None:
+        return []
     own = top_level_items(text)
     parsed: dict[Path, dict[str, list[str | None]]] = {}  # each target file is read once per check
     findings = []
