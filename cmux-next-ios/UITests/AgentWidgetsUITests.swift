@@ -86,17 +86,21 @@ final class AgentWidgetsUITests: XCTestCase {
         Self.pause(2)
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for size in ["Medium", "Small", "Large"] {
-            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 2.0)
-            Self.pause(1)
-            let edit = springboard.buttons["Edit"]
-            if edit.waitForExistence(timeout: 4) {
-                edit.tap()
-                let addWidget = springboard.buttons["Add Widget"]
-                guard addWidget.waitForExistence(timeout: 4) else { shot("home-miss-add-widget"); throw XCTSkip("no Add Widget") }
-                addWidget.tap()
-            } else if springboard.buttons["Add Widget"].exists || springboard.buttons["add-widget-button"].exists {
-                (springboard.buttons["Add Widget"].exists ? springboard.buttons["Add Widget"] : springboard.buttons["add-widget-button"]).tap()
+        func button(_ label: String) -> XCUIElement {
+            springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+        }
+        for size in ["Small", "Medium", "Large"] {
+            // The first add enters edit mode with a long press; later ones reuse its Edit button.
+            if !button("Edit").exists {
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).press(forDuration: 2.0)
+                Self.pause(1)
+            }
+            if button("Edit").waitForExistence(timeout: 4) {
+                button("Edit").tap()
+                guard button("Add Widget").waitForExistence(timeout: 4) else { shot("home-miss-add-widget"); throw XCTSkip("no Add Widget") }
+                button("Add Widget").tap()
+            } else if button("Add Widget").exists {
+                button("Add Widget").tap()
             } else {
                 shot("home-miss-edit")
                 throw XCTSkip("SpringBoard showed no Edit button")
@@ -108,25 +112,51 @@ final class AgentWidgetsUITests: XCTestCase {
             search.typeText("cmux")
             Self.pause(1.5)
             let result = springboard.cells.containing(NSPredicate(format: "label CONTAINS[c] 'cmux'")).firstMatch
-            let resultButton = springboard.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'cmux'")).firstMatch
+            let resultButton = button("cmux")
             if result.waitForExistence(timeout: 5) { result.tap() } else if resultButton.exists { resultButton.tap() } else {
                 shot("home-miss-result")
                 throw XCTSkip("cmux is not in the widget gallery")
             }
             Self.pause(1.5)
-            shot("home-gallery-\(size.lowercased())")
             // The gallery opens on Small; swipe to the size.
             let pages = ["Small": 0, "Medium": 1, "Large": 2][size] ?? 0
             for _ in 0..<pages { springboard.swipeLeft(); Self.pause(0.8) }
-            shot("home-gallery-\(size.lowercased())-picked")
-            let add = springboard.buttons["Add Widget"]
+            shot("home-gallery-\(size.lowercased())")
+            let add = button("Add Widget")
             guard add.waitForExistence(timeout: 5) else { shot("home-miss-add"); throw XCTSkip("no Add Widget in the detail") }
             add.tap()
+            Self.pause(2)
+        }
+        if button("Done").waitForExistence(timeout: 3) { button("Done").tap() }
+        Self.pause(4)
+        shot("home-agents")
+
+        // Point one widget at another saved widget: the configuration intent's picker.
+        let widgets = springboard.otherElements.matching(NSPredicate(format: "label CONTAINS[c] 'Agent' OR identifier CONTAINS[c] 'widget'"))
+        if widgets.count > 0 {
+            widgets.element(boundBy: widgets.count - 1).press(forDuration: 1.5)
+        } else {
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 1.5)
+        }
+        Self.pause(1)
+        if button("Edit Widget").waitForExistence(timeout: 4) {
+            button("Edit Widget").tap()
             Self.pause(1.5)
-            let done = springboard.buttons["Done"]
-            if done.waitForExistence(timeout: 3) { done.tap() }
+            shot("home-edit-widget")
+            let picker = button("Running agents")
+            if picker.waitForExistence(timeout: 4) {
+                picker.tap()
+                Self.pause(1.2)
+                let scoreboard = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'scoreboard'")).firstMatch
+                let scoreboardCell = springboard.cells.containing(NSPredicate(format: "label CONTAINS[c] 'scoreboard'")).firstMatch
+                if scoreboard.waitForExistence(timeout: 3) { scoreboard.tap() } else if scoreboardCell.exists { scoreboardCell.tap() }
+                Self.pause(1.2)
+                shot("home-edit-widget-picked")
+            }
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
             Self.pause(3)
-            shot("home-\(size.lowercased())")
+        } else {
+            shot("home-miss-edit-widget")
         }
         Self.pause(4)
         shot("home-all")
