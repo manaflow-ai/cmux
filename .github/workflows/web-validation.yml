@@ -103,8 +103,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 27
     outputs:
       required: ${{ steps.route.outputs.required }}
@@ -113,16 +114,21 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test routing and result enforcement
         run: python3 tests/test_web_validation.py
       - name: Validate the per-file webviews test runner
         run: python3 tests/test_webviews_tests_per_file.py
       - name: Validate the webviews new-reds comparison
         run: python3 tests/test_webviews_tests_new_reds.py
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Select web validation
         id: route
         env:

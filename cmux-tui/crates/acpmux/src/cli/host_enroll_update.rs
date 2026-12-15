@@ -210,7 +210,7 @@ pub(crate) fn parse(stdout: &str) -> Found {
     found
 }
 
-const EVERY: &str = "updates itself to the newest build every 15 minutes (acpmux-update.timer)";
+const EVERY: &str = "updates itself to the newest build every 5 minutes (acpmux-update.timer)";
 
 /// The step. With `fix`, a Linux host without the timer gets it, under the
 /// host's update lock; without `fix` nothing changes. `cmux_own`: the path of

@@ -98,24 +98,74 @@ func tree(_ root: pid_t) -> [pid_t] {
 var timebase: mach_timebase_info_data_t = { var t = mach_timebase_info_data_t(); mach_timebase_info(&t); return t }()
 func machMs(_ t: UInt64) -> Double { Double(t) * Double(timebase.numer) / Double(timebase.denom) / 1e6 }
 
-struct Usage { var procs = 0, threads = 0, rss = 0.0, footprint = 0.0, cpuMs = 0.0, read = 0.0, written = 0.0, pageins = 0, wakeups = 0 }
+// CPU and I/O in a snapshot are lifetime totals of currently visible processes.
+// Subtract the earlier sample for each surviving process. When a helper
+// exits we lose any new work since the last sample, but keep the rest of the tree's work.
+struct ProcUse {
+    let start: UInt64
+    var cpuMs: Double, read: Double, written: Double, wakeups: Int
+    var name = ""
+    var threads: [String: Double] = [:]
+}
 
-func sample(_ root: pid_t) -> Usage {
-    var u = Usage()
+struct Usage {
+    let at: UInt64
+    var threads = 0, rss = 0.0, footprint = 0.0, pageins = 0
+    var processes: [pid_t: ProcUse] = [:]
+    var cpuMs = 0.0, read = 0.0, written = 0.0, wakeups = 0
+
+    mutating func add(_ pid: pid_t, _ use: ProcUse) {
+        processes[pid] = use
+        cpuMs += use.cpuMs
+        read += use.read
+        written += use.written
+        wakeups += use.wakeups
+    }
+
+    func since(_ before: Usage) -> Usage {
+        var delta = Usage(at: at)
+        for (pid, current) in processes {
+            var d = current
+            if let old = before.processes[pid], old.start == current.start {
+                d.cpuMs -= old.cpuMs
+                d.read -= old.read
+                d.written -= old.written
+                d.wakeups -= old.wakeups
+                for (name, time) in current.threads {
+                    d.threads[name] = time - (old.threads[name] ?? 0)
+                }
+            } else if current.start < before.at {
+                // A pre-existing process joined the tree or was unreadable.
+                // Its lifetime counters cannot be charged to this interval.
+                continue
+            }
+            delta.add(pid, d)
+        }
+        return delta
+    }
+}
+
+func sample(_ root: pid_t, details: Bool = false) -> Usage {
+    var u = Usage(at: mach_absolute_time())
     for pid in tree(root) {
         var info = rusage_info_v4()
         let ok = withUnsafeMutablePointer(to: &info) { ptr in
             ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
         guard ok == 0 else { continue }
-        u.procs += 1
         u.rss += Double(info.ri_resident_size) / 1_048_576
         u.footprint += Double(info.ri_phys_footprint) / 1_048_576
-        u.cpuMs += machMs(info.ri_user_time + info.ri_system_time)
-        u.read += Double(info.ri_diskio_bytesread) / 1_048_576
-        u.written += Double(info.ri_diskio_byteswritten) / 1_048_576
         u.pageins += Int(info.ri_pageins)
-        u.wakeups += Int(info.ri_interrupt_wkups + info.ri_pkg_idle_wkups)
+        var use = ProcUse(start: info.ri_proc_start_abstime,
+                          cpuMs: machMs(info.ri_user_time + info.ri_system_time),
+                          read: Double(info.ri_diskio_bytesread) / 1_048_576,
+                          written: Double(info.ri_diskio_byteswritten) / 1_048_576,
+                          wakeups: Int(info.ri_interrupt_wkups + info.ri_pkg_idle_wkups))
+        if details {
+            use.name = procName(pid)
+            use.threads = threadTimes(pid)
+        }
+        u.add(pid, use)
         var task = proc_taskinfo()
         if proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, Int32(MemoryLayout<proc_taskinfo>.size)) == Int32(MemoryLayout<proc_taskinfo>.size) {
             u.threads += Int(task.pti_threadnum)
@@ -123,10 +173,6 @@ func sample(_ root: pid_t) -> Usage {
     }
     return u
 }
-
-// Per process of the tree (growth's burst owner): name, CPU and disk written so far, and its threads' CPU by thread
-// name, all read with proc_pidinfo/proc_pid_rusage (no task port, so a hardened app is readable with no root).
-struct ProcUse { var name: String; var cpuMs: Double; var written: Double; var threads: [String: Double] }
 
 func procName(_ pid: pid_t) -> String {
     var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -156,38 +202,22 @@ func threadTimes(_ pid: pid_t) -> [String: Double] {
     return out
 }
 
-func perProcess(_ root: pid_t) -> [pid_t: ProcUse] {
-    var out: [pid_t: ProcUse] = [:]
-    for pid in tree(root) {
-        var info = rusage_info_v4()
-        let ok = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-        }
-        guard ok == 0 else { continue }
-        out[pid] = ProcUse(name: procName(pid), cpuMs: machMs(info.ri_user_time + info.ri_system_time),
-                           written: Double(info.ri_diskio_byteswritten) / 1_048_576, threads: threadTimes(pid))
-    }
-    return out
-}
-
-// The minute's spenders: every process of the tree with its CPU % of a core over the minute (a process new this
-// minute counts from 0), the top LM_GROWTH_TOP (default 5) by CPU, each with its top 3 threads by name.
-func spenders(_ before: [pid_t: ProcUse], _ after: [pid_t: ProcUse], _ ms: Double) -> [[String: Any]] {
+// Rank the same deltas that supplied the tree totals, truncating only for display.
+func spenders(_ delta: Usage, _ ms: Double) -> [[String: Any]] {
     let top = Int(ProcessInfo.processInfo.environment["LM_GROWTH_TOP"] ?? "") ?? 5
-    let rows = after.map { pid, u -> (Double, [String: Any]) in
-        let b = before[pid]
-        let cpu = (u.cpuMs - (b?.cpuMs ?? 0)) / ms * 100
-        let threads = u.threads.map { ($0.key, ($0.value - (b?.threads[$0.key] ?? 0)) / ms * 100) }
+    let rows = delta.processes.map { pid, u -> (Double, [String: Any]) in
+        let cpu = u.cpuMs / ms * 100
+        let threads = u.threads.map { ($0.key, $0.value / ms * 100) }
             .filter { $0.1 >= 0.5 }.sorted { $0.1 > $1.1 }.prefix(3)
             .map { ["name": $0.0, "cpu_pct": round1($0.1)] as [String: Any] }
         return (cpu, ["pid": Int(pid), "name": u.name, "cpu_pct": round1(cpu),
-                      "written_mb": round1(u.written - (b?.written ?? 0)), "threads": threads])
+                      "written_mb": round1(u.written), "threads": threads])
     }
     return rows.sorted { $0.0 > $1.0 }.prefix(top).map { $0.1 }
 }
 
 func fields(_ u: Usage) -> [String: Any] {
-    ["procs": u.procs, "threads": u.threads, "rss_mb": round1(u.rss), "footprint_mb": round1(u.footprint), "cpu_ms": round1(u.cpuMs),
+    ["procs": u.processes.count, "threads": u.threads, "rss_mb": round1(u.rss), "footprint_mb": round1(u.footprint), "cpu_ms": round1(u.cpuMs),
      "disk_read_mb": round1(u.read), "disk_written_mb": round1(u.written), "pageins": u.pageins, "wakeups": u.wakeups]
 }
 
@@ -374,6 +404,9 @@ func quit(_ pid: pid_t) -> String {
 
 // MARK: modes
 
+#if TEST_LAUNCH_COUNTERS
+testLaunchCounters()
+#else
 switch args[1] {
 case "grants":
     emit("LM-GRANTS", grants())
@@ -415,21 +448,34 @@ case "run", "growth":
     if let failure { row["error"] = failure } else if o.window == nil { row["error"] = "no window in 60 s" }
     if args[1] == "growth" {
         guard pid > 0, o.window != nil else { emit("LM-GROWTH", row); exit(1) }
-        emit("LM-GROWTH", row.merging(["minute": 0], uniquingKeysWith: { $1 }).merging(fields(sample(pid)), uniquingKeysWith: { $1 }))
-        var last = sample(pid), lastAt = now(), lastProcs = perProcess(pid)
+        var last = sample(pid, details: true)
+        guard let rootStart = last.processes[pid]?.start else {
+            running?.terminate()
+            row["error"] = "missing app counters"
+            emit("LM-GROWTH", row)
+            exit(1)
+        }
+        emit("LM-GROWTH", row.merging(["minute": 0], uniquingKeysWith: { $1 }).merging(fields(last), uniquingKeysWith: { $1 }))
         for minute in 1...max(1, Int(amount)) {
             pause(60_000)
             guard kill(pid, 0) == 0 else { emit("LM-GROWTH", ["label": label, "minute": minute, "error": "app exited"]); exit(1) }
-            let u = sample(pid), at = now(), procs = perProcess(pid)
+            let u = sample(pid, details: true)
+            guard u.processes[pid]?.start == rootStart else {
+                // Only the original NSRunningApplication is safe to terminate here.
+                running?.terminate()
+                emit("LM-GROWTH", ["label": label, "minute": minute, "error": "app counters lost or PID reused"])
+                exit(1)
+            }
+            let delta = u.since(last), ms = machMs(u.at - last.at)
             var line = fields(u)
-            line["top"] = spenders(lastProcs, procs, at - lastAt)
-            lastProcs = procs
+            line["top"] = spenders(delta, ms)
             line["label"] = label; line["minute"] = minute
-            line["cpu_pct"] = round1((u.cpuMs - last.cpuMs) / (at - lastAt) * 100)
-            line["wakeups_per_s"] = round1(Double(u.wakeups - last.wakeups) / ((at - lastAt) / 1000))
-            line["disk_read_mb_per_min"] = round1(u.read - last.read); line["disk_written_mb_per_min"] = round1(u.written - last.written)
+            line["cpu_pct"] = round1(delta.cpuMs / ms * 100)
+            line["wakeups_per_s"] = round1(Double(delta.wakeups) / (ms / 1000))
+            line["disk_read_mb_per_min"] = round1(delta.read * 60_000 / ms)
+            line["disk_written_mb_per_min"] = round1(delta.written * 60_000 / ms)
             emit("LM-GROWTH", line)
-            last = u; lastAt = at
+            last = u
         }
         row["quit"] = quit(pid)
         exit(0)
@@ -482,16 +528,17 @@ case "run", "growth":
     row["interactive_resolution_ms"] = json(interactiveRes)
     if pid > 0, kill(pid, 0) == 0 {
         if interactiveAt == nil, let w = o.window { spin { now() - w >= 2000 } }
-        let first = sample(pid), firstAt = now()
+        let first = sample(pid)
         row["at_interactive"] = fields(first)
         // The settle ends early only when the app quit on its own (launch-matrix.sh's seed: the seed quits it).
         let settleEnd = now() + amount * 1000
         spin { now() >= settleEnd || kill(pid, 0) != 0 }
         if kill(pid, 0) != 0 { row["exited_during_settle"] = true }
-        let settled = sample(pid), settledAt = now()
+        let settled = sample(pid)
+        let delta = settled.since(first), ms = machMs(settled.at - first.at)
         var s = fields(settled)
-        s["idle_cpu_pct"] = round1((settled.cpuMs - first.cpuMs) / (settledAt - firstAt) * 100)
-        s["idle_wakeups_per_s"] = round1(Double(settled.wakeups - first.wakeups) / ((settledAt - firstAt) / 1000))
+        s["idle_cpu_pct"] = round1(delta.cpuMs / ms * 100)
+        s["idle_wakeups_per_s"] = round1(Double(delta.wakeups) / (ms / 1000))
         s["settle_s"] = amount
         row["settled"] = s
         row["quit"] = quit(pid)
@@ -506,3 +553,4 @@ case "run", "growth":
 default:
     usage()
 }
+#endif

@@ -550,7 +550,43 @@ pub fn discover_harnesses_from(
         agents.entry(CODEX_ACP.to_owned()).or_insert_with(|| bridge(alias));
         agents.insert("codex".to_owned(), bridge("Codex through codex app-server, in process"));
     }
+    add_codex_sr2(&mut agents, which);
     agents
+}
+
+/// The profile name of Codex through the sr2 gateway: `sr2 codex app-server`.
+pub const CODEX_SR2: &str = "codex-sr2";
+
+/// Adds `codex-sr2` when `sr2` is on PATH and `codex` is here: the same in-process bridge
+/// as `codex`, launched by sr2's CLI (`codex_app_server::is_launcher`), which picks the codex
+/// binary and the gateway route itself, so no route is kept in a profile or in the person's
+/// own `~/.codex/config.toml`. It joins the `codex` family but is never its default: without
+/// `acpmux defaults codex prefer=codex-sr2,codex`, `-m codex` still runs the plain bridge
+/// (`Config::resolve_harness`), so a stock Codex setup stays stock. A profile file of that
+/// name wins.
+fn add_codex_sr2(
+    agents: &mut BTreeMap<String, HarnessProfile>,
+    which: &dyn Fn(&str) -> Option<String>,
+) {
+    if agents.contains_key(CODEX_SR2) || !agents.contains_key("codex") {
+        return;
+    }
+    let Some(sr2) = which("sr2") else { return };
+    agents.insert(
+        CODEX_SR2.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![sr2, "codex".into(), "app-server".into()],
+            env: BTreeMap::new(),
+            description: Some("Codex through the sr2 gateway (sr2 codex app-server)".into()),
+            fallback: None,
+            family: Some("codex".into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
 }
 
 /// The harness name of the Codex ACP adapter once `codex` is the bridge.
