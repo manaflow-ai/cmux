@@ -64,7 +64,9 @@ import Testing
         let status = Self.status(.ready)
         #expect(status.isReady && status.next == nil)
         #expect(status.line == IPhoneBluetoothStatusStrings.ready)
-        #expect(status.line.contains("AssistiveTouch"))
+        // Ready says what to ask an agent; AssistiveTouch is the checklist's last step, a check for the person.
+        #expect(status.line.contains("agent"))
+        #expect(status.steps.last?.step == .assistiveTouch && status.steps.last?.state == .unknown)
     }
 
     @Test func bluetoothReadyWithDeveloperModeOffAsksForDeveloperMode() {
