@@ -1,6 +1,8 @@
 import { categoryById, type CategoryCard } from "../categories";
 import { text, t } from "../strings";
 import { GroupList } from "./GroupList";
+import { PrivacySectionCard } from "./PrivacySectionCard";
+import { PRIVACY_ROW_KEYS } from "./privacySectionKeys";
 import { APPEARANCE_CATEGORIES } from "../appearanceUndo";
 import { AppearanceBar } from "./AppearanceBar";
 import { DENSITY_CARD_ROWS } from "../density";
@@ -120,7 +122,8 @@ export function SectionView({
           !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
           !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
           !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
-          !(densityCard && DENSITY_CARD_ROWS.has(row.key)),
+          !(densityCard && DENSITY_CARD_ROWS.has(row.key)) &&
+          !(category.id === "privacy" && PRIVACY_ROW_KEYS.has(row.key)),
       ),
     }))
     .filter((group) => group.rows.length > 0);
@@ -132,10 +135,11 @@ export function SectionView({
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
       {unmatched && <LinkMissing name={unmatched} />}
+      {category.id === "privacy" && <PrivacySectionCard focus={focus} />}
       {lead.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {cards.length > 0 && (
+      {cards.length > 0 && category.id !== "privacy" && (
         <GroupList
           groups={cards}
           focus={focus}

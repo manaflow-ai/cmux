@@ -1,0 +1,136 @@
+/* Live privacy posture bar and compact 2-column native switch grids on Settings > Privacy and Security. */
+:root[data-settings-look="refined"] .settings .privacy-posture {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-4);
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-posture-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-posture-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-posture-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-posture-counts {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-grid-card {
+  padding: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-menu {
+  display: flex;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  width: 100%;
+  min-height: var(--ds-control-row);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
+  border: 1px solid var(--look-line);
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell[data-checked] {
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  border-color: var(--look-control-line);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell[data-focused] {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 1px;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--polish-placeholder);
+  transition: color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell[data-checked] .privacy-cell-icon {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell-name {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-regular);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .privacy-cell .row-control {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+
+@media (max-width: 600px) {
+  :root[data-settings-look="refined"] .settings .privacy-grid {
+    grid-template-columns: 1fr;
+  }
+}
