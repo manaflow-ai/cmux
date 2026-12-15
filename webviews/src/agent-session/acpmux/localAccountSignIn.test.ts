@@ -127,7 +127,9 @@ test("single-login harnesses can sign in before health loads without overriding 
     expect(loginFor([], [{ id, family: "unrelated" }], id)).toBeUndefined();
   }
   expect(loginFor([], [], "pi")).toBe("pi-acp --terminal-login");
-  expect(loginFor([], [{ id: "custom" }], "custom")).toBeUndefined();
+  // A custom ACP profile with no login of its own signs in through acpmux's ACP sign-in.
+  expect(loginFor([], [{ id: "custom" }], "custom")).toBe("cmux harness login custom");
+  expect(loginFor([], [{ id: "custom", kind: "terminal" }], "custom")).toBeUndefined();
 });
 
 // Add account's Sign In for Factory Droid failed at once with "Sign in to Factory Droid (droid) in a
@@ -135,11 +137,12 @@ test("single-login harnesses can sign in before health loads without overriding 
 // command opened. Droid signs in through its own TUI; any other installed ACP harness through
 // acpmux's ACP sign-in.
 test("Factory Droid and any installed ACP Registry agent always have a terminal sign-in", () => {
-  const droid = { id: "factory-droid", family: "factory-droid", kind: "acp" };
+  const droid = { id: "factory-droid", family: "factory-droid" };
   expect(loginFor([{ id: "factory-droid", auth: "signedOut", login: null }], [droid], "factory-droid")).toBe("droid");
   expect(loginFor([], [droid], "factory-droid")).toBe("droid");
   expect(loginFor([], [], "factory-droid")).toBe("droid");
-  const registry = { id: "acme-agent", family: "acme-agent", kind: "acp" };
+  // acpmux's harness list names no kind for an ACP harness (its default).
+  const registry = { id: "acme-agent", family: "acme-agent" };
   expect(loginFor([{ id: "acme-agent", login: null }], [registry], "acme-agent")).toBe("cmux harness login acme-agent");
   // A command acpmux or the profile names still wins.
   expect(loginFor([{ id: "acme-agent", login: "acme login" }], [registry], "acme-agent")).toBe("acme login");
@@ -157,5 +160,8 @@ test("the ACP sign-in fallback never names a harness that is not an installed AC
   expect(loginFor([], [{ id: "claude-work", kind: "acp", family: "claude" }], "claude-work")).toBeUndefined();
   // No catalog entry, or an id that is no plain word, names nothing.
   expect(loginFor([], [], "acme-agent")).toBeUndefined();
+  expect(
+    loginFor([], [{ id: "claude-sr2", kind: "claude-stdio", family: "claude-sr2" }], "claude-sr2"),
+  ).toBeUndefined();
   expect(loginFor([], [{ id: "a b;rm", kind: "acp" }], "a b;rm")).toBeUndefined();
 });

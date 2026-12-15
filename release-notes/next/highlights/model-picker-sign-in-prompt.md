@@ -1,4 +1,4 @@
 title: The model picker asks you to sign in to an agent
 category: fixed
 
-An agent you haven't signed in to, such as Muse Code, Factory Droid or Qwen Code, asks you to sign in to use its models, with a Log In button that opens its sign-in. Clicking its tab keeps the picker open.
+Muse Code, Factory Droid, Qwen Code and other agents show their models once they report them, or ask you to sign in with a Log In button that opens their sign-in. Clicking their tab keeps the picker open.

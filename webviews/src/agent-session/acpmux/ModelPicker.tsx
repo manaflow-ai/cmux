@@ -793,14 +793,15 @@ export function ModelPicker(given: ModelPickerProps) {
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
     [pickerState],
   );
-  /// Whether anything says `entry` is signed in here: acpmux's harness health, or the chat's own
-  /// verified sign-in when the chat runs it.
+  /// Whether `entry` may be signed in here: acpmux's harness health has no row for it (nothing
+  /// checked its sign-in), or says signed in, or the chat runs it on a verified sign-in.
   const sessionAuth = props.sessionAuth;
   const signedInEvidence = useCallback(
     (entry: HarnessChoice) => {
       const id = entry.acpmuxHarness ?? entry.id;
       const keys = [id, ...entry.ids, ...(entry.family ? [entry.family] : [])];
-      if (keys.some((key) => signInCtx?.harnessAuth?.[key] === "signedIn")) return true;
+      const health = keys.map((key) => signInCtx?.harnessAuth?.[key]).filter((state) => state !== undefined);
+      if (health.length === 0 || health.includes("signedIn")) return true;
       return (
         !!harness && entry.ids.includes(harness) && (sessionAuth?.state === "ready" || Boolean(sessionAuth?.routeId))
       );
@@ -834,8 +835,8 @@ export function ModelPicker(given: ModelPickerProps) {
         return fallback();
       if (fixedOwn) return undefined;
       if (entry.signInRefusal) return fallback();
-      // Any installed harness that lists no model of its own, with nothing that says it is signed in
-      // (acpmux's health, a bound account route, the chat's verified sign-in), waits on its sign-in
+      // Any installed harness that lists no model of its own, whose sign-in acpmux's health checked
+      // and found none (no bound account route, no verified sign-in of the chat's), waits on its sign-in
       // (Muse Code, Factory Droid, …): its tab offers Log In, never "No models yet" over a "CLI login"
       // no one signed in to. A probe still running (`checking`), a failed one (`unavailable`) and the
       // Chief, which picks its own model, keep their own state.
@@ -844,8 +845,9 @@ export function ModelPicker(given: ModelPickerProps) {
         !entry.unavailable &&
         !entry.checking &&
         !picksOwnModel(entry.family) &&
-        listsNoModels(entry) &&
-        !signedInEvidence(entry)
+        !signedInEvidence(entry) &&
+        // Last: it reads the harness's models, which a closed picker never loads.
+        listsNoModels(entry)
       ) {
         const login = fallback();
         if (login) return login;

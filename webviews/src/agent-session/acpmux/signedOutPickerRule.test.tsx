@@ -395,16 +395,15 @@ async function openTab(open: () => Promise<HTMLElement>, name: string): Promise<
 // footer names no "CLI login" no one signed in to. acpmux's placeholder ("default") is no model.
 const placeholder = [{ id: "default", name: "default (agent's choice)" }];
 for (const [id, name, login, auth] of [
-  ["muse", "Muse Code", "muse login", undefined],
   ["muse", "Muse Code", "muse login", "unknown"],
   ["factory-droid", "Factory Droid", "droid", "unknown"],
   ["acme-agent", "Acme Agent", "cmux harness login acme-agent", "unknown"],
 ] as const) {
-  test(`${id} with no models and ${auth ?? "no"} health shows a sign-in prompt, never No models yet or CLI login`, async () => {
+  test(`${id} with no models and ${auth} health shows a sign-in prompt, never No models yet or CLI login`, async () => {
     const entry: Entry = { id, name, family: id, kind: "acp", models: placeholder };
     const { logins, open } = await mountPicker({
       entries: [claude, entry],
-      signIn: auth ? { harnessAuth: { [id]: auth } } : {},
+      signIn: { harnessAuth: { [id]: auth } },
     });
     const popup = await openTab(open, name);
     expect(popup.textContent).toContain(`Sign in to use ${name}`);
@@ -425,6 +424,14 @@ test("a signed-in harness that lists no models still says No models yet, with no
   expect(popup.textContent).toContain("No models yet");
   expect(popup.textContent).not.toContain("Sign in to use");
   expect(action(popup, /^Log In$/)).toBeUndefined();
+});
+
+test("a harness acpmux's health has not checked keeps No models yet: nothing says it is signed out", async () => {
+  const muse: Entry = { id: "muse", name: "Muse Code", family: "muse", models: placeholder };
+  const { open } = await mountPicker({ entries: [claude, muse], signIn: { harnessAuth: {} } });
+  const popup = await openTab(open, "Muse Code");
+  expect(popup.textContent).toContain("No models yet");
+  expect(popup.textContent).not.toContain("Sign in to use");
 });
 
 test("a harness acpmux is still probing says Checking, not a sign-in, while nothing says it is signed out", async () => {

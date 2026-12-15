@@ -148,7 +148,9 @@ function knownLoginFor(rows: readonly unknown[], catalog: Parameters<typeof logi
 /// OpenCode provider alias): as above, it needs its own login route.
 function acpLoginFor(catalog: Parameters<typeof loginFor>[1], key: string): string | undefined {
   const entry = catalog.find((candidate) => candidate.id === key);
-  if (!entry || entry.kind !== "acp" || entry.notInstalled || entry.endpoint) return undefined;
+  // acpmux names a kind only off ACP, its default (`claude-stdio`, `terminal`, a router).
+  const acp = entry?.kind === undefined || entry.kind === "acp";
+  if (!entry || !acp || entry.notInstalled || entry.endpoint) return undefined;
   if (entry.family && entry.family !== key) return undefined;
   // A plain id only: it goes into a shell command line.
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key) ? `cmux harness login ${key}` : undefined;
