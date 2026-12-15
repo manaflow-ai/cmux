@@ -2,9 +2,10 @@
 # nightly.yml: this job's steps call gh. A gh already on PATH is kept. Otherwise the job takes the pinned
 # gh release from github.com/cli/cli, checked against its sha256 and unpacked into $RUNNER_TEMP: no
 # Homebrew, apt or sudo, so a runner that lost gh does not wait on a package manager or drift to whatever
-# version it serves. Only when that fails does the old route run: Homebrew on a Mac (/opt/homebrew/bin), the
-# distro or cli.github.com's apt repo on Linux (a job that still waits for glaeda's exclusive class on hosted
-# Ubuntu). Fail loudly if none works.
+# version it serves. Only when that fails does the old route run: Homebrew on a Mac (/opt/homebrew/bin); on
+# Linux the gh .deb from the distro or cli.github.com's apt repo, fetched with `apt-get download` and unpacked
+# with `dpkg-deb -x` into $RUNNER_TEMP. The Linux route calls no sudo: an owned cmux-need-secret* runner's
+# user has none by design (cmux tests/test_ci_owned_linux_secret_jobs_no_sudo.py). Fail loudly if none works.
 set -uo pipefail
 command -v gh >/dev/null && exit 0
 
@@ -53,6 +54,33 @@ pinned_gh() {
 }
 pinned_gh && exit 0
 
+# Linux, no root: `apt-get download` writes the .deb to the current directory as any user, and `dpkg-deb -x`
+# unpacks it anywhere. First the runner's own apt lists (the distro's gh); then cli.github.com's repo, read
+# through a private sources list, lists and cache in $RUNNER_TEMP, so nothing under /etc or /var is written.
+user_deb_gh() {
+  command -v apt-get >/dev/null 2>&1 || return 1
+  local dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/apt-gh"
+  rm -rf "$dir" && mkdir -p "$dir/debs" "$dir/root" "$dir/parts" "$dir/lists/partial" "$dir/cache/archives/partial" ||
+    return 1
+  if ! (cd "$dir/debs" && apt-get download -q gh); then
+    local keyring="$dir/githubcli-archive-keyring.gpg"
+    local apt_opts=(-o "Dir::Etc::SourceList=$dir/sources.list" -o "Dir::Etc::SourceParts=$dir/parts"
+      -o "Dir::State::Lists=$dir/lists" -o "Dir::Cache=$dir/cache" -o Debug::NoLocking=1)
+    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring" &&
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=$keyring] https://cli.github.com/packages stable main" \
+        > "$dir/sources.list" &&
+      apt-get "${apt_opts[@]}" update -q &&
+      (cd "$dir/debs" && apt-get "${apt_opts[@]}" download -q gh) || return 1
+  fi
+  local deb
+  command -v dpkg-deb >/dev/null 2>&1 || return 1
+  for deb in "$dir"/debs/gh_*.deb; do [ -f "$deb" ] && dpkg-deb -x "$deb" "$dir/root" || return 1; done
+  "$dir/root/usr/bin/gh" --version >/dev/null 2>&1 || return 1
+  export PATH="$dir/root/usr/bin:$PATH"
+  [ -n "${GITHUB_PATH:-}" ] && echo "$dir/root/usr/bin" >> "$GITHUB_PATH"
+  echo "gh from $(basename "$deb"), unpacked without root in $dir/root/usr/bin"
+}
+
 if [ "$(uname -s)" = Darwin ]; then
   brew=$(command -v brew || echo /opt/homebrew/bin/brew)
   HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install gh
@@ -61,15 +89,7 @@ if [ "$(uname -s)" = Darwin ]; then
     exit 0
   fi
 else
-  { sudo apt-get update -q && sudo apt-get install -y -q gh; } || {
-    keyring=/etc/apt/keyrings/githubcli-archive-keyring.gpg
-    sudo mkdir -p -m 755 /etc/apt/keyrings &&
-      curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee "$keyring" >/dev/null &&
-      sudo chmod go+r "$keyring" &&
-      echo "deb [arch=$(dpkg --print-architecture) signed-by=$keyring] https://cli.github.com/packages stable main" |
-      sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null &&
-      sudo apt-get update -q && sudo apt-get install -y -q gh
-  }
+  user_deb_gh || echo "::warning title=apt gh::no gh .deb from the distro or cli.github.com could be unpacked"
 fi
 command -v gh >/dev/null && exit 0
 echo "::error title=No GitHub CLI::gh is not on this runner and could not be installed; this job's gh calls would fail"

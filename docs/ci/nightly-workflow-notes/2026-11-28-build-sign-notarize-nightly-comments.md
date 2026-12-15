@@ -15,7 +15,7 @@ Above `CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide
 
     # Signed app path for every step after "Prepare channel identity".
 
-Above `- name: Claim the whole Mac for signing`:
+Above `- name: Claim the signing slot`:
 
     # Before any secret: the same check again, and a signing keychain a killed job left is removed.
 

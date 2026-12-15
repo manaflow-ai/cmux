@@ -408,6 +408,82 @@ pub fn ready_line(stdout: impl std::io::Read) -> String {
     }
 }
 
+/// A daemon `daemon run --ready-fd 1` started on `scratch` (its home and socket), with the time
+/// from `spawn()` to its readiness line. Dropping it stops the daemon (SIGTERM, then a kill
+/// after 30 s); [`ReadyDaemon::stop`] says whether the kill was needed.
+pub struct ReadyDaemon {
+    pub child: std::process::Child,
+    pub socket: PathBuf,
+    pub startup: std::time::Duration,
+}
+
+impl ReadyDaemon {
+    pub fn start(scratch: &Path, env: &[(&str, &str)]) -> Self {
+        use std::time::{Duration, Instant};
+        let socket = scratch.join("acpmux.sock");
+        let mut command = acpmux(scratch);
+        command
+            .args(["daemon", "run", "--ready-fd", "1", "--log", "warn"])
+            .env("ACPMUX_HOME", scratch)
+            .env("ACPMUX_SOCKET", &socket)
+            .env("ACPMUX_CATALOG_FETCH", "0")
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped());
+        let started = Instant::now();
+        let mut child = command.spawn().expect("start daemon");
+        let stdout = child.stdout.take().expect("daemon stdout");
+        let (send, ready) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let _ = send.send(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ready_line(stdout)))
+                    .is_ok(),
+            );
+        });
+        let ready = ready.recv_timeout(Duration::from_secs(30));
+        let startup = started.elapsed();
+        let daemon = Self { child, socket, startup };
+        assert_eq!(ready, Ok(true), "the daemon was not ready within 30 s");
+        daemon
+    }
+
+    /// SIGTERM, then a kill after 30 s; true when the kill was needed.
+    pub fn stop(mut self) -> bool {
+        self.stop_child()
+    }
+
+    fn stop_child(&mut self) -> bool {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            // SAFETY: the pid of the child this test spawned and has not reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        true
+    }
+}
+
+impl Drop for ReadyDaemon {
+    fn drop(&mut self) {
+        self.stop_child();
+    }
+}
+
 /// The binary under test. Only for values (a path a daemon passes on, an
 /// agent host launcher); start a process with [`acpmux`] or [`command`].
 pub fn bin() -> &'static Path {
@@ -528,6 +604,25 @@ pub fn home(scratch: &Path) -> PathBuf {
     scratch.join("home")
 }
 
+/// The folder a test's chats run in when its scratch folder is also its daemon's `ACPMUX_HOME`:
+/// `<scratch>-chat`, beside that home and never in it. `acpmux new` refuses a current folder in
+/// acpmux's own state folder (`cli/session_folder.rs` `implicit_cwd`, #68193), so a chat folder
+/// under the scratch (`<scratch>/p`, `<scratch>/work`) failed each such test's first `new`. Only
+/// the path; [`make_chat_folder`] makes it.
+pub fn chat_folder(scratch: impl AsRef<Path>) -> PathBuf {
+    let scratch = scratch.as_ref();
+    let name = scratch.file_name().expect("a scratch folder has a name").to_string_lossy();
+    scratch.with_file_name(format!("{name}-chat"))
+}
+
+/// Makes `scratch` and its [`chat_folder`], as `create_dir_all(<scratch>/p)` made both.
+pub fn make_chat_folder(scratch: impl AsRef<Path>) {
+    let scratch = scratch.as_ref();
+    std::fs::create_dir_all(scratch).unwrap_or_else(|e| panic!("{}: {e}", scratch.display()));
+    let chat = chat_folder(scratch);
+    std::fs::create_dir_all(&chat).unwrap_or_else(|e| panic!("{}: {e}", chat.display()));
+}
+
 #[cfg(unix)]
 fn platform_vars(home: &Path, tools: &[&str]) -> Vec<(String, String)> {
     vec![
@@ -631,4 +726,14 @@ fn host_tool(name: &str) -> PathBuf {
             std::fs::canonicalize(&exe).unwrap_or(exe)
         })
         .clone()
+}
+
+/// The acpmux home of this test process: the hermetic HOME's `.acpmux`, the same for every file.
+/// `acpmux::config::set_home_override` is process-wide and only its first call counts, so in a
+/// test binary that runs many files (`stand_in_tests/main.rs`) a file that named its own home
+/// read and wrote a folder the process did not use. Every file asks here instead.
+pub fn process_home() -> PathBuf {
+    let account = PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
+    acpmux::config::set_home_override(acpmux::config::default_home_in(&account));
+    acpmux::config::home()
 }

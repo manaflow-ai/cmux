@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Inject nightly identities and metadata",
+  "nightly_only": "PlistBuddy edits of the Release app's Info.plist on a Mac; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac)"
+}

@@ -76,6 +76,28 @@ public struct TurnFailureCopy: Hashable, Sendable {
         detail = sentence == raw ? nil : raw
     }
 
+    /// The copy for a failed turn's card, kept by what it is made from: a row's body runs again
+    /// with every change of its chat (a streamed token of a later turn), and making the copy runs
+    /// about 15 regular expressions over the message (2.3 to 2.7% of a core while a chat streamed
+    /// under a failed turn's card, Time Profiler, 2026-12-08).
+    @MainActor public static func cached(message: String?, harness: String? = nil, harnessName: String? = nil) -> TurnFailureCopy {
+        let key = CacheKey(message: message, harness: harness, harnessName: harnessName)
+        if let copy = cache[key] { return copy }
+        let copy = TurnFailureCopy(message: message, harness: harness, harnessName: harnessName)
+        // A chat's failed turns on screen are a handful; the bound is for a long session's worth.
+        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = copy
+        return copy
+    }
+
+    private struct CacheKey: Hashable {
+        var message: String?
+        var harness: String?
+        var harnessName: String?
+    }
+
+    @MainActor private static var cache: [CacheKey: TurnFailureCopy] = [:]
+
     /// `message` for a toast or a refusal line: a JSON error body becomes its sentence;
     /// plain text stays as it is.
     public static func plain(_ message: String, harness: String? = nil, harnessName: String? = nil) -> String {

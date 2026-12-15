@@ -9,8 +9,6 @@
 //! record. A second start finds the marker and changes nothing; a chat made after the cutoff
 //! is Auto.
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::place_mode::PlaceMode;

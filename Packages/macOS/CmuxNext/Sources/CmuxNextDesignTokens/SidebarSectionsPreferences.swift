@@ -149,9 +149,10 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
-    /// the row of the session that started it. On by default: an explicit opt-out keeps them in the parent chat's
-    /// list, except one that waits on the person (a permission or a question) and one the person opened (selected).
-    public var showAgentSessions = true
+    /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
+    /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person
+    /// (a permission or a question) and one the person opened (selected); the parent chat lists them all.
+    public var showAgentSessions = false
     /// `sidebar.showColors`: the sidebar draws workspace and group colors. Off draws none (a
     /// workspace's swatch goes, its symbol or emoji stays; a group draws as one with no color)
     /// and keeps every stored color (Lawrence 2026-10-22: "need to be able to remove all

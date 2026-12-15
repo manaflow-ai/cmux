@@ -74,4 +74,35 @@ fn the_batch_schema_lists_its_step_fields() {
     assert!(actions.contains(&json!("wait_for")));
     assert_eq!(step["require"]["enum"], json!(["confirmed", "not_no_effect", "no_error"]));
     assert_eq!(step["target"]["additionalProperties"], false);
+    assert_eq!(step["ms"]["maximum"], 100000);
+    assert_eq!(step["duration"]["maximum"], 100);
+}
+
+/// The batch catalog must expose the payload fields of its constituent
+/// actions. A schema-driven client should never need to guess an argument.
+#[test]
+fn batch_schema_includes_standalone_action_payloads() {
+    let batch = find("batch").unwrap().schema();
+    let fields = &batch["properties"]["actions"]["items"]["properties"];
+    for (name, keys) in [
+        ("click", &["x", "y", "button", "count", "modifiers", "menu_item", "delivery"][..]),
+        ("type_text", &["text"][..]),
+        ("press_key", &["keys"][..]),
+        ("scroll", &["dx", "dy"][..]),
+        ("drag", &["from_x", "from_y", "to_x", "to_y"][..]),
+        ("set_value", &["value"][..]),
+    ] {
+        let standalone = find(name).unwrap().schema();
+        for key in keys {
+            assert!(fields[*key].is_object(), "{name}.{key} is missing from batch");
+            assert_eq!(fields[*key], standalone["properties"][*key], "{name}.{key}");
+        }
+    }
+    assert_eq!(fields["settle"], batch["properties"]["settle"]);
+    assert!(fields["duration"].is_object());
+    // A step cannot choose a different window or machine, or change the
+    // session's cursor tag: those belong to the enclosing call.
+    for key in ["window_id", "machine", CURSOR_TAG_ARG, "observe", "full", "format", "force"] {
+        assert!(fields.get(key).is_none(), "{key}");
+    }
 }

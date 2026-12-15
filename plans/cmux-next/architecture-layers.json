@@ -6,6 +6,7 @@
     "CCmuxScreenshots": {"layer": "core"},
     "CmuxEgress": {"layer": "core"},
     "CmuxNextCompat": {"layer": "core"},
+    "CmuxNextFirstPartyPages": {"layer": "core"},
     "CmuxNextWakeups": {"layer": "core"},
     "CmuxNextLiveCode": {"layer": "core"},
     "CmuxLiveCode": {"layer": "core"},

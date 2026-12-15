@@ -24,6 +24,9 @@ export const KNOWN_PROGRAMS = [
   "codex",
   "opencode",
   "pi",
+  // pi's ACP adapter: acpmux lists pi only when `pi-acp` is on PATH (acpmux config/discover.rs), so an
+  // image with pi and no adapter refused every pi start (hq#11225).
+  "pi-acp",
   // Cursor's agent CLI (Leo 2026-11-10: "if somebody has a ChatGPT subscription or a Cursor
   // subscription"); acpmux runs it as `cursor-agent acp` (acpmux config/discover.rs).
   "cursor-agent",
@@ -1052,7 +1055,14 @@ export function aptClosureProblems(expected: Readonly<Record<string, string>>, a
   return problems;
 }
 
-export type BaseObservation = { kernelRelease: string; dpkgListSha256: string; dpkgPackageCount: number };
+export type BaseObservation = {
+  kernelRelease: string;
+  dpkgListSha256: string;
+  dpkgPackageCount: number;
+  /** Optional closure observations carried by the image relock workflow. */
+  basePackages?: Readonly<Record<string, string>>;
+  runtimes?: Readonly<Record<string, string>>;
+};
 
 export function fingerprintProblems(lock: InputsLock, observed: BaseObservation): string[] {
   const fp = lock.base.fingerprint;
@@ -1098,6 +1108,20 @@ export function withFingerprint(lockText: string, observed: BaseObservation, rec
     if (JSON.stringify(JSON.parse(text)) === want) return text.endsWith("\n") ? text : `${text}\n`;
   }
   return `${JSON.stringify(raw, null, 2)}\n`;
+}
+
+/** Returns a lock with the measured base closure fields updated while preserving its formatting. */
+export function withBaseObservation(lockText: string, observed: BaseObservation, recordedAt: string): string {
+  let text = withFingerprint(lockText, observed, recordedAt);
+  for (const [field, values] of [["runtimes", observed.runtimes], ["basePackages", observed.basePackages]] as const) {
+    if (!values) continue;
+    const match = new RegExp(`("${field}"\\s*:\\s*)\\{[\\s\\S]*?\\n(\\s*)\\}`).exec(text);
+    if (!match || match.index === undefined) throw new Error(`lock field ${field} is missing or not a flat object`);
+    const indent = /^\s*/.exec(text.slice(0, match.index).split("\n").at(-1) ?? "")?.[0] ?? "";
+    const block = JSON.stringify(values, null, 2).replace(/\n/g, `\n${indent}`);
+    text = `${text.slice(0, match.index)}${match[1]}${block}${text.slice(match.index + match[0].length)}`;
+  }
+  return text;
 }
 
 /** sha256 of the lock text: the image stamp names the exact inputs. */

@@ -14,8 +14,9 @@ class AccountsNightlyWorkflowTests(unittest.TestCase):
     def test_probe_maps_runtime_variables_to_configured_environment_secrets(self):
         workflow = WORKFLOW.read_text()
         expected = {
-            "CMUX_UITEST_STACK_EMAIL": "CMUX_STAGING_STACK_EMAIL",
-            "CMUX_UITEST_STACK_PASSWORD": "CMUX_STAGING_STACK_PASSWORD",
+            # The accounts-probe provision target's pair first, the configured staging pair until it is sealed.
+            "CMUX_UITEST_STACK_EMAIL": "CMUX_ACCOUNTS_PROBE_STACK_EMAIL || secrets.CMUX_STAGING_STACK_EMAIL",
+            "CMUX_UITEST_STACK_PASSWORD": "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD || secrets.CMUX_STAGING_STACK_PASSWORD",
             "CMUX_GITHUB_TEST_LOGIN": "CMUX_GITHUB_TEST_LOGIN",
             "CMUX_GITHUB_TEST_PASSWORD": "CMUX_GITHUB_TEST_PASSWORD",
             "CMUX_GITHUB_TEST_TOTP_SEED": "CMUX_GITHUB_TEST_TOTP_SEED",
@@ -26,7 +27,8 @@ class AccountsNightlyWorkflowTests(unittest.TestCase):
                     f"{variable}: ${{{{ secrets.{secret} }}}}",
                     workflow,
                 )
-        self.assertNotIn("secrets.CMUX_ACCOUNTS_PROBE_", workflow)
+        # No provisioner makes a CMUX_ACCOUNTS_PROBE_GITHUB_* identity, so the probe never reads one.
+        self.assertNotIn("secrets.CMUX_ACCOUNTS_PROBE_GITHUB_", workflow)
 
 
 if __name__ == "__main__":

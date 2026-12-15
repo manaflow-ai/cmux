@@ -64,6 +64,11 @@ THIS_BRANCH = "feat-cmux-next"
 # feat-cmux-next requires none: its ruleset's list is [] (2026-12-10), and #49088 deleted the CLA workflows here
 # because they cannot run on this branch.
 FEAT_CMUX_NEXT_REQUIRED: tuple[str, ...] = ()
+# The contexts main requires whose every reporter a branch deleted (#49088 deleted cla.yml and cla-policy-guard.yml
+# here). A workflow that comes back for one of them is checked again on that branch. A context the branch's
+# ruleset does not require and that never left (web / Web status, backend migrations applied here) is not a merge
+# gate on it: those jobs keep their runners, and the fork-route checks still read every one of their lines.
+RETIRED_REQUIRED: dict[str, tuple[str, ...]] = {"main": (), "feat-cmux-next": ("CLA Assistant", "CLA policy guard")}
 
 
 def main_required_checks() -> tuple[str, ...]:
@@ -85,12 +90,12 @@ def reports(texts: Mapping[str, str], context: str) -> bool:
 
 
 def required_checks(texts: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """This branch's required contexts, plus every context main requires that a job in this tree still reports:
-    a workflow that comes back for a required context is checked again, on any branch (the coordinators' call,
-    2026-12-10). A main context whose every reporter this tree deleted is not a gate here."""
+    """This branch's ruleset's contexts, plus each retired required context a job in this tree reports again: a
+    workflow that comes back for a required context is checked again, on any branch (the coordinators' call,
+    2026-12-10)."""
     texts = workflow_texts() if texts is None else texts
     own = required_checks_by_branch()[THIS_BRANCH]
-    return tuple(dict.fromkeys((*own, *(c for c in main_required_checks() if reports(texts, c)))))
+    return tuple(dict.fromkeys((*own, *(c for c in RETIRED_REQUIRED[THIS_BRANCH] if reports(texts, c)))))
 
 
 def _needs(job: Mapping[str, Any]) -> list[str]:

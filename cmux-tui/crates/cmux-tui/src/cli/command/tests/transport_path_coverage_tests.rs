@@ -439,6 +439,7 @@ fn every_safe_transport_operation_has_a_noun_first_path() {
                         | "cloud.owner.slack"
                         | "cloud.owner.slack_awake"
                         | "cloud.owner.account"
+                        | "cloud.owner.flags"
                         | "cloud.owner.op"
                         | "cloud.owner.turn_checkpoint"
                         | "cloud.owner.turn_rewind"

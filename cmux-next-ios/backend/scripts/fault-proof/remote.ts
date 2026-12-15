@@ -12,7 +12,7 @@
  * Never prints a token or the key.
  */
 import { readFileSync, writeFileSync } from "node:fs"
-import { importJWK, SignJWT, type JWK } from "jose"
+import { importStandInKey, standInToken } from "../../test/stand-in-stack-token.mjs"
 
 const arg = (name: string, fallback: string) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -21,11 +21,10 @@ const arg = (name: string, fallback: string) => {
 const base = arg("base", "")
 if (!base) throw new Error("--base is required")
 const host = new URL(base).host
-const key = await importJWK(JSON.parse(readFileSync(arg("key", ""), "utf8")) as JWK, "ES256")
+const key = await importStandInKey(JSON.parse(readFileSync(arg("key", ""), "utf8")))
 const PROJECT = "454ecd03-1db2-4050-845e-4ce5b0cd9895"
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-const token = (sub: string) =>
-  new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: "stack-test" }).setIssuer(`https://api.stack-auth.com/api/v1/projects/${PROJECT}`).setAudience(PROJECT).setSubject(sub).setIssuedAt().setExpirationTime("30m").sign(key)
+const token = (sub: string) => standInToken(key, sub, PROJECT)
 const call = async (method: string, path: string, tok: string, body?: unknown) => {
   const started = performance.now()
   const r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

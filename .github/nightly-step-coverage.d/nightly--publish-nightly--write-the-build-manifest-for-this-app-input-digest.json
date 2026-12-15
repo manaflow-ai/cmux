@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Write the build manifest for this app-input digest",
+  "nightly_only": "writes the published build's manifest for its app-input digest to the nightly R2 bucket with the publish credentials; continue-on-error"
+}

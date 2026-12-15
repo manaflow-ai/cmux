@@ -402,8 +402,8 @@ enum AuthState {
 pub struct LinkAuth {
     state: watch::Sender<AuthState>,
     waiters: std::sync::atomic::AtomicUsize,
-    /// Who passed `auth` on this link: its kind and identity key.
-    peer: Mutex<Option<(crate::peer::PeerKind, String)>>,
+    /// Who passed `auth` on this link: the exact approved kind and keys.
+    peer: Mutex<Option<(crate::peer::PeerKind, String, String)>>,
     /// The WireGuard keys this link's tunnel handshook with (`None` on
     /// WebRTC): a v2 `auth`'s proofs cover them.
     tunnel_keys: Option<TunnelKeys>,
@@ -439,11 +439,12 @@ impl LinkAuth {
     /// The kind and identity key that passed `auth` on this link (`None`
     /// before, or for an unsupervised hostd, which pairs nobody).
     pub fn peer(&self) -> Option<(crate::peer::PeerKind, String)> {
-        self.peer.lock().expect("link peer").clone()
+        self.peer.lock().expect("link peer").as_ref().map(|(kind, identity, _)| (*kind, identity.clone()))
     }
 
-    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str) {
-        *self.peer.lock().expect("link peer") = Some((kind, identity_key.to_owned()));
+    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str, approval_key: &str) {
+        *self.peer.lock().expect("link peer") =
+            Some((kind, identity_key.to_owned(), approval_key.to_owned()));
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -532,6 +533,34 @@ impl LinkAuth {
             },
         );
         wait.await.unwrap_or(false)
+    }
+}
+
+/// Whether a live link must reauthenticate after the app updates its approved devices.
+pub async fn trust_watch_requires_reauthentication(
+    auth: &LinkAuth,
+    phone: &str,
+    mut trust: watch::Receiver<Option<DeviceTrust>>,
+) -> bool {
+    let mut state = auth.state.subscribe();
+    loop {
+        let paired = *state.borrow_and_update() == AuthState::Paired;
+        let revoked = {
+            let current = trust.borrow_and_update();
+            paired
+                && !current.as_ref().is_some_and(|devices| {
+                    auth.peer.lock().expect("link peer").as_ref().is_some_and(|(kind, identity, approval)| {
+                        devices.standing_as(phone, identity, approval, *kind) == Standing::Trusted
+                    })
+                })
+        };
+        if revoked {
+            return true;
+        }
+        tokio::select! {
+            changed = state.changed() => if changed.is_err() { return true; },
+            changed = trust.changed() => if changed.is_err() { return true; },
+        }
     }
 }
 
@@ -741,7 +770,8 @@ pub async fn serve(
     let paired = result.is_ok() && action_is_pair(args);
     if paired && let Ok(Some(kind)) = &result {
         let identity_key = args.get("identityKey").and_then(Value::as_str).unwrap_or_default();
-        link.set_peer(*kind, identity_key);
+        let approval_key = args.get("approvalKey").and_then(Value::as_str).unwrap_or_default();
+        link.set_peer(*kind, identity_key, approval_key);
     }
     link.end(paired);
     result.map(|_| ())
@@ -1026,6 +1056,66 @@ async fn send(sender: &ChannelSender, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn changed_device_keys_revoke_an_existing_link() {
+        let original = DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for replacement in [
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "new-identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            },
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "new-approval".into(),
+                ..Default::default()
+            },
+        ] {
+            let (tx, rx) = watch::channel(Some(original.clone()));
+            let auth = Arc::new(LinkAuth::default());
+            auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+            auth.end(true);
+            let watcher = tokio::spawn({
+                let auth = Arc::clone(&auth);
+                async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+            });
+            tx.send_replace(Some(DeviceTrust { devices: vec![replacement], ..Default::default() }));
+            assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_changed_during_auth_is_checked_after_pairing() {
+        let (tx, rx) = watch::channel(Some(DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let auth = Arc::new(LinkAuth::default());
+        let watcher = tokio::spawn({
+            let auth = Arc::clone(&auth);
+            async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+        });
+        tx.send_replace(Some(DeviceTrust::default()));
+        auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+        auth.end(true);
+        assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+    }
 
     /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
     /// like (its prompt never expires), so the phone is not asked again every couple of minutes

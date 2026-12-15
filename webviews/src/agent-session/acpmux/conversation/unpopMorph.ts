@@ -116,7 +116,7 @@ class Unpop {
     readonly duration: number,
   ) {
     // Reads first (the row, its words, the queue), then writes.
-    const source = row.querySelector<HTMLElement>(".acpmux-queued-text") ?? row;
+    const source = row.querySelector<HTMLElement>(".acpmux-queued-text, .cv-user__bubble") ?? row;
     this.from = rectOf(source);
     this.rowRect = rectOf(row);
     this.rowRadius = radiusOf(row);

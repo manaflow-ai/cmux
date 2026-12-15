@@ -6,9 +6,10 @@ import AppKit
 import Foundation
 import Testing
 
-/// Agent-started sessions show by default, with an explicit setting to hide them and selected and needs-you exceptions.
-/// Lineage nesting stays controlled by the session-tree setting. A parent below the top level starts folded behind a
-/// count.
+/// Leo 2026-10-21 (ask-18a79e54a3): "A LOT OF THESE SESSIONS ID IMAGINE DIDNT NECESSSARILY NEED TO SHOW UP ON THE SIDE
+/// BY DEFAULT"; 2026-11-25, about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird".
+/// Agent-started sessions hide by default, with selected and needs-you exceptions, while lineage nesting stays
+/// controlled by the session-tree setting. A parent below the top level starts folded behind a count.
 @MainActor @Suite(.serialized) struct SidebarLineageNestingTests {
     private static let coordinator = WorkspaceID("coordinator"), lane = WorkspaceID("lane"), sub = WorkspaceID("sub")
     private static let reviewer = WorkspaceID("reviewer"), mine = WorkspaceID("mine")
@@ -419,44 +420,17 @@ import Testing
         #expect(SidebarSessionTreeFeed.shaped(none, sessionTree: true, nests: true, reads: false).showsTree)
     }
 
-    // MARK: Sessions started by agents show by default
+    // MARK: Sessions started by agents hide by default (Leo 2026-11-25, about the nested helper sessions: "idk who
+    // asked for those in teh sidebar. it's weird")
 
-    /// The default: `sidebar.showAgentSessions` is on, a regular setting (no Debug tunable), and the shared tree
-    /// reads it, so agent-started sessions nest under their parents; the person's own rows draw as before.
-    @Test func agentStartedSessionsShowByDefault() {
-        #expect(SidebarSectionsPreferences().showAgentSessions == true)
-        #expect(SidebarSectionsPreferences.defaults.showAgentSessions == true)
+    /// The default: `sidebar.showAgentSessions` is off, a regular setting (no Debug tunable), and the shared tree
+    /// reads it, so every agent-started session draws no row; the person's own rows draw as before.
+    @Test func agentStartedSessionsHideByDefault() {
+        #expect(SidebarSectionsPreferences().showAgentSessions == false)
+        #expect(SidebarSectionsPreferences.defaults.showAgentSessions == false)
         #expect(!SidebarTunables.all.contains { $0.key == "sidebar.lineageNesting" })
         let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults) // no override: the person's setting
-        let saved = DesignSettings.shared.sidebarSections.showAgentSessions
-        DesignSettings.shared.sidebarSections.showAgentSessions = true
-        defer { DesignSettings.shared.sidebarSections.showAgentSessions = saved }
-        tree.state = SidebarSessionTreeState(parents: Self.parents)
-        #expect(tree.drawn?.hidesStarted == false)
-        let drawn = Self.rows(Self.sections([Self.reviewer, Self.mine, Self.sub, Self.coordinator, Self.lane]), tree: tree.drawn)
-        #expect(drawn.map(\.id) == [Self.mine, Self.coordinator, Self.lane])
-        #expect(drawn.map(\.content.treeDepth) == [0, 0, 1])
-        #expect(drawn.last?.content.treeFold == .collapsed)
-        // In a group too: the members an agent started nest under their parent.
-        let group = SidebarGroup(id: GroupID("g"), name: "g", workspaces: [SidebarWorkspace(id: Self.coordinator, title: "c"),
-                                                                        SidebarWorkspace(id: Self.lane, title: "l"),
-                                                                        SidebarWorkspace(id: Self.mine, title: "m")])
-        let grouped = [SidebarSection(kind: .machine(SidebarMachine(id: .local, name: "This Mac", kind: .local)), nodes: [.group(group)])]
-        #expect(Self.rows(grouped, tree: tree.drawn).map(\.id) == [Self.coordinator, Self.lane, Self.mine])
-        // A filter finds them all, including nested sessions.
-        let found = Self.rows(Self.sections([Self.coordinator, Self.lane]), tree: tree.drawn) {
-            $0.filterMatches = [Self.coordinator, Self.lane]
-        }
-        #expect(found.map(\.id) == [Self.coordinator, Self.lane])
-        #expect(found.allSatisfy { $0.content.treeDepth == 0 }, "a filtered helper draws flat, not under its parent")
-    }
-
-    /// An explicit opt-out keeps agent-started sessions out of the list while preserving the needs-you and selection
-    /// exceptions covered below.
-    @Test func agentStartedSessionsCanBeHiddenWithExplicitOptOut() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
-        let tree = SidebarSessionTree(defaults: defaults)
         let saved = DesignSettings.shared.sidebarSections.showAgentSessions
         DesignSettings.shared.sidebarSections.showAgentSessions = false
         defer { DesignSettings.shared.sidebarSections.showAgentSessions = saved }
@@ -465,6 +439,18 @@ import Testing
         let drawn = Self.rows(Self.sections([Self.reviewer, Self.mine, Self.sub, Self.coordinator, Self.lane]), tree: tree.drawn)
         #expect(drawn.map(\.id) == [Self.mine, Self.coordinator])
         #expect(drawn.allSatisfy { $0.content.treeDepth == 0 && $0.content.treeFold == nil && $0.content.rollUp == nil })
+        // In a group too: the members an agent started draw no row.
+        let group = SidebarGroup(id: GroupID("g"), name: "g", workspaces: [SidebarWorkspace(id: Self.coordinator, title: "c"),
+                                                                        SidebarWorkspace(id: Self.lane, title: "l"),
+                                                                        SidebarWorkspace(id: Self.mine, title: "m")])
+        let grouped = [SidebarSection(kind: .machine(SidebarMachine(id: .local, name: "This Mac", kind: .local)), nodes: [.group(group)])]
+        #expect(Self.rows(grouped, tree: tree.drawn).map(\.id) == [Self.coordinator, Self.mine])
+        // A filter finds them all.
+        let found = Self.rows(Self.sections([Self.coordinator, Self.lane]), tree: tree.drawn) {
+            $0.filterMatches = [Self.coordinator, Self.lane]
+        }
+        #expect(found.map(\.id) == [Self.coordinator, Self.lane])
+        #expect(found.allSatisfy { $0.content.treeDepth == 0 }, "a found helper draws flat, not under its parent")
     }
 
     /// A session that needs the person (a permission or a question: blocked) never hides: it draws as its own top-level
@@ -561,8 +547,8 @@ import Testing
             == [Self.mine, Self.coordinator])
     }
 
-    /// The setting's generated default (schemas/settings/source/sidebar.json) is on: visible.
-    @Test func theSettingDefaultsOn() {
-        #expect(SidebarSectionsSetting.showAgentSessionsDefault == true)
+    /// The setting's generated default (schemas/settings/source/sidebar.json) is off: hidden.
+    @Test func theSettingDefaultsOff() {
+        #expect(SidebarSectionsSetting.showAgentSessionsDefault == false)
     }
 }
