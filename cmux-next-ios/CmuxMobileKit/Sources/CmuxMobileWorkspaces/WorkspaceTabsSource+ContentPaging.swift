@@ -35,7 +35,7 @@ extension WorkspaceTabsSource {
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool {
         let kept = touch.window.map { NavigationPopExclusion.shared.excludes(touch.location, in: $0) } ?? false
         // The Screen Sharing tab is this phone's own (a list of Macs): no Mac tab kind.
-        let kind = touch.tab.id == Self.screenSharingTabID ? nil : workspaceTab(touch.tab.id)?.kind
+        let kind = Self.isPhoneTab(touch.tab.id) ? nil : workspaceTab(touch.tab.id)?.kind
         return WorkspaceContentPaging.allows(kind: kind, onAccessory: touch.isOnAccessory, inKeptRegion: kept)
     }
 }

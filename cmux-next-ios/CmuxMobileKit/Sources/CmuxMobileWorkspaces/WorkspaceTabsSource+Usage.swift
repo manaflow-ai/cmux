@@ -11,11 +11,13 @@ extension WorkspaceTabsSource {
         // The tab in front, as `activeTabID` reads it, from the last listing.
         let listed = Set(workspace.tabs.map(\.id))
         var id = openingTabID
-        if let selectedTabID, listed.contains(selectedTabID) || (selectedTabID == Self.screenSharingTabID && isScreenSharingTabListed) {
+        if let selectedTabID, listed.contains(selectedTabID) || (selectedTabID == Self.screenSharingTabID && isScreenSharingTabListed)
+            || (selectedTabID == WorkspaceChiefTab.id && isChiefTabListed) {
             id = selectedTabID
         }
         guard let id else { return nil }
         if id == Self.screenSharingTabID { return .gui }
+        if id == WorkspaceChiefTab.id { return nil }
         guard let tab = workspace.tabs.first(where: { $0.id == id }) else { return nil }
         switch tab.kind {
         case .terminal: return showsChatFace(tab, in: workspace) ? .chat : .terminal

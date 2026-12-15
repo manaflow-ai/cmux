@@ -1,109 +1,93 @@
 import XCTest
 
-/// Chief's own panes and tabs on the Chief tab (`chief.panes`, verify/parity-mac/2026-12-14-chief-panes-and-tabs.md):
-/// each prototype reaches one of Chief's tabs from the Chief tab and opens it full screen, with
-/// the Mac's Home (chat dock left out) from `-cmux-mobile-demo chief-panes`.
+/// The Chief tab's zoom-out button (verify/parity-mac/2026-12-14-chief-panes-and-tabs.md): like a
+/// workspace's tab button it zooms out into the tab grid, Chief's card first and every tab Chief has
+/// open on the Mac beside it (the Mac's Home less its chat dock, `-cmux-mobile-demo chief-panes`).
+/// A tab opens as in any workspace; Chief's card zooms back into the Chief screen.
 final class ChiefPanesUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// A: the bar button's sheet lists Chief's tabs pane by pane; a tab opens its page.
+    /// The button zooms out to the grid: Chief's card and Chief's six tabs; a tab opens its page.
     @MainActor
-    func testSheetOpensChiefTab() {
-        let app = launch(style: "sheet", tabs: 6)
-        let button = app.buttons["chief.panes"]
-        XCTAssertTrue(button.waitForExistence(timeout: 30), "Chief's panes button\n\(app.debugDescription)")
-        XCTAssertEqual(button.label, "Chief's tabs, 6 tabs")
-        button.tap()
-        let tab = app.buttons["chief.panes.tab.\(firstTab(app))"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the sheet lists Chief's tabs\n\(app.debugDescription)")
-        shot(app, "sheet-open")
+    func testZoomOutShowsChiefTabsAndOpensOne() {
+        let app = launch(tabs: 6)
+        zoomOut(app)
+        XCTAssertTrue(app.buttons["Chief"].waitForExistence(timeout: 10), "Chief's card\n\(app.debugDescription)")
+        let tab = app.buttons["cargo test -p acpmux"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "a tab Chief opened on the Mac\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone"].exists, "Chief's browser tab")
+        shot(app, "grid-6")
         tab.tap()
-        assertWorkspacePage(app, "A")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertFalse(app.buttons["chief.tabs"].exists, "the tab's page is up over Chief")
+        shot(app, "tab-open")
     }
 
-    /// A with nothing open: the sheet says so.
+    /// Chief's card zooms back into the Chief screen.
     @MainActor
-    func testSheetEmpty() {
-        let app = launch(style: "sheet", tabs: 0)
-        let button = app.buttons["chief.panes"]
-        XCTAssertTrue(button.waitForExistence(timeout: 30))
-        XCTAssertEqual(button.label, "Chief's tabs, 0 tabs")
-        button.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chief.panes.empty"].waitForExistence(timeout: 10), "No Tabs Yet")
-        shot(app, "sheet-empty")
+    func testChiefCardGoesBackToChief() {
+        let app = launch(tabs: 6)
+        zoomOut(app)
+        let chief = app.buttons["Chief"]
+        XCTAssertTrue(chief.waitForExistence(timeout: 10))
+        chief.tap()
+        XCTAssertTrue(app.buttons["chief.tabs"].waitForExistence(timeout: 10), "back on the Chief screen\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["chief.workspace"].exists, "Chief's workspace is gone")
+        shot(app, "back-to-chief")
     }
 
-    /// B on a phone: the bar button opens Chief's area in its tab grid.
+    /// Nothing open on the Mac: the grid holds Chief's card alone.
     @MainActor
-    func testDockOpensGridOnPhone() {
-        let app = launch(style: "dock", tabs: 6)
-        let button = app.buttons["chief.panes"]
-        XCTAssertTrue(button.waitForExistence(timeout: 30))
-        button.tap()
-        assertWorkspacePage(app, "B")
+    func testEmptyGridHasChiefOnly() {
+        let app = launch(tabs: 0)
+        zoomOut(app)
+        XCTAssertTrue(app.buttons["Chief"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["cargo test -p acpmux"].exists)
+        shot(app, "grid-0")
     }
 
-    /// C: the map draws each pane with its tabs; a tab opens its page.
+    /// No Mac Home listed: no button.
     @MainActor
-    func testMapOpensChiefTab() {
-        let app = launch(style: "map", tabs: 12)
-        let button = app.buttons["chief.panes"]
-        XCTAssertTrue(button.waitForExistence(timeout: 30))
-        button.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chief.panes.map"].waitForExistence(timeout: 10), "the map\n\(app.debugDescription)")
-        shot(app, "map-open")
-        let tab = app.buttons["chief.panes.tab.\(firstTab(app))"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10))
-        tab.tap()
-        assertWorkspacePage(app, "C")
-    }
-
-    /// Off (today): no button.
-    @MainActor
-    func testOffShowsNothing() {
-        let app = launch(style: "off", tabs: 6)
+    func testNoAreaNoButton() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore", "-cmuxMobile.chief.aiSharingConsent", "YES"]
+        app.launch()
+        app.passFirstRunSetup()
         XCTAssertTrue(app.buttons["chief.teams"].waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons["chief.panes"].exists)
+        XCTAssertFalse(app.buttons["chief.tabs"].exists)
     }
 
     // MARK: Helpers
 
     @MainActor
-    private func launch(style: String, tabs: Int) -> XCUIApplication {
+    private func launch(tabs: Int) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_CHIEF_TABS"] = "\(tabs)"
         app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.chief.aiSharingConsent", "YES",
-                                "-cmux-mobile-demo", "chief-panes", "-devswitch.chief.panes", style]
+                                "-cmuxMobile.chief.aiSharingConsent", "YES", "-cmux-mobile-demo", "chief-panes"]
         app.launch()
         app.passFirstRunSetup()
         return app
     }
 
-    /// The fixture's first tab: surface 200, the first one Chief opened.
-    private func firstTab(_ app: XCUIApplication) -> String {
-        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chief.panes.tab.'")).firstMatch
-        _ = first.waitForExistence(timeout: 10)
-        return first.identifier.replacingOccurrences(of: "chief.panes.tab.", with: "")
-    }
-
-    /// Chief's tab opened in the Workspaces tab's page: the Chief button is gone with the Chief root.
     @MainActor
-    private func assertWorkspacePage(_ app: XCUIApplication, _ style: String) {
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: app.buttons["chief.panes"])
-        waitForExpectations(timeout: 10)
+    private func zoomOut(_ app: XCUIApplication) {
+        let button = app.buttons["chief.tabs"]
+        XCTAssertTrue(button.waitForExistence(timeout: 30), "the zoom-out button\n\(app.debugDescription)")
+        shot(app, "chief")
+        button.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chief.workspace"].waitForExistence(timeout: 10), "Chief's workspace")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        shot(app, "\(style)-page")
     }
 
     @MainActor
     private func shot(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "chief-panes-\(name)"
+        attachment.name = "chief-tabs-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
     }

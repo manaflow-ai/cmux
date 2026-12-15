@@ -102,6 +102,5 @@ extension DevSwitches {
         .chatSendSwap,
         .terminalDeflateStream,
         .chatStackStill,
-        .chiefPanes,
     ]
 }

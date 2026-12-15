@@ -3,249 +3,154 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import SwiftUI
+import UIKit
 
-private let theme = CmuxMobileTheme.standard
-
-/// The developer switch `chief.panes` (``DevSwitch/chiefPanes``): how the Chief tab shows Chief's own
-/// panes and tabs (``ChiefArea``), the Mac's Home workspace less its chat dock.
-enum ChiefPanesStyle: String {
-    case off, sheet, dock, map
-
-    static let key = DevSwitch.chiefPanes.key
-    static func named(_ name: String) -> ChiefPanesStyle { ChiefPanesStyle(rawValue: name) ?? .off }
-}
-
-/// A tab of Chief's area opened full screen over the Chief tab (or its tab grid, `tabID` nil).
-struct ChiefPaneRoute: Hashable {
-    var workspaceID: String
-    var tabID: String?
-}
-
-/// What every style reads: Chief's area on the Mac whose Chief shows, and how a tab opens.
+/// Chief's other open tabs, the way a workspace shows its own (Aziz, 2026-12-14: "i want the chief
+/// to have a zoom out button just like workspaces do to let the user see the other open tabs").
+///
+/// On the Mac, Chief's area is its Home workspace: the Chief chat docked on the left and whatever
+/// Chief opened (terminals, browser pages, splits) beside it. The phone keeps that Home less its
+/// chat dock (``ChiefArea``). The Chief tab's zoom-out button, the workspace page's own glyph,
+/// opens it in the workspace page with Chief as its first tab, and zooms out of Chief into the tab
+/// grid: Chief's card and every tab Chief has open. A tab opens as any workspace's does; Chief's
+/// card zooms back into the Chief screen.
 @MainActor
 struct ChiefPanesContext {
     let shell: ShellModel
 
-    /// The focused Mac's area (whose Chief the tab shows), never another Mac's; mock data, with no
-    /// link and so no focus, shows the one area it has.
+    /// The area of the focused Mac (whose Chief the tab shows), never another Mac's; mock data, with
+    /// no link and so no focus, shows the one area it has.
     var area: Workspace? {
         guard let live = shell.live else { return shell.store.chiefArea(macID: nil) }
         return live.focusedMacID.flatMap { shell.store.chiefArea(macID: $0) }
     }
-    var panes: [ChiefArea.PaneTabs] { area.map(ChiefArea.panes) ?? [] }
-    var tabCount: Int { panes.reduce(0) { $0 + $1.tabs.count } }
-
-    /// Opens `tabID` (or the tab grid) over the Chief tab; the tab bar hides while it is up.
-    func open(_ tabID: String?) {
-        guard let area else { return }
-        if let tabID { shell.store.requestOpen(tabID: tabID, in: area.id) }
-        shell.chiefPath.append(ChiefPaneRoute(workspaceID: area.id, tabID: tabID))
-    }
-
-    /// The page a route opens: the Workspaces tab's own page, on Chief's area.
-    func page(_ route: ChiefPaneRoute, splitDetail: WorkspaceSplitDetail? = nil) -> some View {
-        WorkspaceScreen(store: shell.store, workspaceID: route.workspaceID, terminal: shell.terminalTabs, creator: shell.creator,
-                        startsInGrid: route.tabID == nil && splitDetail == nil,
-                        openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
-                        splitDetail: splitDetail)
-    }
 }
 
-/// The Chief tab with Chief's panes and tabs, in the style the switch picks. `chat` is today's
-/// Chief stack (``ChiefScreen``): every style keeps it as it is and adds to it.
-struct ChiefPanesContainer<Chat: View>: View {
-    let shell: ShellModel
-    @ViewBuilder let chat: (_ bar: ChiefPanesBarMode) -> Chat
-    @AppStorage(ChiefPanesStyle.key) private var styleName = DevSwitch.chiefPanes.defaultValue
-    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
-    @State private var sheetShown = ChiefPanesContainer.startsOpen
-    /// B and C on a wide display: whether the chat column shows beside Chief's area.
-    @State private var chatShown = true
+/// The Chief tab's zoom-out: the button's state and the workspace page it covers Chief with.
+@MainActor @Observable final class ChiefZoomOut {
+    /// Chief's workspace is up, over the Chief tab.
+    var shown: ChiefZoomOutPage?
 
-    private var style: ChiefPanesStyle { .named(styleName) }
-    private var context: ChiefPanesContext { ChiefPanesContext(shell: shell) }
-
-    var body: some View {
-        content
-            // DEBUG captures of B on a phone open Chief's tab grid once its area is listed.
-            .task(id: context.area?.id) {
-                guard Self.startsOpen, style == .dock, layoutClass != .wide, context.area != nil, shell.chiefPath.isEmpty else { return }
-                context.open(nil)
-            }
+    struct ChiefZoomOutPage: Identifiable {
+        let id = UUID()
+        let workspaceID: String
+        let still: UIImage?
     }
 
-    @ViewBuilder private var content: some View {
-        switch (style, layoutClass) {
-        case (.off, _):
-            chat(.none)
-        case (.dock, .wide):
-            ChiefDockSplit(context: context, chatShown: $chatShown) { chat(.none) }
-        case (.map, .wide):
-            HStack(spacing: 0) {
-                chat(.none)
-                Divider().ignoresSafeArea()
-                ChiefPaneMap(context: context, onOpen: { context.open($0) })
-                    .frame(width: 360)
-                    .background(theme.colors.bg.color.ignoresSafeArea())
-            }
-        case (.dock, _):
-            // A phone: Chief's area in its tab grid, one tap away.
-            chat(.button(count: context.tabCount) { context.open(nil) })
-        case (.sheet, _), (.map, _):
-            chat(.button(count: context.tabCount) { sheetShown = true })
-                .sheet(isPresented: $sheetShown) {
-                    Group {
-                        if style == .sheet {
-                            ChiefTabsSheet(context: context) { tab in
-                                sheetShown = false
-                                context.open(tab)
-                            }
-                        } else {
-                            NavigationStack {
-                                ChiefPaneMap(context: context) { tab in
-                                    sheetShown = false
-                                    context.open(tab)
-                                }
-                                .navigationTitle("Chief's Panes")
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheetShown = false } } }
-                            }
-                        }
-                    }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                }
-        }
+    /// The button: a picture of the Chief screen as it is (the Chief tab's page and card, so the
+    /// zoom out of it is the screen's own pixels), then Chief's workspace over it, with no motion of
+    /// its own: the zoom is TabsKit's.
+    func open(_ area: Workspace?, from view: UIView?) {
+        guard let area else { return }
+        shown = ChiefZoomOutPage(workspaceID: area.id, still: Self.still(of: view?.window ?? Self.keyWindow))
     }
 
-    /// DEBUG captures open the sheet at launch (`-cmux-mobile-chief-panes-open`).
-    private static var startsOpen: Bool {
+    private static var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
+    }
+
+    /// DEBUG captures press the button at launch once Chief's area is listed
+    /// (`-cmux-mobile-chief-tabs-open`).
+    static var opensAtLaunch: Bool {
         #if DEBUG
-        CommandLine.arguments.contains("-cmux-mobile-chief-panes-open")
+        CommandLine.arguments.contains("-cmux-mobile-chief-tabs-open")
         #else
         false
         #endif
     }
+
+    static func still(of window: UIWindow?) -> UIImage? {
+        guard let window, window.bounds.width > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat(for: window.traitCollection)
+        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+    }
 }
 
-/// What the Chief root's bar adds for Chief's panes: nothing, or a button with the tab count.
-enum ChiefPanesBarMode {
-    case none
-    case button(count: Int, action: () -> Void)
-}
-
-/// The Chief root's bar button (styles A, C on a phone; B on a phone): Chief's panes' glyph and
-/// how many tabs Chief has open on the Mac.
-struct ChiefPanesBarButton: ToolbarContent {
-    let mode: ChiefPanesBarMode
+/// The Chief root's bar item: the workspace page's tab button (TabsKit's `square.on.square`).
+/// Shown once the focused Mac listed Chief's area (its Home).
+struct ChiefZoomOutButton: ToolbarContent {
+    let context: ChiefPanesContext
+    let zoom: ChiefZoomOut
 
     var body: some ToolbarContent {
-        if case let .button(count, action) = mode {
+        if context.area != nil {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: action) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "rectangle.split.2x1")
-                        if count > 0 { Text("\(count)").font(.subheadline.weight(.semibold)).monospacedDigit() }
-                    }
-                    .padding(.horizontal, count > 0 ? 4 : 0)
-                }
-                .accessibilityLabel(count == 1 ? "Chief's tabs, 1 tab" : "Chief's tabs, \(count) tabs")
-                .accessibilityIdentifier("chief.panes")
+                ChiefZoomOutControl(context: context, zoom: zoom)
             }
         }
     }
 }
 
-/// Nothing in Chief's area yet.
-struct ChiefPanesEmpty: View {
-    var body: some View {
-        ContentUnavailableView {
-            Label("No Tabs Yet", systemImage: "rectangle.split.2x1")
-        } description: {
-            Text("When Chief opens a terminal, a browser page or a split on your Mac, it shows here.")
-        }
-        .accessibilityIdentifier("chief.panes.empty")
-    }
-}
-
-/// A tab's glyph, as the Panes page draws it.
-func chiefTabSymbol(_ tab: WorkspaceTab) -> String {
-    switch tab.kind {
-    case .terminal: "terminal"
-    case .browser: "globe"
-    case .agent: "bubble.left.and.text.bubble.right"
-    case .simulator: "iphone"
-    }
-}
-
-// MARK: A · Tabs sheet
-
-/// A: Chief's tabs pane by pane, as the Mac's Home lays them out; a tab opens full screen.
-struct ChiefTabsSheet: View {
+/// The button itself, with the view it reads its window from (for the picture of the screen).
+private struct ChiefZoomOutControl: View {
     let context: ChiefPanesContext
-    let onOpen: (String?) -> Void
-    @Environment(\.dismiss) private var dismiss
+    let zoom: ChiefZoomOut
+    @State private var anchor = WeakView()
 
     var body: some View {
-        let panes = context.panes
-        NavigationStack {
-            Group {
-                if panes.isEmpty {
-                    ChiefPanesEmpty()
-                } else {
-                    List {
-                        ForEach(panes) { pane in
-                            Section {
-                                ForEach(pane.tabs) { tab in
-                                    Button { onOpen(tab.id) } label: { row(tab, active: tab.id == pane.pane.activeTabID) }
-                                        .accessibilityIdentifier("chief.panes.tab.\(tab.id)")
-                                }
-                            } header: {
-                                HStack(spacing: 6) {
-                                    Text(pane.title)
-                                    if pane.pane.isFocused { Circle().fill(.tint).frame(width: 6, height: 6).accessibilityLabel("Focused") }
-                                    Spacer()
-                                    Text(pane.tabs.count == 1 ? "1 tab" : "\(pane.tabs.count) tabs")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Chief's Tabs")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                if !panes.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("All Tabs", systemImage: "square.grid.2x2") { onOpen(nil) }
-                            .accessibilityIdentifier("chief.panes.grid")
-                    }
-                }
-            }
+        Button { zoom.open(context.area, from: anchor.view) } label: {
+            Image(systemName: "square.on.square")
         }
+        .accessibilityLabel("Show Chief's Tabs")
+        .accessibilityIdentifier("chief.tabs")
+        .background(ViewAnchor(anchor: anchor))
+    }
+}
+
+/// Chief's workspace over the Chief tab (no transition: TabsKit zooms out of Chief's card). Back,
+/// or Chief's card, takes it away.
+struct ChiefZoomOutCover: ViewModifier {
+    let shell: ShellModel
+    @Bindable var zoom: ChiefZoomOut
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: $zoom.shown) { page in
+                NavigationStack {
+                    WorkspaceScreen(store: shell.store, workspaceID: page.workspaceID, terminal: shell.terminalTabs, creator: shell.creator,
+                                    openWorkspace: { workspace in
+                                        close()
+                                        shell.show(workspace: workspace)
+                                    },
+                                    screenSharing: shell.screenSharing,
+                                    chiefTab: WorkspaceChiefTab(subtitle: subtitle(page.workspaceID), still: page.still) { close() })
+                }
+                .accessibilityIdentifier("chief.workspace")
+            }
+            // The cover comes and goes with no slide of its own: TabsKit's zoom is the motion.
+            .transaction(value: zoom.shown?.id) { $0.disablesAnimations = true }
     }
 
-    private func row(_ tab: WorkspaceTab, active: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: chiefTabSymbol(tab))
-                .frame(width: 28, height: 28)
-                .foregroundStyle(.secondary)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title).lineLimit(1).foregroundStyle(theme.colors.label)
-                if let detail = tab.url?.host() ?? tab.subtitle {
-                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            if active {
-                Text("On Mac").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
-            }
-        }
-        .contentShape(.rect)
+    private func close() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { zoom.shown = nil }
     }
+
+    /// The card's line under "Chief": its Mac, as a workspace's title row names it.
+    private func subtitle(_ workspaceID: String) -> String {
+        guard let macID = shell.store.workspace(id: workspaceID)?.macID else { return "" }
+        return shell.store.teams.flatMap(\.macs).first { $0.id == macID }?.name ?? ""
+    }
+}
+
+/// A view reference for UIKit work a SwiftUI button starts (the window to take a picture of).
+@MainActor final class WeakView {
+    weak var view: UIView?
+}
+
+private struct ViewAnchor: UIViewRepresentable {
+    let anchor: WeakView
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        anchor.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
 }
 #endif
