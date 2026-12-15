@@ -6,6 +6,7 @@ A slot Mac, 2026-12-12: slot-a's cargo try/ sat at 17.1 GiB over a 6 GiB lean bu
 Run: python3 scripts/cmux-next/test_loop_profile_budget.py
 """
 import importlib.util
+import json
 import os
 import tempfile
 import time
@@ -111,6 +112,43 @@ class OverCapOnLiveUnits(unittest.TestCase):
         self.assertEqual(freed, 0, report)
         self.assertTrue((self.prof / "deps" / "libold-00000000000000aa.rlib").exists())
         self.assertTrue((inc / "s-old.o").exists())
+
+
+class LiveMarkLeavesModTimes(unittest.TestCase):
+    """touch_live_units marks units live by access time only. A warm Mac, 2026-12-14: the mark set deps/ rlibs'
+    modification time to now while build scripts' outputs inside build/NAME-HASH/ kept theirs, so cargo read every
+    dependency as newer than its build script, reran them all and rebuilt 237 of 838 units on each keep-warm build."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.p = {"cargo": Path(self.tmp.name) / "cargo-target"}
+        self.prof = loop.cargo_out(self.p)
+        self.old = time.time() - 3 * 86400
+        self.rlib = self.prof / "deps" / "libcc-00000000000000aa.rlib"
+        unit(self.prof / "deps", self.rlib.name, 2, self.old)
+        self.script = self.prof / "build" / "ring-00000000000000bb" / "build-script-build"
+        unit(self.script.parent, self.script.name, 1, self.old)
+        os.utime(self.script.parent, (self.old, self.old))
+        self.stdout = "\n".join(json.dumps(m) for m in (
+            {"reason": "compiler-artifact", "filenames": [str(self.rlib)]},
+            {"reason": "compiler-artifact", "filenames": [str(self.script)]},
+        ))
+
+    def test_the_mark_keeps_every_modification_time(self):
+        touched = loop.touch_live_units(self.prof, self.stdout)
+        self.assertGreaterEqual(touched, 2)
+        for path in (self.rlib, self.script.parent, self.script):
+            self.assertAlmostEqual(path.stat().st_mtime, self.old, delta=1, msg=f"{path} modification time moved")
+        self.assertGreater(self.rlib.stat().st_atime, time.time() - 60)
+
+    def test_a_marked_unit_stays_under_the_budget_trim(self):
+        unit(self.prof / "deps", "libstale-00000000000000cc.rlib", 3, self.old - 3600)
+        loop.touch_live_units(self.prof, self.stdout)
+        loop.budget_profile(self.p, [], cap_gb=4 * MIB / loop.GIB)
+        left = sorted(f.name for f in (self.prof / "deps").iterdir())
+        self.assertIn(self.rlib.name, left)
+        self.assertNotIn("libstale-00000000000000cc.rlib", left)
 
 
 if __name__ == "__main__":
