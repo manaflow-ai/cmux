@@ -52,8 +52,8 @@ import {
 import {
   LazySessionInfoPanel as MemoSessionInfoPanel,
   LazySessionInfoSections as MemoSessionInfoSections,
-  useSessionInfoLoaded,
 } from "./LazySessionInfo";
+import { useSessionInfoLoaded } from "./sessionInfoLoader";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";
@@ -301,7 +301,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // placement effect (column pin, CHAT_LAYOUT_EVENT) runs only on real changes, not per streamed token.
   const column = useSameValue(chatColumnOf(display, sizing.scale));
   // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving. The
-  // slide starts once the panel's code is here (LazySessionInfo.tsx), so it plays on a drawn panel.
+  // slide starts once the panel's code is here (sessionInfoLoader.ts), so it plays on a drawn panel.
   // One open with the page (restored) is simply there when its code comes, with no slide.
   const loaded = useSessionInfoLoaded(shown && !native);
   const [restored] = useState(shown && !native);

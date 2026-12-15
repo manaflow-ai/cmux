@@ -20,7 +20,7 @@ const { SESSION_INFO } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),
 );
 const { loadSessionInfo } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/LazySessionInfo"),
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoLoader"),
 );
 
 let dom: JSDOM | undefined;
@@ -108,7 +108,7 @@ async function mount() {
     root = createRoot(container);
     root.render(<Pane />);
   });
-  // Session Info's code loads on demand and its opening waits for it (LazySessionInfo.tsx): with it
+  // Session Info's code loads on demand and its opening waits for it (sessionInfoLoader.ts): with it
   // here, an open draws the panel in the same act.
   await act(() => loadSessionInfo());
   return () => container.querySelector<HTMLElement>(SESSION_INFO);
