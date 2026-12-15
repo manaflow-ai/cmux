@@ -153,8 +153,7 @@ extension AcpmuxStatusClient {
     nonisolated static func putFileStreamed(
         sessionId: String, name: String, data: Data, transport: any AcpmuxRPCTransport,
         chunkBytes: Int = filePutChunkBytes, limit: Int = 1 << 20, forceWindow: Int? = nil,
-        cancel: (@Sendable (_ uploadId: String) async -> Void)? = nil
-    ) async throws -> String {
+        cancel: (@Sendable (_ uploadId: String) async -> Void)? = nil) async throws -> String {
         do {
             return try await streamOnce(sessionId: sessionId, name: name, size: data.count, source: .data(data),
                                         transport: transport, chunkBytes: chunkBytes, limit: limit,
@@ -167,8 +166,7 @@ extension AcpmuxStatusClient {
     }
 
     private nonisolated static func putFileStreamed(
-        socketPath: String, sessionId: String, name: String, size: Int, source: FilePutSource, deadline: Duration
-    ) async throws -> String {
+        socketPath: String, sessionId: String, name: String, size: Int, source: FilePutSource, deadline: Duration) async throws -> String {
         let cancel: @Sendable (String) async -> Void = { uploadId in
             await cancelStaged(uploadId, sessionId: sessionId) { method, params in
                 try await call(socketPath: socketPath, method: method, params: params, deadline: deadline,
@@ -200,8 +198,7 @@ extension AcpmuxStatusClient {
     private nonisolated static func streamOnce(
         sessionId: String, name: String, size: Int, source: FilePutSource, transport: any AcpmuxRPCTransport,
         chunkBytes: Int = filePutChunkBytes, limit: Int = 1 << 20, forceWindow: Int? = nil,
-        cancel: (@Sendable (_ uploadId: String) async -> Void)? = nil
-    ) async throws -> String {
+        cancel: (@Sendable (_ uploadId: String) async -> Void)? = nil) async throws -> String {
         let handle: FileHandle?
         switch source {
         case .data: handle = nil
@@ -318,8 +315,7 @@ extension AcpmuxStatusClient {
     }
 
     private nonisolated static func nextRPCLine(
-        buffer: inout Data, transport: any AcpmuxRPCTransport, limit: Int
-    ) async throws -> Data {
+        buffer: inout Data, transport: any AcpmuxRPCTransport, limit: Int) async throws -> Data {
         while true {  // wakeup-allow: awaits socket bytes until a full JSON-RPC line, EOF, error or deadline
             if let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[buffer.startIndex..<newline]
@@ -335,8 +331,7 @@ extension AcpmuxStatusClient {
     }
 
     private nonisolated static func waitForRPCReply(
-        id: Int, buffer: inout Data, transport: any AcpmuxRPCTransport, limit: Int
-    ) async throws -> [String: Any] {
+        id: Int, buffer: inout Data, transport: any AcpmuxRPCTransport, limit: Int) async throws -> [String: Any] {
         while true {  // wakeup-allow: awaits matching JSON-RPC reply line on socket
             let frame = try await nextRPCLine(buffer: &buffer, transport: transport, limit: limit)
             if let parsed = try detailedReply(to: id, in: frame) { return parsed }
