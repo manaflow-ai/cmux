@@ -434,6 +434,36 @@ fn is_error_value(v: &Cf) -> bool {
     unsafe { v.type_id() == AXValueGetTypeID() && AXValueGetType(v.ptr()) == AX_VALUE_ERROR }
 }
 
+/// How long `find_window` waits for an app's windows the second time, after
+/// one read in MESSAGE_TIMEOUT_SECONDS failed or did not list the window. An
+/// app macOS runs at background priority (launched with `open -g` and never
+/// activated: App Nap, scheduler priority 4) on a busy Mac answers no AX
+/// message in 1.5 s: 2026-12-15, load average 270, Calculator and TextEdit
+/// at priority 4 failed every lookup while Finder at 46 answered in 3 s.
+const WINDOWS_READ_TIMEOUT_SECONDS: f32 = 6.0;
+
+/// The app's AXWindows that are windows, each message bounded by `patient`
+/// seconds when given (else the process-wide MESSAGE_TIMEOUT_SECONDS). The
+/// error is the AXWindows read's own, so a timeout is not "no window".
+fn answered_windows(app: &Ax, patient: Option<f32>) -> Result<Vec<Ax>, AXError> {
+    let _slow = patient.map(|seconds| app.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+    let all = app.try_elements("AXWindows")?;
+    Ok(all
+        .into_iter()
+        .filter(|w| {
+            let _slow =
+                patient.map(|seconds| w.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+            w.string("AXRole").as_deref() == Some("AXWindow")
+        })
+        .collect())
+}
+
+/// Whether a first, quick read of the windows may have missed `id`: none of
+/// them is it (an app that answered nothing in time lists nothing).
+fn needs_patient_read(windows: &[Ax], id: u32) -> bool {
+    get_window_fn().is_some() && !windows.iter().any(|w| w.window_id() == Some(id))
+}
+
 /// Finds the AX window of `pid` whose CGWindowID is `id`. When the private
 /// lookup is missing, a window whose frame (and title, when known) matches.
 pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax, Ax)> {
@@ -451,7 +481,23 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
     // lists an image and a text area of its Start Page), and
     // _AXUIElementGetWindow answers the containing window's id for any
     // element, so the first of those "matched" and every call acted on it.
-    let windows = app.windows();
+    // An app that did not answer in MESSAGE_TIMEOUT_SECONDS is asked again
+    // with WINDOWS_READ_TIMEOUT_SECONDS before its window counts as missing.
+    let windows = match answered_windows(&app, None) {
+        Ok(windows) if !needs_patient_read(&windows, id) => windows,
+        _ => match answered_windows(&app, Some(WINDOWS_READ_TIMEOUT_SECONDS)) {
+            Ok(windows) => windows,
+            Err(AX_CANNOT_COMPLETE) => {
+                return Err(DesktopError::Failed(roles::unanswered_windows_message(
+                    pid,
+                    id,
+                    WINDOWS_READ_TIMEOUT_SECONDS,
+                    task_priority(pid),
+                )));
+            }
+            Err(_) => Vec::new(),
+        },
+    };
     if get_window_fn().is_some() {
         if let Some(w) = windows.iter().find(|w| w.window_id() == Some(id)) {
             return Ok((app, w.clone()));
@@ -1279,11 +1325,8 @@ mod window_state_tests {
             Ok(Some(Cf::string("Batch title").expect("fixture title"))),
             Err(AX_CANNOT_COMPLETE),
         ];
-        let actual = window_state_from_batch(
-            Ok(slots),
-            || panic!("unexpected title read"),
-            || Some(true),
-        );
+        let actual =
+            window_state_from_batch(Ok(slots), || panic!("unexpected title read"), || Some(true));
         assert_eq!(actual, ("Batch title".to_string(), true));
 
         let actual = window_state_from_batch(
