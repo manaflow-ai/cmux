@@ -2558,6 +2558,9 @@
       },
       "/sessionId": {
         "ty": "json"
+      },
+      "/toolUseId": {
+        "ty": "json"
       }
     },
     "request:_acpmux/account/sign_in.cancel": {
