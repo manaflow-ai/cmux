@@ -8,7 +8,12 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from "@tanstack/react-virtual";
-import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
+import {
+  lastScrollWriter,
+  scrollWrites,
+  writeScrollTop,
+  type ScrollWriter,
+} from "../agent-session/acpmux/conversation/scrollController";
 import { motionMode } from "./motion/motionMode";
 
 export type ChatVirtualizerOptions = {
@@ -240,6 +245,19 @@ export function readOffsetIn(
 
 const skipResizeAdjustmentDuringScroll = (): false => false;
 
+/// Writers that carry the reader's own wheel or fling: their scroll events may coalesce inside the overscan cushion
+/// like native ones. Any other write since the last scroll event (a Jump to latest glide, follow, find, a fold) is the
+/// transcript placing the view, and the virtualizer takes each of its offsets: a glide whose steps were coalesced kept a
+/// stale offset to its end and landed later (chat-felt-scroll "jump to bottom" while streaming, PR #82751).
+const readerWriters: ReadonlySet<ScrollWriter> = new Set<ScrollWriter>(["wheel", "momentum"]);
+
+/// True when something other than the reader wrote the scroller's offset since `seen` writes.
+function placedSince(el: HTMLDivElement | null, seen: number): boolean {
+  if (!el || scrollWrites(el) === seen) return false;
+  const writer = lastScrollWriter(el);
+  return writer !== undefined && !readerWriters.has(writer);
+}
+
 /// Returns true when the currently mounted overscan window still covers the visible viewport at
 /// `offset` with at least `cushionRows` mounted rows remaining on both edges, so forwarding an
 /// intermediate `isScrolling=true` offset would only churn off-screen overscan rows.
@@ -352,6 +370,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     observeElementOffset: (instance, cb) => {
       let wasScrolling = false;
       let lastForwarded = instance.scrollOffset ?? 0;
+      let seenWrites = instance.scrollElement ? scrollWrites(instance.scrollElement) : 0;
       const reportOffset = (offset: number, scrolling: boolean) => {
         wasScrolling = scrolling;
         lastForwarded = offset;
@@ -371,7 +390,9 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         wasScrolling = false;
       };
       const cleanup = observeElementOffset(instance, (offset, scrolling) => {
-        if (scrolling && wasScrolling && withinOverscanCushion(instance, offset, lastForwarded)) {
+        const placed = placedSince(instance.scrollElement, seenWrites);
+        if (instance.scrollElement) seenWrites = scrollWrites(instance.scrollElement);
+        if (!placed && scrolling && wasScrolling && withinOverscanCushion(instance, offset, lastForwarded)) {
           return;
         }
         reportOffset(offset, scrolling);
