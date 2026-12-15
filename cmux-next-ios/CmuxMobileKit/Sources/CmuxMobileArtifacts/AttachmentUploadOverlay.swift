@@ -8,6 +8,10 @@ import SwiftUI
 /// progress (a tap stops it); a failed or cancelled upload keeps the dim with a Retry glyph
 /// (a tap sends it again); a finished one fills the ring, shows a check, and clears.
 ///
+/// On a file's icon (`blursContent` false) the ring takes the icon's place instead, drawn in the
+/// chip's own ink: a glyph under a ring and a stop square read as two icons in one small tile.
+/// The icon fades back when the upload lands.
+///
 /// It only overlays and blurs: the thumbnail's frame never changes, so the strip does not move
 /// between phases. With Reduce Motion on, phases cross-fade and the waiting ring stands still.
 public struct AttachmentUploadModifier: ViewModifier {
@@ -45,17 +49,24 @@ public struct AttachmentUploadModifier: ViewModifier {
         }
     }
 
+    /// The ring's and glyphs' colour: white on a dimmed photo, the chip's text colour where the
+    /// ring replaces a file's icon.
+    private var ink: Color { blursContent ? .white : .primary }
+
     public func body(content: Content) -> some View {
         content
             .blur(radius: covered && blursContent && !reduceMotion ? 3 : 0, opaque: true)
+            // A file's icon gives its place to the ring, and comes back when the upload lands.
+            .opacity(covered && !blursContent ? 0 : 1)
+            .scaleEffect(covered && !blursContent && !reduceMotion ? 0.6 : 1)
             .overlay {
                 if covered {
                     ZStack {
-                        Rectangle().fill(.black.opacity(0.38))
+                        if blursContent { Rectangle().fill(.black.opacity(0.38)) }
                         control
                     }
                     .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-                    .transition(.opacity)
+                    .transition(reduceMotion || blursContent ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     // The chip is one element for VoiceOver: it says the phase and offers Cancel
                     // and Retry as actions (``attachmentUploadAccessibility``), so this drawn
                     // control stays out of the tree.
@@ -71,9 +82,9 @@ public struct AttachmentUploadModifier: ViewModifier {
         case .waiting?, .uploading?:
             Button(action: cancel) {
                 ZStack {
-                    UploadRing(fraction: phase?.fraction.map { _ in shownFraction }, spins: !reduceMotion)
+                    UploadRing(fraction: phase?.fraction.map { _ in shownFraction }, spins: !reduceMotion, ink: ink)
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(.white)
+                        .fill(ink)
                         .frame(width: 8, height: 8)
                 }
                 .frame(width: 44, height: 44)
@@ -85,9 +96,9 @@ public struct AttachmentUploadModifier: ViewModifier {
             Button(action: retry) {
                 Image(systemName: phase == .cancelled ? "arrow.clockwise" : "exclamationmark.arrow.circlepath")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(phase == .cancelled ? ink : .white)
                     .frame(width: 28, height: 28)
-                    .background(phase == .cancelled ? Color.white.opacity(0.22) : Color.red.opacity(0.85), in: .circle)
+                    .background(phase == .cancelled ? ink.opacity(blursContent ? 0.22 : 0.12) : Color.red.opacity(0.85), in: .circle)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
@@ -95,11 +106,11 @@ public struct AttachmentUploadModifier: ViewModifier {
             .transition(.opacity)
         case .done?:
             ZStack {
-                UploadRing(fraction: 1, spins: false)
+                UploadRing(fraction: 1, spins: false, ink: ink)
                 if settle == .checked {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                 }
             }
@@ -165,23 +176,24 @@ public struct AttachmentUploadModifier: ViewModifier {
 struct UploadRing: View {
     var fraction: Double?
     var spins: Bool
+    var ink: Color = .white
     var diameter: CGFloat = 26
     var lineWidth: CGFloat = 2.5
 
     var body: some View {
         ZStack {
-            Circle().stroke(.white.opacity(0.3), lineWidth: lineWidth)
+            Circle().stroke(ink.opacity(0.25), lineWidth: lineWidth)
             if let fraction {
                 Circle()
                     .trim(from: 0, to: max(0.02, fraction))
-                    .stroke(.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .stroke(ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             } else {
                 TimelineView(.animation(paused: !spins)) { context in
                     let turn = spins ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) : 0
                     Circle()
                         .trim(from: 0, to: 0.25)
-                        .stroke(.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .stroke(ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                         .rotationEffect(.degrees(-90 + turn * 360))
                 }
             }
