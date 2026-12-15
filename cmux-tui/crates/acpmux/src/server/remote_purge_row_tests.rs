@@ -72,7 +72,7 @@ async fn a_peer_chat_that_goes_is_announced_by_its_ids_alone() {
         next(&mut outgoing, |line| line["id"] == id).await;
     }
     let purge = PeerNotice::SessionChanged {
-        session: json!({"sessionId": CHAT}),
+        session: std::sync::Arc::new(json!({"sessionId": CHAT})),
         kind: "purged".into(),
         seq: 2,
     };

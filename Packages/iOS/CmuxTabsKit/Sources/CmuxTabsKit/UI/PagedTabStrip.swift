@@ -16,6 +16,17 @@ enum StripEntry: Hashable, Identifiable {
 
     var isNewTab: Bool { if case .newTab = self { true } else { false } }
 
+    /// The strip's row while `activeID` is on screen: the tabs `stripTabs` lists (just the active
+    /// tab when it isn't among them), then New Tab, always: (+) never leaves the row for want of
+    /// something to make (a tap then says why, `TabsDataSource.newTabUnavailable`).
+    static func row(_ stripTabs: [TabsKitTab], activeID: TabsKitTab.ID?, activeTab: TabsKitTab?) -> [StripEntry] {
+        guard let activeID else { return [] }
+        var entries = stripTabs.map(StripEntry.tab)
+        if !entries.contains(where: { $0.id == activeID }), let activeTab { entries = [.tab(activeTab)] }
+        entries.append(.newTab)
+        return entries
+    }
+
     /// The chip's view identity (`TabsKitTab.viewID`): a tab that took over another's views keeps
     /// its chip, and its place.
     var viewID: String {
@@ -87,6 +98,9 @@ struct PagedTabStrip: View {
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     /// The menu went away without a pick (a tap outside it).
     var onNewTabMenuDismiss: () -> Void = {}
+    /// Asked on a tap on the New Tab chip: true when no tab can be made now and the source said why
+    /// (`TabsDataSource.newTabUnavailable`); the chip stays where it is and the row does not roll.
+    var onNewTabUnavailable: () -> Bool = { false }
     /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
     /// A swipe on the page itself is moving it (`ContentPaging`): the fractional page the row
@@ -149,7 +163,7 @@ struct PagedTabStrip: View {
          onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
          hidesActive: Bool = false, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
-         quick: QuickSlideContext? = nil, follow: CGFloat? = nil) {
+         onNewTabUnavailable: @escaping () -> Bool = { false }, quick: QuickSlideContext? = nil, follow: CGFloat? = nil) {
         self.entries = entries
         self.activeID = activeID
         self.restToken = restToken
@@ -164,6 +178,7 @@ struct PagedTabStrip: View {
         self.newTabMenu = newTabMenu
         self.onNewTabPick = onNewTabPick
         self.onNewTabMenuDismiss = onNewTabMenuDismiss
+        self.onNewTabUnavailable = onNewTabUnavailable
         self.quick = quick
         self.follow = follow
         _shown = State(initialValue: entries)
@@ -299,6 +314,16 @@ struct PagedTabStrip: View {
         }
         #endif
         .onChange(of: scrubLive) { _, live in
+            // A hold on the strip has begun and the dock opens at its end: its stills are brought up to
+            // date while the screen is still under the finger (`QuickSlidePreviewStore.warmForDock`).
+            if live, let q = quick, q.mode == .dock, q.state.phase == .idle {
+                Task { @MainActor in
+                    // The hold's own clock (the dock opens at `holdOpensAfter`), not synchronization.
+                    try? await Task.sleep(for: Self.dockWarmAfter)
+                    guard scrubLive, q.state.phase == .idle else { return }
+                    q.state.previews?.warmForDock()
+                }
+            }
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {
                 // The system took the touch: close with no jump.
@@ -508,6 +533,8 @@ struct PagedTabStrip: View {
     static let tapSlop: CGFloat = 10
     /// The hold's `minimumDuration`: a touch held this long opened the quick slide, not a chip.
     static let holdOpensAfter: TimeInterval = 0.3
+    /// How far into a hold the dock's stills are brought up to date: after any tap, before the dock opens.
+    static let dockWarmAfter: Duration = .milliseconds(180)
     /// The longest touch that is still a tap when no hold opens anything.
     static let tapLongest: TimeInterval = 0.6
 
@@ -530,6 +557,10 @@ struct PagedTabStrip: View {
         guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25,
               Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
         lastChipTap = Date()
+        if entry.isNewTab, onNewTabUnavailable() {
+            trace = "new tab unavailable"
+            return
+        }
         if wasActive ?? (entry.id == activeID) {
             if entry.isNewTab { go(to: index) } else { trace = "menu drawer"; onActiveTap(activeCapsule) }
         } else {

@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The device hub for Mac Screen sharing. Empty uses the built-in one."
+            "value" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
           }
         },
         "ar" : {

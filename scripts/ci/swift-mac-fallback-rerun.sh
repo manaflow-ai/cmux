@@ -15,6 +15,13 @@ kind="${1:-}"
 package="${2:-}"
 extra="${3:-}"
 kit=cmux-next-ios/CmuxMobileKit
+# decode-extra-begin
+# A filter with characters the controller's ci-step args refuse (`|`, `[`, `*`) comes base64 under a b64: prefix
+# (swift-linux-packages.yml's mac-fallback; tests/test_swift_linux_packages.py reads this block).
+if [[ "$extra" == b64:* ]]; then
+  extra="$(printf '%s' "${extra#b64:}" | python3 -I -c 'import base64, sys; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode())')"
+fi
+# decode-extra-end
 
 if [[ "$kind" != suite && "$kind" != whole ]]; then
   echo "swift-mac-fallback-rerun.sh: kind must be suite or whole (got '$kind')" >&2

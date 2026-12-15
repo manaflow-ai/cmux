@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::desktop::fake::FakeDesktop;
+use crate::policy::Mode;
 use crate::record::{mp4, synthetic};
 
 fn ctx_of(session: &str) -> CallContext {
@@ -15,6 +16,7 @@ fn ctx_of(session: &str) -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -320,4 +322,41 @@ fn bad_arguments_are_refused_and_hold_no_slot() {
     let action = e.call(&ctx(), "record", &json!({"action": "pause"}));
     assert_eq!(action.code.as_deref(), Some("invalid_arguments"));
     assert!(e.recorder.active().is_none());
+}
+
+#[test]
+fn recording_readback_respects_session_ownership_and_current_policy() {
+    let (_d, e) = rig();
+    let owner = ctx();
+    let peer = ctx_of("s2");
+    let finished = e.call(
+        &owner,
+        "record",
+        &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}),
+    );
+    assert!(!finished.is_error, "{:?}", finished.body);
+    let id = finished.body["recording_id"].as_str().unwrap();
+    let read = json!({"action": "read", "recording_id": id});
+
+    let own = e.call(&owner, "record", &read);
+    assert!(!own.is_error, "{:?}", own.body);
+    assert!(own.body["data_base64"].is_string());
+
+    let other = e.call(&peer, "record", &read);
+    assert_eq!(other.code.as_deref(), Some("not_recording"));
+    assert!(other.body.get("data_base64").is_none());
+
+    let mut config = e.config();
+    config.mode = Mode::Off;
+    e.set_config(config);
+    let off = e.call(&owner, "record", &read);
+    assert_eq!(off.code.as_deref(), Some("computer_use_off"));
+    assert!(off.body.get("data_base64").is_none());
+
+    let mut config = e.config();
+    config.mode = Mode::FullAccess;
+    e.set_config(config);
+    let resumed = e.call(&owner, "record", &read);
+    assert!(!resumed.is_error, "{:?}", resumed.body);
+    assert_eq!(resumed.body["data_base64"], own.body["data_base64"]);
 }

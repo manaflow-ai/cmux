@@ -43,11 +43,37 @@ host_mirror() {
   done
   return 1
 }
+# The span is whole when <since> and the head share history AND no commit between them is a shallow boundary.
+# A shared merge base alone is not enough: a branch merged into the span can still be cut off mid-way, and its
+# cut commit then reads as a root that adds every file in the tree. Build 4485813982701 shipped all 425
+# highlight files ever written that way (depth 300 against a 318-commit span; the real span added 2).
+span_complete() {
+  local base="$1" shallow span
+  git merge-base "$base" "$head" >/dev/null 2>&1 || return 1
+  shallow="$(git rev-parse --git-path shallow)" || return 1
+  [[ -s "$shallow" ]] || return 0
+  span="$(git rev-list "$base..$head")" || return 1
+  # Read the whole range before grep: early grep -q would SIGPIPE git under pipefail.
+  if grep -qxFf "$shallow" < <(printf '%s\n' "$span"); then
+    return 1
+  else
+    [[ $? == 1 ]]  # A grep error is not evidence of a complete range.
+  fi
+}
+
 from_mirror=()
 filter=(--filter=blob:none)
 refspecs=("$head")
 if [[ -n "$since_sha" ]]; then
   [[ "$since_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: since must be a full commit sha: $since_sha" >&2; exit 64; }
+  # The signer already prefetches this exact immutable span beside notarization.
+  # A full checkout or a complete shallow range needs no second fetch. A
+  # changed feed base is checked afresh; tag-based requests still query origin.
+  # Keep blobless clone behavior: notes can lazily read any needed file blobs.
+  if GIT_NO_LAZY_FETCH=1 span_complete "$since_sha"; then
+    echo "release notes span already complete locally ($since_sha..$head)" >&2
+    exit 0
+  fi
   refspecs+=("$since_sha")
   tag=""
   # Both ends are commits, so the mirror alone can serve the span (it keeps no tags, so a tag span still asks
@@ -79,22 +105,10 @@ else
   [[ -n "$tag" ]] || exit 0
   since="refs/tags/$tag^{commit}"
 fi
-# The span is whole when <since> and the head share history AND no commit between them is a shallow boundary.
-# A shared merge base alone is not enough: a branch merged into the span can still be cut off mid-way, and its
-# cut commit then reads as a root that adds every file in the tree. Build 4485813982701 shipped all 425
-# highlight files ever written that way (depth 300 against a 318-commit span; the real span added 2).
-span_complete() {
-  git merge-base "$since" "$head" >/dev/null 2>&1 || return 1
-  local shallow span
-  shallow="$(git rev-parse --git-path shallow)"
-  [[ -s "$shallow" ]] || return 0
-  span="$(git rev-list "$since..$head")"  # whole, before grep: an early grep -q exit would SIGPIPE it under pipefail
-  ! grep -qxFf "$shallow" < <(printf '%s\n' "$span")
-}
 for ((i = 0; i < rounds; i++)); do
-  span_complete && exit 0
+  span_complete "$since" && exit 0
   net_retry "deepen the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --deepen="$step" "$remote" "${refspecs[@]}"
 done
-span_complete && exit 0
+span_complete "$since" && exit 0
 echo "the span from ${tag:-$since_sha} to $head is not whole within the bounded depth; unshallowing the head" >&2
 net_retry "unshallow the release notes head" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --unshallow "$remote" "${refspecs[@]}"

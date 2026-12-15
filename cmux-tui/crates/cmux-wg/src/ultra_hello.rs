@@ -84,6 +84,12 @@ const ACKNOWLEDGED: u8 = 2;
 /// sent to it stays within `ultra_auto::METERED_OVERHEAD` times the data.
 /// Builds before it ignore the bit.
 const METERED: u8 = 4;
+/// The `lossy` flag: the sender loses more than media's line of what arrives (before
+/// repair), so the receiver's media is repaired under the class rule
+/// (`ultra::MEDIA_REPAIR_ENV`), whose own loss window only sees the other
+/// direction. Sent only by a side with that rule on; builds before it ignore
+/// the bit.
+const LOSSY: u8 = 8;
 /// Hellos sent before an unanswered side gives up.
 const TRIES: usize = 5;
 /// The wait after each hello, before the next.
@@ -106,6 +112,9 @@ pub(crate) struct Hello {
     pub(crate) acknowledged: bool,
     /// The sender's network is metered: keep repair sent to it capped.
     pub(crate) metered: bool,
+    /// The sender sees loss on the way in above media's line ([`LOSSY`],
+    /// `ultra_loss::LossyLine`).
+    pub(crate) lossy: bool,
     /// Version 1 on the wire: no instance numbers or challenges, and `echo`
     /// (any value) stands for the version-1 `heard` flag.
     pub(crate) legacy: bool,
@@ -125,7 +134,8 @@ impl Hello {
         bytes[4] = VERSION;
         bytes[5] = if self.echo.is_some() { HEARD } else { 0 }
             | if self.acknowledged { ACKNOWLEDGED } else { 0 }
-            | if self.metered { METERED } else { 0 };
+            | if self.metered { METERED } else { 0 }
+            | if self.lossy { LOSSY } else { 0 };
         bytes[6] = kind;
         bytes[7] = a;
         bytes[8] = b;
@@ -149,6 +159,7 @@ impl Hello {
                 // told) applies.
                 acknowledged: true,
                 metered: false,
+                lossy: false,
                 legacy: true,
             });
         }
@@ -164,8 +175,9 @@ impl Hello {
         let echo = (bytes[5] & HEARD != 0).then(|| number(25..33)).flatten();
         let acknowledged = bytes[5] & ACKNOWLEDGED != 0;
         let metered = bytes[5] & METERED != 0;
+        let lossy = bytes[5] & LOSSY != 0;
         let mode = UltraMode::from_wire(bytes[6], bytes[7], bytes[8]);
-        Some(Self { mode, instance, challenge, echo, acknowledged, metered, legacy: false })
+        Some(Self { mode, instance, challenge, echo, acknowledged, metered, lossy, legacy: false })
     }
 }
 
@@ -215,6 +227,7 @@ struct Peer {
     instance: u64,
     challenge: u64,
     metered: bool,
+    lossy: bool,
 }
 
 /// One tunnel's side of the agreement.
@@ -225,6 +238,9 @@ pub(crate) struct Negotiation {
     configured: UltraMode,
     /// This side's network is metered (Auto on cellular).
     metered: bool,
+    /// This side sees loss above media's line on the way in
+    /// ([`Negotiation::report_lossy`]).
+    lossy: bool,
     /// This side's instance number.
     instance: u64,
     /// The challenge the peer must echo to acknowledge this side: new when
@@ -265,6 +281,7 @@ impl Negotiation {
         Self {
             configured,
             metered: false,
+            lossy: false,
             instance,
             challenge,
             peer: None,
@@ -332,6 +349,7 @@ impl Negotiation {
             instance: hello.instance,
             challenge: hello.challenge,
             metered: hello.metered,
+            lossy: hello.lossy,
         });
         self.peer_legacy = hello.legacy;
         self.seen_version_2 |= !hello.legacy;
@@ -371,6 +389,7 @@ impl Negotiation {
             echo: self.peer.map(|peer| peer.challenge),
             acknowledged: self.acknowledged,
             metered: self.metered,
+            lossy: self.lossy,
             legacy: false,
         })
     }
@@ -385,6 +404,26 @@ impl Negotiation {
         }
         self.configured = mode;
         self.metered = metered;
+        self.retell();
+    }
+
+    /// Tell the peer whether this side loses more than 1 % on the way in
+    /// (the class rule for media, `ultra::MEDIA_REPAIR_ENV`). A change goes
+    /// out at once and is retried as [`Negotiation::advertise`]'s is.
+    pub(crate) fn report_lossy(&mut self, lossy: bool) {
+        if lossy != self.lossy {
+            self.lossy = lossy;
+            self.retell();
+        }
+    }
+
+    /// The peer's last hello said it loses more than 1 % on the way in.
+    pub(crate) fn peer_lossy(&self) -> bool {
+        self.peer.is_some_and(|peer| peer.lossy)
+    }
+
+    /// Send a hello with a new challenge now, retried until the peer echoes it.
+    fn retell(&mut self) {
         self.challenge = fresh_number();
         self.acknowledged = false;
         self.sent = 0;

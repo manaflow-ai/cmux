@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "route-visual-gate-nightly",
+  "step": "Resolve the visual gate mode",
+  "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
+}

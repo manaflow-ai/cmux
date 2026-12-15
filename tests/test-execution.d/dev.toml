@@ -6,12 +6,25 @@ path = "tests/test_dev_app_linux.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dev_build_reuse_identity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_dev_build_stop.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_dev_landing_place.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_dev_nightly_parity.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_dev_product_components.py"
+lane = "manual"
+reason = "Fixture-only parity assertions for the DEV product bundle; no workflow lane runs it yet. Run it manually: python3 tests/test_dev_product_components.py"
 
 [[test]]
 path = "tests/test_dev_release_product_key.py"

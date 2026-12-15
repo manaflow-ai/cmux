@@ -612,7 +612,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "list.bullet",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "organize", 100).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-group-by-none",
         ..Action::DEFAULT
     },
@@ -624,7 +624,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "folder",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "organize", 101).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-group-by-folder",
         ..Action::DEFAULT
     },
@@ -672,7 +672,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "rectangle.grid.1x2",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 102).folder("options")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-compact-list-toggle",
         ..Action::DEFAULT
     },

@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 // Post-onboarding one-time inline agent list below the New Tab composer.
 // Reuses the real Harnesses health, in-place CLI install, and terminal login pipeline,
 // renders as bare hairline rows with an X dismiss button, and adapts its heading based on
@@ -7,7 +8,7 @@ import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
-import { harnessRows, type HarnessRow } from "../harnesses/harnessRows";
+import { setupHarnesses, harnessRows, type HarnessRow } from "../harnesses/harnessRows";
 import { HostCommandFailed, runHostCommand } from "../harnesses/hostCommand";
 import { installFailure, installProgress } from "../harnesses/installRetry";
 import { useT } from "../i18n";
@@ -130,11 +131,30 @@ export function PostOnboardingAgents({
     };
   }, [callNative, idsToCheck, checks]);
 
+  // A failed model probe (`probeFailed`) does not stop an installed, signed-in CLI from running;
+  // strip probe-only `unavailable` so a transient model probe hiccup never demotes Ready to Connect.
+  const effectiveCatalog = useMemo<PickerCatalog>(() => {
+    if (!catalog.harnesses.some((entry) => entry.probeFailed && entry.unavailable)) return catalog;
+    return {
+      ...catalog,
+      harnesses: catalog.harnesses.map((entry) => {
+        if (!entry.probeFailed || !entry.unavailable) return entry;
+        const { unavailable: _ignored, ...rest } = entry;
+        return rest;
+      }),
+    };
+  }, [catalog]);
+
   const allRows = useMemo(
-    () => harnessRows(catalog, acpmux, effectiveHealth, checking),
-    [acpmux, catalog, checking, effectiveHealth],
+    () => harnessRows(effectiveCatalog, acpmux, effectiveHealth, checking),
+    [acpmux, checking, effectiveCatalog, effectiveHealth],
   );
-  const rows = useMemo(() => selectPostOnboardingRows(allRows, checking), [allRows, checking]);
+  const [expanded, setExpanded] = useState(false);
+  const rows = useMemo(
+    () => selectPostOnboardingRows(allRows, checking, effectiveHealth, expanded),
+    [allRows, checking, effectiveHealth, expanded],
+  );
+  const canExpand = expanded || selectPostOnboardingRows(allRows, checking, effectiveHealth, true).length > rows.length;
 
   const waiting = Object.keys(progress)
     .filter((harness) => progress[harness]?.kind === "waiting")
@@ -224,7 +244,7 @@ export function PostOnboardingAgents({
     if (launching.current.has(row.harness)) return;
     launching.current.add(row.harness);
     mark(row.harness, { kind: "launching" });
-    void callNative("tab.open", { kind: "terminal", text: login, ...inFolder, run: true, keep: true }).then(
+    void callNative("tab.open", loginTerminal(login, cwd)).then(
       () => {
         launching.current.delete(row.harness);
         if (live.current) mark(row.harness, { kind: "waiting" });
@@ -258,8 +278,8 @@ export function PostOnboardingAgents({
         </Button>
       </div>
 
-      <ul className="nt-post-agents-list">
-        {/* visible-only-ok: at most 4 curated post-onboarding agent rows */}
+      <ul className="nt-post-agents-list" data-expanded={expanded || undefined}>
+        {/* visible-only-ok: bounded by the local agent catalog */}
         {rows.map((row) => {
           const raw = progress[row.harness];
           const doing: RowProgress | undefined = raw?.kind === "done" ? undefined : raw;
@@ -307,6 +327,12 @@ export function PostOnboardingAgents({
                   >
                     {t("harnesses.retry")}
                   </Button>
+                ) : row.login && setupHarnesses.has(row.harness) &&
+                  ((row.status === "ready" && raw?.kind === "done") || row.status === "unavailable") &&
+                  effectiveHealth[row.harness]?.auth !== "signedIn" ? (
+                  <Button bare type="button" className="nt-post-agents-btn" onClick={() => runSignIn(row, row.login!)}>
+                    {t("harnesses.signIn")}
+                  </Button>
                 ) : row.status === "ready" ? (
                   <span className="nt-post-agents-ready">
                     <Icon name="status.check" size={13} />
@@ -335,6 +361,17 @@ export function PostOnboardingAgents({
           );
         })}
       </ul>
+      {canExpand && (
+        <Button
+          bare
+          type="button"
+          className="nt-post-agents-btn nt-post-agents-more"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? "sessionInfo.changes.showLess" : "sessionInfo.changes.showMore")}
+        </Button>
+      )}
     </section>
   );
 }

@@ -463,6 +463,7 @@
    "ios-link-ffi-linux": "calls a reusable workflow: no step here can record its pass",
    "cmux-rd-windows": "calls a reusable workflow: no step here can record its pass",
    "ios-source-scanners-linux": "calls a reusable workflow: no step here can record its pass",
+   "nightly-sim": "calls a reusable workflow: no step here can record its pass",
    "compile-preflight": "calls a reusable workflow: no step here can record its pass",
    "fast-gates": "calls a reusable workflow: no step here can record its pass",
    "pipeline": "calls a reusable workflow: no step here can record its pass",

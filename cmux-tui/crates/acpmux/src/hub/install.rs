@@ -246,6 +246,7 @@ impl Hub {
             turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
+            prompt_index: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
             history_fold: StdMutex::new(None),
@@ -347,6 +348,7 @@ impl Hub {
             start_retry_waits: AtomicBool::new(false),
             start_retry_cancels: AtomicU64::new(start_retry::NO_RETRY),
             cancel_forced_turn: StdMutex::new(None),
+            stalled_cut: StdMutex::new(None),
             unwritten_prompt: StdMutex::new(None),
             gathering: StdMutex::new(None),
             cold_batch: StdMutex::new(None),
@@ -354,6 +356,7 @@ impl Hub {
             person_hold: StdMutex::new(None),
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
+            cancel_delivered: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
             stop_cause: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
@@ -450,16 +453,25 @@ impl Hub {
     /// Keep the hot-path index in step with a session's status. The complete session map is
     /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
     pub(crate) fn update_live_session_index(&self, session: &Session) {
+        let status = session.status();
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if session.status() == SessionStatus::Closed {
+        let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
+        if status == SessionStatus::Closed {
             live.remove(&session.id);
         } else {
             live.insert(session.id.clone());
+        }
+        if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
+        {
+            agents.insert(session.id.clone());
+        } else {
+            agents.remove(&session.id);
         }
     }
 
     pub(crate) fn remove_live_session_index(&self, id: &str) {
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         // A purged session leaves the map; a replacement may take its id.
         self.chat_activity_cache.invalidate();
     }

@@ -80,7 +80,7 @@
         "key": "settings.group.internalDeveloperMode",
         "text": "Internal Developer Mode"
       },
-      "note": "Settings > Development (DEV and NIGHTLY only) > Internal Developer Mode (Lawrence 2026-11-09: \"move all debug things to cmd shift p that is only visible when cmux internal developer mode is toggled on\").",
+      "note": "Settings > Developer > Developer Tools (DEV and NIGHTLY only; the Development page it lived on is cut, Leo 2026-12-08) > Internal Developer Mode (Lawrence 2026-11-09: \"move all debug things to cmd shift p that is only visible when cmux internal developer mode is toggled on\").",
       "rows": [
         {
           "key": "app.internalDeveloperMode",

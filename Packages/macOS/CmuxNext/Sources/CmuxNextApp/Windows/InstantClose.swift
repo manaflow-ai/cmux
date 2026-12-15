@@ -20,7 +20,10 @@ enum InstantClose {
         // Preserve the pre-close order. ClosingWorkspaces hides the rows before
         // repairSelections runs; reconstructing the old order afterward can
         // make a last-row close fall back to the first surviving workspace.
-        windows.repairSelections(previous: [window: room], only: window, pressed: true) // the press: the close can still be cancelled or refused
+        // A shown docked workspace that closes hands the window back to its stage, never a sidebar neighbor (WindowDocks+Close).
+        let state = controller.state
+        let stage = state.docks.successor(closing: hidden, shown: state.workspaceID, previous: state.stageWorkspaceID, recency: state.workspaceRecency, listed: room)
+        windows.repairSelections(previous: [window: room], preferred: stage.map { [window: [$0]] } ?? [:], only: window, pressed: true) // the press: the close can still be cancelled or refused
         controller.sidebar.sameTurn.syncNow(rows: true)
         controller.showWorkspace(requested: controller.state.workspaceID)
         for (other, order) in sharing {

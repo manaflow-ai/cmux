@@ -4,6 +4,7 @@
 //!            [--transport webrtc|wireguard]... [--relay-only] [--block-udp]
 //!            [--drop-wireguard] [--proxy-only]
 //!            [--exclude-cgnat] [--bytes N] [--daemon] [--pings N] [--no-turn]
+//!            [--relay] [--force-https-relay] [--peer-hint ADDR]...
 //!
 //! Prints one JSON line per transport: connect time, path, RTT, echo
 //! throughput, and the daemon `identify` answer.
@@ -20,6 +21,11 @@
 //! to TURN over TLS; `--proxy-only` blocks UDP and lets TURN over TLS out only
 //! through the system's proxy (`CMUX_MOBILE_DEV_PROXY=http://host:port` sets
 //! one). PROTOCOL.md "Corporate networks".
+//!
+//! `--relay` offers cmux's WebSocket relay (`/v1/relay`) as the last way to
+//! the Mac. `--force-https-relay` implies `--relay` and forces that path.
+//! `--peer-hint ADDR` is repeatable and supplies an address the Mac answered
+//! from before, allowing TURN to permit it before the next answer arrives.
 
 use std::time::{Duration, Instant};
 
@@ -47,6 +53,9 @@ struct Args {
     daemon: bool,
     pings: usize,
     stock_ice_waits: bool,
+    relay: bool,
+    force_https_relay: bool,
+    peer_hints: Vec<std::net::SocketAddr>,
 }
 
 fn parse() -> Result<Args> {
@@ -58,6 +67,8 @@ fn parse() -> Result<Args> {
     let (mut drop_wireguard, mut proxy_only) = (false, false);
     let (mut bytes, mut pings) = (10 * 1024 * 1024, 20);
     let mut no_input_lane = false;
+    let (mut relay, mut force_https_relay) = (false, false);
+    let mut peer_hints = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -81,6 +92,9 @@ fn parse() -> Result<Args> {
             "--no-input-lane" => no_input_lane = true,
             "--daemon" => daemon = true,
             "--stock-ice-waits" => stock_ice_waits = true,
+            "--relay" => relay = true,
+            "--force-https-relay" => (relay, force_https_relay) = (true, true),
+            "--peer-hint" => peer_hints.push(value()?.parse().context("--peer-hint takes IP:PORT")?),
             other => bail!("unknown argument {other}"),
         }
     }
@@ -106,6 +120,9 @@ fn parse() -> Result<Args> {
         daemon,
         pings,
         stock_ice_waits,
+        relay,
+        force_https_relay,
+        peer_hints,
     })
 }
 
@@ -153,6 +170,16 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
         input_lane: !args.no_input_lane,
         timeline: timeline.clone(),
         stock_ice_waits: args.stock_ice_waits,
+        relay: args.relay.then(|| {
+            cmux_mobile_link::dial::relay::RelayEndpoint::with_token(
+                args.base_url.clone(),
+                None,
+                device.clone(),
+                args.token.clone(),
+            )
+        }),
+        force_relay: args.force_https_relay,
+        peer_addr_hints: args.peer_hints.clone(),
         ..DialOptions::default()
     };
     let connected =
@@ -240,6 +267,9 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
         "relay_only": args.relay_only,
         "block_udp": args.block_udp,
         "no_turn": args.no_turn,
+        "relay": args.relay,
+        "force_https_relay": args.force_https_relay,
+        "peer_hints": args.peer_hints.iter().map(std::string::ToString::to_string).collect::<Vec<_>>(),
         "path": path,
         "ice_fetch_ms": millis(ice_fetch),
         "signaling_ms": millis(signaled),
@@ -274,7 +304,7 @@ async fn main() -> Result<()> {
                 failed = true;
                 println!(
                     "{}",
-                    json!({"transport": format!("{kind:?}").to_lowercase(), "relay_only": args.relay_only, "block_udp": args.block_udp, "error": format!("{error:#}")})
+                    json!({"transport": format!("{kind:?}").to_lowercase(), "relay_only": args.relay_only, "block_udp": args.block_udp, "relay": args.relay, "force_https_relay": args.force_https_relay, "peer_hints": args.peer_hints.iter().map(std::string::ToString::to_string).collect::<Vec<_>>(), "error": format!("{error:#}")})
                 );
             }
         }
