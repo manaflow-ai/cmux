@@ -162,13 +162,20 @@ class RunnerSetTests(unittest.TestCase):
         # `changes` router sat there and its required checks never started. #45861 first added a release valve
         # (hosted_saturated in RUNNER_POOLS); the hosted attempt-1 branch is now gone from every non-nightly
         # workflow (Blacksmith for all CI, cmux#45898) and the valve is gone. Nightlies keep their own routes.
+        # 2026-12-15: a short PR job whose runs-on line says `# github-hosted-required: <why>` may take hosted on
+        # attempt 1, and only there. Hosted ubuntu-24.04 started jobs in 3 s (p95 6 s) while the one-job
+        # cmux-need-secret VMs queued the 53 s `changes` router p95 1,561 s and the 17 s superseded cancel p95 1,545 s.
+        # A re-run, which is what the hosted backlog rescue makes of a hosted stall, leaves hosted, so the 11-18
+        # failure (hosted the only route) cannot recur. Leo, 2026-12-15: "faster and faster checks for everything".
         hosted = re.compile(r"github\.run_attempt == 1 && [^|]*'ubuntu-24\.04'")
+        marked = re.compile(r"#.*\bgithub-hosted-required:")
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if path.name == "nightly.yml":  # nightlies never run on Blacksmith; their hosted routes stay
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 with self.subTest(site=f"{path.name}:{number}"):
-                    self.assertIsNone(hosted.search(line), line)
+                    if not marked.search(line):
+                        self.assertIsNone(hosted.search(line), line)
                     self.assertNotIn("hosted_saturated", line)
 
     def test_stalled_paths_use_the_live_linux_pool(self) -> None:
