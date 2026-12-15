@@ -11,15 +11,13 @@ extension AgentPaneUserGestures {
     /// its event monitor placing the click by window geometry (``AgentPaneView/judge(_:eventWindow:)``), which
     /// misses some clicks the page really took: the model menu's Sign in over a browser pane opened no terminal.
     /// The page's event counts only when the person ledger backs it as the person's own input
-    /// (``personBacks``), within ``answerWindow``, and once: a grant the pane credit paid marks it spent too.
+    /// (``personBacks``), within ``answerWindow``, and once: any grant the pane credit paid (this run's or another
+    /// call's, ``consume()``) spends every page gesture made before it, so one click never pays for two grants.
     func consume(pageGesture event: TimeInterval?) -> Bool {
-        if consume() {
-            if let event { spentPageGesture = max(spentPageGesture ?? event, event) }
-            return true
-        }
+        if consume() { return true }
         guard let event, spentPageGesture.map({ event > $0 }) ?? true, uptime - event <= Self.answerWindow,
               personBacks?(event) == true else { return false }
-        spentPageGesture = event
+        spentPageGesture = max(event, uptime)
         // The same click cannot also pay for a Return witness.
         recordQuestionReturn(false)
         return true

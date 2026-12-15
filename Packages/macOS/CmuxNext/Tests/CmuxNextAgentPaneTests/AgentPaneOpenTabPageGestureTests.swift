@@ -1,3 +1,5 @@
+import CmuxNextPages
+import CmuxNextSettings
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -62,6 +64,28 @@ struct AgentPaneOpenTabPageGestureTests {
         let (stale, staleOpened) = Self.page()
         _ = await Self.open(stale, click: ProcessInfo.processInfo.systemUptime - 5)
         #expect(staleOpened().isEmpty, "an old click ran a command")
+    }
+
+    /// Another grant (an Add account, a remote-control switch) that spent the pane credit of a click spends that
+    /// click's page-host gesture too: one click never pays for two grants.
+    @Test func aClickAnotherGrantSpentRunsNothing() async {
+        let (model, opened) = Self.page()
+        let click = ProcessInfo.processInfo.systemUptime
+        model.transport.gestures.record()
+        #expect(model.transport.gestures.consume())
+        _ = await Self.open(model, click: click)
+        #expect(opened().isEmpty, "one click paid for two grants")
+    }
+
+    /// The page host's call (`PageCallContext.gestureEvent`) reaches the open: the path the Sign in button takes.
+    @Test func thePageHostCallCarriesTheClickToTheOpen() async throws {
+        let (model, opened) = Self.page()
+        let provider = AgentPageProvider { _ in model }
+        let params = try #require(JSONValue(foundation: Self.login))
+        let click = ProcessInfo.processInfo.systemUptime
+        _ = try await provider.call(AgentPageOps.namespace + "tab.open", params: params,
+                                    context: PageCallContext(page: PageDescriptor.agent.id, userGesture: true, gestureEvent: click))
+        #expect(opened().map(\.text) == ["opencode auth login"])
     }
 
     @Test func withoutTheLedgerOnlyThePaneCreditGrants() async {
