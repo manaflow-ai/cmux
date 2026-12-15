@@ -133,6 +133,8 @@ pub(super) struct SideEntry {
     pub dir: PathBuf,
     pub app: Option<PathBuf>,
     pub pid: Option<i32>,
+    /// Recorded app PID corroborated by the process snapshot, excluding helpers.
+    pub app_pid: Option<i32>,
     pub running: bool,
     pub pids: Vec<i32>,
     pub source: Option<String>,
@@ -155,6 +157,8 @@ impl SideEntry {
             "app": self.app.as_ref().map(|p| p.to_string_lossy().into_owned()),
             "running": self.running,
             "pid": self.pid,
+            "app_pid": self.app_pid,
+            "app_running": self.app_pid.is_some(),
             "process_count": self.pids.len(),
             "pids": self.pids,
             "source": self.source,
@@ -265,10 +269,10 @@ pub(super) fn expiration_reason(
         if !dir.is_empty() && !Path::new(dir).exists() {
             return Some(format!("lane checkout ended ({dir} no longer exists)"));
         }
-    } else if let Some(repo) = repo {
-        if !repo.exists() {
-            return Some(format!("lane checkout ended ({} no longer exists)", repo.display()));
-        }
+    } else if let Some(repo) = repo
+        && !repo.exists()
+    {
+        return Some(format!("lane checkout ended ({} no longer exists)", repo.display()));
     }
     if let Some(pr_str) = source.and_then(|s| s.strip_prefix("pr:"))
         && let Ok(number) = pr_str.parse::<u64>()
@@ -333,6 +337,16 @@ pub(super) fn list_sides(
                 .ok()
                 .and_then(|s| s.trim().parse::<i32>().ok())
                 .filter(|p| *p > 0);
+            // A parked display or daemon can outlive the app window. Keep the recorded
+            // PID for existing consumers, but report the corroborated app process separately.
+            let app_pid = pid.filter(|recorded| {
+                app.as_ref().is_some_and(|app| {
+                    let prefix = format!("{}/Contents/MacOS/", app.to_string_lossy());
+                    all_procs.iter().any(|(actual, comm)| {
+                        actual == recorded && comm.starts_with(&prefix)
+                    })
+                })
+            });
             let app_prefix = app.as_ref().map(|a| format!("{}/", a.to_string_lossy()));
             let mut pids: Vec<i32> = app_prefix
                 .as_deref()
@@ -399,6 +413,7 @@ pub(super) fn list_sides(
                 dir,
                 app,
                 pid,
+                app_pid,
                 running,
                 pids,
                 source,
@@ -448,8 +463,27 @@ pub(super) fn end_entry(
     let _ = fs::remove_file(entry.dir.join("pid"));
     let _ = fs::remove_file(entry.dir.join("park.pid"));
     if !keep {
-        fs::remove_dir_all(&entry.dir)
-            .map_err(|error| format!("{}: {error}", entry.dir.display()))?;
+        // When the checkout's side-instance.sh is still present, let it clear per-bundle state
+        // (caches, preferences, ~/.acpmux/builds/<key>) before ensuring `entry.dir` is removed.
+        if let Some(script) = entry
+            .repo
+            .as_ref()
+            .map(|r| r.join("scripts/cmux-next/side-instance.sh"))
+            .filter(|p| p.is_file())
+            && let Some(root) = entry.dir.parent()
+        {
+            let _ = Process::new(&script)
+                .args(["remove", &entry.name])
+                .env(SIDE_ROOT_ENV, root)
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null())
+                .status();
+        }
+        if entry.dir.exists() {
+            fs::remove_dir_all(&entry.dir)
+                .map_err(|error| format!("{}: {error}", entry.dir.display()))?;
+        }
     }
     Ok(stopped)
 }
@@ -484,8 +518,17 @@ pub(super) fn spawn_watchdog(name: &str) {
     cmd.args(["app", "try", WATCH_VERB, name, "--ttl", &ttl.to_string()])
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::null())
-        .stderr(cmux_process::Stdio::null());
-    let _ = cmd.spawn();
+        .stderr(cmux_process::Stdio::null())
+        // Its own session: the `cmux app try` that started it, and the terminal or ssh session
+        // that ran that, end long before the try does; a SIGHUP must not take the watchdog along.
+        .new_session();
+    // Detached: a cmux_process Child that is dropped ends its process, so `let _ = cmd.spawn()`
+    // killed every watchdog at once and no side try was ever ended by its idle TTL or its lane
+    // ending (2026-12-10: a try whose checkout was gone ran 15 h on a display worker, its windows
+    // over every look's app).
+    if let Ok(mut child) = cmd.spawn() {
+        child.detach("the side try's watchdog outlives the `cmux app try` that starts it");
+    }
 }
 
 pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
@@ -519,8 +562,10 @@ fn run_list(global: &GlobalArgs, root: &Path, procs: &dyn ProcessEnv) -> i32 {
         return 0;
     }
     for e in &entries {
-        let state = if e.running {
+        let state = if e.app_pid.is_some() {
             format!("running ({} proc)", e.pids.len().max(1))
+        } else if e.running {
+            format!("helpers only ({} proc)", e.pids.len())
         } else {
             "stopped".to_owned()
         };
@@ -640,6 +685,17 @@ fn run_watch(root: &Path, name: &str, ttl_secs: u64, procs: &dyn ProcessEnv) -> 
 }
 
 fn lookup_pr_state(number: u64) -> Option<String> {
+    // Prefer the shared `cmux-gh` cache when available to avoid burning direct GitHub quota.
+    if let Ok(out) = Process::new("cmux-gh")
+        .args(["status", "pr", &format!("manaflow-ai/cmux#{number}"), "--json"])
+        .output()
+        && out.status.success()
+        && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
+        && let Some(state) = val.pointer("/data/state").and_then(Value::as_str)
+        && !state.is_empty()
+    {
+        return Some(state.to_ascii_uppercase());
+    }
     let out = Process::new("gh")
         .args(["pr", "view", &number.to_string(), "--json", "state", "--jq", ".state"])
         .output()

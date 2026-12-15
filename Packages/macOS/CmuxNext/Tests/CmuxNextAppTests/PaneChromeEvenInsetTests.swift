@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The first tab sits as far in from the pane's leading edge as from its top edge, so it rests
@@ -17,7 +18,7 @@ import Testing
 /// line, the line drawn right under it. The trailing "…" sits on the pane's one trailing control
 /// column, above the browser toolbar's ⋮ (9d31a6eb78b, Lawrence msg 19627: "the three vertical dots,
 /// there are 2 of them, and they are different sizes"), not at its top gap from the edge.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PaneChromeEvenInsetTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PaneChromeEvenInsetTests {
     private func load(_ style: ChromeStyle?, density: Density) {
         // These sweeps check the tab pill's geometry in every style; the flush corner, the default over
         // flat and default chrome, has its own (`CornerFlushTests`).
@@ -49,7 +50,8 @@ import Testing
 
     @Test(arguments: variants)
     func theFirstTabKeepsTheStripsEndGap(style: ChromeStyle, density: Density) throws {
-        defer { reset() }
+        let saved = DesignSettingsHeld.Snapshot.take()
+        defer { reset(); saved.restore() }
         load(style, density: density)
         let model = TabStripModel(tabs: (0..<2).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") }, selectedID: TabID("tab0"))
         let strip = TabStripView(model: model)
@@ -75,7 +77,8 @@ import Testing
 
     @Test(arguments: Density.allCases)
     func theTrailingButtonSitsOnThePanesTrailingControlColumn(density: Density) throws {
-        defer { reset() }
+        let saved = DesignSettingsHeld.Snapshot.take()
+        defer { reset(); saved.restore() }
         load(.shell, density: density)
         let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 120, height: PaneChromeMetrics.current.resolvedStripHeight(scale: 2)))
         toolbar.show([PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "rectangle.split.2x1", shortcut: nil)])

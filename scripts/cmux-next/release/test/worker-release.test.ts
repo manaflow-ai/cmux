@@ -227,13 +227,17 @@ describe("backend deployment lock wiring", () => {
     expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && format('-push-{0}', github.run_id) || ''")
     // Only a pull request run cancels (CI cut 2026-11-24); a push run never does.
     expect(workflow.concurrency["cancel-in-progress"]).toStartWith("${{ github.event_name == 'pull_request' && ")
-    expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", queue: "max", "cancel-in-progress": false })
+    // One pending job per group (GitHub's default queue), never `queue: max`: that queue holds 100 and fails every
+    // job after (job 152542023709, 2026-12-15). A newer push replaces only the pending job; a running deploy is
+    // never cut off (cancel-in-progress false).
+    expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", "cancel-in-progress": false })
+    expect(workflow.jobs["deploy-dashboard-staging"].concurrency).toEqual({ group: "cmux-next-deploy-dashboard-staging", "cancel-in-progress": false })
     for (const environment of ["development", "staging"]) {
       const job = workflow.jobs[`deploy-${environment}`]
       // A label that runs nothing gets its own group suffix (as the workflow's), so it never queues behind a deploy.
       expect(job.concurrency.group).toStartWith(`cmux-next-deploy-${environment}`)
       expect(job.concurrency.group.slice(`cmux-next-deploy-${environment}`.length)).toMatch(/^(\$\{\{.*format\('-label-\{0\}', github\.run_id\).*\}\})?$/)
-      expect({ ...job.concurrency, group: undefined }).toEqual({ group: undefined, queue: "max", "cancel-in-progress": false })
+      expect({ ...job.concurrency, group: undefined }).toEqual({ group: undefined, "cancel-in-progress": false })
       const guard = job.steps.findIndex((s: any) => s.id === "source")
       expect(guard).toBeGreaterThan(0)
       // The fence reads the serving commit (a Cloudflare read) so a deploy never steps back.
@@ -247,6 +251,27 @@ describe("backend deployment lock wiring", () => {
       expect(smoke.if).toContain("always()")
       expect(smoke.if).toContain("steps.deploy-api.outcome != 'skipped'")
     }
+  })
+  it("queues no deploy behind a newer push, so an older run never replaces the newest pending one", () => {
+    // An older run whose test finishes late would otherwise replace the newer run's pending staging or Vitess job.
+    const test = workflow.jobs.test
+    expect(test.permissions).toEqual({ contents: "read", actions: "read" })
+    expect(test.outputs.superseded).toBe("${{ steps.supersede.outputs.superseded == 'true' }}")
+    const check = test.steps.find((s: any) => s.id === "supersede")
+    expect(check["continue-on-error"]).toBe(true)
+    expect(check.if).toContain("github.event_name == 'push'")
+    // Newer runs of this workflow, never the branch tip: a push that touched no backend path has no backend run.
+    expect(check.run).toContain("actions/workflows/backend.yml/runs?branch=feat-cmux-next&event=push")
+    expect(check.run).toContain("select(.run_number > $RUN_NUMBER")
+    for (const name of ["vitess-development", "deploy-staging"]) {
+      expect(workflow.jobs[name].if).toContain("needs.test.result == 'success' && needs.test.outputs.superseded != 'true' &&")
+    }
+    const gates = workflow.jobs["promote-gates"]
+    expect(gates.needs).toEqual(["test", "deploy-staging"])
+    expect(gates.if).toContain("needs.deploy-staging.result != 'cancelled' && needs.test.outputs.superseded != 'true'")
+    // Production stays one ordered queue shared with rollback dispatches; it is not fed one job per push any more.
+    expect(gates.concurrency.queue).toBe("max")
+    expect(gates.concurrency["cancel-in-progress"]).toBe(false)
   })
 })
 

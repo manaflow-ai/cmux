@@ -39,6 +39,16 @@ if (bridge === null && process.env.NODE_ENV !== "production" && search.has("jour
     mock = created.client;
   }
 }
+// A GitHub card state on the dev page (`?mock&github=merged|cliOnly|appOnly|empty`). Production drops this.
+if (bridge === null && process.env.NODE_ENV !== "production" && search.has("github") && createMockClient) {
+  const { mockGitHub } = await import("./mockProvider");
+  const fixture = mockGitHub[search.get("github") as keyof typeof mockGitHub];
+  if (fixture) {
+    const created = createMockClient();
+    created.provider.accounts = { ...created.provider.accounts, ...fixture };
+    mock = created.client;
+  }
+}
 // The dev server and tests can give the mock the app's timing (mockTiming.ts); production drops this.
 if (mock && process.env.NODE_ENV !== "production") mock = (await import("./mockTiming")).withMockTiming(mock, search);
 const mount = () => void mountSettingsPage(document.getElementById("root")!, bridge ?? mock!);

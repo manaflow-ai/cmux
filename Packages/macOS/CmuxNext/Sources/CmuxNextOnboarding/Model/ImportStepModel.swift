@@ -71,6 +71,8 @@ public final class ImportStepModel {
     /// to profile id); the rest get their own matching profile.
     public private(set) var targets: [String: String] = [:]
     @ObservationIgnored private let services: any OnboardingServices
+    /// The first-run picker only offers installed browsers.
+    @ObservationIgnored var browserFilter: ((ImportBrowser, URL?) -> Bool)?
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The plan being run, and each started row's count so far (progress
     /// counts are cumulative over the plan; a row's first report is its base).
@@ -226,11 +228,12 @@ public final class ImportStepModel {
         accessNotGranted = false
         task?.cancel()
         phase = .detecting
+        let browserFilter = self.browserFilter
         task = Task { [weak self, services] in
             // A cancelled scan (stopDetecting, a newer redetect) stops before its next probe.
-            let found = await services.detectBrowsers()
+            let found = await services.detectBrowsers().filter { browserFilter?($0.browser, $0.appURL) ?? true }
             guard !Task.isCancelled else { return }
-            let awaiting = await services.browsersAwaitingAccess()
+            let awaiting = await services.browsersAwaitingAccess().filter { browserFilter?($0, nil) ?? true }
             guard !Task.isCancelled else { return }
             let chromiumPasswords = found.contains { $0.profiles.contains { $0.availability(of: .passwords).isImportable } }
             let store = chromiumPasswords ? await services.canImportPasswords() : false
@@ -239,17 +242,26 @@ public final class ImportStepModel {
             guard !Task.isCancelled else { return }
             let earlier = await services.earlierImportTargets()
             guard let self, !Task.isCancelled else { return }
-            targetChoices = choices
-            // A source imported into another profile before goes there again, if that profile is still here.
-            targets = earlier.filter { _, id in choices.contains { $0.id == id } }
+            let previousProfileIDs = Set(profiles.map(\.id))
             sources = Self.edgeFirst(found)
+            let profileIDs = Set(profiles.map(\.id))
+            let newProfileIDs = profileIDs.subtracting(previousProfileIDs)
+            targetChoices = choices
+            let destinationIDs = Set(choices.map(\.id))
+            // Use saved destinations for new rows. An existing row's missing target means New Profile.
+            // Built aside and written once, only on a change: a rescan that moves nothing wakes no view.
+            let keptTargets = targets
+                .merging(earlier.filter { newProfileIDs.contains($0.key) }) { current, _ in current }
+                .filter { profileIDs.contains($0.key) && destinationIDs.contains($0.value) }
+            if keptTargets != targets { targets = keptTargets }
             awaitingAccess = awaiting
             // Checked like the rest the first time it is offered; Import asks before anything is read.
             if store, !passwordStore, presetKinds?.contains(.passwords) ?? true { kinds.insert(.passwords) }
             if !store { kinds.remove(.passwords) }
             passwordStore = store
-            // Everything is checked to start with: the common case is "bring it all".
-            selectedProfiles = Set(profiles.map(\.id))
+            // A folder grant or rescan can discover new profiles without changing existing selections.
+            let keptSelection = selectedProfiles.intersection(profileIDs).union(newProfileIDs)
+            if keptSelection != selectedProfiles { selectedProfiles = keptSelection }
             phase = .ready
         }
     }

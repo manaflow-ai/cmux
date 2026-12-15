@@ -299,7 +299,7 @@ public final class AddDeviceView: NSView {
         let rows: [NSView] = [
             actionRow(title: AddDeviceStrings.rowEnterCode, action: .openCode, id: "cmux.addDevice.row.enterCode"),
             actionRow(title: AddDeviceStrings.rowInstallNewDevice, action: .openInstall, id: "cmux.addDevice.row.installNewDevice"),
-            actionRow(title: AddDeviceStrings.rowConnectSSH, action: .otherComputer, id: "cmux.addDevice.row.connectSSH"),
+            actionRow(title: AddDeviceStrings.rowConnectSSH, action: .openNetwork, id: "cmux.addDevice.row.connectSSH"),
         ]
         body.addArrangedSubview(AddDeviceActionCard(rows: rows, width: width))
     }

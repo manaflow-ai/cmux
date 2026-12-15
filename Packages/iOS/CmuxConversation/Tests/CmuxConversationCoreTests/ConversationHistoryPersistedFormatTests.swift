@@ -70,6 +70,7 @@ import Testing
             statements += fixture.newerBuildSQL + ["PRAGMA user_version = \(newerVersion)"]
         }
         try Self.run(statements, at: url)
+        let hadScrollKnob = try Self.hasTable("scroll_knob", at: url)
 
         let label = "\(file)\(asNewerBuild ? " (newer build)" : "")"
         let conversation = fixture.conversation
@@ -94,7 +95,6 @@ import Testing
                 oldestSeq: fixture.range.oldestSeq, newestSeq: fixture.range.newestSeq, complete: fixture.range.complete
             ), "\(label): range")
             #expect(try database.conversations() == [conversation], "\(label): conversations")
-
             // A message deleted for me stays deleted when a sync brings it again.
             var again = try #require(messages.last)
             again.id = fixture.deletedID
@@ -104,6 +104,10 @@ import Testing
         }
         let expectedVersion = asNewerBuild ? newerVersion : ConversationHistoryDatabase.schemaVersion
         #expect(try Self.userVersion(at: url) == expectedVersion, "\(label): user_version")
+        // What v2 kept for the scroll indicator (`scroll_knob`, a cache of row heights) is read by
+        // nothing since v3: this build's migration drops it, and a newer build's file is left as
+        // it is.
+        #expect(try Self.hasTable("scroll_knob", at: url) == (asNewerBuild && hadScrollKnob), "\(label): scroll_knob table")
     }
 
     /// The repo's persisted-formats/conversation-history-database, found from this file's path.
@@ -141,6 +145,17 @@ import Testing
                     throw FixtureError.sqlite("\(String(cString: sqlite3_errmsg(database))): \(statement)")
                 }
             }
+        }
+    }
+
+    private static func hasTable(_ name: String, at url: URL) throws -> Bool {
+        try withDatabase(at: url) { database in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(database, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '\(name)'", -1, &statement, nil) == SQLITE_OK else {
+                throw FixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+            }
+            return sqlite3_step(statement) == SQLITE_ROW
         }
     }
 

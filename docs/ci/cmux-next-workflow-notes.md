@@ -216,7 +216,7 @@ commit never holds a Mac. tests/test_cmux_next_dev_landing_workflow.py keeps the
 
 ## note-9
 
-Above `dev-landing-place` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-place` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 GITHUB_TOKEN workflow_dispatch does not emit workflow_run, so hand the
 exact successful DEV artifact to the publisher here instead of waiting for
@@ -1518,6 +1518,10 @@ Above `macos-placement: GUI_LAST_RESORT` in `.github/workflows/cmux-next.yml`.
 The GUI jobs' last resort when the placement names neither a GUI route nor a GUI overflow (the shell
 below). Fork branch first, as every runs-on here: a fork never names a Blacksmith label.
 
+swift-test and daemon-test take `mac-std` as that last resort, not `mac-gui`: they need no display, and
+they are among the largest disk writers. On a failed placement they fell to `mac-gui`, landed on a mini's only GUI
+listener, were refused there for disk, and the refusal held that listener off while GUI jobs queued (cmux#79844).
+
 ## note-124
 
 Above `macos-placement: Mark a run on the minis` in `.github/workflows/cmux-next.yml`.
@@ -2099,6 +2103,8 @@ serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just u
 M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
 
 2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
+
+2026-12-10: reverted to owned `cmux-linux` + `cmux-has-netem` (cmux#78697). It is a `# frozen-label` credentialed job (CLOUDFLARE_API_TOKEN, preview JWK, environment cmux-next-preview-deploy), and credentialed jobs never run on overflow; the netem pool serves again (floor fix live on both hosts). tests/test_ci_overflow_holds_no_secret.py now counts a literal nscloud-/namespace-profile-/blacksmith- label as overflow and refuses one on any `# frozen-label` runs-on; it also moved cmux-tui-artifacts.yml's R2 publish off 'blacksmith-8vcpu-ubuntu-2404' to `cmux-linux`.
 
 ## note-207
 
@@ -3000,7 +3006,7 @@ Moved (STATUS_FROM_OUTSIDE, note-352): the same-tree status is posted by
 
 ## note-328
 
-Above `dev-landing-compile: environment` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: environment` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The fleet-shared compile cache (scripts/cmux-next/dev_cas_seed.py) is on once
 vars.CMUX_NEXT_DEV_CAS_URL names its store. Its token lives in next-dev-cas, an
@@ -3009,44 +3015,44 @@ feat-cmux-next push.
 
 ## note-329
 
-Above `dev-landing-compile: BASH_ENV` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: BASH_ENV` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 scripts/install-rust-ci.sh appends to a set BASH_ENV; keep it unset here (scripts/ci/api_call_log/env.sh).
 
 ## note-330
 
-Above `dev-landing-compile: CMUX_NEXT_RUNNER` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: CMUX_NEXT_RUNNER` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The placed label's first entry (a glaeda-* label means a mini).
 
 ## note-331
 
-Above `dev-landing-compile: Look up the DEV Release app compiled on the same inputs` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Look up the DEV Release app compiled on the same inputs` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The same key and lookup as cmux-scheme-compile's (a DEV run that compiled these inputs first).
 
 ## note-332
 
-Above `dev-landing-compile: CMUX_NEXT_DEV_CAS_URL` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: CMUX_NEXT_DEV_CAS_URL` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 The shared compile cache: compile-dev-release.sh hands the tokens to the seed restore
 alone and unsets them before the build.
 
 ## note-333
 
-Above `dev-landing-compile: Publish the compile cache seed` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Publish the compile cache seed` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 for the next landings' seed restore (dev_cas_seed.py). Never fails the landing.
 
 ## note-334
 
-Above `dev-landing-compile: SWIFT_MODE` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: SWIFT_MODE` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 Reporting only (the key keeps the requested mode): what `auto` resolved to, the reused source's on a hit.
 
 ## note-335
 
-Above `dev-landing-compile: Report the landing compile` in `.github/workflows/cmux-next.yml`.
+Above `dev-landing-compile: Report the landing compile` in `.github/workflows/cmux-next-dev-landing.yml`.
 
 Where this landing compiled and how far its cache was: the host, the commit the cache
 last held, the gap, and the overflow. A host build leaves the record the next

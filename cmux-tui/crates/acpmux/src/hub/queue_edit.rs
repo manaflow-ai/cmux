@@ -13,6 +13,11 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+/// `MUX_STEP_NOW`'s `held` when Claude's adapter did not stop the step because a foreground
+/// subagent runs in it (`claude_stdio/outbound.rs`, `interrupt_ends_work`): Send now moves that
+/// work to the background instead (`step_now`).
+const HELD_FOREGROUND_WORK: &str = "foreground_work";
+
 /// How long Send now waits for the agent to stop its step for a steer.
 const STEP_NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -651,10 +656,25 @@ impl Hub {
         else {
             return Ok(Some("steer"));
         };
-        let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
+        let ask = child.request(method::MUX_STEP_NOW, step_now_params(session, &sid, prompt_id));
         let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
-        let stopped = matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true);
-        Ok(Some(if stopped { "now" } else { "steer" }))
+        if matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true) {
+            return Ok(Some("now"));
+        }
+        // The step did not stop because a foreground subagent runs in it (Claude Code's interrupt
+        // would end it): Send now still means now. That work goes to the background, where it
+        // runs on, and the agent reads the steer at once. Before, nothing moved, the answer was
+        // `steer` (taken), the button went away and the message sat unread until the subagent
+        // ended (Leo, 2026-12-13: "the send now button currently isn'tworking").
+        let held = matches!(&answer, Ok(Ok(v))
+            if v["held"] == HELD_FOREGROUND_WORK);
+        if held
+            && session.backgrounds_work.load(Ordering::SeqCst)
+            && self.move_blocking_work(session, &child, std::time::Duration::ZERO, true).await > 0
+        {
+            return Ok(Some("now"));
+        }
+        Ok(Some("steer"))
     }
 
     /// `withdraw`: takes back a steer the agent has not read yet (the X on its row), so the
@@ -693,6 +713,24 @@ impl Hub {
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         Ok(matches!(&answer, Ok(v) if v["withdrawn"] == true))
+    }
+}
+
+/// `MUX_STEP_NOW`'s params for the steer `prompt_id`: `_meta.personSteerNow` when it is the
+/// person's own words, so the agent is told no one asked for the stop only when no one did
+/// (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`; Leo, 2026-12-01: "this is false stop
+/// attribution").
+pub(super) fn step_now_params(session: &Session, sid: &str, prompt_id: &str) -> Value {
+    let persons = session
+        .steer_now
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .persons
+        .contains(prompt_id);
+    if persons {
+        json!({"sessionId": sid, "_meta": {(crate::claude_stdio::PERSON_STEER_NOW): true}})
+    } else {
+        json!({"sessionId": sid})
     }
 }
 

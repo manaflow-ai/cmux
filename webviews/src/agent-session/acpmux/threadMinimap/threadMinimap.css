@@ -28,6 +28,7 @@
   /* Keep rail hover transforms and highlight opacity in their own compositing surface. The
      transcript scroller has an edge mask; without a stable boundary Chromium can re-raster the
      masked transcript whenever the rail's lit ticks or glass card changes (#25766). */
+  contain: layout style;
   isolation: isolate;
   will-change: transform;
   animation: acpmux-minimap-in var(--cmux-motion-micro) cubic-bezier(0.23, 1, 0.32, 1);
@@ -51,17 +52,17 @@
   left: 0;
   display: block;
 }
-/* While text leaves no room the rail stays drawn over it, dimmed, and takes no clicks from the text;
-   the pane-edge strip and keyboard focus reveal it at full strength (Leo, 2026-10-24: "for the narrow
-   windows, i think we should just simply be able to show it. don't shove the ui ... just hide it more"). */
+/* While text leaves no room the rail stays painted over it and takes no clicks from the text. Keep the
+   parent at full opacity so its resting tick opacity is not multiplied away; the pane-edge strip and
+   keyboard focus still reveal the working rail (Leo, 2026-10-24: "for the narrow windows, i think we
+   should just simply be able to show it. don't shove the ui ... just hide it more"). */
 .acpmux-minimap__rail[data-occluded] {
-  opacity: 0.4;
   pointer-events: none;
 }
 /* The `dimmed` gutter arm (gutter.experiment.ts): the occluded rail stays drawn, faint, and still
    leaves the text its clicks. */
 .acpmux-minimap__rail[data-occluded][data-dim] {
-  opacity: 0.4;
+  opacity: 0.85;
 }
 @keyframes acpmux-minimap-in {
   from {
@@ -80,6 +81,7 @@
   height: 100%;
   overflow: hidden;
   scrollbar-width: none;
+  contain: layout style;
   /* An ordered list (each prompt's place for assistive tech), with none of a list's own spacing. */
   margin: 0;
   padding: 0;
@@ -145,7 +147,7 @@
   /* The rail reads like a scrollbar: it remains usable without turning the pointer into a hand. */
   cursor: default;
   outline: none;
-  contain: layout paint;
+  contain: layout style paint;
 }
 .acpmux-minimap__tick:focus-visible {
   /* shared agent-session styles suppress generic button outlines with !important; this rail owns

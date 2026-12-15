@@ -238,7 +238,7 @@ async fn ask_holder(socket: &Path, home: &Path, pid: u32) -> Ask {
     match client
         .request(
             crate::rpc::method::MUX_SHUTDOWN,
-            json!({"reason": "handover: holder asked to hand over"}),
+            json!({"reason": "handover: holder asked to hand over", "expectedPid": pid}),
         )
         .await
     {

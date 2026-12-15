@@ -82,15 +82,18 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
         ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
 
-        let glyphFont = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.emphasis)
+        // The page's weights are the font's own axis values: 600 for the glyph, 500 for the label.
+        let glyphFont = NSFont.monospacedSystemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.regular).withPageWeight(600)
         let glyphColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.56) // colour-allow: approved immersive onboarding studio palette
         let glyphAttr = NSAttributedString(string: ">_", attributes: [.font: glyphFont, .foregroundColor: glyphColor])
         let glyphSize = glyphAttr.size()
-        let glyphX = pillX + 11.0
-        let glyphY = barH * 0.5 - glyphSize.height * 0.5
+        // The page's flex row puts the pill's text half a point right of the padding, and the glyph
+        // half a point below the bar's middle (measured against the page, pixel for pixel).
+        let glyphX = pillX + 11.5
+        let glyphY = barH * 0.5 - glyphSize.height * 0.5 + 0.5
         glyphAttr.draw(at: NSPoint(x: glyphX, y: glyphY))
 
-        let labelFont = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular)
+        let labelFont = NSFont.systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.regular).withPageWeight(500)
         let labelColor = NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.78) // colour-allow: approved immersive onboarding studio palette
         let labelAttr = NSAttributedString(string: "~", attributes: [.font: labelFont, .foregroundColor: labelColor])
         let labelSize = labelAttr.size()
@@ -101,8 +104,8 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.restoreGState()
 
         // Vector `+` matching `<svg width="13" height="13" viewBox="0 0 14 14">` in `.imm-bb-intro-term-plus`.
-        let plusCenterX: CGFloat = pillX + pillW + 8 + 2 + 12
-        let plusCenterY: CGFloat = barH * 0.5
+        let plusCenterX: CGFloat = pillX + pillW + 8 + 2 + 12 + 0.5
+        let plusCenterY: CGFloat = barH * 0.5 + 0.5
         let plusArm: CGFloat = 4.75 * (13.0 / 14.0)
         ctx.setStrokeColor(NSColor(srgbRed: 232.0 / 255.0, green: 236.0 / 255.0, blue: 245.0 / 255.0, alpha: 0.52).cgColor) // colour-allow: approved immersive onboarding studio palette
         ctx.setLineWidth(1.35 * (13.0 / 14.0))
@@ -131,6 +134,7 @@ private final class SplashOpeningTerminalContentView: NSView {
 
 final class SplashOpeningTerminalView: NSView {
     private let optScale: CGFloat
+    private let wakeView = SplashOpeningWakeView()
     private let glowLayer = CALayer()
     private let nearShadowLayer = CALayer()
     private let farShadowLayer = CALayer()
@@ -178,6 +182,20 @@ final class SplashOpeningTerminalView: NSView {
         contentView.wantsLayer = true
         contentView.layer?.masksToBounds = false
         addSubview(contentView)
+
+        // The prompt line: hidden until `startWake(at:)` plays the intro's first part here.
+        addSubview(wakeView)
+    }
+
+    /// Plays the intro's first part in this terminal from `beginTime` (``SplashOpeningWakeView/start(at:)``).
+    func startWake(at beginTime: CFTimeInterval) {
+        wakeView.frame = bounds
+        wakeView.start(at: beginTime)
+    }
+
+    /// Ends ``startWake(at:)``: the page draws the prompt line from here.
+    func stopWake() {
+        wakeView.stop()
     }
 
     @available(*, unavailable)
@@ -194,6 +212,7 @@ final class SplashOpeningTerminalView: NSView {
         }
         contentView.frame = bounds
         contentView.needsDisplay = true
+        wakeView.frame = bounds
     }
 }
 
@@ -500,7 +519,14 @@ final class ImmersiveBackdropContainerView: NSView {
         }
     }
 
+    /// Plays the intro's first part in the opening terminal (``SplashOpeningTerminalView/startWake(at:)``).
+    func startOpeningTerminalWake(at beginTime: CFTimeInterval) {
+        guard !openingTerminalView.isHidden else { return }
+        openingTerminalView.startWake(at: beginTime)
+    }
+
     func setOpeningTerminalVisible(_ visible: Bool, animated: Bool) {
+        if !visible { openingTerminalView.stopWake() }
         if visible {
             openingTerminalView.isHidden = false
             if animated {
@@ -558,90 +584,6 @@ final class ImmersiveBackdropContainerView: NSView {
         CATransaction.setDisableActions(true)
         auroraView.layer?.opacity = Float(clamped)
         CATransaction.commit()
-    }
-}
-
-/// Pure AppKit / CoreGraphics studio backdrop for `ImmersiveLaunchCurtain` and `ImmersiveBackdropContainerView`.
-private final class SplashStudioBackdropNSView: NSView {
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
-    private var winRectCSS: CGRect
-
-    init(frame: NSRect, winRectCSS: CGRect) {
-        self.winRectCSS = winRectCSS
-        super.init(frame: frame)
-        wantsLayer = true
-        let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-        layer?.backgroundColor = studioDark.cgColor
-    }
-
-    func updateWinRectCSS(_ next: CGRect) {
-        guard winRectCSS != next else { return }
-        winRectCSS = next
-        needsDisplay = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let w = max(1, bounds.width)
-        let h = max(1, bounds.height)
-        let hasWin = winRectCSS.width > 300 && winRectCSS.height > 200
-        let keyCenterX = hasWin ? (winRectCSS.midX / w) : 0.5
-        let keyCenterY = hasWin ? max(0.18, (winRectCSS.minY - 24) / h) : 0.34
-
-        ctx.setFillColor(CGColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(bounds)
-
-        func drawRadial(stops: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)], center: CGPoint, startR: CGFloat, endR: CGFloat) {
-            let colors = stops.map { CGColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) } as CFArray // colour-allow: approved immersive onboarding studio palette
-            let locs = stops.map(\.4)
-            guard let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) else { return }
-            ctx.drawRadialGradient(grad, startCenter: center, startRadius: startR, endCenter: center, endRadius: endR, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
-
-        // Eased wide studio key light behind the upper bezel & cmux logo
-        drawRadial(
-            stops: [
-                (0.16, 0.28, 0.56, 0.24, 0.00), // colour-allow: approved immersive onboarding studio palette
-                (0.13, 0.23, 0.46, 0.16, 0.22), // colour-allow: approved immersive onboarding studio palette
-                (0.10, 0.17, 0.35, 0.09, 0.46), // colour-allow: approved immersive onboarding studio palette
-                (0.07, 0.11, 0.22, 0.04, 0.70), // colour-allow: approved immersive onboarding studio palette
-                (0.05, 0.07, 0.14, 0.012, 0.88), // colour-allow: approved immersive onboarding studio palette
-                (0.0, 0.0, 0.0, 0.0, 1.00),
-            ],
-            center: CGPoint(x: keyCenterX * w, y: keyCenterY * h),
-            startR: 20,
-            endR: max(w, h) * 0.62
-        )
-
-        // Cool-cyan floor wash behind the lower window shoulders
-        let floorY = hasWin ? min(0.86, (winRectCSS.maxY + 12) / h) : 0.76
-        drawRadial(
-            stops: [
-                (0.10, 0.34, 0.54, 0.11, 0.00), // colour-allow: approved immersive onboarding studio palette
-                (0.08, 0.22, 0.38, 0.05, 0.42), // colour-allow: approved immersive onboarding studio palette
-                (0.0, 0.0, 0.0, 0.0, 1.00),
-            ],
-            center: CGPoint(x: keyCenterX * w, y: floorY * h),
-            startR: 30,
-            endR: max(w, h) * 0.48
-        )
-
-        // Soft studio vignette anchoring attention to the center product stage
-        drawRadial(
-            stops: [
-                (0.0, 0.0, 0.0, 0.0, 0.45),
-                (0.0, 0.0, 0.0, 0.32, 0.82),
-                (0.0, 0.0, 0.0, 0.56, 1.00),
-            ],
-            center: CGPoint(x: w * 0.5, y: h * 0.5),
-            startR: min(w, h) * 0.25,
-            endR: hypot(w, h) * 0.58
-        )
     }
 }
 

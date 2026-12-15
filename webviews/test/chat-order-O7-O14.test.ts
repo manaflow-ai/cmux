@@ -96,6 +96,7 @@ function page() {
     };
     played.push(entry);
     return {
+      startTime: null,
       cancel() {
         entry.cancelled += 1;
       },
@@ -231,6 +232,31 @@ test("O8b: a row with its own entrance holds at no ink while a kept row slides t
   }
 });
 
+test("O8c: a composited live line waits at its drawn top for the reply to clear", () => {
+  const p = page();
+  p.draw("answer", "assistant", 320, 50);
+  p.draw(LIVE_THINKING, "thinking", 370, 22);
+  const capture = captureTurnEnd(p.thread, p.thread, [row("answer")], "chat")!;
+  p.thread.replaceChildren();
+  p.draw("answer", "assistant", 100, 50);
+  // TanStack places the next turn's live line with a transform. Its offsetTop stays zero.
+  const line = p.draw(LIVE_THINKING, "thinking", 0, 22, "acpmux-row--enter");
+  line.style.transform = "translateY(184.75px)";
+  line.getBoundingClientRect = () => new p.dom.window.DOMRect(0, 184.75, 100, line.offsetHeight);
+  const fold = playTurnEnd(p.thread, capture, "chat")!;
+  try {
+    const mine = p.played.filter((e) => e.node === line);
+    expect(translates(mine)).toHaveLength(0);
+    const hold = opacities(mine);
+    expect(hold).toHaveLength(1);
+    expect(hold[0]!.keyframes[0]!.opacity).toBe(0);
+    expect(hold[0]!.delay).toBeGreaterThan(0);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
 test("O9: a second turn end settles the first fold at once, then plays its own", () => {
   const p = page();
   const first = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
@@ -292,6 +318,34 @@ test("O10: a first frame that paints late re-arms the backstop from that frame; 
   }
 });
 
+test("O10b: early and pending row animations share the first paint with a later arrival", async () => {
+  const p = page();
+  const timeline = { currentTime: 100 };
+  Object.defineProperty(p.thread.ownerDocument, "timeline", { value: timeline });
+  const fold = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
+  try {
+    // A long commit ends before the browser resolves the initial animations' pending play tasks.
+    const initial = [...fold.animations];
+    expect(initial.length).toBeGreaterThan(1);
+    // The browser resolved one play task before a re-placement created the other moves.
+    initial[0]!.startTime = timeline.currentTime;
+    expect(initial.at(-1)!.startTime).toBeNull();
+    timeline.currentTime = 230;
+    p.runFrame();
+    timeline.currentTime += 20;
+    p.draw("next", "user", 184, 40);
+    await p.observed();
+    const later = [...fold.animations].filter((animation) => !initial.includes(animation));
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every((animation) => animation.startTime === timeline.currentTime)).toBe(true);
+    // The new fade joins 20 ms into the fold. A pending move would start only on the next frame.
+    expect(initial.every((animation) => animation.startTime === timeline.currentTime - 20)).toBe(true);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
 test("O11: a longer move found before the first frame flattens the curve and restarts the clock", async () => {
   const p = page();
   const capture = endOfTurn(p);
@@ -340,6 +394,28 @@ test("O12: a pass after the first frames joins on the running clock, part way in
     expect(joined.delay).toBeGreaterThanOrEqual(-110);
     expect(joined.easing).toBe(first.easing);
     expect(joined.duration).toBe(first.duration);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
+test("O12b: a placement during the reply fade does not replay a finished slide", async () => {
+  const p = page();
+  const timeline = { currentTime: 100 };
+  Object.defineProperty(p.thread.ownerDocument, "timeline", { value: timeline });
+  const fold = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
+  try {
+    p.runFrame();
+    const answer = p.thread.querySelector<HTMLElement>('[data-row-id="answer"]')!;
+    const slides = () => translates(p.played.filter((entry) => entry.node === answer));
+    const [move] = slides();
+    expect(move).toBeDefined();
+    // A later reply can still be fading after the kept rows have landed.
+    timeline.currentTime += move!.delay + move!.duration + 20;
+    answer.style.top = "144px";
+    await p.observed();
+    expect(slides()).toHaveLength(1);
   } finally {
     settleTurnEnd(p.thread, fold);
     p.dom.window.close();

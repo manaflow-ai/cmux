@@ -17,6 +17,9 @@ struct SessionClockDriver {
     let session: DaemonTerminalSession
     /// Whether the channel the session is on answers a ping now.
     var pingsAnswer: @MainActor () -> Bool = { true }
+    /// Whether the link's own ping, or the channel's second ping, is answered now (a session with
+    /// a ``TerminalLinkCheck``).
+    var linkAnswers: @MainActor () -> Bool = { true }
     /// Runs before each move, while the check waits on the clock (a test that feeds the channel
     /// between the check's looks).
     var beforeEachMove: @MainActor () async throws -> Void = {}
@@ -35,7 +38,14 @@ struct SessionClockDriver {
             let timeout = session.livenessPingTimeout
             let due = now.advanced(by: timeout)
             return clock.isSleeping(untilAll: [due, due]) ? timeout : nil
-        case .ping, nil:
+        case .link where !linkAnswers():
+            let wait = session.livenessLinkWait
+            let due = now.advanced(by: wait)
+            return clock.isSleeping(untilAll: [due, due]) ? wait : nil
+        case .grace:
+            let grace = session.livenessLinkGrace
+            return clock.isSleeping(until: now.advanced(by: grace)) ? grace : nil
+        case .ping, .link, nil:
             return nil
         }
     }

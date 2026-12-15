@@ -58,6 +58,7 @@ pub(crate) fn tools() -> Value {
                     "name": {"type": "string", "description": "A short name for it among your sub-sessions, e.g. \"tests\" (default: from the prompt)."},
                     "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the same agent as yours."},
                     "model": {"type": "string", "description": "The model. Default: the agent's default."},
+                    "effort": {"type": "string", "description": "Thinking effort supported by the chosen harness and model, e.g. low, medium or high. Default: the harness's default. Selects a separate session when fork is omitted; cannot be combined with fork: true."},
                     "cwd": {"type": "string", "description": "Absolute folder to work in (default: yours). An untrusted folder waits on a Trust / Not now card in your chat; Not now refuses (do not ask again)."},
                     "host": {"type": "string", "description": "This machine only. \"auto\" first checks this machine has room (free RAM, busy cores, disk, lane limit; as `cmux agent new --machine auto`) and the result's line says why (\"placed on ...\"); past its room it starts anyway with a warning. \"auto-build\" also requires a build machine, else refused. Default: unchecked."},
                     "fork": {"type": "boolean", "description": "Fork this chat with its history. Default for your own chat with history and fork support. Set false for a separate session. Giving a harness, model, effort, cwd or worktree selects a separate session when fork is omitted."},
@@ -66,18 +67,20 @@ pub(crate) fn tools() -> Value {
                 "required": ["prompt"]
             }
         },
-        // AutoCloud (`on: "auto"`) is behind the `labs.autoCloud` flag, not ready for launch: the
-        // tool offers local and cloud; the daemon refuses auto while the flag is off.
+        // AutoCloud (`on: "auto"`) is a normal Cloud placement choice. The tool offers local,
+        // cloud and auto when the daemon has Cloud placement available.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",
+            "description": "Move this chat to a paired Mac/SSH peer, auto, local, or cloud while keeping its view stitched. Carries edits by default; never copies OAuth tokens.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
-                    "reason": {"type": "string", "description": "One line on why, logged with the move."}
-                },
-                "required": ["on"]
+                    "target": {"type": "string", "description": "Peer machine, auto, local, or cloud."},
+                    "on": {"type": "string", "description": "Alias for target."},
+                    "from": {"type": "string", "description": "Source peer when pulling back."},
+                    "dryRun": {"type": "boolean", "description": "Preflight only without moving."},
+                    "reason": {"type": "string", "description": "One line on why."}
+                }
             }
         },
         {
@@ -373,8 +376,20 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
             Err(e) => refusal(e),
         },
         "move_chat" => {
+            let uses_peer_or_preflight = args.get("target").is_some()
+                || args.get("from").is_some()
+                || args.get("dryRun").and_then(Value::as_bool) == Some(true)
+                || args
+                    .get("on")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| crate::chat_place::Place::parse(v).is_none());
+            if uses_peer_or_preflight {
+                return crate::acpmux_mcp::start::move_chat::call_for_session(session, &args).await;
+            }
             let Some(to) = args["on"].as_str().and_then(crate::chat_place::Place::parse) else {
-                return error_result("on takes local or cloud".to_owned());
+                return error_result(
+                    "target (or on) takes a peer machine, local, cloud or auto".to_owned(),
+                );
             };
             let r = crate::chat_place::move_now(session, to).await;
             if r["status"] == "moved" {

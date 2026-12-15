@@ -58,7 +58,6 @@ final class AgentPaneBootPaint {
     /// The page starts over (a spare taken for a chat). Whether a picture stands under it is the view's to say.
     func reset() {
         painted = false
-        waiters = []
     }
 
     /// Runs the waits in the order they were asked, as one list did: all of them, or (`shown` false, the boot frame

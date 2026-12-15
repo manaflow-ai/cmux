@@ -17,13 +17,21 @@ fn is_blank(line: &str) -> bool {
     line.trim_matches(is_space).is_empty()
 }
 
+#[inline]
+fn has_http_scheme(url: &str) -> bool {
+    url.get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        || url
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+}
+
 /// The http(s) URL a line consists of (surrounding spaces allowed), else
 /// None. Trailing sentence punctuation means the URL ends a sentence (the
 /// link detector stops before it), so such a line is text.
 pub fn sole_url(line: &str) -> Option<&str> {
     let url = line.trim_matches(is_space);
-    let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    if !(scheme.starts_with("https://") || scheme.starts_with("http://")) {
+    if !has_http_scheme(url) {
         return None;
     }
     if url
@@ -49,9 +57,7 @@ pub fn url_tokens(text: &str) -> impl Iterator<Item = &str> {
         let token = token.trim_start_matches(['(', '<', '[', '{', '"', '\'']);
         let token =
             token.trim_end_matches(['.', ',', ')', '!', '?', ';', ':', '>', ']', '}', '"', '\'']);
-        let scheme = token.get(..8).unwrap_or(token).to_ascii_lowercase();
-        let http = scheme.starts_with("https://") || scheme.starts_with("http://");
-        (http && valid_link_url(token)).then_some(token)
+        (has_http_scheme(token) && valid_link_url(token)).then_some(token)
     })
 }
 
@@ -128,4 +134,26 @@ fn split_with(text: &str, budget: usize, allow: &dyn Fn(&str) -> bool) -> (Vec<P
     }
     flush(&mut pending, &mut parts);
     (parts, cards)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_http_scheme, sole_url, url_tokens};
+
+    #[test]
+    fn http_scheme_check_is_case_insensitive_without_allocating() {
+        assert!(has_http_scheme("HTTPS://example.com"));
+        assert!(has_http_scheme("HTTP://example.com"));
+        assert!(!has_http_scheme("ftp://example.com"));
+        assert!(!has_http_scheme("http:/example.com"));
+    }
+
+    #[test]
+    fn url_token_detection_keeps_case_insensitive_schemes() {
+        assert_eq!(sole_url(" https://example.com "), Some("https://example.com"));
+        assert_eq!(
+            url_tokens("see http://example.com and ftp://example.com").collect::<Vec<_>>(),
+            vec!["http://example.com"]
+        );
+    }
 }
