@@ -6,9 +6,10 @@ import Foundation
 /// The transcript holds a window of the conversation (`ConversationStore.windowTrimThreshold`
 /// messages at most): the far side leaves memory and comes back as pages. The system's indicator
 /// shows the place in the rows held, so it moved and changed length whenever the window did. This
-/// one shows the place in the whole conversation the phone knows: `before` and `after` are how
-/// much of it lies above the screen's top edge and below its bottom edge
-/// (``ConversationScrollKnobModel``), and nothing here depends on which rows are held.
+/// one shows the place in the conversation as the reader has reached it since it opened, from
+/// the oldest message read so far to the newest: `before` and `after` are how much of that lies
+/// above the screen's top edge and below its bottom edge (``ConversationScrollKnobModel``), and
+/// nothing here depends on which rows are held.
 ///
 /// The bar is the system indicator's: as long as the screen's share of the conversation, never
 /// shorter than `shortest`, `pad` from each end of its track, and shorter against an end the
@@ -17,13 +18,13 @@ public struct ConversationScrollKnobGeometry: Equatable, Sendable {
     /// The conversation above the screen's top edge and below its bottom edge.
     public var before: CGFloat = 0
     public var after: CGFloat = 0
-    /// What the screen shows, and the whole conversation, in the same measure.
+    /// What the screen shows, and the conversation reached so far, in the same measure.
     public var visible: CGFloat = 0
     public var all: CGFloat = 0
     /// The track the bar runs in, top to bottom.
     public var track: CGFloat = 0
-    /// How far the content is pulled past an end, in points: negative past the conversation's
-    /// first message, positive past its newest.
+    /// How far the content is pulled past an end, in points: negative past the oldest message
+    /// reached, positive past the newest.
     public var over: CGFloat = 0
     /// The scroll view's room above and below the content (under the header and the composer),
     /// added up. The system indicator's length is the scroll view's whole height over the
@@ -53,7 +54,7 @@ public struct ConversationScrollKnobGeometry: Equatable, Sendable {
     /// The conversation is longer than the screen, and the track has room for a bar.
     public var scrolls: Bool { visible > 0 && range > 0.5 && track > Self.shortest + Self.pad * 2 }
 
-    /// The reader's place: 0 at the conversation's first message, 1 at its newest.
+    /// The reader's place: 0 at the oldest message reached, 1 at the newest.
     public var place: CGFloat { range > 0 ? min(max(before / range, 0), 1) : 0 }
 
     public var length: CGFloat {
@@ -62,7 +63,7 @@ public struct ConversationScrollKnobGeometry: Equatable, Sendable {
         return all > 0 ? min(max(Self.shortest, (track - Self.pad * 2) * (visible + margin) / (all + margin)), room) : Self.shortest
     }
 
-    /// How far the bar's top travels from the first message to the newest.
+    /// How far the bar's top travels from the oldest message reached to the newest.
     public var travel: CGFloat { max(0, track - Self.pad * 2 - length) }
 
     /// The bar: its top from the top of the track, and its length.
@@ -133,12 +134,12 @@ public struct ConversationScrollKnobWindow: Equatable, Sendable {
 
 /// One number a message, kept for a stretch of message numbers: 4 bytes each, with a sum for
 /// every 256 so a stretch adds up without reading each.
-public struct ConversationSeqWeights: Sendable, Equatable {
+public struct ConversationSeqWeights: Sendable {
     static let block = 256
     /// The number of `values[0]` (a multiple of `block`).
-    public private(set) var base = 0
+    private var base = 0
     /// NaN: nothing kept for that number.
-    public private(set) var values: [Float] = []
+    private var values: [Float] = []
     private var sums: [Double] = []
     private var counts: [Int32] = []
     /// Everything kept, added up, and how many.
@@ -146,20 +147,6 @@ public struct ConversationSeqWeights: Sendable, Equatable {
     public private(set) var count = 0
 
     public init() {}
-
-    /// Weights as ``values`` gave them, from `base` on.
-    public init(base: Int, values: [Float]) {
-        for (index, value) in values.enumerated() where !value.isNaN && value >= 0 {
-            self[base + index] = CGFloat(value)
-        }
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        let low = min(lhs.base, rhs.base), high = max(lhs.base + lhs.values.count, rhs.base + rhs.values.count)
-        for seq in low..<high where lhs[seq] != rhs[seq] { return false }
-        return true
-    }
 
     public subscript(seq: Int) -> CGFloat? {
         get {
@@ -247,21 +234,27 @@ public struct ConversationSeqWeights: Sendable, Equatable {
 
 /// How much of the conversation lies above and below the screen, for the scroll indicator.
 ///
-/// The phone knows a stretch of the conversation by number (`known`): what its history holds and
-/// what the window has held. The window is a part of it, and moves: its far side is let go, and
-/// pages come back from the phone's history or the server. The indicator may change only when the
-/// reader scrolls and when the stretch grows (a page nobody had before, a new message), so each
+/// The conversation counts as far as the reader has reached it since it opened (`known`, by
+/// message number): from the oldest message a window has held to the newest. It opens at the
+/// newest page, so the bar starts long; each older page the reader reaches adds to it, and the
+/// bar gets shorter and sits lower, as the system's does over content that grows at its top
+/// (Aziz, 2026-12-14: "in iMessage the indicator shrinks as I Scroll up to show an increased
+/// scroll capacity. This is what I want ours to be like. I don't want us to prematurely make the
+/// scroll indicator be a reflection of the list from the very top"). History the phone holds from
+/// an earlier run counts when it is reached, like a page from the server.
+///
+/// The window is a part of that stretch, and moves: its far side is let go, and pages come back
+/// from the phone's history or the server. The indicator may change only when the reader scrolls
+/// and when the stretch grows (an older page reached for the first time, a new message), so each
 /// message keeps one weight for as long as the conversation is open, whatever the window does:
 ///
 /// - A message first met in the window weighs its measured height: its block, with the date or
 ///   notice over it. A change of its height in place (a reply that streams, an edit) changes
 ///   the weight by as much, as the system's indicator follows the content.
-/// - A message the phone knows of but this screen has not measured (history from an earlier run,
-///   or what arrived below a reader far up in history) weighs what an earlier run measured for
-///   it (``restore(_:estimate:)``), else `estimate`: the mean measured height when the first such
-///   message was met. It keeps that weight when it is later measured: weighing it anew would
-///   move the indicator under a reader who did nothing. What it measured is kept for the next
-///   run (``stored()``).
+/// - A message known but never measured (what arrived below a reader far up in history) weighs
+///   `estimate`: the mean measured height when the first such message was met. It keeps that
+///   weight when it is later measured: weighing it anew would move the indicator under a reader
+///   who did nothing.
 ///
 /// The reader's place is the weight above the screen's top edge over the weight outside the
 /// screen; inside a block it runs evenly through the block's height. So it is exact at both
@@ -281,7 +274,7 @@ public struct ConversationScrollKnobModel: Sendable {
     }
 
     public let kind: Kind
-    /// The stretch of the conversation the phone knows, by message number.
+    /// The stretch of the conversation reached since it opened, by message number.
     public private(set) var known: ClosedRange<Int>?
     /// The window as last laid out.
     public private(set) var window = ConversationScrollKnobWindow()
@@ -289,9 +282,6 @@ public struct ConversationScrollKnobModel: Sendable {
     public private(set) var estimate: CGFloat?
     /// Each message's weight (`anchored`), or its height as last measured (`heights`).
     public private(set) var weights = ConversationSeqWeights()
-    /// `anchored`: what a message that weighs the estimate measured when it was held. Never
-    /// read for the indicator; kept for the next run (``stored()``).
-    private var measured = ConversationSeqWeights()
 
     /// The content under the newest acknowledged message (sends on their way, the typing row),
     /// as last seen at the conversation's end.
@@ -307,8 +297,6 @@ public struct ConversationScrollKnobModel: Sendable {
     /// `extent`: the padding above and below the window.
     private var padAbove: CGFloat = 0
     private var padBelow: CGFloat = 0
-    /// A stretch told before any window was laid out.
-    private var told: (oldest: Int?, newest: Int?) = (nil, nil)
 
     /// What a never-measured message weighs when nothing has been measured yet.
     static let fallbackEstimate: CGFloat = 80
@@ -322,42 +310,15 @@ public struct ConversationScrollKnobModel: Sendable {
 
     private var weighsBlocks: Bool { kind == .anchored }
 
-    /// The whole conversation, in the model's measure.
+    /// The conversation reached so far, in the model's measure.
     public var all: CGFloat {
         weighsBlocks && !marks.isEmpty ? (marks.last ?? 0) + trail : lead + window.contentHeight + trail
     }
 
-    /// What an earlier run measured, for messages this run has given no weight: they weigh that
-    /// from now on. A message already weighed keeps its weight. It changes the indicator where
-    /// such messages are known already, so the transcript tells it while the indicator is off
-    /// screen.
-    public mutating func restore(_ stored: ConversationSeqWeights, estimate: CGFloat?) {
-        guard kind == .anchored else { return }
-        if weights.count == 0 {
-            weights = stored
-        } else {
-            for (index, value) in stored.values.enumerated() where !value.isNaN && weights[stored.base + index] == nil {
-                weights[stored.base + index] = CGFloat(value)
-            }
-        }
-        if self.estimate == nil, let estimate, estimate > 0 { self.estimate = estimate }
-        derive()
-    }
-
-    /// What to keep for the next run: every message's weight, and for a message that weighs the
-    /// estimate, what it measured when it was held.
-    public func stored() -> ConversationSeqWeights {
-        guard measured.count > 0 else { return weights }
-        var all = weights
-        for (index, value) in measured.values.enumerated() where !value.isNaN && all[measured.base + index] == nil {
-            all[measured.base + index] = CGFloat(value)
-        }
-        return all
-    }
-
     /// What changed between two layouts, for the bench: `trim-older`, `trim-newer`,
-    /// `page-older-known`, `page-newer-known` (the window moved over messages known already),
-    /// `page-older-new`, `live` (messages nobody had), `in-place` (a row held changed height),
+    /// `page-older-known`, `page-newer-known` (the window moved over messages reached before),
+    /// `page-older-new` (an older page reached for the first time), `live` (messages nobody
+    /// had), `in-place` (a row held changed height),
     /// `jump` (another stretch), joined by `+`; empty when nothing did.
     public static func change(from previous: ConversationScrollKnobWindow, to next: ConversationScrollKnobWindow,
                               known: ClosedRange<Int>?) -> String {
@@ -385,25 +346,15 @@ public struct ConversationScrollKnobModel: Sendable {
         return names.joined(separator: "+")
     }
 
-    /// The phone knows the conversation from `oldest` (its history) to `newest` (messages that
-    /// arrived below a window far up in history). Never narrows the stretch.
-    public mutating func know(oldest: Int?, newest: Int?) {
-        guard let current = known else {
-            told.oldest = [told.oldest, oldest].compactMap { $0 }.min()
-            told.newest = [told.newest, newest].compactMap { $0 }.max()
-            return
-        }
-        var lower = current.lowerBound, upper = current.upperBound
-        if let oldest, oldest < lower, !window.holdsStart { lower = oldest }
-        if let newest, newest > upper, !window.holdsNewest { upper = newest }
-        guard lower != current.lowerBound || upper != current.upperBound else { return }
+    /// Messages up to `newest` arrived below a window far up in history: they are part of the
+    /// conversation. Never narrows the stretch.
+    public mutating func know(newest: Int) {
+        guard let current = known, newest > current.upperBound, !window.holdsNewest else { return }
         if kind == .extent, window.isUsable {
             // The padding for what was not known before, at the mean height of the rows held.
-            let row = window.held / CGFloat(window.seqs.count)
-            padAbove += row * CGFloat(current.lowerBound - lower)
-            padBelow += row * CGFloat(upper - current.upperBound)
+            padBelow += window.held / CGFloat(window.seqs.count) * CGFloat(newest - current.upperBound)
         }
-        known = lower...upper
+        known = current.lowerBound...newest
         derive()
     }
 
@@ -433,14 +384,6 @@ public struct ConversationScrollKnobModel: Sendable {
             if upper <= last { padBelow = 0 }
         }
         if next.holdsNewest { tail = max(0, next.contentHeight - (next.ends.last ?? 0)) }
-        if old == nil, told.oldest != nil || told.newest != nil {
-            let waiting = told
-            told = (nil, nil)
-            let before = known
-            know(oldest: waiting.oldest, newest: waiting.newest)
-            // (`know` derived.)
-            if known != before { return }
-        }
         derive()
     }
 
@@ -461,10 +404,10 @@ public struct ConversationScrollKnobModel: Sendable {
                 if abs(change) > 0.01, let kept = weights[seq] { weights[seq] = max(0, kept + change) }
             }
         }
-        // A page nobody had landed above the oldest message known: that message was measured as
-        // the transcript's first row, with what the transcript draws above its first row (a
-        // date), and is measured again now that it has its neighbour. The conversation grew in
-        // this layout, so the indicator may move.
+        // A page reached for the first time landed above the oldest message known: that message
+        // was measured as the transcript's first row, with what the transcript draws above its
+        // first row (a date), and is measured again now that it has its neighbour. The
+        // conversation reached grew in this layout, so the indicator may move.
         if previous.isUsable, let wasFirst = previous.seqs.first, let first = next.seqs.first, first < wasFirst,
            let old, wasFirst == old.lowerBound, weights[wasFirst] != nil {
             let index = next.index(from: wasFirst)
@@ -472,11 +415,8 @@ public struct ConversationScrollKnobModel: Sendable {
         }
         var before: Int?
         for (index, seq) in next.seqs.enumerated() {
-            if old?.contains(seq) != true {
-                weights[seq] = next.height(index..<index + 1)
-            } else if weights[seq] == nil, measured[seq] == nil {
-                measured[seq] = next.height(index..<index + 1)
-            }
+            // A message known already keeps what it weighs, the estimate too.
+            if old?.contains(seq) != true { weights[seq] = next.height(index..<index + 1) }
             if let before, seq - before > 1, seq - before <= Self.gapLimit {
                 // No message has these numbers: nothing where they were never met, and nothing
                 // where a measured message was (it is gone, and the content is shorter).
