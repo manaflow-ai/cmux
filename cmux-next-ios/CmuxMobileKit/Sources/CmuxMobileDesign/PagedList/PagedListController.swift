@@ -742,6 +742,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Rows
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
+        stale.remove(id)
         guard let item = items[id] else { return }
         let row = row
         if appearance == .insetGrouped {
@@ -1109,6 +1110,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // state replaces it: cheaper than reading the data source's snapshot back into a set.
         let edgeShown = loaded && showsEdge
         let newerEdgeShown = loaded && showsNewerEdge
+        let shownBefore = items
         items = next
         order = newOrder
         shape = newShape
@@ -1126,16 +1128,39 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
 
+        // The same sections in the same order, and no row that moved between them: only the sections
+        // whose rows changed go to the data source, each as a section snapshot, so an update costs the
+        // sections it touches rather than every row of the list (a whole snapshot of about 440 sections
+        // and 3,500 rows under the sections stress load was diffed on every change).
+        // A row that moved to another section goes in one whole snapshot: one section at a time, it
+        // would be in two sections between the two.
+        var touched: [(key: PagedListSectionKey, ids: [CellID])] = []
+        var bySection = loaded && !edgeChanged && !newerEdgeChanged && applied.count == keys.count
+            && zip(applied, keys).allSatisfy { $0.key == $1.key }
+        if bySection {
+            for (old, new) in zip(applied, keys) where old.ids != new.ids {
+                let had = Set(old.ids)
+                let movedIn = new.ids.contains { id in
+                    guard !had.contains(id) else { return false }
+                    if case .row(let rowID) = id { return shownBefore[rowID] != nil }
+                    return true
+                }
+                if movedIn { bySection = false; break }
+                touched.append(new)
+            }
+        }
         var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
-        for (key, ids) in keys {
-            snapshot.appendSections([key])
-            snapshot.appendItems(ids, toSection: key)
+        if !bySection {
+            for (key, ids) in keys {
+                snapshot.appendSections([key])
+                snapshot.appendItems(ids, toSection: key)
+            }
         }
         // A changed row was in the old `items`, so the last apply showed it.
         var reconfigure = changed
         if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, newerEdgeShown, newShowsNewerEdge { reconfigure.append(.newerEdge) }
-        snapshot.reconfigureItems(reconfigure)
+        if !bySection { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1155,8 +1180,30 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         keptStarts = nil
         PagedListTiming.add("pre", since: tPre)
         PagedListTiming.named["reconf", default: (0, 0, 0, 0)].count += reconfigure.count
+        PagedListTiming.named[bySection ? "bysec" : "whole", default: (0, 0, 0, 0)].count += 1
         let tA = PagedListTiming.now()
-        dataSource.apply(snapshot, animatingDifferences: false)
+        if bySection {
+            for (key, ids) in touched {
+                var section = NSDiffableDataSourceSectionSnapshot<CellID>()
+                section.append(ids)
+                dataSource.apply(section, to: key, animatingDifferences: false)
+            }
+            // A changed row on screen draws its new value now (the data source's reconfigure needs a
+            // whole snapshot); one in a cell made ahead of showing draws it as it shows, and one with
+            // no cell draws it when the cell is made.
+            for id in reconfigure {
+                guard case .row(let rowID) = id, let indexPath = dataSource.indexPath(for: id) else { continue }
+                if let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewCell & PagedListSizingView {
+                    configure(cell, rowID)
+                } else {
+                    stale.insert(rowID)
+                }
+            }
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+            stale.removeAll()
+        }
+        applied = keys
         let tB = PagedListTiming.now()
         PagedListTiming.applyNs += tB - tA
         keptStarts = nil
@@ -1232,6 +1279,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// The sections and cells the data source was last given (``update(sections:edge:newerEdge:)``).
+    private var applied: [(key: PagedListSectionKey, ids: [CellID])] = []
+    /// Rows that changed while their cell was off screen, which may hold a cell made ahead of
+    /// showing: it draws the new value when it shows.
+    private var stale = Set<Item.ID>()
 
     /// What the last update was given (``update(sections:edge:newerEdge:)`` skips the same again).
     private struct UpdateInput: Equatable {
@@ -1948,6 +2001,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self.pullToRefresh = nil
             collectionView.accessibilityRefresh = nil
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard !stale.isEmpty, case .row(let id)? = dataSource.itemIdentifier(for: indexPath), stale.contains(id),
+              let cell = cell as? UICollectionViewCell & PagedListSizingView else { return }
+        configure(cell, id)
     }
 
     // MARK: Prefetching
