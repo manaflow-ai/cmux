@@ -161,7 +161,8 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     if state == "missing":
                         required.unlink()
                     result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
-                    self.assertNotIn(result.returncode, (0, 47), state)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(target.read_text(), "local overlay")
                 if layout == "picker":
                     # Another ref skips the checkout, so the step is gated on the same ref condition
                     # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
@@ -193,6 +194,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         dmg.touch()
         (ci / "acpmux_soak.py").write_text('print("fixture soak")\n')
         # Keep the gate's real script path and arms. As on macOS, Python execs the app in place.
+        (ci / "frame-pacing").mkdir(parents=True)
         fixture["write_executable"](ci / "frame-pacing/console-session.sh", """#!PYTHON
 import os, sys
 from pathlib import Path
