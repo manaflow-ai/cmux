@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures (a sample repository's tour).
-// The first-open repo tour (repoTour/): when a new chat offers it, the prompt it sends, the
+// The repo tour (repoTour/): its prompt, the
 // ```cmux-tour fence a reply draws as a card, and the sent bubble that reads as one line.
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "../src/agent-session/acpmux/conversation/Markdown";
 import { MessageScopeContext } from "../src/agent-session/acpmux/chips/messageScope";
@@ -10,9 +10,6 @@ import { TourStartContext } from "../src/agent-session/acpmux/repoTour/tourBlock
 import { TourCard } from "../src/agent-session/acpmux/repoTour/TourCard";
 import {
   chipPath,
-  dismissTour,
-  isTourDismissed,
-  offersTour,
   parseTour,
   tourBubbleText,
   TOUR_ASK,
@@ -35,8 +32,6 @@ const tourJson = JSON.stringify({
     { title: "A fourth task", prompt: "Never drawn: a tour has three." },
   ],
 });
-
-afterEach(() => globalThis.localStorage?.clear());
 
 test("the prompt asks for one cmux-tour fence and caches it by HEAD under the git common folder", () => {
   expect(TOUR_PROMPT.startsWith(`${TOUR_ASK}\n`)).toBe(true);
@@ -70,44 +65,6 @@ test("chipPath leads a bare relative path with ./ and leaves the rest as written
   expect(chipPath("./src/")).toBe("./src/");
   expect(chipPath("/abs/x.ts")).toBe("/abs/x.ts");
   expect(chipPath("~/x.ts")).toBe("~/x.ts");
-});
-
-const base = {
-  cwd: "/Users/you/src/atlas-web",
-  local: true,
-  listed: true,
-  sessions: [{ sessionId: "s-other", cwd: "/Users/you/src/relay" }],
-  sessionId: "s-this",
-  dismissed: () => false,
-};
-
-test("a new chat offers the tour only in a project folder no other chat on this Mac has used", () => {
-  expect(offersTour(base)).toBe(true);
-  // This chat's own entry never makes its folder seen.
-  expect(offersTour({ ...base, sessions: [...base.sessions, { sessionId: "s-this", cwd: base.cwd }] })).toBe(true);
-  // Another chat used it (a trailing slash is the same folder).
-  expect(offersTour({ ...base, sessions: [{ sessionId: "s-old", cwd: `${base.cwd}/` }] })).toBe(false);
-  // A peer's or Cloud chat in a folder of the same path is not this Mac's.
-  expect(offersTour({ ...base, sessions: [{ sessionId: "s-peer", cwd: base.cwd, peer: "gpu-box" }] })).toBe(true);
-  expect(offersTour({ ...base, sessions: [{ sessionId: "s-cloud", cwd: base.cwd, hostKind: "cloud" }] })).toBe(true);
-});
-
-test("no offer before the daemon listed its chats, off this Mac, outside a project, or once dismissed", () => {
-  expect(offersTour({ ...base, listed: false })).toBe(false);
-  expect(offersTour({ ...base, local: false })).toBe(false);
-  expect(offersTour({ ...base, cwd: undefined })).toBe(false);
-  expect(offersTour({ ...base, cwd: "/Users/you" })).toBe(false);
-  expect(offersTour({ ...base, cwd: "/" })).toBe(false);
-  expect(offersTour({ ...base, cwd: "/Users/you/Library/Application Support/cmux/agent-home/abc" })).toBe(false);
-  expect(offersTour({ ...base, dismissed: (folder) => folder === base.cwd })).toBe(false);
-});
-
-test("Not now is kept per folder", () => {
-  if (!globalThis.localStorage) return;
-  expect(isTourDismissed("/Users/you/src/atlas-web")).toBe(false);
-  dismissTour("/Users/you/src/atlas-web/");
-  expect(isTourDismissed("/Users/you/src/atlas-web")).toBe(true);
-  expect(isTourDismissed("/Users/you/src/relay")).toBe(false);
 });
 
 test("the sent tour prompt reads as its first line; any other prompt is left alone", () => {

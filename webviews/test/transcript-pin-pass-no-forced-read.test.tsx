@@ -10,6 +10,7 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 import { openSettled } from "./support/openSettled";
+import { drawAnchoredList, drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -191,7 +192,7 @@ const streaming = (tokens: number) => [
 const NO_FORCED_READ =
   "a streamed token's placement pass reads the scroller only before it writes, and follows the bottom (%s list)";
 test.each(["shipped", "anchored"] as const)(NO_FORCED_READ, async (list) => {
-  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
+  const restoreList = list === "anchored" ? drawAnchoredList(dom.window) : drawShippedList(dom.window);
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (tokens: number) =>
     root.render(
@@ -243,7 +244,7 @@ test.each(["shipped", "anchored"] as const)(NO_FORCED_READ, async (list) => {
   } finally {
     scroller = undefined;
     await act(async () => root.unmount());
-    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+    restoreList();
   }
 });
 
@@ -253,7 +254,7 @@ test.each(["shipped", "anchored"] as const)(NO_FORCED_READ, async (list) => {
 test.each(["shipped", "anchored"] as const)(
   "a streamed snapshot that commits before the reader's scroll is heard keeps their scroll up (%s list)",
   async (list) => {
-    dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
+    const restoreList = list === "anchored" ? drawAnchoredList(dom.window) : drawShippedList(dom.window);
     const root = createRoot(dom.window.document.getElementById("root")!);
     const render = (tokens: number) =>
       root.render(
@@ -298,7 +299,7 @@ test.each(["shipped", "anchored"] as const)(
       expect(scrollerEnd(node) - node.scrollTop).toBeGreaterThan(119);
     } finally {
       await act(async () => root.unmount());
-      dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+      restoreList();
     }
   },
 );
@@ -309,7 +310,7 @@ test("a streamed chunk that changes no row's height: the anchored list's pass re
   // and finds nothing to do: no read of the scroller's offset or size (a forced layout after the
   // commit's own writes), no style write and no scroll write. The reply keeps its drawn height until
   // its row's observer reports another.
-  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", "1");
+  const restoreList = drawAnchoredList(dom.window);
   const root = createRoot(dom.window.document.getElementById("root")!);
   /// The reply with `words` more words on its last line: the same lines, so the same drawn height.
   const rows = (words: number) => {
@@ -355,6 +356,6 @@ test("a streamed chunk that changes no row's height: the anchored list's pass re
   } finally {
     scroller = undefined;
     await act(async () => root.unmount());
-    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+    restoreList();
   }
 });
