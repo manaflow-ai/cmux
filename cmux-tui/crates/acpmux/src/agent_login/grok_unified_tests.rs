@@ -8,8 +8,8 @@
 //! "we need to accept the permission in the cli or something before it fully works … the user
 //! doesn't know that, so grok just keeps going and continuing in the gui".
 
-use super::parse::{offer, page_hosts};
-use super::*;
+use super::super::parse::{offer, page_hosts};
+use super::super::*;
 
 /// `grok login --device-auth` on pipes (grok 2.0.15, macOS; its challenge and uuid replaced).
 const GROK_UNIFIED_PIPES: &str = "Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3DCHALLENGE%26uuid%3DUUID%26mode%3Dlogin%26redirectTarget%3Dcli%26surface%3Dgrok-build%26signInStarted%3D1&force_authkit=1\n\nWaiting for the sign-in to finish...\n";

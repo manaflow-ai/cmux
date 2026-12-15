@@ -79,6 +79,14 @@ pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
     out
 }
 
+/// Whether `name`, an entry of Grok's `auth.json`, names a login: grok 1.x's x.ai one
+/// (`https://auth.x.ai::<id>`) or Grok Build 2.x's Cursor one (`cursor::<id>`).
+pub fn grok_login_entry(name: &str) -> bool {
+    ["https://auth.x.ai::", "cursor::"]
+        .iter()
+        .any(|p| name.strip_prefix(p).is_some_and(|id| !id.is_empty()))
+}
+
 /// The longest link accepted.
 const MAX_URL: usize = 4096;
 
@@ -355,3 +363,7 @@ fn percent_decode(text: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "grok_unified_tests.rs"]
+mod grok_unified_tests;

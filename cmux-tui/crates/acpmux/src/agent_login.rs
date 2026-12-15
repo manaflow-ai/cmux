@@ -104,9 +104,6 @@ pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "agent_login/grok_unified_tests.rs"]
-mod grok_unified_tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
 /// `_acpmux/agent_login/*`.
@@ -813,11 +810,8 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
             let nonempty_string =
                 |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
             match agent {
-                // grok 1.x's x.ai login, or Grok Build 2.x's Cursor one (`cursor::<id>`).
                 Agent::Grok => fields.iter().any(|(name, entry)| {
-                    ["https://auth.x.ai::", "cursor::"]
-                        .iter()
-                        .any(|p| name.strip_prefix(p).is_some_and(|id| !id.is_empty()))
+                    parse::grok_login_entry(name)
                         && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
                             fields.get("refresh_token").is_some_and(nonempty_string)
                         })
