@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deleteMachine, heldByFamily, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
+import { deleteMachine, heldByFamily, PRODUCTION_FLAG, productionAllowed, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
 import { FAILED_JOURNEY_MS, SHORT_JOURNEY_MS } from "./cloud-journey.ts";
 
 const H = 3_600_000;
@@ -28,6 +28,15 @@ describe("stalePicks", () => {
   test("deleted, deleting, unknown statuses and rows without created_at are kept", () => {
     const rows = [row("x", "deleted", 99), row("y", "deleting", 99), row("z", "migrating", 99), { id: "w", status: "paused" }, { status: "paused", created_at: NOW - 99 * H }];
     expect(stalePicks(rows, NOW, DAY)).toEqual([]);
+  });
+
+  test("a Cloud v2 chat machine past the window goes even while something keeps waking it", () => {
+    // 2026-12-14: 13 cv2-m_* chat machines the hourly app-chat control left on the production probe account, each
+    // woken every few minutes (last_active fresh), so the idle rule kept them all while the account sat at 18 of 20.
+    const v2 = (id: string, ageH: number, workspace = `cv2-m_${id}`) => ({ ...row(id, "running", ageH, 0), workspace });
+    const ids = stalePicks([v2("old", 10), v2("young", 2), { ...v2("pausedv2", 9), status: "paused" }, v2("notv2", 10, "ws_1"), { ...v2("gone", 10), status: "deleting" }], NOW, 6 * H).map((p) => p.id);
+    expect(ids).toEqual(["old", "pausedv2"]);
+    expect(stalePicks([v2("old", 10)], NOW, 6 * H)[0].why).toContain("Cloud v2 chat machine");
   });
 
   test("on a shared team only the given creator's machines are picked", () => {
@@ -172,5 +181,20 @@ describe("held by name family", () => {
     expect(f).toEqual({ family: "cloud journey auto <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: 200, active_1h: 1 });
     const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: {}, families: [f], picks: [] }] });
     expect(md).toContain("| personal | cloud journey auto <tag> | 3 | running 2, paused 1 | 200 min | 1 |");
+  });
+});
+
+describe("production", () => {
+  const ci = { GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" };
+  test("is refused without the flag", () => {
+    expect(() => productionAllowed([], ci)).toThrow("out of scope");
+  });
+  test("is refused outside the probe account's environment", () => {
+    expect(() => productionAllowed([PRODUCTION_FLAG], {})).toThrow("cmux-next-cloud-journey");
+    expect(() => productionAllowed([PRODUCTION_FLAG], { ...ci, CMUX_SWEEP_ENVIRONMENT: "cmux-next-vm-image-dev" })).toThrow("cmux-next-cloud-journey");
+    expect(() => productionAllowed([PRODUCTION_FLAG], { ...ci, GITHUB_ACTIONS: undefined })).toThrow("cmux-next-cloud-journey");
+  });
+  test("runs for the probe account's environment with the flag", () => {
+    expect(() => productionAllowed([PRODUCTION_FLAG], ci)).not.toThrow();
   });
 });

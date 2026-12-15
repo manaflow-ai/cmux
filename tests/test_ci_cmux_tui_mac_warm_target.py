@@ -38,7 +38,10 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
-import git_fixture_env  # noqa: E402
+import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
+_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
 import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
@@ -79,9 +82,10 @@ class MacWarmTargetScript(unittest.TestCase):
 
     def run_script(self, command: str, runner: str, lto: str = "fat") -> str:
         self.github_env = self.tmp / f"github-env-{runner}"
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "RUNNER_NAME": runner,
-               "RUNNER_TEMP": str(self.tmp), "LTO": lto, "CMUX_TUI_MAC_WARM_ROOT": str(self.cache),
-               "GITHUB_ENV": str(self.github_env)}
+        env = git_fixture_env.fixture_env({
+            "PATH": os.environ["PATH"], "HOME": str(self.tmp), "RUNNER_NAME": runner,
+            "RUNNER_TEMP": str(self.tmp), "LTO": lto, "CMUX_TUI_MAC_WARM_ROOT": str(self.cache),
+            "GITHUB_ENV": str(self.github_env)})
         done = subprocess.run(["bash", str(self.repo / SCRIPT), command, TRIPLE], env=env,
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

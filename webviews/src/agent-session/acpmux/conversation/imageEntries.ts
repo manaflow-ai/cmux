@@ -31,12 +31,14 @@ let entryChars = 0;
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.
-const fileThumbnails = new Map<string, Promise<ImageEntry | undefined>>();
+const fileThumbnails = new Map<string, { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> }>();
 /// Measured sizes by acpmux id or source fingerprint; a size is a few bytes, so many are kept.
 const MAX_SIZES = 4096;
 const sizes = new Map<string, ImageSize>();
 /// Images that have drawn once (by fingerprint): they never fade in again.
 const drawn = new Set<string>();
+/// Sources decoded ahead (`decodeImage`), by fingerprint: a bubble drawing one uses `decoding="sync"`.
+const decodedSrcs = new Set<string>();
 /// Data URLs whose header names no size (an SVG, a format it does not read), so it is read once.
 const headless = new Set<string>();
 /// Bubbles showing a sent image not kept yet, by acpmux id: each is told the moment the image is
@@ -129,6 +131,18 @@ export function sentImageEntry(id: string): ImageEntry | undefined {
   return entry;
 }
 
+/// Keeps a sent image `id` when the composer already made its preview (e.g. a linked image's
+/// worker thumbnail), so the sent bubble draws it on its first frame with no placeholder or
+/// duplicate host read.
+export function keepSentImage(id: string, entry: ImageEntry): ImageEntry {
+  const current = entries.get(id);
+  if (current && current.src === entry.src) {
+    if (entry.size && !current.size) rememberImageSize({ id }, entry.size);
+    return current;
+  }
+  return keep(id, entry);
+}
+
 function keep(id: string, entry: ImageEntry): ImageEntry {
   const before = entries.get(id);
   if (before) {
@@ -162,6 +176,9 @@ export async function decodeImage(src: string): Promise<{ size?: ImageSize; deco
   } catch {
     return { size: header };
   }
+  const key = sourceKey(src);
+  decodedSrcs.add(key);
+  if (decodedSrcs.size > MAX_SIZES) decodedSrcs.delete(decodedSrcs.values().next().value!);
   const size =
     image.naturalWidth && image.naturalHeight ? { width: image.naturalWidth, height: image.naturalHeight } : header;
   return { size, decoded: true };
@@ -181,10 +198,12 @@ export function loadSentImage(
   if (inFlight) return inFlight;
   const load = (async () => {
     try {
-      const pendingThumb = fileThumbnails.get(id);
+      const pendingThumb = fileThumbnails.get(id)?.pending;
       if (pendingThumb) {
         const thumb = await pendingThumb;
         if (thumb) return thumb;
+        const primed = entries.get(id);
+        if (primed) return primed;
       }
       const src = await withAttachmentRetries(() => read(id));
       if (!src) return undefined;
@@ -214,16 +233,29 @@ export async function primeSentImages(attachments: readonly ComposerAttachment[]
       const preview = attachment[localImagePreview];
       if (preview && attachment.kind === "link" && attachment.path) {
         const id = `file:${attachment.path}`;
-        const pending: Promise<ImageEntry | undefined> = preview()
-          .then((thumb) =>
-            thumb && fileThumbnails.get(id) === pending
-              ? keep(id, { src: thumb.url, size: { width: thumb.width, height: thumb.height }, thumbnail: true })
-              : undefined,
-          )
-          .catch(() => undefined);
-        fileThumbnails.set(id, pending);
-        await pending;
-        if (fileThumbnails.get(id) === pending) fileThumbnails.delete(id);
+        const job = preview();
+        const existing = fileThumbnails.get(id);
+        if (existing?.job === job) {
+          await existing.pending;
+          return;
+        }
+        const entry: { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> } = {
+          job,
+          pending: job
+            .then((thumb) =>
+              thumb && fileThumbnails.get(id) === entry
+                ? keepSentImage(id, {
+                    src: thumb.url,
+                    size: { width: thumb.width, height: thumb.height },
+                    thumbnail: true,
+                  })
+                : undefined,
+            )
+            .catch(() => undefined),
+        };
+        fileThumbnails.set(id, entry);
+        await entry.pending;
+        if (fileThumbnails.get(id) === entry) fileThumbnails.delete(id);
         return;
       }
       if (!digest || attachment.kind !== "image" || !attachment.data) return;
@@ -263,15 +295,33 @@ export async function primeSentImages(attachments: readonly ComposerAttachment[]
 /// video's frame, a preview sent as its original's link) keeps no `src` and is read by its id,
 /// which always draws its own bytes.
 export function withSentShapes<
-  Image extends { id: string; mimeType: string; name?: string; width?: number; height?: number; src?: string },
->(named: readonly Image[], sent: readonly { mimeType: string; name?: string; src?: string }[] | undefined): Image[] {
+  Image extends {
+    id: string;
+    attachmentId?: string;
+    mimeType: string;
+    name?: string;
+    width?: number;
+    height?: number;
+    src?: string;
+  },
+>(
+  named: readonly Image[],
+  sent: readonly { attachmentId?: string; mimeType: string; name?: string; src?: string }[] | undefined,
+): Image[] {
   // A queued send has no pane row left to pair with (`sent` is undefined or empty), but its bytes
   // are primed by id at send: the id match still gives the echo its bytes and shape.
   return matchSentImages(named, sent ?? []).map((match, index) => {
     const image = named[index]!;
     if (!match) return image;
     const size = image.width && image.height ? undefined : knownImageSize(match.src);
-    return { ...image, src: match.src, ...(size && { width: size.width, height: size.height }) };
+    const attachmentId =
+      image.attachmentId ?? (match.sent !== undefined ? sent?.[match.sent]?.attachmentId : undefined);
+    return {
+      ...image,
+      ...(attachmentId && { attachmentId }),
+      src: match.src,
+      ...(size && { width: size.width, height: size.height }),
+    };
   });
 }
 
@@ -360,7 +410,7 @@ export type StableImage = {
 };
 
 /// How long a sent image's slot waits for its read before it says the image failed: no slot waits
-/// forever (Leo, 2026-11-22, on tiles that only spun: "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE
+/// forever (Leo, 2026-11-22, on tiles that only spun: "What is this situation man with these
 /// ATTACHMENTS!?").
 export const IMAGE_READ_MS = 15_000;
 
@@ -458,7 +508,7 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
     ...(size && { width: size.width, height: size.height }),
     status,
     fresh: fade.current?.fresh ?? true,
-    decoded: entry?.decoded === true || (src !== undefined && hasDrawn(src)),
+    decoded: entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src)))),
     onLoad,
     retry: () => {
       setLoaded(undefined);
@@ -476,6 +526,7 @@ export function clearImageEntries(): void {
   fileThumbnails.clear();
   sizes.clear();
   drawn.clear();
+  decodedSrcs.clear();
   headless.clear();
   digested.clear();
 }

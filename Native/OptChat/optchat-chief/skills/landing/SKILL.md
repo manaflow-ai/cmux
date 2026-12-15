@@ -10,9 +10,10 @@ Work is done when it is on the branch it was meant for, not when a pull
 request is open. This is how to get it there without waiting on things that
 do not matter, and without merging what does.
 
-Only for a pull request you opened, when the task or the person asked for a
-pull request or a merge. Someone else's pull request is theirs: never push to
-it or merge it unasked; comment or tell the person instead.
+Only for a pull request you opened, and a merge only when the person's
+rules say that kind of pull request may merge (a pull request they asked for
+is not a merge they asked for). Someone else's pull request is theirs: never
+push to it, comment on it or merge it unasked; tell the person instead.
 
 ## 1. Merge on green, pinned
 
@@ -41,8 +42,8 @@ Does not block (say it in one line, then merge):
 - A check failing the same way on the base branch.
 - A check no runner picked up for a long time, when the branch rules do not
   require it.
-- Style and nice-to-have review notes: merge, then make them a follow-up issue
-  or pull request.
+- Style and nice-to-have review notes: merge, then list them for the person
+  (a follow-up issue or pull request only when their rules say so).
 
 ## 3. Never
 
@@ -52,6 +53,6 @@ Does not block (say it in one line, then merge):
 
 ## 4. After the merge
 
-- Report the merge commit as a link (`[abc1234](https://github.com/OWNER/REPO/commit/SHA)`).
+- Report the merge commit as a link named for the work (`[the merge](https://github.com/OWNER/REPO/commit/SHA)`).
 - Delete your branch and remove your worktree.
 - Your merge broke the base branch: revert it or fix it forward yourself, the same day.

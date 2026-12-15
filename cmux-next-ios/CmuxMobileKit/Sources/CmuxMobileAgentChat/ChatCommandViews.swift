@@ -1,7 +1,8 @@
 #if os(iOS)
+import struct CmuxMobileModel.AgentChatStart
+import struct CmuxMobileModel.AgentHarnessChoice
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileDesign
-import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -20,13 +21,29 @@ public struct AgentChatTabActions {
     /// showing it, else a new one) that comes to the front: the who-else card's session chips. The
     /// tab owner says why when it can't. Nil: chips don't open.
     public var openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)?
+    /// Fork Conversation…: the tab's question of where the copy opens (beside the chat, a new tab,
+    /// a new workspace), as its menu asks. Nil: the composer's picker has no Fork row.
+    public var forkTo: (@MainActor () -> Void)?
+    /// A new agent chat on `start`'s agent and model beside this one, which comes to the front: a
+    /// started chat's picker pick of another agent's model, as the Mac's `chat.new {harness}`. Nil:
+    /// the picker lists the chat's own agent only.
+    public var newChat: (@MainActor (_ start: AgentChatStart) -> Void)?
+    /// The Mac's agents with their models for a started chat's picker: the last kept at once, then
+    /// the Mac's answer. Nil: none read.
+    public var agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)?
 
     public init(fork: @escaping @MainActor () async -> Void,
                 editAndResend: @escaping @MainActor (_ throughSeq: Int, _ prompt: String) async -> Bool,
-                openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil) {
+                openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil,
+                forkTo: (@MainActor () -> Void)? = nil,
+                newChat: (@MainActor (_ start: AgentChatStart) -> Void)? = nil,
+                agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)? = nil) {
         self.fork = fork
         self.editAndResend = editAndResend
         self.openSession = openSession
+        self.forkTo = forkTo
+        self.newChat = newChat
+        self.agents = agents
     }
 }
 
@@ -63,7 +80,8 @@ struct EarlierPromptEditSheet: View {
                     TextEditor(text: $text)
                         .font(.body)
                         .frame(minHeight: 160)
-                        // Prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                        // Prompts are code-like: no autocorrect, no capitals (full verify D5).
+                        .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)
                         .accessibilityLabel("Message")
@@ -85,7 +103,7 @@ struct EarlierPromptEditSheet: View {
                 }
             }
             .overlay {
-                if sending { CmuxSpinner().controlSize(.large) }
+                if sending { CmuxSpinner(role: .page).controlSize(.large) }
             }
         }
         .presentationDetents([.medium, .large])
@@ -110,21 +128,12 @@ struct SessionStatusSheet: View {
     let store: AgentChatStore
     @State private var load: Load = .loading
     @State private var copied: String?
-    @State private var autoRetry = AutoRetry()
     @Environment(\.dismiss) private var dismiss
 
     enum Load: Equatable {
         case loading
         case loaded(AgentSessionStatus)
-        /// The chat has no status (deterministic): said once, not retried.
-        case unavailable(String)
-        /// A transient failure (the link dropped): retried on its own.
         case failed(String)
-
-        var isFailed: Bool {
-            if case .failed = self { return true }
-            return false
-        }
     }
 
     var body: some View {
@@ -132,49 +141,39 @@ struct SessionStatusSheet: View {
             Group {
                 switch load {
                 case .loading:
-                    CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .unavailable(let message):
+                    CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .failed(let message):
                     ContentUnavailableView {
                         Label("Status is unavailable", systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(message)
-                    }
-                case .failed(let message):
-                    // Read again on its own (AutoRetry): the spinner stays, then one quiet line.
-                    if autoRetry.isQuietLineShown {
-                        ContentUnavailableView {
-                            Label("Status is unavailable", systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(message)
-                        } actions: {
-                            AutoRetryQuietLine(autoRetry)
-                        }
-                    } else {
-                        CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } actions: {
+                        // read() swaps this view for the spinner first; keep it out of the button's task.
+                        RetryButton("Try Again") { Task { await read() } }
                     }
                 case .loaded(let status):
                     List {
                         Section(status.harness) {
                             ForEach(status.fields) { field in
-                                LabeledContent(field.label) {
-                                    SelectableText(copied == field.label ? String(localized: "Copied") : field.value,
-                                                   color: .secondaryLabel)
-                                        .multilineTextAlignment(.trailing)
-                                        .lineLimit(3)
-                                }
-                                .contentShape(.rect)
-                                .onTapGesture {
+                                Button {
                                     UIPasteboard.general.string = field.value
                                     copied = field.label
+                                } label: {
+                                    LabeledContent(field.label) {
+                                        Text(copied == field.label ? String(localized: "Copied") : field.value)
+                                            .multilineTextAlignment(.trailing)
+                                            .lineLimit(3)
+                                            .textSelection(.enabled)
+                                    }
                                 }
-                                .accessibilityAddTraits(.isButton)
+                                .tint(.primary)
                                 .accessibilityLabel(Text("\(field.label), \(field.value)"))
                                 .accessibilityHint("Copies the value")
                                 .accessibilityIdentifier("chat.status.\(field.label)")
                             }
                         }
                     }
-                    .cmuxMobileSensoryFeedback(.success, trigger: copied)
+                    .sensoryFeedback(.success, trigger: copied)
                 }
             }
             .navigationTitle("Session Status")
@@ -195,19 +194,14 @@ struct SessionStatusSheet: View {
         }
         .presentationDetents([.medium, .large])
         .task { await read() }
-        .autoRetry(autoRetry, failing: load.isFailed) { await read() }
     }
 
-    /// Keeps the failed state (its spinner) while it reads again, so a retry never flashes.
     private func read() async {
+        load = .loading
         do {
             load = .loaded(try await store.source.sessionStatus())
-        } catch let error as AgentFeatureUnavailable where !store.source.isOffline {
-            // The Mac answered no (or the chat has no status): said once. A dropped link
-            // (`isOffline`) falls through to `.failed`, which reads again on its own.
-            load = .unavailable(error.message)
         } catch {
-            load = .failed(UserFacingError.message(error, fallback: "Couldn't read the session status."))
+            load = .failed(UserFacingError.message(error, fallback: "Couldn't read the session status. Try again."))
         }
     }
 }

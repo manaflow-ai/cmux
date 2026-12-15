@@ -68,13 +68,19 @@ nonisolated extension SidebarSection {
     /// place by index: binding each node and workspace (`for workspace in`) copied the structs, retaining every
     /// field, and cost twice the walk (11,000 rows: 2.7 ms against 1.2 ms, hang-watch b802606168).
     static func lists(_ sections: [SidebarSection], outside members: Set<String>) -> Bool {
+        lists(sections) { !members.contains($0) }
+    }
+
+    /// Whether `sections` list a workspace whose id `matches`, loose or in a group: the same in-place walk as
+    /// `lists(_:outside:)`, so a pass that would drop nothing can return its input without copying it.
+    static func lists(_ sections: [SidebarSection], where matches: (String) -> Bool) -> Bool {
         for s in sections.indices {
             for n in sections[s].nodes.indices {
                 switch sections[s].nodes[n] {
                 case let .workspace(workspace):
-                    if !members.contains(workspace.id.rawValue) { return true }
+                    if matches(workspace.id.rawValue) { return true }
                 case let .group(group):
-                    for w in group.workspaces.indices where !members.contains(group.workspaces[w].id.rawValue) { return true }
+                    for w in group.workspaces.indices where matches(group.workspaces[w].id.rawValue) { return true }
                 case .item:
                     break
                 }
@@ -100,6 +106,8 @@ nonisolated extension SidebarSection {
     /// (daemons without the sidebar document). No pinned workspace, no Pinned section.
     public static func pinnedFirst(_ sections: [SidebarSection], pinned: Set<String>) -> [SidebarSection] {
         let sections = sections.map(\.pinnedGroupsFirst)
+        // Most passes pin nothing in these rows: answer that by an in-place walk, not by flattening every row.
+        guard !pinned.isEmpty, lists(sections, where: pinned.contains) else { return sections }
         let moving = sections.flatMap(\.workspaces).filter { pinned.contains($0.id.rawValue) }
         guard !moving.isEmpty else { return sections }
         var result = sections.map { section in
@@ -139,8 +147,11 @@ nonisolated extension SidebarSection {
     /// `sections` without the `hidden` workspaces (those the sidebar's top
     /// region shows as tiles or top rows). Groups stay, like `pinnedFirst`.
     public static func hiding(_ sections: [SidebarSection], workspaces hidden: Set<String>) -> [SidebarSection] {
-        guard !hidden.isEmpty else { return sections }
+        // The top region usually hides rows of other windows or none of these: nothing to drop, return the same
+        // storage instead of rebuilding every section and group (hang-watch b802606168's regrowth, sibling of `filter`).
+        guard !hidden.isEmpty, lists(sections, where: hidden.contains) else { return sections }
         return sections.map { section in
+            guard lists([section], where: hidden.contains) else { return section }
             var section = section
             section.nodes = section.nodes.compactMap { node in
                 switch node {

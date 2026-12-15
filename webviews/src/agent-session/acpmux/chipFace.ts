@@ -4,6 +4,13 @@
 // provider, read off its id (never its display name, which a live list may shorten, and never the
 // harness that runs it: a Codex harness behind a router runs Opus, and Opus is Claude's). Only a chip
 // that names no model (a harness still starting, the bare harness name) draws its harness's mark.
+// The person, 2026-12-13, on an OpenCode chat drawn with only Claude's logo: "this should show the model
+// harness. if im using opencode it should show the opencode logo and then model picker please"; and
+// 2026-12-14, on a Grok chat drawn with Grok's logo and Claude's: "there should not be two model pickers
+// here please fix this". So the chip draws one logo: the harness that runs the model when another brand
+// makes it (OpenCode, Antigravity, Grok on Opus), else the model's own provider (Claude Code on Opus).
+import { agentBrand } from "../shared/agentBrand";
+import { providerMarkId } from "../shared/harnessIcons";
 
 declare const chipFaceBrand: unique symbol;
 
@@ -51,20 +58,29 @@ function markOf(raw: string): string | undefined {
   if (/^(?:meta|meta-llama|llama|muse)(?:$|-)/.test(id)) return "meta";
   if (/^(?:xai|x-ai|grok)(?:$|-)/.test(id)) return "grok";
   if (/^(?:moonshotai|moonshot|kimi)(?:$|-)/.test(id)) return "kimi";
+  // The model cmux includes with a plan draws cmux's mark, as its picker entry does (cloudV2Inference.ts
+  // INCLUDED_MARK). Never a bare id: a person's own harness may carry it (shared/harnessIcons.ts providerMarkId).
+  if (/^particle(?:$|-)/.test(id)) return providerMarkId("cmux");
   return undefined;
 }
 
-/// The face of a chip that names `model` as `name`. Its logo is the model's provider; only a model
-/// no known provider makes takes `harnessMark` (it is that harness's own model).
+/// The face of a chip that names `model` as `name`. Its one logo is `harnessMark` when another brand
+/// makes the model, else the model's provider; a model no known provider makes takes `harnessMark`.
 export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
+  const provider = providerMark(model);
   return {
-    mark: providerMark(model) ?? harnessMark,
+    mark: provider && !(harnessMark && !sameBrand(provider, harnessMark)) ? provider : harnessMark,
     name,
     model,
     ...(detail.detail ? { detail: detail.detail } : {}),
     ...(detail.detailShort && detail.detailShort !== detail.detail ? { detailShort: detail.detailShort } : {}),
     ...(detail.detail && detail.detailUnfit ? { detailUnfit: detail.detailUnfit } : {}),
   } as ChipFace;
+}
+
+/// Whether two marks draw one logo: Codex's mark is OpenAI's, a router profile's its family's.
+function sameBrand(a: string, b: string): boolean {
+  return a === b || (agentBrand(a) ?? a) === (agentBrand(b) ?? b);
 }
 
 /// The face of a chip that names no model, only a harness (or a step of its setup): its mark.

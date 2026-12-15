@@ -1,7 +1,9 @@
+import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
+import CmuxNextFirstPartyPages
 public import Foundation
 import os
 
@@ -91,7 +93,7 @@ extension DaemonService {
             let health = DaemonHealthSink()
             guard let launcher = try? DaemonLauncher.forApp(build: launch.build,
                                                     terminalEnvironment: terminalEnvironment,
-                                                    daemonEnvironment: firstPartyAppsEnvironment,
+                                                    daemonEnvironment: daemonEnvironment(build: launch.build),
                                                     webSocketPageOrigins: pageOrigins, health: health), !Task.isCancelled else { return nil }
             return DaemonPrestart(launcher: launcher, configuration: launcher.handingOffIncompatibleOwners(localConfiguration(
                 terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
@@ -100,12 +102,16 @@ extension DaemonService {
         }
     }
 
+    nonisolated static func daemonEnvironment(build: BuildIdentity) -> [String: String] {
+        firstPartyAppsEnvironment.merging(AcpmuxEnvironment.daemonRouteEnvironment(build: build)) { _, route in route }
+    }
+
     /// What the local daemon's supervisor needs from this app at launch: the
     /// first-party app packages shipped in the app bundle (its default apps) and the App Store
     /// packages in `AppPlatform/store` (`CMUX_APPS_DIRS`). The daemon puts cmux's own store apps
     /// (`cmux/` ids: the clock, weather, calendar and to-do widgets) on Discover and the SDK samples
     /// on the developers-only Examples shelf (apps/store.rs `Shelf`; Leo, 2026-11-16: "stop shipping
-    /// these into the app store if they're f***ing busted").
+    /// these into the app store if they're busted").
     /// Also the page bundle the daemon serves on its loopback listener (`CMUX_TUI_PAGES_DIR`,
     /// cmux-tui spec/transports.md "App listener and page files").
     /// Plus the app's diagnostic launch knobs under the daemon's names (``DaemonDiagnosticKnobs``).

@@ -112,6 +112,31 @@ class TimedSwapper(rl.Swapper):
         return result
 
 
+def exec_policy_state() -> dict:
+    """What decides whether macOS scans a new executable on its first run, for this process tree: the host's
+    macOS version, DevToolsSecurity's state, and the commands above this one. The same 525 MB daemon build paid
+    2787 ms on its first exec on one fleet Mac (step 198bf49d) and 20 ms on another (step de9e81b2): a host whose
+    tree is not a Developer Tool shows up in the DLC-FIRST-EXEC line with these beside its numbers."""
+    def out(argv: list[str]) -> str:
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+            return (r.stdout + r.stderr).strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"{type(error).__name__}"
+    status = out(["/usr/sbin/DevToolsSecurity", "-status"]).lower()
+    chain, pid = [], os.getpid()
+    while pid > 1 and len(chain) < 12:
+        line = out(["ps", "-o", "ppid=,comm=", "-p", str(pid)])
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            break
+        chain.append(Path(parts[1]).name)
+        pid = int(parts[0])
+    return {"host_os": out(["sw_vers", "-productVersion"]),
+            "devtools_security": "enabled" if "enabled" in status else ("disabled" if "disabled" in status else status[-80:]),
+            "process_chain": chain}
+
+
 def first_exec_probe(binary: Path, folder: Path) -> dict:
     """ms of `BINARY --version` on a fresh copy (first, then second run), and on a `strip -S` copy; sizes in bytes;
     the Mach-O segment sizes from `size -m` on macOS. Errors are kept in the result, never raised."""
@@ -140,6 +165,11 @@ def first_exec_probe(binary: Path, folder: Path) -> dict:
         else:
             result["strip_error"] = (res.stderr or res.stdout).strip()[-300:]
         if sys.platform == "darwin":
+            result.update(exec_policy_state())
+            # com.apple.provenance or com.apple.quarantine on the build makes its first exec an assessment.
+            for key, path in (("xattrs", binary), ("copy_xattrs", copy)):
+                names = subprocess.run(["xattr", str(path)], capture_output=True, text=True, timeout=30).stdout
+                result[key] = names.split()
             seg = subprocess.run(["size", "-m", str(binary)], capture_output=True, text=True, timeout=60).stdout
             result["segments"] = {m.group(1): int(m.group(2))
                                   for m in re.finditer(r"^Segment (\S+): (\d+)", seg, re.M)}

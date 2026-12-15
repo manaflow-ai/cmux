@@ -36,6 +36,19 @@ extension TabStripView: TitlebarPressDeciding {
         return x - cell.frame.minX < metrics.pillFrame(slotWidth: cell.frame.width, height: cell.frame.height).width ? .strip : .empty
     }
 
+    /// Room past + and its chooser while the strip is the window's titlebar, on top of the end gap: a crowded top row
+    /// still leaves the window a grab area after the chevron, 50 pt to the window's edge at Default (end gap included).
+    /// A lower strip keeps only its end gap. After a field in the row (the compact address bar layout) the page's
+    /// buttons follow the strip, and 41 pt of nothing between + and them read as a hole (Lucas 2026-12-04: "make this
+    /// space a bit less empty"): the room is 16 pt there, 30 pt from the chevron to the first button at Default.
+    /// Only the pane that touches the window's trailing edge keeps it (Leo 2026-12-09: "i think we can just only do that
+    /// for the rightmost pane"): another pane's top right buttons sit beside the next pane, not the window's edge, so its
+    /// tabs take that room before they shrink or scroll. Its empty strip space past + still drags the window.
+    var titlebarTrailingRoom: CGFloat {
+        guard actsAsTitlebar, touchesWindowTrailingEdge else { return 0 }
+        return Metrics.scale(PaneTabRowFieldRow.followsField(self) ? 16 : 41).rounded()
+    }
+
     /// Whether a press at `point` (strip coordinates) is the window's: empty strip space while the strip is the
     /// top row's titlebar. The strip leaves that press alone; the window moves or runs its double-click action.
     func pressIsTitlebar(at point: CGPoint) -> Bool {

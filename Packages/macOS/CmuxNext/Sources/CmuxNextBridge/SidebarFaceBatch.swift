@@ -241,7 +241,7 @@ public final class SidebarFaceBatch {
     /// Maps every row of the batch in one call. Nil when the rules could not read the request.
     func run() -> Reply? {
         BridgeByteMeter.record("sidebar.faceRows", sent: sentBytes, received: 0)
-        let reply: UnsafePointer<CmuxSidebarFaceReply>? = workspaces.withUnsafeBufferPointer { workspaces in
+        let reply: UnsafePointer<CmuxSidebarFaceReply>? = bridgeCall("sidebar.faceRows") { workspaces.withUnsafeBufferPointer { workspaces in
             panes.withUnsafeBufferPointer { panes in
                 faceTabs.withUnsafeBufferPointer { tabs in
                     entries.withUnsafeBufferPointer { entries in
@@ -263,7 +263,7 @@ public final class SidebarFaceBatch {
                     }
                 }
             }
-        }
+        } }
         guard let reply, reply.pointee.ok != 0, Int(reply.pointee.face_count) == workspaces.count else { return nil }
         return Reply(reply: reply.pointee)
     }

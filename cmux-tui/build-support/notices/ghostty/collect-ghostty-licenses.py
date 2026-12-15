@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -110,16 +111,25 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
 def license_files(root: Path) -> list[Path]:
+    # Most package files are source files, not licenses. Filter their names
+    # before allocating Path objects, and never descend into excluded .git
+    # directories. Keep rglob's non-recursion into directory symlinks, the
+    # regular-file and byte-limit checks, and deterministic relative ordering.
+    if ".git" in root.parts or not root.is_dir():
+        return []
     result: list[Path] = []
-    for path in root.rglob("*"):
-        if (
-            path.is_file()
-            and ".git" not in path.parts
-            and LICENSE_NAME.match(path.name)
-            and path.stat().st_size <= MAX_LICENSE_BYTES
-        ):
-            result.append(path)
+    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        for name in files:
+            if LICENSE_NAME.match(name):
+                path = Path(directory) / name
+                if path.is_file() and path.stat().st_size <= MAX_LICENSE_BYTES:
+                    result.append(path)
     return sorted(result, key=lambda value: value.relative_to(root).as_posix())
 
 
@@ -201,6 +211,10 @@ def strip_zon_comments(text: str) -> str:
     """Drop `//` comments; a `//` inside a string literal (a URL) stays."""
     lines = []
     for line in text.splitlines():
+        # Without a comment marker, quote and escape tracking is unnecessary.
+        if "//" not in line:
+            lines.append(line)
+            continue
         in_string = False
         escaped = False
         cut = len(line)
@@ -221,6 +235,16 @@ def strip_zon_comments(text: str) -> str:
     return "\n".join(lines)
 
 
+def zon_manifest_files(root: Path):
+    """Yield manifests without descending into excluded .git directories."""
+    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        if "build.zig.zon" in files:
+            zon = Path(directory) / "build.zig.zon"
+            if zon.is_file():
+                yield zon
+
+
 def zon_declarations(roots: list[Path]) -> dict[str, tuple[str, str]]:
     """Map each declared package hash to its (dependency name, URL).
 
@@ -232,10 +256,8 @@ def zon_declarations(roots: list[Path]) -> dict[str, tuple[str, str]]:
     for root_index, root in enumerate(roots):
         if not root.is_dir():
             continue
-        for zon in root.rglob("build.zig.zon"):
+        for zon in zon_manifest_files(root):
             relative = zon.relative_to(root).parts
-            if ".git" in relative or not zon.is_file():
-                continue
             rank = int(root_index > 0 or relative[0] == ZIG_PKG_DIRECTORY)
             text = strip_zon_comments(zon.read_text(encoding="utf-8", errors="replace"))
             for raw_name, body in ZON_DEPENDENCY.findall(text):

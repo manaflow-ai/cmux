@@ -93,6 +93,8 @@ import Testing
         let button = fixture.window.convertToScreen(more.convert(more.bounds, to: nil))
         let card = glass.host.cardFrame
         #expect(card.maxY <= button.minY, "the menu is not under More")
+        #expect(abs((button.minY - card.maxY) - PopupPlacement.defaultGap) <= 0.5,
+                "the menu did not keep the default gap under More")
         #expect(abs(card.maxX - button.maxX) <= 1, "the menu's trailing edge is not More's")
         fixture.buttons.openGlass(fixture.menu, from: .overflow)
         #expect(!glass.isShown, "a second press on More left its menu open")
@@ -180,5 +182,87 @@ import Testing
         let glass = try #require(fixture.buttons.shownGlassMenu, "a click on More closed its menu")
         glass.close()
         glass.host.panel.close()
+    }
+
+    /// Opening Profile while More is open switches to Profile's glass menu instead of leaving both closed,
+    /// and the first menu's deferred `onClose` neither clears Profile's pressed state nor steals focus.
+    @Test(.enabled("a glass menu needs a screen to show") { !NSScreen.screens.isEmpty })
+    func openingProfileWhileMoreIsOpenSwitchesGlassMenu() throws {
+        let fixture = Fixture()
+        defer { fixture.window.close() }
+        fixture.buttons.pinned = [.profile]
+        fixture.window.orderFront(nil)
+        let profileMenu = NSMenu()
+        profileMenu.addItem(withTitle: "Work", action: nil, keyEquivalent: "")
+        fixture.buttons.openGlass(fixture.menu, from: .overflow)
+        let first = try #require(fixture.buttons.shownGlassMenu)
+        #expect(first.menu === fixture.menu)
+        fixture.buttons.openGlass(profileMenu, from: .profile)
+        #expect(!first.isShown)
+        let second = try #require(fixture.buttons.shownGlassMenu)
+        #expect(second.menu === profileMenu)
+        Self.turnRunLoop()
+        #expect(second.isShown)
+        #expect(fixture.more?.isMenuOpen == false)
+        #expect((fixture.buttons.button(.profile) as? ChromeIconButton)?.isMenuOpen == true)
+        second.close()
+        second.host.panel.close()
+    }
+
+    /// New Tab page's toolbar (`NewTabOmnibarRow` -> `AgentPaneNewTabToolbarPresenter`) opens a
+    /// `GlassMenu` directly via `glass.show(from: anchor, trailing: true)` from `ChromeIconButton`
+    /// without going through `BrowserToolbarButtonsView.openGlass`. Holding mousedown, dragging
+    /// onto Show in Toolbar to open its submenu, and releasing on a submenu row must run it.
+    @Test(.enabled("a glass menu needs a screen to show") { !NSScreen.screens.isEmpty })
+    func directGlassShowFromChromeIconButtonTracksHeldPressIntoSubmenu() throws {
+        let fixture = Fixture()
+        defer { fixture.window.close() }
+        fixture.window.orderFront(nil)
+        let target = RowTarget()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let showInToolbar = menu.addItem(withTitle: "Show in Toolbar", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let downloads = sub.addItem(withTitle: "Downloads", action: #selector(RowTarget.run(_:)), keyEquivalent: "")
+        downloads.target = target
+        showInToolbar.submenu = sub
+
+        var opened: GlassMenu?
+        fixture.buttons.onPress = { [buttons = fixture.buttons] button in
+            guard button == .overflow, let anchor = buttons.popupAnchor(for: .overflow) else { return }
+            let glass = GlassMenu(menu: menu)
+            if glass.show(from: anchor, trailing: true) { opened = glass }
+        }
+        let more = try #require(fixture.more)
+        let window = fixture.window
+        let onMore = more.convert(NSPoint(x: more.bounds.midX, y: more.bounds.midY), to: nil)
+        more.mouseDown(with: try Self.mouse(.leftMouseDown, at: onMore, in: window))
+        let glass = try #require(opened)
+        defer {
+            glass.close()
+            glass.host.panel.close()
+        }
+        #expect(more.isMenuOpen)
+        #expect(more.holdsPress)
+        #expect(more.pressTracker != nil)
+
+        let row = try #require(glass.list.view(at: 0))
+        let rowRect = try #require(row.window).convertToScreen(row.convert(row.bounds, to: nil))
+        let onParent = window.convertPoint(fromScreen: NSPoint(x: rowRect.midX, y: rowRect.midY))
+        more.mouseDragged(with: try Self.mouse(.leftMouseDragged, at: onParent, in: window))
+        let child = try #require(glass.child, "dragging onto Show in Toolbar did not open its submenu")
+
+        let subRow = try #require(child.list.view(at: 0))
+        let subRect = try #require(subRow.window).convertToScreen(subRow.convert(subRow.bounds, to: nil))
+        let onSub = window.convertPoint(fromScreen: NSPoint(x: subRect.midX, y: subRect.midY))
+        more.mouseDragged(with: try Self.mouse(.leftMouseDragged, at: onSub, in: window))
+        more.mouseUp(with: try Self.mouse(.leftMouseUp, at: onSub, in: window))
+        #expect(!glass.isShown)
+        #expect(!more.isMenuOpen)
+        #expect(!more.holdsPress)
+        #expect(more.pressTracker == nil)
+        Self.turnRunLoop()
+        #expect(target.ran == ["Downloads"])
     }
 }

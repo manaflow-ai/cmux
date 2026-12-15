@@ -6,6 +6,28 @@
 // a run's change re-renders only its own row.
 import { createContext, useSyncExternalStore } from "react";
 
+let offerOn = false;
+const offerListeners = new Set<() => void>();
+
+/** The host pushed the theme (`runElsewhere`): only `true` turns the "Run on a bigger machine" offer
+ * on. Off by default: Leo, 2026-11-30, said to stop showing that line, so no chip, no timer and no
+ * plan request until the host sends `true`. */
+export function configureRunElsewhere(value: unknown): void {
+  const next = value === true;
+  if (next === offerOn) return;
+  offerOn = next;
+  for (const listener of offerListeners) listener();
+}
+
+const subscribeOffer = (listener: () => void) => {
+  offerListeners.add(listener);
+  return () => void offerListeners.delete(listener);
+};
+const offerSnapshot = () => offerOn;
+
+/** Whether the "Run on a bigger machine" offer is on (it is off by default). */
+export const useRunElsewhereOn = (): boolean => useSyncExternalStore(subscribeOffer, offerSnapshot, offerSnapshot);
+
 /** How long a command runs before the chip offers to move it; a big fetch acpmux says to offer at
  * once (`offerNow`, acpmux `run_elsewhere::offer_now`) gets it from its start. */
 export const RUN_ELSEWHERE_AFTER_MS = 20_000;

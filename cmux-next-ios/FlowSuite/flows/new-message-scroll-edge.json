@@ -1,0 +1,18 @@
+{
+  "id": "new-message-scroll-edge",
+  "title": "New Message's list of more than 20 Chiefs scrolls under the title, To: and the message bar into UIKit's own top and bottom scroll edge effect (the automatic style), and rests between them",
+  "source": ["request:aziz-2026-12-04"],
+  "kit": ["CmuxMobileChiefTests/NewMessageScrollEdgeTests", "CmuxMobileChiefTests/ConversationHeaderPresentationTests"],
+  "ui": ["NewMessageScrollEdgeUITests"],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ComposeRecipientField.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/BottomEdgeShelf.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ComposeListInsets.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ScrollEdgeProbe.swift",
+    "cmux-next-ios/UITests/NewMessageScrollEdgeUITests.swift",
+    "cmux-next-ios/UITests/TopScrollEdgeAuditUITests.swift"
+  ]
+}

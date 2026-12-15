@@ -387,7 +387,7 @@ class OwnedQueueTests(unittest.TestCase):
         self.assertNotIn("glaeda-std-xcode-26.3", {pool.label for pool in state.owned})
         self.assertEqual(picker.pick(state).label, STD)
 
-    def test_a_pin_no_slot_names_routes_on_the_slots_xcode(self):
+    def test_a_pin_no_slot_names_never_routes_on_the_slots_xcode(self):
         # 2026-11-28 23:18Z on: CMUX_CI_XCODE_APP_PR moved to 27.2 while every slot and runner
         # label stayed 26.6, so no owned pool was eligible and every PR went to Blacksmith.
         env = {**OWNED_ENV, "CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_27.2.app"}
@@ -395,12 +395,12 @@ class OwnedQueueTests(unittest.TestCase):
         with contextlib.redirect_stderr(stderr):
             state = observed([std_runner(0, busy=False)], {}, jobs=1, env=env)
         choice = picker.pick(state)
-        self.assertEqual(choice.label, STD)
-        std = next(pool for pool in state.owned if pool.label == STD)
-        self.assertEqual(std.xcode_app, "/Applications/Xcode_26.6.app")
+        self.assertFalse(choice.owned)
+        self.assertTrue(choice.label.startswith("blacksmith-"), choice)
         self.assertIn("::warning title=CMUX_CI_XCODE_APP_PR::", stderr.getvalue())
-        self.assertEqual(picker.routable_xcode_app("/Applications/Xcode_26.6.app", OWNED_ENV["CI_OWNED_POOL_SLOTS"]),
-                         ("/Applications/Xcode_26.6.app", ""))
+        routed, warning = picker.routable_xcode_app("/Applications/Xcode_27.2.app", OWNED_ENV["CI_OWNED_POOL_SLOTS"])
+        self.assertEqual(routed, "/Applications/Xcode_27.2.app")
+        self.assertIn("xcode-pin-missing", warning)
 
     def test_many_queued_on_light_and_none_free_never_picks_light(self):
         # 2026-10-01 04:15Z: 25 jobs queued on the light family (14 root, 6

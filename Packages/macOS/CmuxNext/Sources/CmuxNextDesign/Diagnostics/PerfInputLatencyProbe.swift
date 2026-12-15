@@ -28,8 +28,7 @@ public final class PerfInputLatencyProbe {
         return true
     }
     private let expiry = DemandTimer(owner: "perf.input_latency.expiry")
-    private var observer: CFRunLoopObserver?
-    private var keyMonitor: Any?
+    private let taps = KeyTimingTaps()
     private(set) var log = InputLatencyLog()
     /// Whether a run is on; the only thing a key reads while off.
     public private(set) var isRecording = false
@@ -62,21 +61,8 @@ public final class PerfInputLatencyProbe {
 
     private func start() {
         isRecording = true
-        if observer == nil {
-            // Last before the main run loop waits, after the turn's Core Animation commit: the key's turn is done.
-            let made = MainRunLoopObserver.afterCommitObserver(activities: .beforeWaiting, order: CFIndex.max) { [weak self] _ in
-                MainActor.assumeIsolated { self?.log.turnEnded(at: CACurrentMediaTime()) } // main-proof: an observer of the main run loop
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
-            observer = made
-        }
-        if keyMonitor == nil {
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                let time = event.timestamp
-                MainActor.assumeIsolated { self?.noteKey(eventTime: time) } // main-proof: a local event monitor runs on the main thread
-                return event
-            }
-        }
+        taps.install(turnEnded: { [weak self] in self?.log.turnEnded(at: $0) },
+                     keyDown: { [weak self] in self?.noteKey(eventTime: $0) })
         client.activate()
         expiry.schedule(after: Self.maximumRun) { @MainActor [weak self] in self?.stop() }
     }
@@ -85,10 +71,7 @@ public final class PerfInputLatencyProbe {
         isRecording = false
         client.deactivate()
         expiry.cancel()
-        if let observer { CFRunLoopObserverInvalidate(observer) }
-        observer = nil
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        taps.remove()
     }
 
     private func report() -> [String: Any] {

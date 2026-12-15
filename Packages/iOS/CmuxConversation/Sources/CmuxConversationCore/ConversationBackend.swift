@@ -43,6 +43,9 @@ public protocol ConversationBackend: AnyObject, Sendable {
     func events() -> AsyncStream<ConversationBackendEvent>
     /// `beforeSeq == nil` returns the newest page. Messages ascend by seq.
     func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage
+    /// The newest page for the store that just heard `.connected`. A backend whose connection
+    /// already read it answers with that page, without another read; the default reads it.
+    func newestPage(limit: Int) async throws -> ConversationHistoryPage
     /// Idempotent on `draft.clientMessageID`.
     func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage
     func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage
@@ -76,6 +79,12 @@ public protocol ConversationBackend: AnyObject, Sendable {
     func cancelScheduled(scheduledID: String) async throws
     /// Sends a waiting (or failed) message now; returns the sent message.
     func sendScheduledNow(scheduledID: String) async throws -> ConversationMessage
+}
+
+extension ConversationBackend {
+    public func newestPage(limit: Int) async throws -> ConversationHistoryPage {
+        try await history(beforeSeq: nil, limit: limit)
+    }
 }
 
 extension ConversationBackend {

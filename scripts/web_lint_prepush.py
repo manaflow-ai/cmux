@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a loaded laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+A host whose agents build remotely sets it in their shells. CMUX_WEB_LINT_STRICT=1 still lints here.
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -158,6 +164,10 @@ HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
 # One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
 HEAVY_PEAK_GIB = 9.0
+# macOS's free figure counts inactive pages and does not see swap or compressor pressure: a Mac deep in swap still
+# shows room. The free-memory gate also refuses at this much swap in use, or when the kernel's memory pressure level
+# (what memory_pressure prints) is not normal.
+HEAVY_SWAP_MAX_GIB = 2.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -275,6 +285,14 @@ def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
     """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
                             env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -1240,12 +1258,18 @@ def light_pieces(repo: Path, package: ScriptPackage, script: str, mode: str, rea
 def local_heavy_checks(mode: str = "web lint") -> bool:
     """False when the host said it runs no heavy piece (CMUX_LOCAL_HEAVY_CHECKS=0), unless it also set
     CMUX_LOCAL_HEAVY_WHEN_FREE_GB and free_memory_heavy() lets it. CI always runs every piece: a runner that inherits
-    the host setting still runs the full type-aware check."""
+    the host setting still runs the full type-aware check. "1" (true/yes/on) runs them whatever the memory. Unset:
+    only with free memory for the type-aware lint's peak (HEAVY_PEAK_GIB) and one such push per host (HEAVY_LOCK):
+    a push whose shell never set the variable ran tsgolint at 5.8 GB on a 16 GB Mac already deep in swap, and the
+    Mac reset (2026-12-13). Where free memory cannot be read it runs, as before."""
     if in_ci():
         return True
-    if os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower() not in ("0", "false", "no", "off", "skip"):
+    value = os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower()
+    if value in ("0", "false", "no", "off", "skip"):
+        return free_memory_heavy(mode)
+    if value:
         return True
-    return free_memory_heavy(mode)
+    return free_memory_heavy(mode, default_floor=HEAVY_PEAK_GIB)
 
 
 def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
@@ -1276,9 +1300,65 @@ def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sy
     return None if best is None else max(0.0, best)
 
 
+def vm_stat_text() -> str:
+    """vm_stat's output on macOS, or "" (no vm_stat, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def vm_stat_available_gib(text: str) -> float | None:
+    """Free memory on macOS in GiB from vm_stat's output: free, inactive and speculative pages (what the kernel hands
+    out before it compresses or swaps), times its page size; None when the text is not vm_stat's."""
+    size = re.search(r"page size of (\d+) bytes", text)
+    if not size:
+        return None
+    pages = 0
+    for name in ("free", "inactive", "speculative"):
+        found = re.search(rf"^Pages {name}:\s+(\d+)\.", text, re.M)
+        if not found:
+            return None
+        pages += int(found.group(1))
+    return pages * int(size.group(1)) / (1024 ** 3)
+
+
+def sysctl_text(name: str) -> str:
+    """`sysctl -n NAME` on macOS, or "" (not macOS, no sysctl, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def swap_used_gib(text: str) -> float | None:
+    """Swap in use in GiB from `sysctl vm.swapusage` ("total = ...M  used = 6144.00M  free = ...M"), or None."""
+    found = re.search(r"used = ([0-9.]+)([KMG])", text)
+    if not found:
+        return None
+    return float(found.group(1)) / {"K": 1024 ** 2, "M": 1024, "G": 1}[found.group(2)]
+
+
+def mac_memory_pressure() -> str:
+    """Why this Mac has no room for the type-aware lint even when vm_stat shows free pages ("" when it has, or
+    nothing can be read): swap in use at HEAVY_SWAP_MAX_GIB or more, or a kernel memory pressure level other than
+    normal (1; 2 is warn, 4 critical)."""
+    swap = swap_used_gib(sysctl_text("vm.swapusage"))
+    if swap is not None and swap >= HEAVY_SWAP_MAX_GIB:
+        return f"swap in use {swap:.1f} GiB is at or over {HEAVY_SWAP_MAX_GIB:g} GiB"
+    level = sysctl_text("kern.memorystatus_vm_pressure_level")
+    if level.isdigit() and int(level) != 1:
+        return f"memory pressure is {({2: 'warn', 4: 'critical'}).get(int(level), level)}, not normal"
+    return ""
+
+
 def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
-    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); None where neither
-    can be read (macOS, no /proc)."""
+    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); where there is no
+    /proc/meminfo, macOS's vm_stat (vm_stat_available_gib()); None where none can be read."""
     free = None
     try:
         with open(meminfo) as handle:
@@ -1288,6 +1368,8 @@ def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float 
                     break
     except (OSError, ValueError, IndexError):
         free = None
+    if free is None:
+        free = vm_stat_available_gib(vm_stat_text())
     room = cgroup_headroom_gib() if cgroup else None
     if room is None:
         return free
@@ -1337,6 +1419,38 @@ def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgro
 HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
 
 
+# A host with no cgroup limit (macOS minis, where /proc/meminfo is absent too) had no pool and no memory bound:
+# heavy_slots() went by cores alone, so a 16 GiB Mac ran a lane's `vp lint` and `vp check` side by side, two
+# tsgolint at 6 GB each, and swap (on the same APFS container as the data volume) took free disk from 17 to 8 GiB in
+# 60 s, a 4-to-29 GiB swing. Outside CI such a host pools on its physical memory, one pool per host.
+HOST_POOL = "host"
+
+
+def host_memory_bytes() -> int | None:
+    """Physical memory in bytes, or None where sysconf can't say."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def pool_caps() -> list[tuple[str, int]]:
+    """The limits a weighty check takes a slot of: memory_caps(), or outside CI with no cgroup limit, the host's
+    physical memory (HOST_POOL)."""
+    caps = memory_caps()
+    if caps or in_ci():
+        return caps
+    memory = host_memory_bytes()
+    return [(HOST_POOL, memory)] if memory else []
+
+
+def pool_directory(where: str) -> Path:
+    """The slot files of WHERE's pool. The host pool is under /tmp, never TMPDIR: each lane on a Mac has its own
+    TMPDIR, and a pool under it bounds that lane alone."""
+    base = os.environ.get(HEAVY_POOL_DIR_ENV) or ("/tmp" if where == HOST_POOL else tempfile.gettempdir())
+    return Path(base) / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16]
+
+
 def pool_slots(limit_bytes: int) -> int:
     """How many weighty checks run at once under a cgroup limit of LIMIT_BYTES, across every process: one per
     HEAVY_PEAK_GIB of the limit and one per two cores, at least one."""
@@ -1348,7 +1462,7 @@ def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, p
     """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
     holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
     With no limit there is no pool and it holds nothing."""
-    caps = memory_caps() if cap is True else [cap] if cap else []
+    caps = pool_caps() if cap is True else [cap] if cap else []
     with contextlib.ExitStack() as stack:
         for one in caps:
             stack.enter_context(one_pool_slot(what, one, poll))
@@ -1361,8 +1475,7 @@ def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
     however it exits. Says once when it waits."""
     where, limit = cap
     slots = pool_slots(limit)
-    directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
-                 / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16])
+    directory = pool_directory(where)
     directory.mkdir(parents=True, exist_ok=True)
     said = False
     while True:
@@ -1427,23 +1540,31 @@ def crash_note(what: str) -> str:
             "memory, not a finding of this change; free memory or rerun the gate")
 
 
-def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
-    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB names a floor this host's free memory meets and no other push on the
-    host holds HEAVY_LOCK; this process then holds it until it exits. Says which way it went, either way."""
+def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo", default_floor: float | None = None) -> bool:
+    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB (else DEFAULT_FLOOR, the unset default's) names a floor this host's
+    free memory meets and no other push on the host holds HEAVY_LOCK; this process then holds it until it exits.
+    With DEFAULT_FLOOR, memory that cannot be read does not stop it. Says which way it went, either way."""
     global _heavy_lock
+    if _heavy_lock is not None:
+        return True
     raw = os.environ.get(LOCAL_HEAVY_FREE_ENV, "").strip()
-    if not raw:
+    if not raw and default_floor is None:
         return False
     try:
-        floor = float(raw)
+        floor = float(raw) if raw else default_floor
     except ValueError:
         print(f"{mode}: {LOCAL_HEAVY_FREE_ENV}={raw!r} is not a number of GiB; type check left to CI.", file=sys.stderr)
         return False
     free = available_gib(meminfo)
-    if free is None or free < floor:
+    # Unread memory stops only a floor the host named; the unset default (not raw) runs, as before.
+    if (free is None and raw) or (free is not None and free < floor):
         shown = "unknown" if free is None else f"{free:.1f} GiB"
         print(f"{mode}: free memory {shown} is under {floor:g} GiB; the type check and Oxlint are left to CI.",
               file=sys.stderr)
+        return False
+    pressure = mac_memory_pressure()
+    if pressure:
+        print(f"{mode}: {pressure}; the type check and Oxlint are left to CI.", file=sys.stderr)
         return False
     path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / HEAVY_LOCK
     try:
@@ -1454,7 +1575,8 @@ def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
               file=sys.stderr)
         return False
     _heavy_lock = handle
-    print(f"{mode}: {free:.1f} GiB free (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
+    shown = "free memory unknown" if free is None else f"{free:.1f} GiB free"
+    print(f"{mode}: {shown} (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
     return True
 
 
@@ -1598,7 +1720,7 @@ def ensure_deps(repo: Path, directory: str, force: bool = False) -> Result | Non
     if command is None:
         return None
     if shutil.which(command[0]) is None:  # a relative PATH entry (node_modules/.bin/bun) is a real bun
-        return Result(directory, "bun install", 127, "bun is not on PATH; install bun 1.4 to run the web lint.", 0)
+        return Result(directory, "bun install", 127, f"{NO_BUN}; install bun 1.4 to run the web lint.", 0)
     started = time.monotonic()
     with phase(f"{directory}: bun install"):
         result = run_leaving_no_lockfile(command, repo / directory)
@@ -1664,12 +1786,15 @@ def setup_steps(repo: Path, plan: Plan, state: TreeState | None = None) -> list[
         stale = package is not None and any(state.installed(directory, build) != digests[build]
                                             for build in package.builds)
         command = deps_command(repo, directory, force=stale, state=state)
-        if command:
+        if command and shutil.which(command[0]) is None:  # ensure_deps() refuses it and the run stops after setup
+            steps.append((directory, f"{NO_BUN}: refused, no check runs"))
+        elif command:
             steps.append((directory, command))
     return steps
 
 
 NO_BUILD_TOOL = "neither npm nor bun is on PATH"
+NO_BUN = "bun is not on PATH"
 
 
 def ensure_build(repo: Path, build: LocalBuild, dependents: list[str]) -> tuple[str | None, Result | None]:
@@ -1839,7 +1964,7 @@ def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode
         setup = setup_steps(repo, plan, state)
     else:
         plan, setup = light_plan(repo, plan, mode, state.has_modules), []
-    if any(isinstance(step[1], str) for step in setup):  # a build that can't run stops the run (ensure_build)
+    if any(isinstance(step[1], str) for step in setup):  # a refused build or install stops the run before checks
         return plan, setup, [], []
     fixes = check_jobs(repo, plan, "check:fix", True, cache, heavy, mode, read) if fix else []
     return plan, setup, fixes, check_jobs(repo, plan, "check", False, cache, heavy, mode, read)
@@ -1917,6 +2042,10 @@ def heavy_slots(free_gib: float | None = None) -> int:
     never makes it fail."""
     slots = max(1, usable_cores() // 2)
     free = available_gib() if free_gib is None else free_gib
+    if free is None and not in_ci():
+        # macOS: no /proc/meminfo. Bound by physical memory instead of not at all (HOST_POOL).
+        memory = host_memory_bytes()
+        free = memory / 1024 ** 3 if memory else None
     if free is not None:
         slots = min(slots, max(1, int(free // HEAVY_PEAK_GIB)))
     return slots
@@ -2252,9 +2381,12 @@ def shares_deps(repo: Path, sha: str, directory: str) -> bool:
 def load_compare():
     import importlib.util  # noqa: PLC0415  (only --new-only needs it; the hook's trusted copy never does)
     path = Path(__file__).resolve().parent / "ci" / "fast_gate_webviews_checks.py"
-    spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("fast_gate_webviews_checks")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fast_gate_webviews_checks"] = module
+        spec.loader.exec_module(module)
     return module
 
 
@@ -2431,6 +2563,11 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = "pre-push" if args.pre_push else "web-lint"
     if args.pre_push:
+        remote = os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+        if remote and os.environ.get("CMUX_WEB_LINT_STRICT", "").strip() != "1":
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
+            return 0
         reason = os.environ.get("CMUX_WEB_LINT_SKIP_REASON", "").strip()
         if reason:
             if len(reason) < MIN_SKIP_REASON:

@@ -6,7 +6,7 @@ import { captureCoderouterEvent } from
 import { resolveCoderouterUsageTeam } from
   "../../../../services/coderouter/requestContext";
 import { readBoundedJsonRecord } from
-  "../../../../services/subrouter/boundedJson";
+  "../../../../services/modelPool/boundedJson";
 
 const MAX_BODY_BYTES = 8 * 1024;
 

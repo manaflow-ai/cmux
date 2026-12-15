@@ -8,7 +8,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::{
-    OutputStore, PersistenceMode, PersistencePolicy, memory_budget, parked_trim, segments,
+    OutputStore, PersistenceMode, PersistencePolicy, handoff, memory_budget, parked_trim, segments,
     snapshot, tail,
 };
 use crate::Mux;
@@ -83,6 +83,7 @@ impl OutputStore {
             }
         }
         *self.resume.lock().unwrap_or_else(PoisonError::into_inner) = resume;
+        *self.handed.lock().unwrap_or_else(PoisonError::into_inner) = handoff::take_all(directory);
         if policy.mode == PersistenceMode::Full {
             *self.segment_resume.lock().unwrap_or_else(PoisonError::into_inner) =
                 segments::all_stream_ends(directory);

@@ -25,13 +25,23 @@
 //! request that got no answer up to 14 times, about 290 s of backoff, and the chat sat silent
 //! for 300 s before it said anything (Cloud start runs 46185996168 and 46208856682, the second
 //! with its gateway reported online and 13 retries of `"error": "unknown"`; Leo: "WE CANNOT
-//! AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK"). When the agent's model has not said a
+//! Afford to be unreliable when starting work"). When the agent's model has not said a
 //! word since it started and Claude retries a request for the
 //! [`ROUTE_UNANSWERED_END_ATTEMPT`]th time (about 8 s of its backoff after five tries, so four
 //! retries still ride out a transient blip), acpmux ends the turn failed with
 //! "The model route isn't answering" and the route it tried (`route_unanswered_error`): the
 //! base URL host it was launched with, or the host Claude's error named. A busy provider (429,
 //! 529) or a refused sign-in is not a dead route and keeps its own handling.
+//!
+//! OpenCode (`opencode acp`) says nothing in the chat while its provider fails: it only sends
+//! `session_info_update` with `_meta["opencode/retry"]` {attempt, error {message, type},
+//! nextRetryAt}, and `null` when the try is over (`stream.rs`). A chat on a provider endpoint
+//! that was down read "working" with no word for 10 min, ended stalled, then went on by itself
+//! into the same silence (the person's Nightly, 2026-12-14: a Morph Ultra route that refused every
+//! connection). Its retries now log `turn_retrying` as Claude's and Codex's do, and a turn whose
+//! model never answered ends at the [`OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT`]th try with the
+//! route-unanswered error, which the daemon does not resend. OpenCode waits about 80 s between
+//! tries, so that is about 2.5 min, not Claude's fifth try.
 //!
 //! A refused sign-in's early end is not on a joined machine's route (the team's model plane through the hub,
 //! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
@@ -123,6 +133,40 @@ pub(super) fn codex_retry(err: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The fields of OpenCode's `_meta["opencode/retry"]` a client shows: its attempt, the error's
+/// message and the wait until `nextRetryAt` (by `now_ms`). None for its `null`, which ends a try.
+pub(super) fn opencode_retry(retry: &Value, now_ms: u64) -> Option<Value> {
+    if !retry.is_object() {
+        return None;
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("source".into(), json!("opencode"));
+    if let Some(n) = retry.get("attempt").and_then(Value::as_u64) {
+        out.insert("attempt".into(), json!(n));
+    }
+    if let Some(n) = retry.pointer("/error/status").and_then(Value::as_u64) {
+        out.insert("errorStatus".into(), json!(n));
+    }
+    let error = retry
+        .pointer("/error/message")
+        .or_else(|| retry.get("error"))
+        .and_then(Value::as_str)
+        .filter(|e| !e.is_empty());
+    if let Some(e) = error {
+        out.insert("error".into(), json!(e));
+    }
+    let next = retry
+        .get("nextRetryAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
+    if let Some(next) = next {
+        out.insert("retryDelayMs".into(), json!(next.saturating_sub(now_ms)));
+    }
+    add_outage(&mut out, &super::outage::strings_of(retry));
+    Some(Value::Object(out))
+}
+
 /// The last `N/M` in `text` ("Reconnecting... 2/5"), with `0 < N <= M`.
 fn attempt_of(text: &str) -> Option<(u64, u64)> {
     text.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == '…').rev().find_map(
@@ -136,7 +180,7 @@ fn attempt_of(text: &str) -> Option<(u64, u64)> {
 
 /// An HTTP status anywhere in Codex's `codexErrorInfo` (`{"responseStreamDisconnected":
 /// {"httpStatusCode": 502}}`).
-fn http_status(info: &Value) -> Option<u64> {
+pub(super) fn http_status(info: &Value) -> Option<u64> {
     match info {
         Value::Object(map) => map
             .iter()
@@ -183,11 +227,24 @@ fn sign_in_refused(retry: &Value) -> bool {
 /// ride out a transient blip and the person hears in seconds, not 300.
 const ROUTE_UNANSWERED_END_ATTEMPT: u64 = 5;
 
-/// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request its route did not
-/// answer: no status, a timeout or a server-side failure. A busy provider (429, 529) answered,
+/// The OpenCode try at which a provider that never answered ends the turn (module docs): it waits
+/// about 80 s between tries, so its second failed try already rides out a blip.
+const OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT: u64 = 3;
+
+/// The try of `retry` at which an unanswered route ends the turn, by the agent that retries.
+fn route_unanswered_end_attempt(retry: &Value) -> u64 {
+    if retry["source"] == "opencode" {
+        OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT
+    } else {
+        ROUTE_UNANSWERED_END_ATTEMPT
+    }
+}
+
+/// Whether `retry` ([`claude_retry`]'s or [`opencode_retry`]'s fields) is Claude Code or OpenCode
+/// retrying a request its route did not answer: no status, a timeout or a server-side failure. A busy provider (429, 529) answered,
 /// and a refused sign-in ([`sign_in_refused`]) has its own end.
 fn route_unanswered(retry: &Value) -> bool {
-    retry["source"] == "claude"
+    (retry["source"] == "claude" || retry["source"] == "opencode")
         && !sign_in_refused(retry)
         && match retry["errorStatus"].as_u64() {
             None => true,
@@ -268,7 +325,7 @@ impl Hub {
     /// route that did not answer.
     pub(super) fn end_route_unanswered(&self, session: &Arc<Session>, retry: &Value) {
         let attempt = retry["attempt"].as_u64().unwrap_or(0);
-        if !route_unanswered(retry) || attempt < ROUTE_UNANSWERED_END_ATTEMPT {
+        if !route_unanswered(retry) || attempt < route_unanswered_end_attempt(retry) {
             return;
         }
         // Only an agent whose model has said nothing yet: one that answered before rides out a
@@ -328,6 +385,7 @@ impl Hub {
                     && let (Some(child), Some(sid)) =
                         (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
+                    super::cut_cause::set(&session, super::cut_cause::api_error(why));
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
             })
@@ -395,8 +453,6 @@ impl Hub {
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
-        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
-        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.
@@ -413,8 +469,26 @@ impl Hub {
         let line = retry_line(&retry);
         retry.set("line", json!(line));
         retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
+        // A retry the model API answered (a status: 429 capacity, 529 overloaded, a 5xx) is the
+        // agent at work waiting out a refusal, not a model gone quiet: the stalled count
+        // (`stalled_turn.rs`) starts again, and the turn is not due before the next try.
+        // cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
+        // seconds after Claude logged its 429 retries; each sat `stranded: error` until
+        // `acpmux retry`. A retry with no status (a route that never answered) moves nothing:
+        // `end_route_unanswered` bounds that one.
+        let answered = retry.get("errorStatus").and_then(Value::as_u64).is_some();
+        let delay_ms = retry.get("retryDelayMs").and_then(Value::as_u64).unwrap_or(0);
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
+        drop(silent);
+        if answered {
+            // Alive and on its model request (`stalled_turn.rs` `harness_beat`): the count starts
+            // again, and the turn waits on an open request, not a harness that never began.
+            self.harness_beat(session);
+            let next_try = self.clock_now().saturating_add(delay_ms.saturating_mul(1_000_000));
+            session.stalled_recheck.fetch_max(next_try, Ordering::Relaxed);
+            self.idle_wake.notify_one();
+        }
     }
 }
 

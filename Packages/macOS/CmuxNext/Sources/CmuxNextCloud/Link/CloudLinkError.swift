@@ -121,5 +121,5 @@ public enum CloudLinkError: Error, Equatable, Sendable, CustomStringConvertible,
     }
 
     /// The words a drop carries when it has no reason of its own.
-    static let stateWords: Set<String> = ["disconnected", CloudLinkChange.State.down.rawValue]
+    static let stateWords: Set<String> = ["disconnected", "down"]
 }

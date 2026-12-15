@@ -52,9 +52,9 @@ class FakePrMedia:
     def tool_env(self):
         return {"PATH": "/usr/bin"}
 
-    def gif_argv(self, source, destination, fps, width):
+    def gif_passes(self, source, palette, destination, fps, width):
         self.gif_calls.append((source, destination, fps, width))
-        return ["ffmpeg", str(source), str(destination)]
+        return [["ffmpeg", str(source), str(palette)], ["ffmpeg", str(source), str(destination)]]
 
     def gif_attempts(self, widths, fps=None, source_rate=None):
         return publish.load_pr_media().gif_attempts(widths, fps, source_rate)
@@ -65,11 +65,11 @@ class FakePrMedia:
 
 
 STEP = {
-    "index": 1, "title": "Open the pet", "status": "ok", "shot": "shots/01-open-the-pet.png",
+    "index": 1, "title": "Open notifications", "status": "ok", "shot": "shots/01-open-notifications.png",
     "windows": [
-        {"id": 7, "kind": "chiefPet", "shot": "shots/01-open-the-pet--w7.png"},
+        {"id": 7, "kind": "notificationsPanel", "shot": "shots/01-open-notifications--w7.png"},
         {"id": 8, "kind": "x<script>", "shot": "../../etc/passwd"},
-        {"id": 9, "kind": "quickReply", "shot": "shots/01-open-the-pet--w9.png"},
+        {"id": 9, "kind": "quickReply", "shot": "shots/01-open-notifications--w9.png"},
     ],
 }
 
@@ -78,8 +78,8 @@ class PublishWindowsTests(unittest.TestCase):
     def test_clean_step_keeps_only_window_shots_tour_py_writes(self):
         step = publish.clean_step(STEP)
         self.assertEqual([w["shot"] for w in step["windows"]],
-                         ["shots/01-open-the-pet--w7.png", "shots/01-open-the-pet--w9.png"])
-        self.assertEqual(step["windows"][0]["kind"], "chiefPet")
+                         ["shots/01-open-notifications--w7.png", "shots/01-open-notifications--w9.png"])
+        self.assertEqual(step["windows"][0]["kind"], "notificationsPanel")
 
     def test_an_ok_shot_no_expect_checked_shows_as_unchecked(self):
         steps = [
@@ -105,7 +105,7 @@ class PublishWindowsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "agent-pane"
             (directory / "shots").mkdir(parents=True)
-            for name in ("01-open-the-pet.png", "01-open-the-pet--w7.png", "01-open-the-pet--w9.png"):
+            for name in ("01-open-notifications.png", "01-open-notifications--w7.png", "01-open-notifications--w9.png"):
                 (directory / "shots" / name).write_bytes(PNG)
             scratch = Path(tmp) / "scratch"
             scratch.mkdir()
@@ -114,20 +114,20 @@ class PublishWindowsTests(unittest.TestCase):
             args = argparse.Namespace(pr=21672, sha="a" * 40, repo="manaflow-ai/cmux", dry_run=False)
             text = publish.publish_tour(directory, manifest, args, fake, scratch)
         self.assertEqual(sorted(fake.puts), [
-            "21672/aaaaaaaa/next-agent-pane/shots/01-open-the-pet--w7.png",
-            "21672/aaaaaaaa/next-agent-pane/shots/01-open-the-pet--w9.png",
-            "21672/aaaaaaaa/next-agent-pane/shots/01-open-the-pet.png",
+            "21672/aaaaaaaa/next-agent-pane/shots/01-open-notifications--w7.png",
+            "21672/aaaaaaaa/next-agent-pane/shots/01-open-notifications--w9.png",
+            "21672/aaaaaaaa/next-agent-pane/shots/01-open-notifications.png",
         ])
-        main = text.index("shots/01-open-the-pet.png")
-        self.assertLess(main, text.index("shots/01-open-the-pet--w7.png"))
-        self.assertIn('alt="Open the pet (chiefPet)"', text)
-        self.assertIn("shots/01-open-the-pet--w9.png", text)
+        main = text.index("shots/01-open-notifications.png")
+        self.assertLess(main, text.index("shots/01-open-notifications--w7.png"))
+        self.assertIn('alt="Open notifications (notificationsPanel)"', text)
+        self.assertIn("shots/01-open-notifications--w9.png", text)
 
     def test_a_failed_window_upload_drops_only_that_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "agent-pane"
             (directory / "shots").mkdir(parents=True)
-            for name in ("01-open-the-pet.png", "01-open-the-pet--w7.png", "01-open-the-pet--w9.png"):
+            for name in ("01-open-notifications.png", "01-open-notifications--w7.png", "01-open-notifications--w9.png"):
                 (directory / "shots" / name).write_bytes(PNG)
             scratch = Path(tmp) / "scratch"
             scratch.mkdir()
@@ -135,8 +135,8 @@ class PublishWindowsTests(unittest.TestCase):
             fake = FakePrMedia(fail=("--w7.png",))
             args = argparse.Namespace(pr=21672, sha="a" * 40, repo="manaflow-ai/cmux", dry_run=False)
             text = publish.publish_tour(directory, manifest, args, fake, scratch)
-        self.assertIn("shots/01-open-the-pet.png", text)
-        self.assertIn("shots/01-open-the-pet--w9.png", text)
+        self.assertIn("shots/01-open-notifications.png", text)
+        self.assertIn("shots/01-open-notifications--w9.png", text)
         self.assertNotIn("--w7.png", text)
 
 class MakeVideoTests(unittest.TestCase):
@@ -153,7 +153,7 @@ class MakeVideoTests(unittest.TestCase):
             mp4, gif = publish.make_video(Path(scratch), {"frames": [1, 2]}, Path(scratch), FakePrMedia(), run=run)
         self.assertIsNotNone(mp4)
         self.assertIsNotNone(gif)
-        self.assertEqual(envs, [{"PATH": "/usr/bin"}] * 2)
+        self.assertEqual(envs, [{"PATH": "/usr/bin"}] * 3)  # the mp4, then the gif's two passes
 
     def test_native_window_recording_keeps_its_real_timestamps(self):
         calls = []
@@ -304,11 +304,12 @@ class MakeVideoTests(unittest.TestCase):
             self.assertAlmostEqual(gif_duration, 2, delta=0.1)
 
     def test_palette_gif_command_uses_the_requested_fps_and_a_palette_pass(self):
-        command = publish.load_pr_media().gif_argv(Path("capture.mp4"), Path("tour.gif"), 50, 720)
-        self.assertIn("fps=50", command[command.index("-filter_complex") + 1])
-        graph = command[command.index("-filter_complex") + 1]
-        self.assertIn("palettegen", graph)
-        self.assertIn("paletteuse", graph)
+        palette, frames = publish.load_pr_media().gif_passes(Path("capture.mp4"), Path("p.png"), Path("tour.gif"),
+                                                              50, 720)
+        for command in (palette, frames):
+            self.assertIn("fps=50", command[command.index("-filter_complex") + 1])
+        self.assertIn("palettegen", palette[palette.index("-filter_complex") + 1])
+        self.assertIn("paletteuse", frames[frames.index("-filter_complex") + 1])
 
 
 if __name__ == "__main__":

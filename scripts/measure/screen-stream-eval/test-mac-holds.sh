@@ -32,4 +32,18 @@ check "the hold loop steps 24, 14 then back to 4" \
 out=$(bash "$SCRIPT" _plr_of wifi-loss-1); check "wifi-loss-1 drops 1% at random" '[ "$out" = 0.01 ]'
 out=$(bash "$SCRIPT" _plr_of wifi-loss); check "wifi-loss still drops 2%" '[ "$out" = 0.02 ]'
 out=$(bash "$SCRIPT" schedule wifi-loss-1 60); rc=$?; check "wifi-loss-1 is a known profile with no holds" '[ $rc -eq 0 ] && [ -z "$out" ]'
+for m in 0 -1 x 1.5 99999 ""; do
+  out=$(bash "$SCRIPT" schedule wifi-away "$m" 2>&1); rc=$?
+  check "schedule refuses MAX_S '$m'" '[ $rc -eq 2 ] && echo "$out" | grep -q "whole number"'
+done
+if [ "$(id -u)" -ne 0 ]; then
+  for verb in "start wifi-away 900 10.0.0.7" clear show holds; do
+    out=$(bash "$SCRIPT" $verb 2>&1); rc=$?
+    check "$verb as a user is refused before any state" '[ $rc -eq 1 ] && echo "$out" | grep -q "needs root"'
+  done
+fi
+grep -q '^ST=/var/run/rd-synth-stall$' "$SCRIPT"; rc=$?
+check "the root state lives where only root writes (/var/run, not /var/tmp)" '[ $rc -eq 0 ]'
+grep -q 'PY=/usr/bin/python3 DNCTL=/usr/sbin/dnctl' "$SCRIPT"; rc=$?
+check "as root the env overrides are ignored" '[ $rc -eq 0 ]'
 [ "$fails" -eq 0 ] && echo "mac-holds: all passed" || { echo "mac-holds: $fails failed"; exit 1; }

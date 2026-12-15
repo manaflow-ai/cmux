@@ -29,7 +29,7 @@ enum AgentPaneTransportReply {
             guard let connection = model.pendingConnection else { return AgentPaneModel.transportFailure(.noConnection) }
             model.pendingConnection = nil
             do {
-                return AgentPaneReply.success(["connection": try await model.transport.open(connection)])
+                return AgentPaneReply.success(["connection": try await model.transport.open(connection, scanCache: (model.host as? any TCPSocketScanCacheProviding)?.tcpSocketScanCache)])
             } catch {
                 return AgentPaneModel.transportFailure(error)
             }
@@ -41,7 +41,6 @@ enum AgentPaneTransportReply {
                 return AgentPaneModel.transportFailure(.intentInvalid)
             }
             guard let ticket = model.transport.reserveGesture(intent) else { return AgentPaneModel.transportFailure(.gestureRequired) }
-            if intent.method == "cloud.startChat" { model.onCloudSendGesture?() } // the Send itself, before the lease wait (cmux#51000)
             return AgentPaneReply.success(["ticket": ticket])
         case .transportGestureRelease: return model.endTransport(closing: nil)
         case .transportClose(let connection): return model.endTransport(closing: connection)

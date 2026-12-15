@@ -76,7 +76,7 @@ BOT = "github-actions[bot]"
 # (#20858); its comments are this comment too.
 BOTS = (BOT, "cmux-bot[bot]")
 SECTIONS = ("bead", "review", "gallery", "preview", "attribution", "ran", "checks", "guards", "swift-logic", "tour",
-            "receipt")
+            "first-run", "receipt")
 TITLE = "**cmux status** <sub>(one comment, edited in place; each line is updated by the job that owns it)</sub>"
 SECTION = re.compile(r"<!-- cmux-pr-status:(?P<key>[a-z-]+) -->\n(?P<text>.*?)\n<!-- /cmux-pr-status:(?P=key) -->",
                      re.S)

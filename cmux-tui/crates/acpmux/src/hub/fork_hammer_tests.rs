@@ -54,8 +54,8 @@ fn asks(harness: &str) -> bool {
 
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    let claude = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let claude = crate::manifest_path("/tests/fake_claude.py");
     let agent =
         |family: &str, env: Value| json!({"argv": ["python3", fake], "family": family, "env": env});
     let cfg = json!({"harnesses": {
@@ -207,7 +207,7 @@ async fn variation(
                 .await
         }
         Some(h) => {
-            let to = Retarget { harness: h.into(), model: None, remote: false };
+            let to = Retarget { harness: h.into(), model: None, remote: false, person: false };
             bounded("switch", hub.fork_to(&parent, to, None, None, Default::default(), None, true))
                 .await
         }
@@ -374,7 +374,7 @@ async fn a_chain_of_forks_through_every_flavor_keeps_every_turn() {
             .unwrap()
             .unwrap();
         said.push(words);
-        let to = Retarget { harness: (*flavor).into(), model: None, remote: false };
+        let to = Retarget { harness: (*flavor).into(), model: None, remote: false, person: false };
         chat = bounded(
             "chain fork",
             hub.fork_to(&chat, to, None, None, Default::default(), None, true),
@@ -394,4 +394,39 @@ async fn a_chain_of_forks_through_every_flavor_keeps_every_turn() {
         );
     }
     hub.shutdown_all().await;
+}
+
+/// The model menu could not switch a chat onto Antigravity or Cloud. The person's own pick of a
+/// harness with no mode that asks (Antigravity, Cloud; `codex` here) runs, as a new chat they start
+/// there does; the same switch asked by an agent (`acpmux session fork --harness`) is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_persons_switch_onto_a_harness_that_cannot_ask_runs_and_an_agents_is_refused() {
+    let hub = hub();
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, text("ONE"), "test", false).await.unwrap();
+    let onto = |person| Retarget { harness: "codex".into(), model: None, remote: false, person };
+
+    let before = live(&hub);
+    let refused = hub
+        .fork_to(&parent, onto(false), None, None, Default::default(), None, true)
+        .await
+        .err()
+        .expect("an agent's switch is refused");
+    assert!(refused.message.contains("would ask less than this one"), "{}", refused.message);
+    assert_eq!(live(&hub), before, "a refused switch leaves no session");
+
+    let fork =
+        hub.fork_to(&parent, onto(true), None, None, Default::default(), None, true).await.unwrap();
+    assert_eq!(fork.meta().harness, "codex");
+    assert_eq!(fork.meta().parent_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(live(&hub), before + 1);
+    let events = hub.events(&fork.id, 0, 10_000).unwrap();
+    let forked =
+        events.iter().find(|e| e.dir == "mux" && e.kind == "forked").expect("a forked record");
+    assert_eq!(forked.msg["switch"], true, "the person's switch is marked for the app's line");
+    hub.prompt(&fork, text("TWO"), "test", false).await.unwrap();
+    assert!(replies(&hub, &fork).contains("TWO"));
 }

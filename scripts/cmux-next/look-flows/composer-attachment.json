@@ -1,0 +1,25 @@
+{
+  "name": "composer-attachment",
+  "why": "A change to the agent pane's composer: a picture goes into the box and comes out again, so the box's height and the chip's arrival and removal show as motion (fieldGrowth, attachment chips, the strip).",
+  "paths": [
+    "webviews/src/agent-session/acpmux/composer/**",
+    "webviews/src/agent-session/acpmux/composerModel.ts",
+    "webviews/src/agent-session/acpmux/QueuedImages.tsx"
+  ],
+  "steps": [
+    {"action": "palette.newAgentChat", "name": "New chat"},
+    {"wait": 2.5},
+    {"shot": "composer-empty"},
+    {"action": "insertPhoto", "args": {"path": "${look:fixture}"}, "name": "Attach a picture"},
+    {"wait": 1.5},
+    {"shot": "composer-attached"},
+    {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "timeout": 10}, "name": "Wait for its Remove button"},
+    {"click": {"element": {"role": "AXButton", "labelContains": "Remove"}, "press": true}, "name": "Remove it"},
+    {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "absent": true, "timeout": 5}, "name": "The picture is gone"},
+    {"wait": 1.0},
+    {"shot": "composer-removed"}
+  ],
+  "cleanup": [
+    {"action": "closeTab", "name": "Close the chat"}
+  ]
+}

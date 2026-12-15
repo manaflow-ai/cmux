@@ -60,6 +60,7 @@ import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlparse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_memory as bm  # noqa: E402  (launch, App, owned, sample, end_bundle)
@@ -67,11 +68,15 @@ import bench_power as bp  # noqa: E402  (rpc, wipe_state)
 from state_wait import wait_until, wait_stable, StateWaitTimeout  # noqa: E402
 
 ARTICLE = "<p>" + ("Hibernation frees a hidden page's renderer and brings it back on demand. " * 30) + "</p>"
+# Every field loads at its default (the select's first option is marked selected): a page an agent's script call
+# activated (cmux's calls run with a user gesture) and whose busy recorder attached late compares each field with
+# its default, and a select with no default option counts as the person's edit, so the page never hibernates
+# (`BrowserPageBusy`: `changed`). Only what the bench itself sets (`SET_STATE`, typed text) differs.
 PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Hibernate {n}</title>
 <style>body{{font:15px -apple-system,sans-serif;max-width:760px;margin:40px auto;line-height:1.5}}</style></head><body>
 <h1>Hibernate bench page {n}</h1>
 <form id=f><input name=name><textarea name=notes></textarea><input type=checkbox name=agree>
-<select name=size><option>s</option><option>m</option><option>l</option></select></form>
+<select name=size><option selected>s</option><option>m</option><option>l</option></select></form>
 <p id=t>0</p>{article}
 <script>
 // A real site's heap: --heap-mb of touched memory, so the page's footprint is not just its DOM.

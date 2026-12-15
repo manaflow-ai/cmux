@@ -45,9 +45,12 @@ impl Fixture {
 
     /// `server ensure --install-key-stdin` with `payload` on stdin.
     fn ensure_with_key(&self, payload: &str) -> Output {
+        let tunables = self.dir.join("debug-tunables.json");
+        fs::write(&tunables, r#"{"values":{"home.multipleChiefs":true},"version":1}"#).unwrap();
         let mut child = self
             .command("ensure")
             .arg("--install-key-stdin")
+            .env("CMUX_NEXT_DEBUG_TUNABLES_FILE", &tunables)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

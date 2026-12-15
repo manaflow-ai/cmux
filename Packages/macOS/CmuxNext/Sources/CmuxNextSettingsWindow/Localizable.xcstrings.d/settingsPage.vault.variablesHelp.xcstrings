@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.vault.variablesHelp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُعيَّن على الجهاز كمتغيرات بيئة. يمكن للوكلاء والبرامج النصية والسجلات قراءتها. للإعدادات مثل NODE_ENV."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavljaju se na mašini kao varijable okruženja. Agenti, skripte i logovi ih mogu čitati. Za postavke poput NODE_ENV."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sættes på maskinen som miljøvariabler. Agenter, scripts og logfiler kan læse dem. Til indstillinger som NODE_ENV."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werden auf der Maschine als Umgebungsvariablen gesetzt. Agenten, Skripte und Logs können sie lesen. Für Einstellungen wie NODE_ENV."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set on the machine as environment variables. Agents, scripts and logs can read them. For settings like NODE_ENV."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se definen en la máquina como variables de entorno. Los agentes, scripts y registros pueden leerlas. Para ajustes como NODE_ENV."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Définies sur la machine comme variables d'environnement. Les agents, scripts et journaux peuvent les lire. Pour des réglages comme NODE_ENV."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impostate sulla macchina come variabili d'ambiente. Agenti, script e log possono leggerle. Per impostazioni come NODE_ENV."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシン上で環境変数として設定されます。エージェント、スクリプト、ログから読み取れます。NODE_ENV などの設定用です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណត់នៅលើម៉ាស៊ីនជាអថេរបរិស្ថាន។ ភ្នាក់ងារ ស្គ្រីប និងកំណត់ហេតុអាចអានវាបាន។ សម្រាប់ការកំណត់ដូចជា NODE_ENV។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신에 환경 변수로 설정됩니다. 에이전트, 스크립트, 로그에서 읽을 수 있습니다. NODE_ENV 같은 설정에 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settes på maskinen som miljøvariabler. Agenter, skript og logger kan lese dem. For innstillinger som NODE_ENV."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ustawiane na maszynie jako zmienne środowiskowe. Agenci, skrypty i logi mogą je odczytać. Do ustawień takich jak NODE_ENV."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Definidas na máquina como variáveis de ambiente. Agentes, scripts e logs podem lê-las. Para configurações como NODE_ENV."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задаются на машине как переменные окружения. Агенты, скрипты и журналы могут их читать. Для настроек вроде NODE_ENV."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตั้งค่าบนเครื่องเป็นตัวแปรสภาพแวดล้อม เอเจนต์ สคริปต์ และบันทึกอ่านได้ สำหรับการตั้งค่าอย่าง NODE_ENV"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Makinede ortam değişkenleri olarak ayarlanır. Ajanlar, betikler ve günlükler bunları okuyabilir. NODE_ENV gibi ayarlar için."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задаються на машині як змінні середовища. Агенти, скрипти й журнали можуть їх читати. Для налаштувань на кшталт NODE_ENV."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Được đặt trên máy dưới dạng biến môi trường. Agent, script và nhật ký đều đọc được. Dành cho các cài đặt như NODE_ENV."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作为环境变量设置在机器上。代理、脚本和日志都能读取。适用于 NODE_ENV 等设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作為環境變數設定在機器上。代理、指令碼和日誌都能讀取。適用於 NODE_ENV 等設定。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

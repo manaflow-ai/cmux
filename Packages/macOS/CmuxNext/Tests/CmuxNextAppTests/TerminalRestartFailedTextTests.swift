@@ -62,8 +62,47 @@ struct TerminalRestartFailedTextTests {
 
         let noPty = services.cache.terminal(for: try #require(store.tab(surface: 1)), daemon: daemon)
         #expect(label(noPty) == Self.noFreeTerminal)
-        // A cause that this build does not know keeps the general words (and the tab still decodes).
+        let noPtyPayload = try #require(noPty.session.renderedLaunchErrorPayload)
+        let noPtyText = String(decoding: noPtyPayload, as: UTF8.self)
+        #expect(noPtyText.hasPrefix("\u{1b}[?25l\u{1b}[2J\u{1b}[H"))
+        #expect(noPtyText.contains("Your system cannot allocate any more pty devices."))
+        #expect(noPtyText.contains("kern.tty.ptmx_max"))
+        // A cause that this build does not know keeps the general words (and the tab still decodes)
+        // and renders the Ghostty-style generic launch-failure fallback in the terminal surface.
         let unknown = services.cache.terminal(for: try #require(store.tab(surface: 2)), daemon: daemon)
         #expect(label(unknown) == Self.general)
+        let fallbackPayload = try #require(unknown.session.renderedLaunchErrorPayload)
+        let fallbackText = String(decoding: fallbackPayload, as: UTF8.self)
+        #expect(fallbackText.hasPrefix("\u{1b}[?25l\u{1b}[2J\u{1b}[H"))
+        #expect(fallbackText.contains("The underlying shell or command was unable to be started."))
+        #expect(fallbackText.contains("a_cause_of_a_newer_daemon"))
+    }
+
+    @Test func launchErrorSanitizesControlBytesAndRevivesAtomically() throws {
+        let payload = try #require(TerminalLaunchErrorMessage.vtPayload(
+            for: .restartFailed,
+            detail: "respawn-failed: bad\u{1b}]52;c;injected\u{07}\u{9b}31m path"
+        ))
+        let text = String(decoding: payload, as: UTF8.self)
+        let body = String(text.dropFirst("\u{1b}[?25l\u{1b}[2J\u{1b}[H".count))
+        #expect(!body.contains("\u{1b}"))
+        #expect(!body.contains("\u{07}"))
+        #expect(!body.contains("\u{9b}"))
+        #expect(body.contains("error starting terminal: bad]52;c;injected31m path"))
+
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let daemon = makeDaemon(), store = daemon.store
+        pushDead(store, surface: 2, end: Self.unknownCauseEnd)
+        let entry = services.cache.terminal(for: try #require(store.tab(surface: 2)), daemon: daemon)
+        let renderedBeforeRevive = try #require(entry.session.renderedLaunchErrorPayload)
+        TerminalLaunchErrorMessage.applyHostLoss(nil, cause: nil, detail: nil, to: entry.session)
+        #expect(entry.session.hostLoss == nil)
+        #expect(entry.session.hostLossDetail == nil)
+        // Revival must not overwrite renderedLaunchErrorPayload with a detail-less fallback render,
+        // and a resize/layout report before the revived shell's first output must preserve it so
+        // `swapSurface()` still clears the error screen and restores cursor visibility.
+        #expect(entry.session.renderedLaunchErrorPayload == renderedBeforeRevive)
+        entry.session.surfaceDidReport(grid: TerminalGridSize(columns: 100, rows: 30), pixelWidth: 800, pixelHeight: 510)
+        #expect(entry.session.renderedLaunchErrorPayload == renderedBeforeRevive)
     }
 }

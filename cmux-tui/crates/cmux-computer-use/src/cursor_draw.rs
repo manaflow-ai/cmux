@@ -18,7 +18,7 @@ use crate::desktop::Point;
 pub enum Draw {
     /// Show the cursor (if hidden) and glide its tip to this point.
     Glide(Point),
-    /// No session's Computer Use is active any more: hide the cursor.
+    /// The session owning the visible cursor ended: hide the cursor.
     Hide,
     /// Nothing changes on screen.
     Nothing,
@@ -42,48 +42,83 @@ pub fn target(event: &CursorEvent) -> Option<Point> {
     }
 }
 
-/// How long the cursor stays up with no event from any session, classic
+/// The point the agent's pointer really acts at: a move, a click, a scroll,
+/// a drag's end. A look, typing, keys, a pause or a refusal names its
+/// window's center only as a place for a caption, not a place the agent
+/// points at: the cursor stays where it is for those, and never first
+/// appears there (#74466: every task's cursor popped up in the middle of
+/// the screen before its first real action).
+pub fn pointer_point(event: &CursorEvent) -> Option<Point> {
+    match event {
+        CursorEvent::Move { at, .. }
+        | CursorEvent::Click { at, .. }
+        | CursorEvent::Scroll { at, .. } => Some(*at),
+        CursorEvent::Drag { to, .. } => Some(*to),
+        CursorEvent::Typing { .. }
+        | CursorEvent::Keys { .. }
+        | CursorEvent::Look { .. }
+        | CursorEvent::Paused { .. }
+        | CursorEvent::Refused { .. }
+        | CursorEvent::Hide { .. } => None,
+    }
+}
+
+/// Where a cursor that is not on screen yet starts for an action at `at`:
+/// at the person's real pointer, from where it glides to `at` (as Codex's
+/// does), so it shows where a pointer really is and in the layer of the
+/// window it acts on, never at a made-up point. With no pointer to read, or
+/// the pointer already there, it appears at `at`. The first tip, and the
+/// glide's end when it glides.
+pub fn first_show(at: Point, pointer: Option<Point>) -> (Point, Option<Point>) {
+    match pointer {
+        Some(from) if from != at => (from, Some(at)),
+        _ => (at, None),
+    }
+}
+
+/// How long the cursor stays up with no event from its owner, classic
 /// cmux's cursor feed freshness (`ComputerUseCursorFeed`): long enough to
 /// glide one cursor across the model's thinking between actions, short
 /// enough that a cursor whose turn end never arrived (a lost `session/idle`,
 /// an agent killed mid-turn whose connection lingers) does not stay on screen.
 pub const LINGER: Duration = Duration::from_secs(20);
 
-/// The sessions whose cursor is up; one cursor is drawn while any is.
+/// A single drawn cursor belongs to the session that last pointed somewhere.
+/// Other active sessions may be reading or typing without having a cursor.
 #[derive(Default)]
 pub struct Track {
-    active: BTreeSet<String>,
-    shown: bool,
+    owner: Option<String>,
 }
 
 impl Track {
     /// Whether the cursor is on screen.
     pub fn shown(&self) -> bool {
-        self.shown
+        self.owner.is_some()
     }
 
-    /// No event came for [`LINGER`]: every session's cursor is stale, so it
-    /// hides (the next event shows it again, at its point).
+    /// The session whose pointer the overlay currently represents.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// The owner's cursor is stale. The next pointer event can show it again.
     pub fn expire(&mut self) -> Draw {
-        self.active.clear();
-        if std::mem::take(&mut self.shown) { Draw::Hide } else { Draw::Nothing }
+        if self.owner.take().is_some() { Draw::Hide } else { Draw::Nothing }
     }
 
     pub fn apply(&mut self, event: &CursorEvent) -> Draw {
         let ends =
             matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
         if ends {
-            self.active.remove(event.session());
-            if self.active.is_empty() && self.shown {
-                self.shown = false;
-                return Draw::Hide;
-            }
-            return Draw::Nothing;
+            return if self.owner() == Some(event.session()) {
+                self.expire()
+            } else {
+                Draw::Nothing
+            };
         }
-        self.active.insert(event.session().to_string());
-        match target(event) {
+        match pointer_point(event) {
             Some(at) => {
-                self.shown = true;
+                self.owner = Some(event.session().to_string());
                 Draw::Glide(at)
             }
             None => Draw::Nothing,
@@ -143,9 +178,11 @@ impl ShowCursor {
     }
 
     pub fn set(&self, on: bool) {
+        // Serialize setting changes with publication to the platform sink.
+        // Otherwise an admitted Move can arrive after its disabling Hide.
+        let mut up = self.up.lock().unwrap_or_else(PoisonError::into_inner);
         if self.on.swap(on, Ordering::SeqCst) && !on {
-            let up = std::mem::take(&mut *self.up.lock().unwrap_or_else(PoisonError::into_inner));
-            for session in up {
+            for session in std::mem::take(&mut *up) {
                 self.inner.show(CursorEvent::Hide { session });
             }
         }
@@ -166,8 +203,10 @@ impl CursorSink for ShowCursor {
         } else {
             return;
         }
-        drop(up);
+        // The platform sinks enqueue events; keep the guard until the
+        // enqueue finishes so a concurrent disable cannot overtake this event.
         self.inner.show(event);
+        drop(up);
     }
 
     fn set_target_window(&self, session: &str, window_id: Option<&str>) {

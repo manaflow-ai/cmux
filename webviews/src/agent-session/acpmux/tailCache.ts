@@ -10,6 +10,7 @@
 import { peerCopyTail, type PeerCopy } from "./peerCopy";
 import { postNative } from "./native";
 import type { EventRecord } from "./eventRecord";
+import { startsTurn } from "./direct/records";
 import type { QueuedPrompt } from "./model";
 
 /// A chat as the page last read it. Its *past* is drawn on the next open; what it is *doing* is not
@@ -70,7 +71,7 @@ function tailThrough(tail: KeptTail): number {
 function noteShown(sessionId: string, tail: KeptTail): void {
   shownThrough.delete(sessionId);
   shownThrough.set(sessionId, { through: tailThrough(tail), generation: tail.summary?.createdAt });
-  // evicts oldest keys down to SHOWN_CHATS
+  // ends: each pass deletes the oldest key, down to SHOWN_CHATS
   while (shownThrough.size > SHOWN_CHATS) shownThrough.delete(shownThrough.keys().next().value!);
 }
 
@@ -99,7 +100,7 @@ export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
   if (keptTails.has(sessionId)) return;
   readAheadTails.delete(sessionId);
   readAheadTails.set(sessionId, tail);
-  // evicts oldest keys down to READ_AHEAD_TAILS
+  // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS
   while (readAheadTails.size > READ_AHEAD_TAILS) readAheadTails.delete(readAheadTails.keys().next().value!);
 }
 
@@ -149,7 +150,7 @@ export function rememberTail(
     readAheadTails.delete(sessionId);
     keptTails.delete(sessionId);
     keptTails.set(sessionId, tail);
-    // evicts oldest keys down to KEPT_TAILS
+    // ends: each pass deletes the oldest key, down to KEPT_TAILS
     while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   }
   // `toHost` false: the caller hands it over in its own request (`TailHandOver`).
@@ -257,7 +258,7 @@ export function keepHandedTail(sessionId: string, value: unknown): boolean {
   if (!tail) return false;
   readAheadTails.delete(sessionId);
   keptTails.set(sessionId, tail);
-  // evicts oldest keys down to KEPT_TAILS
+  // ends: each pass deletes the oldest key, down to KEPT_TAILS
   while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   return true;
 }
@@ -276,7 +277,7 @@ function startHostRead(sessionId: string): Promise<KeptTail | undefined> {
       // chat's: `forgetTail` drops the entry, and an in-flight answer must not put it back.
       if (tail && !keptTails.has(sessionId) && reading.get(sessionId) === read) {
         keptTails.set(sessionId, tail);
-        // evicts oldest keys down to KEPT_TAILS
+        // ends: each pass deletes the oldest key, down to KEPT_TAILS
         while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
       }
       return tail;
@@ -329,10 +330,17 @@ function writeHostTail(sessionId: string, tail: KeptTail, ifNewer = false): void
 export type TailHandOver = { sessionId: string; tail: KeptTail };
 
 /// `tail` as the host keeps it, under `writeHostTail`'s bounds; undefined when no record fits.
+///
+/// Its `turnOpener` is the prompt of the turn its first record is in, as the page's own tail's is
+/// (direct.ts `currentTail`). The byte bound starts the tail later than the page did, often in a
+/// later turn, and the page's opener went along unchanged: the next document drew that older turn's
+/// prompt directly above a later turn's rows, under the older prompt's row id. A reader who had
+/// rested on that prompt (the top of what the page had read) then reopened "at the place", on the
+/// rows of a turn several prompts later.
 export function hostTailOf(tail: KeptTail): KeptTail | undefined {
   // Count the rest of the tail first: unlike `events` it has no record-count bound, and `queue`
   // holds every queued prompt's full text (a pasted log could hand over megabytes uncounted).
-  const rest = { ...tail, events: [] as EventRecord[] };
+  const rest = { ...tail, events: [] as EventRecord[], turnOpener: undefined };
   // Each message's streamed chunks count as one record (`packStreamed`), matching the host's
   // ``KEPT_EVENTS`` bound via `keptEvents`.
   // Only the newest command catalog is current; keeping several large copies can leave the
@@ -348,15 +356,49 @@ export function hostTailOf(tail: KeptTail): KeptTail | undefined {
     eventsToPack.push(event);
   }
   const packed = packStreamed(eventsToPack.reverse());
-  const events = newestWithin(packed, Math.max(0, HOST_TAIL_BYTES - bytesOf(rest)));
+  const room = Math.max(0, HOST_TAIL_BYTES - bytesOf(rest));
+  const newest = newestWithin(packed, room);
+  let events = newest;
+  let turnOpener = openerOf(packed, events, tail.turnOpener);
+  // The opener counts toward the bound as the records do: the oldest ones go until both fit.
+  let bytes = events.reduce((sum, event) => sum + bytesOf(event), 0);
+  let opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
+  // ends: each pass drops one record.
+  while (events.length > 0 && turnOpener && bytes + opener.bytes > room) {
+    bytes -= bytesOf(events[0]);
+    events = events.slice(1);
+    turnOpener = openerOf(packed, events, tail.turnOpener);
+    if (turnOpener !== opener.of) opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
+  }
+  // The newest turn's own prompt is past the bound (a pasted log): its newest records go over with
+  // no opener, as a tail with no prompt to name does, so the chat is not opened cold for it.
+  if (events.length === 0) {
+    events = newest;
+    turnOpener = undefined;
+  }
   if (events.length === 0) return undefined;
   return {
     ...tail,
     events,
+    turnOpener,
     // Only a whole transcript is exhausted: a byte-cut tail has older events to read
     // (test/reopened-chat-history.test.ts).
     historyExhausted: tail.historyExhausted && events.length === packed.length,
   };
+}
+
+/// The prompt of the turn `kept` starts in, `kept` being the newest records of `all`: none when it
+/// starts on a prompt, else the newest prompt among the records left out, else the opener `all`
+/// itself started under (`before`), its first turn's.
+function openerOf(
+  all: readonly EventRecord[],
+  kept: readonly EventRecord[],
+  before: EventRecord | undefined,
+): EventRecord | undefined {
+  const first = kept[0];
+  if (!first || startsTurn(first)) return undefined;
+  for (let at = all.length - kept.length - 1; at >= 0; at -= 1) if (startsTurn(all[at]!)) return all[at];
+  return before;
 }
 
 /// A value's cost to the host: its JSON length, which both bounds use.

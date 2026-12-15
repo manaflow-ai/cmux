@@ -57,13 +57,17 @@ class RustTestSources(unittest.TestCase):
             for path in ("cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs",
                          "cmux-next-ios/rust/crates/cmux-mobile-link/benches/x.rs",
                          "cmux-tui/crates/cmux-window-rules/tests/rules.rs",
-                         "cmux-tui/crates/cmux-window-rules/examples/demo/main.rs"):
+                         "cmux-tui/crates/cmux-window-rules/examples/demo/main.rs",
+                         # Cargo reads only the building workspace's lock (cmux-next-ios/rust): cmux-tui's is no
+                         # input (scripts/ci/ios_app_package_paths.py rust_inputs, which --check holds exact).
+                         "cmux-tui/Cargo.lock"):
                 self.assertFalse(fv.routes_ios(step, path), (name, path))
             for path in ("cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
                          "cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs",
                          "cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml",
                          "cmux-tui/crates/cmux-window-rules/src/lib.rs",
-                         "cmux-tui/Cargo.lock",
+                         "cmux-tui/Cargo.toml",
+                         "cmux-next-ios/rust/Cargo.lock",
                          "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkTests/X.swift"):
                 self.assertTrue(fv.routes_ios(step, path), (name, path))
 

@@ -21,6 +21,15 @@ class GalleryTriggerTests(unittest.TestCase):
         self.assertIn("environment: pr-media", text)
         self.assertIn("(main, feat-cmux-next, nightly-next)", text)
 
+    def test_gallery_plan_fetches_only_recent_branch_history(self):
+        text = open(WORKFLOW).read()
+        checkout = text.split("- uses: actions/checkout@", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("fetch-depth: 1", checkout)
+        self.assertNotIn("fetch-depth: 0", checkout)
+        fetch = text.split("- name: Fetch recent branch history for the gallery plan", 1)[1].split("\n\n", 1)[0]
+        self.assertIn('--shallow-since="8 days ago"', fetch)
+        self.assertIn('"+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"', fetch)
+
     def test_one_broken_gallery_file_costs_only_its_own_pictures(self):
         # 2026-11-27: one duplicate `const` in ClaudeConnectRow.gallery.tsx failed 10 runs (05:14Z to 08:18Z), so four
         # Improved highlights shipped in nightly 4598742452601 with no picture. Every step that loads the gallery

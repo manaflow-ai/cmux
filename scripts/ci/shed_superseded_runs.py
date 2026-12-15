@@ -4,7 +4,7 @@
 Leo, 2026-11-19: "why are there even 20,000? What are the 20,000 [jobs] doing?" At 20:12Z 28,318 cmux jobs
 were queued, 12,848 of them for commits a newer push on the same branch had already replaced. The janitors
 that should shed them run on Blacksmith labels and queue behind what they would cancel, and
-scripts/ci/queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
+cmux main's queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
 
 One sweep (.github/workflows/ci-shed-superseded-runs.yml, every 10 minutes on an owned runner):
   1. one `git ls-remote --heads` for every branch tip,
@@ -23,10 +23,12 @@ A run is cancelled only when every rule holds (verdict()):
       branch-gone: the branch no longer exists;
       retired-route: a pull_request run at the tip of a workflow in RETIRED_PR_ROUTES, created before its PR Mac
         jobs moved to another workflow (the queue it waits in serves no current run);
-  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
+  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS),
+    coalesces its own pushes in one concurrency group (BASE_SELF_COALESCING_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
       superseded-base: a newer push run of the same workflow (path) on the same branch is listed (queued or in
-      progress). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
+      progress), and no job of the run has finished or been claimed (base_started(): a started base run always
+      finishes, or a workflow slower than the push rate never gets a verdict). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
       run at the tip, so an unrelated merge shed its queued run before it took its concurrency slot, every time
       (runs 46232701513, 46233535519, 46234469660 on 2026-11-29: the FFI release never ran). The newest run of each
       workflow is never touched, so the newest head that workflow was asked about is always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
@@ -68,7 +70,7 @@ MAX_DEPTH = 16
 
 PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
-    r"nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
+    r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
 # need an extra fix forward on 5%, that's ok"). At 11:52Z on 2026-11-20, 2,921 queued Linux jobs sat on
 # feat-cmux-next push runs a newer push had replaced. Only push runs: a base issue_comment, workflow_run, schedule
@@ -78,13 +80,36 @@ BASE_BRANCHES = frozenset({"main", "feat-cmux-next"})
 # cmux-tui artifacts uploads each feat-cmux-next commit's daemon and acpmux as immutable objects (hot-apply and the
 # nightly train read them by commit).
 BASE_KEEP_PATHS = frozenset({".github/workflows/cmux-tui-artifacts.yml"})
+# Base push workflows that already coalesce their own pushes: backend.yml's feat-cmux-next push runs share one
+# concurrency group (one running, the newest pending, an older pending one replaced by GitHub with no job made), so
+# the sweep saves no runner minutes there and only starves it. Its first jobs wait for a cmux-linux runner; when that
+# wait (about 9 min on 2026-12-06) is longer than the gap between pushes, every run was shed with nothing started
+# (base_started() cannot help a run no runner has reached): no backend push run finished from 2026-12-05T16:49Z
+# to 03:00Z the next day (runs 47588352679 to 47598225414, each cancelled by a sweep), production two days behind, and each shed run's cancelled
+# deploy-staging job read as a red staging deploy in the production promote's soak window.
+# cmux#80030 gave five range-checking base workflows the same one-running, newest-pending push group (each run checks
+# every commit since its last verdict); a sweep cancelling the run that holds the group would starve them alike.
+BASE_SELF_COALESCING_PATHS = frozenset({
+    ".github/workflows/backend.yml",
+    ".github/workflows/cmux-next-head-compile.yml",
+    ".github/workflows/cmux-next-tip-compile.yml",
+    ".github/workflows/cmux-next-base-linux.yml",
+    ".github/workflows/cmux-next-live-code-seed.yml",
+    ".github/workflows/cmux-next-fast-tier-seed.yml",
+})
 # Base push workflows whose run answers every push since their last success, not one commit, so a newer push does
 # not replace it: cmux-next base autofix repairs all of that range and regenerates the settings and action exports at
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's
 # "action exports (Mac)" job sat queued without a runner on a commit that was no longer the tip, each sweep
 # cancelled it as superseded-base (run 45371841534 by sweep 45378739122), and no run completed after 20:04Z on
-# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys.
-BASE_RANGE_PATHS = frozenset({".github/workflows/cmux-next-base-autofix.yml"})
+# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys. The iPhone source
+# scanners also read the complete current source tree, so their last successful path-triggered run covers later
+# unrelated pushes; shedding that queued run (runs 47887325140 and 47887342388 on 2026-12-07) leaves the next source
+# change without a scanner verdict.
+BASE_RANGE_PATHS = frozenset({
+    ".github/workflows/cmux-next-base-autofix.yml",
+    ".github/workflows/ios-source-scanners-linux.yml",
+})
 # Lane events a newer push to the same branch replaces. workflow_run runs carry the triggering run's branch and
 # head, so a follow-up of a replaced head (attribution, PR media) reads a commit nobody looks at any more.
 LANE_EVENTS = ("push", "pull_request", "workflow_run")
@@ -96,6 +121,10 @@ LANE_EVENTS = ("push", "pull_request", "workflow_run")
 # PR's next head (a push or land's base update) runs the new route. Leo, 2026-11-25: "do not catch-22 yourselves".
 RETIRED_PR_ROUTES = {".github/workflows/cmux-next.yml": "2026-11-25T00:59:59Z"}
 SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route")
+
+
+class WindowTooDense(RuntimeError):
+    """A GitHub created-at window cannot be listed without hitting its result cap."""
 
 
 def unstarted(jobs: list[dict[str, Any]]) -> bool:
@@ -110,6 +139,18 @@ def unstarted(jobs: list[dict[str, Any]]) -> bool:
             return False
         waiting += 1
     return waiting > 0
+
+
+def base_started(jobs: list[dict[str, Any]] | None) -> bool:
+    """True when a job of the run finished or was claimed: a base push run that got this far is never shed.
+
+    Shedding such a run starves its workflow whenever pushes land faster than one run takes: each run gets
+    partway, a newer push arrives, and the sweep cancels it while its next jobs wait for a runner. backend.yml's
+    feat-cmux-next push runs were all cancelled from 06:28Z to 12:34Z on 2026-12-05 (run 47512106971 shed
+    as superseded-base by sweep 47513346798 after its development deploy had finished), so base had no backend
+    verdict for 13 hours. A started run finishes; the newest push still waits only for it."""
+    return any(job.get("status") != "queued" or job.get("runner_id") or job.get("runner_name") or job.get("steps")
+               for job in jobs or [])
 
 
 def run_order(run: dict[str, Any]) -> tuple[str, int]:
@@ -161,6 +202,8 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
         return "keep:protected-workflow"
     if base and run.get("path") in BASE_KEEP_PATHS:
         return "keep:publishes-per-commit"
+    if base and run.get("path") in BASE_SELF_COALESCING_PATHS:
+        return "keep:coalesces-its-own-pushes"
     if base and run.get("path") in BASE_RANGE_PATHS:
         return "keep:answers-every-push-since"
     tip = tips.get(branch)
@@ -169,6 +212,8 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip != run.get("head_sha"):
         if not base:
             return "superseded"
+        if base_started((jobs or {}).get(run.get("id"))):
+            return "keep:base-started"
         if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
             return "superseded-base"
         return "keep:newest-of-workflow"
@@ -213,9 +258,15 @@ def windows(since: dt.datetime, until: dt.datetime,
     stack = [(since, until, 0)]
     while stack:
         lo, hi, depth = stack.pop()
-        if total(lo, hi) <= LIST_CAP or hi - lo < MIN_WINDOW or depth >= MAX_DEPTH:
+        count = total(lo, hi)
+        if count <= LIST_CAP:
             out.append((lo, hi))
             continue
+        if hi - lo < MIN_WINDOW or depth >= MAX_DEPTH:
+            raise WindowTooDense(
+                f"created-at window {lo:%Y-%m-%dT%H:%M:%SZ}..{hi:%Y-%m-%dT%H:%M:%SZ} "
+                f"still has {count} queued runs after {depth} bisections"
+            )
         mid = lo + (hi - lo) / 2
         mid = mid.replace(microsecond=0)
         stack.append((mid + dt.timedelta(seconds=1), hi, depth + 1))
@@ -281,7 +332,14 @@ class GitHub:
                     status: str = "queued") -> tuple[list[dict[str, Any]], int]:
         runs: list[dict[str, Any]] = []
         failed = 0
-        for lo, hi in windows(since, until, lambda a, b: self.queued_total(a, b, status)):
+        try:
+            pieces = windows(since, until, lambda a, b: self.queued_total(a, b, status))
+        except WindowTooDense as error:
+            # Never cancel from a partial view: a dense second would otherwise be capped at 1,000
+            # results and make the rest of that queue invisible to the policy.
+            print(f"::warning::{error}; skipping this sweep", file=sys.stderr)
+            return [], 1
+        for lo, hi in pieces:
             first = self._totals.pop(f"{status}|{lo}|{hi}", None) or self._page(lo, hi, 1, status)
             batch = first.get("workflow_runs") or []
             runs += batch
@@ -365,6 +423,12 @@ def main(argv: list[str] | None = None) -> int:
     failed_pages += failed_active
     picks, counts = plan(runs, repo, tips, args.max, jobs)
     eligible = sum(n for why, n in counts.items() if why in SHED_VERDICTS)
+    if failed_pages:
+        # A failed page leaves the listing incomplete.  Keep the evidence in the summary, but do not
+        # act on a partial queue snapshot where a newer run could have been omitted.
+        picks = []
+        eligible = 0
+        summary_line("::warning::queued run listing was incomplete; no runs will be cancelled")
 
     summary_line(f"## Shed queued runs on superseded heads{' (dry run)' if args.dry_run else ''}\n")
     summary_line(f"{len({r['id'] for r in runs})} queued or in-progress runs read ({failed_pages} listing pages "
@@ -383,7 +447,7 @@ def main(argv: list[str] | None = None) -> int:
             # drills ran mid-move on runners, and this sweep cancelled it as superseded (as hq stale-runs did run
             # 45896711769 at 22:28Z): the drills uploaded nothing.
             fresh = gh.run_jobs(run["id"])
-            if fresh is None or not unstarted(fresh):
+            if fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh)):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
                 continue
         if not args.dry_run:

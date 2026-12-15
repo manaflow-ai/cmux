@@ -6,6 +6,19 @@ public import CmuxNextWakeups
 import CmuxScreenKit
 import Foundation
 
+/// The machine a Full Control screen shows, for Open Terminal and Run Command: its hub record's id and
+/// physical machine id (``HubDevice/machineId``), the name the tab shows, and its platform.
+public struct MacScreenTerminalTarget: Equatable, Sendable {
+    public var deviceID: String
+    public var name: String
+    public var machineID: String?
+    public var platform: DevicePlatform?
+
+    public init(deviceID: String, name: String, machineID: String? = nil, platform: DevicePlatform? = nil) {
+        self.deviceID = deviceID; self.name = name; self.machineID = machineID; self.platform = platform
+    }
+}
+
 /// What a Mac Screen tab asks of the app that hosts its tabs.
 public struct MacScreenTabEvents {
     /// Tab `key`'s title changed (the Mac was renamed, the tab shows another record).
@@ -29,6 +42,11 @@ public struct MacScreenTabEvents {
     /// A person pressed Sign In where a tab or the home page says to sign in to cmux: the host
     /// starts the cmux sign-in (the app's `palette.auth.signIn`).
     public var signIn: () -> Void = {}
+    /// A person chose Open Terminal on NAME (`command` nil) or Run Command on NAME… in a Full Control
+    /// screen of device `deviceID` (its hub id) named `name`: the host opens a terminal on that machine
+    /// over the machine's own route, where that machine decides (Leo, 2026-11-29: "we should be able to
+    /// just send commands to the remote machine by default").
+    public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
 
     public init() {}
 }
@@ -94,6 +112,9 @@ public final class MacScreenPages {
     }
     /// The hub as views observe it.
     let hubBox = MacScreenHubBox()
+    /// `mac_screen.state`'s last full answer, read off the main actor when the main actor does not answer
+    /// within ``stateAnswerBound`` (MacScreenStateControl).
+    nonisolated let stateCache = MacScreenStateCache()
     /// Scopes a person chose for a device on the home page, until its tab asks the hub.
     var pendingScopes: [String: SessionScope] = [:]
     /// Device id -> the agent that started viewing it (`MacScreenActions`), until its tab is prepared.
@@ -480,10 +501,11 @@ public final class MacScreenPages {
 
     /// Tab `key` opened unselected with a scope waiting (`macScreen.open --autoconnect`
     /// into a background tab): its screen is made now and asks the hub, so it connects
-    /// without waiting to be shown. Any other tab waits to be shown, as before.
+    /// without waiting to be shown. Any other tab waits to be shown, as before. A confirmed tab's scope already moved
+    /// from ``pendingScopes`` to its own (``prepare(_:record:byPerson:)``), so that one counts too.
     public func connectInBackground(_ key: String) {
         guard let record = records[key], let device = record.deviceID, confirmed[key] == record,
-              pendingScopes[device] != nil || tabs[key] != nil else { return }
+              tabScopes[key] != nil || pendingScopes[device] != nil || tabs[key] != nil else { return }
         _ = makeView(for: key)
         tabs[key]?.pane?.start()
     }
@@ -638,6 +660,12 @@ public final class MacScreenPages {
         pane.handlers.closeTab = { [weak self] in self?.events.closeTab(key) }
         pane.handlers.openHome = { [weak self] in self?.replace(key, with: MacScreenRecord(macID: nil)) }
         pane.handlers.signIn = { [weak self] in self?.events.signIn() }
+        pane.handlers.openTerminal = { [weak self, weak pane] command in
+            guard let self, let pane, pane.model.offersTerminal else { return }
+            let device = hub?.devices.first { $0.id == deviceID }
+            events.openTerminal(MacScreenTerminalTarget(deviceID: deviceID, name: pane.model.name, machineID: device?.machineId,
+                                                        platform: device?.platform), command)
+        }
         pane.handlers.signInBackend = signInBackend
         pane.handlers.isLocalShortcut = { [weak self] event in self?.isLocalShortcut(event) ?? false }
         pane.handlers.keyboardChanged = { [weak self] in self?.systemShortcuts.update() }

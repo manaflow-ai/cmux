@@ -31,9 +31,12 @@ are touching when you need examples, lists or wiring steps.
   it and run `python3 scripts/check-workspace-package-groups.py --write`; never
   hand-edit workspace group membership.
 - Track every cmux-owned `Package.resolved`; never gitignore one.
-- "Feature flag" means a remote PostHog flag declared with a `FLAG(key: …)`
-  comment and linted by `scripts/lint-feature-flags.py`, unless the user
-  explicitly asks for a compile-time flag, setting or env var.
+- "Feature flag" in `cmux-next` means a self-hosted PlanetScale + Cloudflare Worker
+  runtime flag (`CmuxFeatureFlags` / `CmuxFeatureFlagsStore`, `scripts/cmux-flags`,
+  [docs/cmux-next/feature-flags.md](../../docs/cmux-next/feature-flags.md)), declared with
+  a `FLAG(key: …)` comment and linted by `scripts/lint-feature-flags.py`, unless the user
+  explicitly asks for a compile-time flag, setting or env var. Never create or query
+  PostHog feature flags for `cmux-next`.
 
 ## Layers
 

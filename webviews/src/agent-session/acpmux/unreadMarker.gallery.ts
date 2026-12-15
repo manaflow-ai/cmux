@@ -113,6 +113,31 @@ const betweenSteers = chat(
   { sinceKey: NEW_MARK, sinceLands: true },
 );
 
+// Leo, 2026-12-03: "the recap thing and what's new line conflict". A return to a chat whose recap
+// is the only news: the line (the recap on it is news, conversation/sinceNews.ts) and its two-point
+// recap card at the chat's end, nothing under them. The mark drew on the card's top edge with
+// "New" inside the card's top end, over its ×.
+const RECAP_MARK = "gallery-recap:9";
+const recapLine = (minutes: number) =>
+  row(SINCE_DIVIDER, minutes, {
+    id: SINCE_DIVIDER,
+    since: {
+      key: RECAP_MARK,
+      seq: 9,
+      turns: 1,
+      recap: {
+        key: "gallery-recap",
+        text: "• I'm working through your overdue asks by fixing and landing their PRs myself, with helpers, and splitting the list with another agent.\n• Next I'm waiting on the VM image rebuild to confirm your bypass change let its push through.",
+        awayMs: 42 * 60_000,
+      },
+    },
+  });
+const recapAtEnd = chat([...seenTurns, recapLine(61)], { sinceKey: RECAP_MARK, sinceLands: true });
+const recapThenNew = chat([...seenTurns, recapLine(61), ...newMessages(6, 60)], {
+  sinceKey: RECAP_MARK,
+  sinceLands: true,
+});
+
 /// A return: the view lands at the line, not the latest message.
 const landed: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".cv-since[data-shown]"));
@@ -218,6 +243,16 @@ export default agentPaneEntry({
     "after-user-message": {
       note: "The line straight after the person's own message (Leo's screenshot): what they asked, then where the replies they missed begin.",
       snapshot: afterUser,
+      play: landed,
+    },
+    "recap-at-end": {
+      note: "Leo, 2026-12-03: \"the recap thing and what's new line conflict\". The recap is the only news, at the chat's end: \"New\" sits over the card's top end, clear of its ×, and the card's ring is lit while the line shows.",
+      snapshot: recapAtEnd,
+      play: landed,
+    },
+    "recap-then-new": {
+      note: 'The recap with new messages under it: "6 new messages" over the card\'s top end, clear of the ×; the messages follow the card.',
+      snapshot: recapThenNew,
       play: landed,
     },
     "between-steers": {

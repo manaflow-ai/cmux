@@ -2,7 +2,7 @@ import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import { experimentArm } from "../../../experiments/experiment";
-import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
+import { SETTLING_SCROLLER_ATTRIBUTE, unmarkScrolling } from "../../../scrollers";
 import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
@@ -43,9 +43,10 @@ import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment
 // motion's length although nothing is left to scroll once it lands (Leo 2026-11-08: "stop showing a
 // flash of the thumb scrollbar"). A move to the field's cap keeps its thumb: the text overflows.
 //
-// An edit that places or removes an attachment moves on the same spring (composer-attach-no-jump.test.ts,
+// An edit that places or removes an attachment moves as one motion (composer-attach-no-jump.test.ts,
 // Leo's #38155), and so does a tile that changes size with no edit: its header read after the paste,
-// its chip dropped before its node goes. Only the tiles are watched at rest, not the text: following
+// its chip dropped before its node goes. A tile's move is a tile's height, so on the snap arm it runs on
+// the move spring (`tileArm`), and one told by the tile's own render starts in that commit (`tileDrew`). Only the tiles are watched at rest, not the text: following
 // every resize of the text regressed composer-attach-no-jump and composer-shell-alignment (a rewrap
 // from the pane's width is not an edit's motion).
 //
@@ -64,6 +65,16 @@ const SPRINGS: Partial<Record<FieldGrowthArm, SpringParameters>> = {
   soft: { response: 0.24, dampingFraction: 1 },
 };
 
+/** The arm an attachment's move runs on: a tile placed, removed or reshaped (its picture's shape read)
+ *  moves the field by a tile's height (about 100 px), not a line's. The snap spring puts 62% of a move
+ *  in its first 60 Hz frame: a new line's 20 px is nigh instant (Leo, 2026-11-23), a tile's 101 px is
+ *  a 62 px jump in one frame (composer-geometry-stable.test.ts: "deleting attachments make the
+ *  composer AND the text jump in a layout shift instead of a smooth motion", Leo 2026-11-22). A tile
+ *  moves on the move spring instead (15% in the first frame, at rest by 180 ms); other arms keep theirs. */
+function tileArm(arm: FieldGrowthArm): FieldGrowthArm {
+  return arm === "snap" ? "spring" : arm;
+}
+
 type Motion = {
   /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
   animation: Animation;
@@ -77,6 +88,8 @@ type Motion = {
   reveal: boolean;
   /** The text holds the field's top edge (a shrink, New Tab's growth), else its bottom. */
   holdsTop: boolean;
+  /** An attachment's move (`tileArm`); a retarget keeps its curve. */
+  tile: boolean;
   /** The text's own size changes while it moves (a rewrap): retarget. */
   observer: ResizeObserver | undefined;
   /** Stops watching the motion gate (`watchMotionGate`). */
@@ -197,6 +210,27 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // The tiles the text held at its last edit, so an edit that drops one is told apart from typing.
       let tileCount = 0;
       const tileSizes = new WeakMap<Element, { width: number; height: number }>();
+      // A tile's own render (its draft's shape read, its picture's size on load, its loading tile turned
+      // into its chip) changes its DOM with no edit and no render of the attachments' list to tell it.
+      // Its mutations are delivered in a microtask after that commit, before the frame lays out, so the
+      // move starts there from its first frame. The tiles' resize observer only sees it after layout,
+      // when the frame already draws the end height. Watched only while the text holds a tile.
+      let tileMutations: MutationObserver | undefined;
+      const inTile = (node: Node) =>
+        !!(node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest?.("[data-inline-attachment]");
+      const tileDrew = (records: MutationRecord[]) => {
+        if (!records.some((record) => inTile(record.target))) return;
+        let changed = false;
+        for (const tile of view.dom.querySelectorAll("[data-inline-attachment]")) {
+          const { width, height } = tile.getBoundingClientRect();
+          const before = tileSizes.get(tile);
+          tileSizes.set(tile, { width, height });
+          if (before && (Math.abs(before.width - width) > 0.5 || Math.abs(before.height - height) > 0.5))
+            changed = true;
+        }
+        // Read here, the tiles' resize observer finds them unchanged and does not follow again.
+        if (changed) follow(undefined, true);
+      };
       // The field's fixed edge, read once: the bottom (the dock grows upward) unless its CSS says
       // it grows downward from a fixed top (New Tab).
       let growsDown = false;
@@ -223,7 +257,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // the frame's layout, its animation would apply only from the next frame, and this one would
           // paint the end height (29 px at once, composer-geometry-stable.test.ts). Its own observer
           // of the text retargets it.
-          if (changed && !moving.has(field)) follow();
+          if (changed && !moving.has(field)) follow(undefined, true, true);
         });
         observeTiles();
         restObserver = new ResizeObserver((entries) => {
@@ -242,7 +276,15 @@ export function fieldGrowth(external: () => boolean): Plugin {
       /** Watches the tiles the text holds now (observe is a no-op for one already watched). */
       const observeTiles = () => {
         if (!tileObserver) return;
-        for (const tile of view.dom.querySelectorAll("[data-inline-attachment]")) {
+        const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
+        if (tiles.length && !tileMutations && typeof MutationObserver === "function") {
+          tileMutations = new MutationObserver(tileDrew);
+          tileMutations.observe(view.dom, { subtree: true, childList: true, attributes: true });
+        } else if (!tiles.length && tileMutations) {
+          tileMutations.disconnect();
+          tileMutations = undefined;
+        }
+        for (const tile of tiles) {
           if (tileSizes.has(tile)) continue;
           // Its size when the text took it, read in the edit's own layout (follow read it just now): the
           // observer's first report comes a frame later, maybe after the tile already took its size.
@@ -251,11 +293,27 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileObserver.observe(tile);
         }
       };
+      // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
+      // next frame's scroll steps, after the finish (told before this frame's rAF). The field stays settling
+      // until the frame after, so its last scroll is the motion's too. Cleared at once, every Shift-Return's
+      // landing read as the reader's scroll (the key was aimed inside the field) and marked the field
+      // scrolling (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
+      const unsettle = (field: HTMLElement) => {
+        if (typeof requestAnimationFrame !== "function") {
+          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          return;
+        }
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (!moving.has(field)) field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          }),
+        );
+      };
       const land = (field: HTMLElement) => {
         const motion = moving.get(field);
         if (!motion) return;
         moving.delete(field);
-        field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+        unsettle(field);
         motion.observer?.disconnect();
         motion.unwatch();
         motion.release();
@@ -267,7 +325,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const done = () => {
           if (moving.get(field) !== motion || motion.animation !== animation) return;
           moving.delete(field);
-          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          unsettle(field);
           motion.observer?.disconnect();
           motion.unwatch();
           motion.release();
@@ -277,12 +335,38 @@ export function fieldGrowth(external: () => boolean): Plugin {
       };
       // perf-hot: growth edits read layout only when the observer reports a changed height (or a tile
       // moves); retargeting a running motion still reads the animated height so its curve stays continuous.
-      const follow = (measuredTo?: number) => {
+      // A move started after this frame's layout (a tile's resize report: a picture that took its size
+      // with no render to tell it) applies from the next frame in WebKit, so this frame painted the end
+      // height: 70.8 -> 172 px at once (composer-geometry-stable.test.ts, WebKit attachment add). The
+      // field holds its start height inline for that one frame (a resize observer's style change is laid
+      // out again before paint); the running animation covers it from the next frame, then it is dropped.
+      // The hold is told apart by what the style reads back, not by the string written: the engine
+      // serializes a length to six significant digits ("237.3828125px" reads "237.383px"), so a string
+      // compare never matched a mid-motion height and the field kept it for good, tall and empty after a
+      // long paste was cleared (cmux#75373).
+      let held: { field: HTMLElement; height: string; frame: number } | undefined;
+      /** Drops the one-frame hold now, unless something else set the field's height since. */
+      const dropHold = () => {
+        const hold = held;
+        if (!hold) return;
+        held = undefined;
+        cancelAnimationFrame(hold.frame);
+        if (hold.field.style.height === hold.height) hold.field.style.removeProperty("height");
+      };
+      const holdFirstFrame = (field: HTMLElement, height: number) => {
+        dropHold();
+        field.style.height = `${height}px`;
+        held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+      };
+      const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
+        // A hold from an earlier call is drawn in `from`; every read of the field's natural height below
+        // must not see it (it read as the end height, and a clear landed on the tall one).
+        dropHold();
         // Its natural height, with no motion on it. Taller for that read, the field would clamp its
         // scroll to the taller box's end: the scroll it draws with is kept.
         if (running?.ridden) {
@@ -300,6 +384,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         running?.animation.cancel();
         const to = measuredTo ?? field.getBoundingClientRect().height;
         shown = to;
+        // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
+        // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
+        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
+        const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
         const outside = external();
@@ -315,6 +403,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
           field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
           run(field, running, again);
+          if (afterLayout) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
@@ -323,21 +412,23 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // transcript below, which may take it into the send's one motion; else it lands at once.
         if (!moves && !(full && outside && to < from)) return;
         const capped = field.scrollHeight > field.clientHeight + 1;
-        // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
-        // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
-        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
-        const scale = cssHeight > 0 ? to / cssHeight : 1;
         const reveal = capped || (running?.reveal ?? false);
         // A tile that took its size after the edit grows like an edit's: the tile is drawn in its final
         // slot from the first frame (composer-attach-no-jump.test.ts), the line over it covered by the
         // top edge and uncovered as it rises. Riding the top edge instead slid the new tile up 37 px.
         const holdsTop = growsDown || to < from;
+        const tileMove = tile || (running?.tile ?? false);
+        // The text's own height as it starts (layout is clean: only reads since `to`), so the text's
+        // observer tells a change that came before its first report from the observation starting.
+        const textHeight = view.dom.getBoundingClientRect().height;
         const now = performance.now();
         const { keyframes, duration, easing, progress } = growthFrames(
-          arm,
+          tileMove ? tileArm(arm) : arm,
           from / scale,
           to / scale,
-          running ? running.end - now : undefined,
+          // A line's move a tile retargets (its shape read while the paste's edit still moved) takes the
+          // tile's whole curve: kept to the line's end, 101 px ran in 80 ms, 46% in one frame.
+          running && (running.tile || !tileMove) ? running.end - now : undefined,
         );
         const timing = { duration, easing };
         const animation = field.animate(keyframes, timing);
@@ -355,12 +446,17 @@ export function fieldGrowth(external: () => boolean): Plugin {
             ? new ResizeObserver(() => {
                 if (!observed) {
                   observed = true;
-                  return;
+                  // Its first report is the observation starting, unless the text already took another
+                  // height (a tile's picture shape read in the frames since): that one is a change too,
+                  // and dropped the move landed on the old height and stepped to the new one.
+                  if (Math.abs(view.dom.getBoundingClientRect().height - textHeight) < 0.5) return;
                 }
                 // A collapse the transcript plays on the send's clock (`ridden`) is left riding: the
                 // cleared text's resize ends where it lands, and replayed on its own clock it drew the
                 // tall field again during the rows' glide and collapsed after them.
-                if (moving.get(field) === motion && !motion.ridden) follow();
+                // Told after this frame's layout, like a tile's resize: the restarted move holds its start
+                // height for this frame (WebKit painted the end height, 70.8 -> 172 px, 1 run in 3).
+                if (moving.get(field) === motion && !motion.ridden) follow(undefined, false, true);
               })
             : undefined;
         const motion: Motion = {
@@ -371,6 +467,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           end: now + duration,
           reveal,
           holdsTop,
+          tile: tileMove,
           observer,
           unwatch: watchMotionGate(field, () => land(field)),
           // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
@@ -380,7 +477,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
         field.toggleAttribute(SETTLING_SCROLLER_ATTRIBUTE, !capped);
+        // A mark the edit's own frame left (the draft a line over the motion's height, composerScrollLane.ts
+        // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
+        if (!capped) unmarkScrolling(field);
         run(field, motion, animation);
+        if (afterLayout) holdFirstFrame(field, from / scale);
         observer?.observe(view.dom);
         // The transcript takes the end height into its room now and moves its rows on this curve.
         let claimed = !outside;
@@ -401,7 +502,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // The tiles' observer above is the fallback for a change no render tells (a picture decoding).
       const shaped = () => {
         observeTiles();
-        follow();
+        follow(undefined, true);
       };
       view.dom.addEventListener(TILE_SHAPE_EVENT, shaped);
       return {
@@ -426,7 +527,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
             typeof requestAnimationFrame !== "function";
           if (immediate) {
             endEditWait();
-            follow();
+            follow(undefined, newTile);
             observeTiles();
             return;
           }
@@ -445,8 +546,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
           tileObserver?.disconnect();
+          tileMutations?.disconnect();
           endEditWait();
           restObserver?.disconnect();
+          dropHold();
           if (scroller) land(scroller);
         },
       };

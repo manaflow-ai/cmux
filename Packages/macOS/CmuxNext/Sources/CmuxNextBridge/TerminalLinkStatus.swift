@@ -10,6 +10,8 @@ public nonisolated enum TerminalDisconnectReason: Hashable, Sendable {
     case attachFailed
     /// The view fell behind again and again (overflow limit).
     case fellBehind
+    /// The daemon said the terminal no longer exists (it was closed); the view does not re-attach.
+    case terminalClosed
 }
 
 /// What a terminal view shows about its daemon link.

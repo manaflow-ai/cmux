@@ -3,9 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
 import type { AcpmuxSnapshot } from "./model";
+import { lazyChunk } from "../../lazyChunk";
 import {
-  BUNDLED_MODEL_CATALOG,
+  EMPTY_MODEL_CATALOG,
   buildPickerCatalog,
+  getBundledCatalogFallback,
   workedProfiles,
   readModelCatalog,
   type ModelCatalog,
@@ -27,6 +29,28 @@ type State = { catalog: ModelCatalog; user: unknown; provisional: boolean };
 
 const STORAGE_KEY = "cmux.acpmux.modelCatalog";
 
+let bundledLoad: Promise<ModelCatalog> | undefined;
+
+/** Loads the 250.4 kB bundled catalog fallback on demand (cold launch / offline / tests). */
+export const loadBundledModelCatalog = lazyChunk((): Promise<ModelCatalog> => {
+  const existing = getBundledCatalogFallback();
+  if (existing) return Promise.resolve(existing);
+  bundledLoad ??= import("./bundledModelCatalog").then(
+    (module) => {
+      if (state.provisional && state.catalog === EMPTY_MODEL_CATALOG) {
+        state = { ...state, catalog: module.BUNDLED_MODEL_CATALOG };
+        for (const listener of listeners) listener();
+      }
+      return module.BUNDLED_MODEL_CATALOG;
+    },
+    (error: unknown) => {
+      bundledLoad = undefined;
+      throw error;
+    },
+  );
+  return bundledLoad;
+});
+
 function remembered(): State {
   try {
     const kept = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "null") as ModelCatalogDelivery | null;
@@ -35,7 +59,9 @@ function remembered(): State {
   } catch {
     // An unreadable entry: the bundled catalog, as on a first launch.
   }
-  return { catalog: BUNDLED_MODEL_CATALOG, user: undefined, provisional: true };
+  const fallback = getBundledCatalogFallback();
+  if (fallback) return { catalog: fallback, user: undefined, provisional: true };
+  return { catalog: EMPTY_MODEL_CATALOG, user: undefined, provisional: true };
 }
 
 function remember(delivery: ModelCatalogDelivery): void {
@@ -90,7 +116,10 @@ function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
  *  neon didn't automatically appear in model picker for us"). */
 export function loadModelCatalog(refresh = false): Promise<void> {
   if (pending) return refresh ? pending.then(() => loadModelCatalog(true)) : pending;
-  pending ??= postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {})
+  pending ??= withinTime(
+    postNative<ModelCatalogDelivery>("models.catalog", refresh ? { refresh: true } : {}),
+    refresh ? ACPMUX_REFRESH_WAIT_MS : ACPMUX_WAIT_MS,
+  )
     .then(receiveModelCatalog, (error: unknown) => {
       const acpmux = window.cmuxAcpmuxActions?.["models.catalog"];
       // Any host refusal (unserved, not connected) still has acpmux's copy, which beats the bundle.
@@ -129,7 +158,10 @@ function keepBundledWhenUnserved(error: unknown): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (state.provisional) void loadModelCatalog().catch(() => undefined);
+  if (state.provisional) {
+    if (state.catalog === EMPTY_MODEL_CATALOG) void loadBundledModelCatalog().catch(() => undefined);
+    void loadModelCatalog().catch(() => undefined);
+  }
   return () => listeners.delete(listener);
 }
 
@@ -244,7 +276,10 @@ export function usePickerCatalog(
       const probe = window.cmuxAcpmuxActions?.["models.refresh"];
       await Promise.all([
         loadModelCatalog(true).catch(keepBundledWhenUnserved),
-        probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+        withinTime(
+          probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+          ACPMUX_REFRESH_WAIT_MS,
+        ),
       ]);
     },
   };

@@ -49,11 +49,11 @@ impl Inputs {
         }
     }
 
-    fn gate(&self) -> Result<(), &'static str> {
+    fn with_gate<R>(&self, f: impl FnOnce(&Gate<'_>) -> R) -> R {
         let env = |name: &str| {
             self.env.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned())
         };
-        gate(&Gate {
+        f(&Gate {
             settings: Some(&self.settings),
             managed_forced: &self.managed,
             env: &env,
@@ -62,6 +62,54 @@ impl Inputs {
             app_session: self.app_session,
         })
     }
+
+    fn gate(&self) -> Result<(), &'static str> {
+        self.with_gate(gate)
+    }
+
+    fn lasting(&self) -> Option<&'static str> {
+        self.with_gate(lasting_refusal)
+    }
+}
+
+/// The updater's thread looked every 15 s plus jitter for as long as its daemon ran, also in an app that can never
+/// take a daemon update: cmux20-bench 2026-12-02, System Trace of an idle DEV app, `daemon-updates` ran 13 to 15
+/// times every ~16 s in both cmux-tui daemons (each look reads the bundle's Info.plist, the managed policy and the
+/// settings, then the gate says no). A refusal that holds for the process's whole life (its bundle, build, session
+/// and environment never change) now ends the thread; one the person can change (the setting, the managed policy)
+/// keeps it looking.
+#[test]
+fn a_refusal_that_cannot_change_ends_the_updater() {
+    let on = Inputs::on();
+    assert_eq!(on.lasting(), None, "a NIGHTLY that takes updates keeps looking");
+    let mut setting_off = Inputs::on();
+    setting_off.settings = json!({ "updates": { "daemon": "off" } });
+    assert_eq!(setting_off.lasting(), None, "the setting can be turned on again");
+    let mut managed = Inputs::on();
+    managed.managed.insert("DisableAutoUpdate".to_owned(), Value::Bool(true));
+    assert_eq!(managed.lasting(), None, "the managed policy can change");
+
+    let mut dev = Inputs::on();
+    dev.bundle = Some(("com.cmuxterm.app.debug", None));
+    assert_eq!(dev.lasting(), Some("only NIGHTLY and the tip app take daemon updates"));
+    // Its setting off as well: the bundle still decides, whatever order the gate reads them in.
+    dev.settings = json!({ "updates": { "daemon": "off" } });
+    assert_eq!(dev.lasting(), Some("only NIGHTLY and the tip app take daemon updates"));
+    let mut loose = Inputs::on();
+    loose.bundle = None;
+    assert_eq!(loose.lasting(), Some("not in an app bundle"));
+    let mut unstamped = Inputs::on();
+    unstamped.release = false;
+    assert_eq!(unstamped.lasting(), Some("not a release build"));
+    let mut other = Inputs::on();
+    other.app_session = false;
+    assert_eq!(other.lasting(), Some("not the app's own daemon"));
+    let mut ci = Inputs::on();
+    ci.env = vec![("CI", "1")];
+    assert_eq!(ci.lasting(), Some("CI"));
+    let mut env_off = Inputs::on();
+    env_off.env = vec![("CMUX_DAEMON_UPDATES", "off")];
+    assert_eq!(env_off.lasting(), Some("CMUX_DAEMON_UPDATES"));
 }
 
 #[test]

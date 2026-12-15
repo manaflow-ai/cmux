@@ -59,6 +59,22 @@ struct AcpmuxAttachTests {
         #expect(attached.daemonArguments.isEmpty)
     }
 
+    /// A second copy of a build (`CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` beside a running copy) attaches to its build's own
+    /// home, which the first copy owns, and keeps a home a harness gave it (`ACPMUX_HOME`), any build kind.
+    @Test func aSecondCopyAttachesToItsBuildsOwnHomeOnly() throws {
+        for build in [Self.dev, BuildIdentity(bundleID: "com.cmuxterm.app.nightly", bundledTag: nil)] {
+            let own = try #require(AcpmuxEnvironment.resolve(
+                build: build, bundledBinDirectory: nil, environment: ["PATH": "/bin"], userHome: Self.user, uid: 501,
+                isExecutable: { _ in true }, executableOverride: nil, teamIdentifier: nil))
+            let second = own.forSecondCopy(build: build, userHome: Self.user)
+            #expect(second.isAttached && second.home == own.home, "\(build.bundleID ?? "")")
+            let harness = try #require(AcpmuxEnvironment.resolve(
+                build: build, bundledBinDirectory: nil, environment: ["PATH": "/bin", "ACPMUX_HOME": "/tmp/harness-acpmux"], userHome: Self.user,
+                uid: 501, isExecutable: { _ in true }, executableOverride: nil, teamIdentifier: nil))
+            #expect(!harness.forSecondCopy(build: build, userHome: Self.user).isAttached, "a harness's own home stays owned")
+        }
+    }
+
     /// A stand-in `acpmux` that records each launch, and the attached home with a crashed
     /// daemon's `daemon.pid` (an owned host's reconnect would start one there).
     private static func fixture() throws -> (root: URL, environment: AcpmuxEnvironment) {
@@ -81,14 +97,15 @@ struct AcpmuxAttachTests {
         return (root, own.attached(to: home))
     }
 
+    /// An attached daemon is another app's to start: its stop reads as restarting (quiet, no Retry; #48720), never stopped.
     @Test func anAttachedHostNeverStartsADaemon() async throws {
         let (root, environment) = try Self.fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let host = AcpmuxHost(daemons: AcpmuxLocalDaemons(), resolve: { environment })
 
-        await #expect(throws: AgentPaneHostError.daemonStopped) { _ = try await host.handshake(sessionId: nil) }
-        await #expect(throws: AgentPaneHostError.daemonStopped) { _ = try await host.reconnectHandshake(sessionId: "s") }
-        await #expect(throws: AgentPaneHostError.daemonStopped) { try await host.prewarm() }
+        await #expect(throws: AgentPaneHostError.daemonRestarting) { _ = try await host.handshake(sessionId: nil) }
+        await #expect(throws: AgentPaneHostError.daemonRestarting) { _ = try await host.reconnectHandshake(sessionId: "s") }
+        await #expect(throws: AgentPaneHostError.daemonRestarting) { try await host.prewarm() }
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("launched").path),
                 "an attached DEV build started a daemon in another app's home")
     }

@@ -4,7 +4,7 @@ use crate::store::{CreatedBy, CreatorKind};
 use crate::subrouter_priority::{BACKGROUND, INTERACTIVE, TAG};
 
 fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(serde_json::json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -20,7 +20,13 @@ fn test_hub() -> Arc<Hub> {
 async fn cloud_chat(hub: &Arc<Hub>, priority: Option<&str>) -> Arc<Session> {
     hub.new_session(NewRequest {
         cwd: Some(std::env::temp_dir()),
-        created_by: Some(CreatedBy { kind: CreatorKind::Script, workspace: None, session: None }),
+        created_by: Some(CreatedBy {
+            kind: CreatorKind::Script,
+            workspace: None,
+            session: None,
+            by: None,
+            via: None,
+        }),
         priority: priority.map(str::to_owned),
         ..NewRequest::default()
     })

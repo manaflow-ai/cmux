@@ -164,3 +164,43 @@ async fn shutdown_drain_before_and_after() {
     assert_eq!((before.aborted, before.restarting), (N, 0), "{before:?}");
     assert_eq!((after.aborted, after.restarting, after.answered_twice), (0, N, 0), "{after:?}");
 }
+
+/// `_acpmux/status` names the requests a restart would cut now (`requestsInFlight`), so a
+/// machine's updater waits for them before it restarts the daemon: the held ones, never the
+/// status read itself. A Cloud machine's updater restarted acpmux under an agent's start and
+/// under commands run on the machine (2026-12-01).
+#[tokio::test]
+async fn status_names_the_requests_a_restart_would_cut() {
+    let reached = Arc::new(Semaphore::new(0));
+    let hub = hub(reached.clone());
+    assert!(shutdown_drain::holding_a_restart(&hub).is_empty());
+    let (in_tx, in_rx) = mpsc::channel(1024);
+    let (out_tx, mut out_rx) = mpsc::channel(4096);
+    tokio::spawn(serve_connection(hub.clone(), in_rx, out_tx));
+    for id in [FIRST, FIRST + 1] {
+        in_tx.send(Message::request(id, HELD_METHOD, json!({})).to_line()).await.unwrap();
+    }
+    tokio::time::timeout(WAIT, reached.acquire_many(2)).await.expect("held").unwrap().forget();
+    assert_eq!(shutdown_drain::holding_a_restart(&hub), vec![HELD_METHOD, HELD_METHOD]);
+
+    in_tx
+        .send(Message::request(7, crate::rpc::method::MUX_STATUS, json!({})).to_line())
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let status = loop {
+        let line = tokio::time::timeout_at(deadline, out_rx.recv())
+            .await
+            .expect("the status answered")
+            .expect("the connection is open");
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["id"] == json!(7) {
+            break v;
+        }
+    };
+    assert_eq!(
+        status["result"][shutdown_drain::REQUESTS_IN_FLIGHT],
+        json!([HELD_METHOD, HELD_METHOD]),
+        "{status}"
+    );
+}

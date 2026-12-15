@@ -31,11 +31,8 @@ export type NextStepAsk = {
   /// which the card draws as a quiet chip before the question instead of as raw text (wrapUp.ts).
   /// A tagged ask's tag is `tag` itself.
   label?: string;
-  /// What changed and where things stand, two or three sentences, muted above the question: only a
-  /// wrap-up call carries one.
-  recap?: string;
   /// The question, through its last question mark, without the tag or a "For Leo:" lead. Empty
-  /// for a wrap-up with nothing to decide, which draws the recap alone.
+  /// for a wrap-up with nothing to decide, which draws nothing (NextStepCard.tsx).
   question: string;
   /// What the line said after the question ("My pick: yes."), muted under it; absent when nothing.
   detail?: string;
@@ -258,18 +255,4 @@ export function answerPreview(text: string): { answer: string; question: string 
 /// else the prompt itself.
 export function promptPreview(text: string): string {
   return answerPreview(text)?.answer ?? text;
-}
-
-/// The pinned copy's ask: the question without its recap (the recap stays with the turn it sums up).
-/// One object per ask, so NextStepCard's memo holds while the stack re-renders; a new spread each
-/// render drew every pinned card again on any change to the stack.
-const pinned = new WeakMap<NextStepAsk, NextStepAsk>();
-export function pinnedAsk(ask: NextStepAsk): NextStepAsk {
-  let shown = pinned.get(ask);
-  if (!shown) {
-    const { recap: _recap, ...rest } = ask;
-    shown = rest;
-    pinned.set(ask, shown);
-  }
-  return shown;
 }

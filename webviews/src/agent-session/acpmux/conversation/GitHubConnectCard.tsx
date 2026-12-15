@@ -118,6 +118,8 @@ export function GitHubConnectCardView({
         </div>
       </section>
     );
+  const showLocalLoginHint =
+    phase.kind === "idle" && (need.reason === "not-covered" || need.reason === "not-installed");
   return (
     <div
       className={`cv-turn-note cv-turn-error cv-turn-error--${arm}${arm === "card" ? " ui-glass" : ""} cv-github-connect`}
@@ -128,7 +130,14 @@ export function GitHubConnectCardView({
     >
       <span className="cv-turn-error__cause">
         {arm !== "note" && <GitHubMark size={arm === "card" ? 16 : 14} className="cv-turn-error__icon" />}
-        <span className="text-fg">{line}</span>
+        <span className="cv-github-connect__text">
+          <span className="text-fg">{line}</span>
+          {showLocalLoginHint && (
+            <span className="cv-github-connect__hint" data-local-login-hint="">
+              {t("githubConnect.localLoginHint")}
+            </span>
+          )}
+        </span>
       </span>
       {offer && phase.kind !== "continuing" && (
         <span className="cv-turn-error__actions">

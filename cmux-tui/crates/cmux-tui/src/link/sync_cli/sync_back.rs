@@ -91,6 +91,7 @@ fn policy_path(state: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// The policy's `projection.syncBack`, dotted or nested; None when it says nothing.
+#[cfg(test)]
 pub(crate) fn policy_sync_back(policy: &Value) -> Option<bool> {
     rule::policy_sync_back(policy)
 }
