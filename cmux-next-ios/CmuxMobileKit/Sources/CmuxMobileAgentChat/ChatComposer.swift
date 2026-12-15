@@ -403,8 +403,14 @@ struct ChatComposer: View {
     /// Its own view, built again only when what it lists changes (`ChatPlusMenu`): the card
     /// redraws with every letter typed and every context usage update while the agent runs.
     private var plusMenu: some View {
-        ChatPlusMenu(store: store, commands: commands, text: $text, focus: focus,
-                     showCamera: $showCamera, showPhotos: $showPhotos, showFiles: $showFiles)
+        ChatPlusMenu(store: store, commands: commands, actions: ChatPlusMenu.Actions(
+            camera: { showCamera = true },
+            photos: { showPhotos = true },
+            files: { showFiles = true },
+            command: { name in
+                text = "/\(name) "
+                focus.wrappedValue = true
+            }))
             .equatable()
     }
 
@@ -1153,13 +1159,19 @@ struct AttachmentThumb: View {
 /// it is open drops the finger's highlight and the tap with it. Its body reads the store's modes
 /// and the current one, so a mode list or a mode switch still rebuilds it.
 struct ChatPlusMenu: View, Equatable {
+    /// What its rows do, in the composer. Plain actions, not bindings: they take no part in
+    /// the comparison and carry no state of their own into this view.
+    struct Actions {
+        let camera: @MainActor () -> Void
+        let photos: @MainActor () -> Void
+        let files: @MainActor () -> Void
+        /// A command picked: its name goes into the draft.
+        let command: @MainActor (String) -> Void
+    }
+
     let store: AgentChatStore
     let commands: [ACPAvailableCommand]
-    let text: Binding<String>
-    let focus: Binding<Bool>
-    let showCamera: Binding<Bool>
-    let showPhotos: Binding<Bool>
-    let showFiles: Binding<Bool>
+    let actions: Actions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.commands == rhs.commands
@@ -1175,7 +1187,7 @@ struct ChatPlusMenu: View, Equatable {
         return Menu {
             Section {
                 if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { showCamera.wrappedValue = true }
+                    Button("Camera", systemImage: "camera") { actions.camera() }
                 } else {
                     // Simulators and devices without a camera: say why instead of failing on tap.
                     Button {} label: {
@@ -1184,8 +1196,8 @@ struct ChatPlusMenu: View, Equatable {
                     }
                     .disabled(true)
                 }
-                Button("Photos", systemImage: "photo.on.rectangle") { showPhotos.wrappedValue = true }
-                Button("Files", systemImage: "paperclip") { showFiles.wrappedValue = true }
+                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
+                Button("Files", systemImage: "paperclip") { actions.files() }
             }
             Section {
                 if let plan = store.planModeSwitch {
@@ -1211,8 +1223,7 @@ struct ChatPlusMenu: View, Equatable {
                     Menu {
                         ForEach(commands) { command in
                             Button {
-                                text.wrappedValue = "/\(command.name) "
-                                focus.wrappedValue = true
+                                actions.command(command.name)
                             } label: {
                                 Text("/\(command.name)")
                                 Text(command.description)
