@@ -10,7 +10,25 @@ import UIKit
 /// the renderer's whole cap of web views held: a turn in which nothing moved places no host, a scrolling turn places
 /// every host, and the observer goes once no host follows. In the bound suite (serialized with it).
 extension FeedWebEngineBoundTests {
+    /// What the observer does: no host placed at rest, every host placed while scrolling, every body's demand where it
+    /// is, the renderer's cap lent to the bodies on and near the screen, and the observer gone with its hosts.
     @Test func thePlacementObserverIsIdleAtRestCheapWhileScrollingAndGoesWithItsHosts() async {
+        await placementObserver(timed: false)
+    }
+
+    /// What a scrolling turn's placement costs the main thread: a fraction of a millisecond on average, never half a
+    /// frame. It reads the main thread's time, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`: each
+    /// simulator run of the kit runs it after the rest, alone, through scripts/ci/ios_kit_measured_alone.py): beside
+    /// the kit's other `@MainActor` suites their work lands in the measured turns.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times the placement observer's turns on the main thread: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aScrollingTurnsPlacementCostsAFractionOfAFrame() async {
+        await placementObserver(timed: true)
+    }
+
+    /// The rig of both: 120 one-line math bodies a screen down, 120 frames at rest, 120 scrolling, then the transcript
+    /// goes. `timed`: also judge the scrolling turns' placement time.
+    private func placementObserver(timed: Bool) async {
         // One-line math bodies: more than the renderer's cap on screen at once.
         let n = 120
         let salt = UUID().uuidString.prefix(8)
@@ -32,9 +50,11 @@ extension FeedWebEngineBoundTests {
             return
         }
         let mine = NSHashTable<WebMarkdownUIView>.weakObjects()
-        // A screen down, so blocks above and below are near: the renderer lends its whole cap.
+        // A screen down, so blocks above and below are near: the renderer lends its whole cap. The wait is for the
+        // state, its watchdog only a hang's: 15 s of a loaded kit run (every @MainActor suite on this main thread)
+        // ended it with 15 of the 16 bodies held and the 16th still on its way.
         scroller.setContentOffset(CGPoint(x: 0, y: 874), animated: false)
-        await Self.wait(seconds: 15, in: window) {
+        await Self.wait(seconds: 90, in: window) {
             Self.webHosts(in: scroller).forEach(mine.add)
             let shown = Self.blocks(in: scroller, window).onScreen
             return !shown.isEmpty && shown.allSatisfy(\.isPainted) && mine.allObjects.filter(\.isShowing).count >= Self.bound
@@ -85,7 +105,7 @@ extension FeedWebEngineBoundTests {
         let reveals = paintAfter.answers - paintBefore.answers
         let paintSeconds = (paintAfter.askSeconds + paintAfter.answerSeconds) - (paintBefore.askSeconds + paintBefore.answerSeconds)
         let paintMax = max(paintAfter.askMax, paintAfter.answerMax)
-        await Self.wait(seconds: 6, in: window) { places.heldCount == 0 }
+        await Self.wait(seconds: 30, in: window) { places.heldCount == 0 }
 
         func us(_ seconds: Double) -> String { String(format: "%.1f", seconds * 1_000_000) }
         let restPerTurn = rest.turns > 0 ? rest.idleSeconds / Double(rest.turns) : 0
@@ -109,14 +129,16 @@ extension FeedWebEngineBoundTests {
         // for 30 to 50 hosts, and never half a frame (a single turn's maximum takes the host's load too: 4 ms with two
         // simulators testing at once on one Mac).
         #expect(scrolling.passes > 0, "no turn placed a host while the transcript scrolled")
-        #expect(placeMean < 0.0005, "a scrolling turn's placement took \(us(placeMean)) µs on average")
-        #expect(scrolling.placeMax < 1.0 / 120, "a scrolling turn's placement took \(us(scrolling.placeMax)) µs")
+        if timed {
+            #expect(placeMean < 0.0005, "a scrolling turn's placement took \(us(placeMean)) µs on average")
+            #expect(scrolling.placeMax < 1.0 / 120, "a scrolling turn's placement took \(us(scrolling.placeMax)) µs")
+        }
 
         // The transcript goes: its hosts stop following, and the observer goes with the last.
         window.rootViewController = nil
         window.isHidden = true
         host = nil
-        await Self.wait(seconds: 8) { mine.allObjects.allSatisfy { !$0.isShowing } && !places.isObserving }
+        await Self.wait(seconds: 30) { mine.allObjects.allSatisfy { !$0.isShowing } && !places.isObserving }
         #expect(mine.allObjects.filter(\.isShowing).isEmpty, "the transcript's bodies hold web views after it went")
         #expect(!places.isObserving, "the placement observer is still installed with \(places.followed) hosts following")
     }

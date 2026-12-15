@@ -827,6 +827,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     #if DEBUG
     /// The copy glyph's image, for tests.
     var copyGlyphImage: UIImage? { copyGlyph.image }
+    /// The running morph back to the copy glyph, for tests (they await it, not a wall clock).
+    var copyGlyphReset: Task<Void, Never>? { copiedReset }
     #endif
 
     @objc private func showAllTapped() { showAllAction() }

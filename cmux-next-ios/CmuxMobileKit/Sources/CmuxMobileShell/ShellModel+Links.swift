@@ -97,7 +97,7 @@ extension ShellModel {
             live?.destination(sessionID: session, workspaceID: nil, tabID: nil)
         }
         if case .conversation(let conversationID, _) = link.target {
-            let sources = ChiefSources.shared
+            let sources = chiefSources
             let feed = MacHomeFeed.shared
             let known = NotificationTarget.knowsHomeConversation(
                 conversationID, macChief: sources.mac.conversationID, cloudChief: sources.cloud.conversationID,

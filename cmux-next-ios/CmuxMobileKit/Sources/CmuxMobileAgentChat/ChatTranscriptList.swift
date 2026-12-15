@@ -911,6 +911,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     var layoutsMadeNow: Int { lookup.layouts.madeNow }
     /// Native layouts made off the main thread.
     var layoutsMadeOffMain: Int { lookup.layouts.madeOffMain }
+    /// Native layouts on their way off the main thread.
+    var layoutsQueuedOffMain: Int { lookup.layouts.queuedOffMain }
 
     /// `source`: what it shows (the store's turns when nil).
     init(store: AgentChatStore, surface: AgentChatSurface, source: ChatTranscriptSource? = nil, waitsForWidth: Bool = false) {

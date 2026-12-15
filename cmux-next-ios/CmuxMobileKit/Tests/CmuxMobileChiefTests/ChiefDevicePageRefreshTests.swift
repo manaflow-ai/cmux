@@ -386,12 +386,39 @@ import Testing
             for object in objects { _ = wire.message(object, peerReadSeq: 530) }
             decodes.append(Self.ms(clock.now - start))
         }
+        let threadsBefore = phone.backend.core.decodeThreads.withLock { $0 }
         let mainBefore = Self.mainThreadMs()
         for _ in 0..<20 { _ = try await phone.backend.history(beforeSeq: 331, limit: 50) }
         let mainMs = Self.mainThreadMs() - mainBefore
+        let threads = phone.backend.core.decodeThreads.withLock { $0 }
         Self.record("decode", Decode(historyRoundTripMs: trips, wireDecode50Ms: decodes, mainThreadMsFor20Pages: mainMs))
-        // The pages are decoded off the main thread: twenty of them cost it less than one costs
-        // to decode (its own share is 20 resumptions of this test).
+        // The pages are decoded off the main thread: each message of the twenty pages is decoded,
+        // and none of them on it. Counted where they decode, not timed: the main thread's running
+        // time is shared with every other @MainActor suite of the run, so a time read here measured
+        // them too (54 ms for 20 pages against 47 ms to decode one, under a whole kit's load). The
+        // time itself is `twentyPagesCostTheMainThreadLessThanOneCostsToDecode`, run alone.
+        #expect(threads.all - threadsBefore.all >= 20 * 50, "the 20 pages decoded \(threads.all - threadsBefore.all) messages")
+        #expect(threads.onMain == 0, "decoding the Mac's pages ran on the main thread: \(threads.onMain) of \(threads.all) messages")
+    }
+
+    /// The pages are decoded off the main thread: twenty of them cost it less than one costs to
+    /// decode (its own share is 20 resumptions of this test).
+    static func expectTwentyPagesCostTheMainThreadLessThanOneDecode(_ phone: Phone) async throws {
+        let wire = ChiefWire(identity: .standard)
+        let objects: [[String: Any]] = (281...330).map { seq in
+            ["id": "msg_\(seq)", "conversation": "conv_chief", "seq": seq, "author": "agent_mux", "created_at": Self.sent(seq),
+             "parts": [["type": "text", "text": Self.report(seq, table: seq % 2 == 0)]], "reactions": []]
+        }
+        let clock = ContinuousClock()
+        var decodes: [Double] = []
+        for _ in 0..<5 {
+            let start = clock.now
+            for object in objects { _ = wire.message(object, peerReadSeq: 530) }
+            decodes.append(Self.ms(clock.now - start))
+        }
+        let mainBefore = Self.mainThreadMs()
+        for _ in 0..<20 { _ = try await phone.backend.history(beforeSeq: 331, limit: 50) }
+        let mainMs = Self.mainThreadMs() - mainBefore
         #expect(mainMs < (decodes.min() ?? 0), "decoding the Mac's pages ran on the main thread: \(mainMs) ms for 20 pages, \(decodes) ms to decode one")
     }
 

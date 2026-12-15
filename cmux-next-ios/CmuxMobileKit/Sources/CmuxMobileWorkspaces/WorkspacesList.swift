@@ -112,6 +112,14 @@ public struct WorkspacesList: View {
     @State private var isShown = false
     /// This list's name to its minute clock (`SurfaceMinuteClock.setShowing`).
     @State private var clockHold = UUID().uuidString
+    /// The minute clock this list reads; nil: the app's (`SurfaceMinuteClock.workspaces`). A test
+    /// hosts its list on a clock of its own, so no other list or tick in the test process moves it.
+    var ownMinuteClock: SurfaceMinuteClock?
+    var minuteClock: SurfaceMinuteClock { ownMinuteClock ?? .workspaces }
+    /// Where this list's own counts go (its body, rows, inbox and model); nil: `ListApplyProbe.shared`.
+    /// A test counts on a probe of its own: the shared one also counts every other list alive.
+    var ownProbe: ListApplyProbe?
+    var probe: ListApplyProbe { ownProbe ?? .shared }
     /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
     @State var startingNotice = QuietStatusGate()
 
@@ -175,8 +183,8 @@ public struct WorkspacesList: View {
         #if DEBUG
         let (whole, patches) = (inboxMemo.wholeBuilds, inboxMemo.patches)
         defer {
-            ListApplyProbe.shared.count("ws.inbox.whole", inboxMemo.wholeBuilds - whole)
-            ListApplyProbe.shared.count("ws.inbox.patch", inboxMemo.patches - patches)
+            probe.count("ws.inbox.whole", inboxMemo.wholeBuilds - whole)
+            probe.count("ws.inbox.patch", inboxMemo.patches - patches)
         }
         #endif
         let input = WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
@@ -185,7 +193,7 @@ public struct WorkspacesList: View {
                                                                               phases: phases),
                                               changedRows: changed)
         #if DEBUG
-        return ListApplyProbe.shared.phase("ws.inbox") { inboxMemo.inbox(input) }
+        return probe.phase("ws.inbox") { inboxMemo.inbox(input) }
         #else
         return inboxMemo.inbox(input)
         #endif
@@ -248,14 +256,14 @@ public struct WorkspacesList: View {
 
     public var body: some View {
         #if DEBUG
-        let _ = ListApplyProbe.shared.count("ws.list.body")
+        let _ = probe.count("ws.list.body")
         #endif
         groupDialogs(page)
             // The list's minute clock moves only while the list shows (`SurfaceMinuteClock`): not
             // in a tab that is not selected, nor under a pushed workspace page, where a tick
             // rebuilt these rows inside a frame of what was on screen.
-            .onAppear { SurfaceMinuteClock.workspaces.setShowing(true, by: clockHold) }
-            .onDisappear { SurfaceMinuteClock.workspaces.setShowing(false, by: clockHold) }
+            .onAppear { minuteClock.setShowing(true, by: clockHold) }
+            .onDisappear { minuteClock.setShowing(false, by: clockHold) }
     }
 
     private var page: some View {
@@ -374,7 +382,7 @@ public struct WorkspacesList: View {
            let refusal = store.workspacesRefusalNow(mac.id) {
             return refusal.subtitle(macName: displayName(mac))
         }
-        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now) }
+        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: minuteClock.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
@@ -396,11 +404,11 @@ public struct WorkspacesList: View {
 
     private var unavailableTitle: String {
         Self.unavailableAlert(unavailable.flatMap { mac($0.macID) }, name: unavailable.flatMap { mac($0.macID) }.map(displayName),
-                              workspace: unavailable, now: SurfaceMinuteClock.workspaces.now).title
+                              workspace: unavailable, now: minuteClock.now).title
     }
 
     private func unavailableMessage(_ ws: Workspace) -> String {
-        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: SurfaceMinuteClock.workspaces.now).message
+        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: minuteClock.now).message
     }
 
     /// The alert a tap on an offline Mac's workspace shows. A Mac that said why: its own words
@@ -418,7 +426,7 @@ public struct WorkspacesList: View {
 
     /// An offline Mac in this tab's words (``MacOfflineCopy``).
     func offlineCopy(_ mac: MacDevice, lastSeen: Bool = true) -> MacOfflineCopy {
-        Self.offlineCopy(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now, lastSeen: lastSeen)
+        Self.offlineCopy(mac, name: displayName(mac), now: minuteClock.now, lastSeen: lastSeen)
     }
 
     /// An offline Mac in Workspaces' words (``MacOfflineCopy``): why it went, when it said, and when
@@ -730,7 +738,7 @@ public struct WorkspacesList: View {
     /// pages of workspaces to show (the body's are `listPages`).
     private func listModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
         #if DEBUG
-        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
+        return probe.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
         #else
         return memoizedListModel(inbox, pages: pages)
         #endif
@@ -789,12 +797,12 @@ public struct WorkspacesList: View {
             model.patchedItems = items
             model.patchedMoves = moved
             #if DEBUG
-            ListApplyProbe.shared.count("ws.model.patch")
+            probe.count("ws.model.patch")
             #endif
             return true
         }) {
             #if DEBUG
-            ListApplyProbe.shared.count("ws.model.whole")
+            probe.count("ws.model.whole")
             #endif
             var model = buildListModel(inbox, input)
             model.version = version
@@ -983,7 +991,7 @@ public struct WorkspacesList: View {
             AnyView(FolderHeaderLabel(folder: header.folder, count: header.count))
         case let .fold(line):
             // The line's "Last seen 4m ago" reads the minute clock in its own view: a tick redraws this line only.
-            AnyView(OnMinute { now in foldLine(line.fold, now: now) })
+            AnyView(OnMinute(content: { now in foldLine(line.fold, now: now) }, clock: minuteClock))
         case .loading:
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
@@ -1323,7 +1331,7 @@ public struct WorkspacesList: View {
 
     func allOfflineNote(_ inbox: WorkspaceInbox, overRows: Bool) -> AllOfflineNote {
         Self.allOfflineNote(only: inbox.onlyOfflineMac, name: inbox.onlyOfflineMac.map(displayName), overRows: overRows,
-                            now: SurfaceMinuteClock.workspaces.now)
+                            now: minuteClock.now)
     }
 
     /// `only`: the one Mac in scope (``WorkspaceInbox/onlyOfflineMac``), `name` as the list names it.
@@ -1489,7 +1497,7 @@ public struct WorkspacesList: View {
         let macs = macs
         let entries = macs.count > 1 ? macText.entries(MacFilterMemo.Input(macs: macs, accountMacs: accountMacs, connection: store.macConnection,
                                                                            linkStatus: store.macLinkStatus, live: store.tracksMacData,
-                                                                           now: SurfaceMinuteClock.workspaces.now)) : []
+                                                                           now: minuteClock.now)) : []
         let filterValue = scopedMac.map { mac in
             [displayName(mac), entries.first { $0.id == mac.id }?.detail].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
         } ?? "All Macs"
@@ -1538,7 +1546,7 @@ struct WorkspacesListRows: View {
 
     var body: some View {
         #if DEBUG
-        let _ = ListApplyProbe.shared.count("ws.rows.body")
+        let _ = host.probe.count("ws.rows.body")
         #endif
         host.rows()
     }
@@ -1630,7 +1638,7 @@ struct WorkspaceListRow: View, Equatable {
 
     var body: some View {
         #if DEBUG
-        let _ = ListApplyProbe.shared.count("ws.row.body")
+        let _ = host.probe.count("ws.row.body")
         #endif
         let ws = model.workspace
         let host = host
@@ -1642,7 +1650,7 @@ struct WorkspaceListRow: View, Equatable {
             host.openWorkspace(current(), status: model.status)
         } label: {
             WorkspaceRow(workspace: ws, status: model.status, macName: model.macName, offlineMacName: model.offlineMacName,
-                         compact: model.compact)
+                         compact: model.compact, minuteClock: host.minuteClock)
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
@@ -2049,6 +2057,8 @@ struct WorkspaceRow: View {
     var offlineMacName: String?
     /// The Mac's Compact Workspace List: one line (the status line goes; VoiceOver still reads it).
     var compact = false
+    /// The list's minute clock (`WorkspacesList.minuteClock`); nil: the app's.
+    var minuteClock: SurfaceMinuteClock?
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The status gutter; the title, separators and section titles start after it.
     private var gutter: CGFloat { Self.textLeading(typeSize) }
@@ -2220,7 +2230,7 @@ struct WorkspaceRow: View {
     /// seen since the phone connected.
     @ViewBuilder private var time: some View {
         if workspace.hasActivityTime {
-            Text(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).string(for: workspace.lastActivityAt))
+            Text(RelativeStamp(now: (minuteClock ?? .workspaces).now).string(for: workspace.lastActivityAt))
                 .font(theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
@@ -2257,7 +2267,7 @@ struct WorkspaceRow: View {
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)
         if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
+            parts.append(RelativeStamp(now: (minuteClock ?? .workspaces).now).spoken(for: workspace.lastActivityAt))
         }
         return parts.joined(separator: ", ")
     }

@@ -236,15 +236,22 @@ final class ShellModel {
         let surface: Int
     }
 
+    /// The Chief sessions this shell opens and names (``ChiefSources/shared``). A test passes its own: the
+    /// shared ones are every test's in the process, where another suite's Chief screen took the message box
+    /// (`unsentTextSink`, `takeCarriedComposer`) or a ready Cloud Chief became the one written to.
+    let chiefSources: ChiefSources
+
     init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
-         feedEnabled: Bool = FeedGate.isEnabled()) {
+         feedEnabled: Bool = FeedGate.isEnabled(), chiefSources: ChiefSources? = nil) {
+        let sources = chiefSources ?? .shared
+        self.chiefSources = sources
         self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
         tabBadges = TabBadges(store: store)
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
-        ChiefSources.shared.stackProjectID = auth.stackProjectID
+        sources.stackProjectID = auth.stackProjectID
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
@@ -1143,7 +1150,7 @@ final class ShellModel {
     /// the keyboard up: in the field now when that screen is up, else as it shows
     /// (``ChiefSession/openComposer(with:)``). Whatever was pushed over it goes.
     private func openChiefComposer(with text: String) {
-        ChiefSources.shared.primary.openComposer(with: text)
+        chiefSources.primary.openComposer(with: text)
         navigate([.tab(.chief), .chief(NavigationPath())])
     }
 
