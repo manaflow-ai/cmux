@@ -2998,10 +2998,16 @@ export const isLineRow = (row: AcpmuxRow) =>
   row.kind === PENDING_MESSAGES ||
   (row.kind === "user" && !row.received && isIncomingRunLine(row.incoming?.kind));
 const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || kind === "inbox";
-/// A row that draws nothing: turn bookkeeping (conversation/turns.ts), a session start
-/// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
+/// A row that draws nothing in transcript flow: turn bookkeeping (conversation/turns.ts), a session
+/// start (rows/SessionStartRow.tsx), a zero-height overlay divider (`DATE`, or `SINCE_DIVIDER`
+/// without a recap), or a run whose every call is hidden. Skipping overlays keeps neighbouring
+/// rows' edges (footer, reply room, status, step joins) identical with or without the divider.
 const drawsNothing = (row: AcpmuxRow) =>
-  row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+  row.incoming?.kind === "hidden" ||
+  row.kind === "sessionStart" ||
+  row.kind === DATE ||
+  (row.kind === SINCE_DIVIDER && !row.since?.recap) ||
+  hidesEveryCall(row);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
   for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];
