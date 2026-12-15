@@ -56,8 +56,7 @@ import UIKit
     @Test func contextUsageWhileTheAgentRunsDoesNotRebuildTheMenu() throws {
         let page = page()
         defer { page.window.isHidden = true }
-        // A running chat already shows its context ring: its first reading adds the ring to the
-        // card's row once (iOS 27 builds the menu again then), which is not the churn measured here.
+        // A running chat already shows its context ring; the updates measured are the ones after it.
         page.store.apply(.update(.usage(used: 500, size: 200_000)))
         page.frames(3)
         let built = page.builds

@@ -335,7 +335,9 @@ struct ChatComposer: View {
                 } else {
                     if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
-                    if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+                    // Its own view: the reading changes with every usage update while the agent
+                    // runs, and read here it redrew the whole card (and rebuilt an open + menu).
+                    ChatComposerUsageRing(store: store)
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
@@ -1152,6 +1154,16 @@ struct AttachmentThumb: View {
     static var builds: [ObjectIdentifier: Int] = [:]
 }
 #endif
+
+/// The composer's context ring, reading the store's usage in its own body, so the usage updates
+/// that come while the agent runs redraw the ring alone, not the card around it.
+struct ChatComposerUsageRing: View {
+    let store: AgentChatStore
+
+    var body: some View {
+        if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+    }
+}
 
 /// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
 /// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
