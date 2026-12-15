@@ -72,6 +72,10 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
 # NIGHTLY job on plain cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 CMUX_LINUX = 'cmux-need-secret-nightly'
+# The webview checks hold no secret and take the label only the NIGHTLY's own jobs name, so a runner minted for them
+# is never handed a cmux-tui tree job queued on cmux-need-secret-nightly (test_nightly_owned_minis_only.OWN_LABEL_JOBS).
+OWN_LABEL = 'cmux-linux-nightly'
+OWN_LABEL_JOBS = ('check-nightly-webviews', 'early-nightly-webviews', 'nightly-next-one-presign')
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
                    'early-nightly-webviews', 'nightly-next-one-presign', 'nightly-next-hedge-verdict',
@@ -79,8 +83,10 @@ CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant',
 # These publication controls intentionally use the ephemeral nightly Linux label, including re-runs. They are
 # separate from the secret-free light jobs above so the route policy documents their credential-bearing purpose.
 # #81145: place-nightly-next-hedge polls with the CI pool tokens (POOL_TOKENS) on its one-job JIT label (need-secret-runner).
+# nightly-next-deltas-publish uploads the signed deltas with the feed R2 keys on the same label, off the signer (RFD 0217).
 # upload-live-code-modules and publish-live-code-variant upload the live code variant with the feed R2 keys on the same label, off the signer (RFD 0217).
-JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge', 'upload-live-code-modules', 'publish-live-code-variant')
+JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge', 'nightly-next-deltas-publish',
+                  'upload-live-code-modules', 'publish-live-code-variant')
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
@@ -140,7 +146,9 @@ OWNED_SECRET_JOBS = {
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
     "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
-    "nightly-next-deltas": "signs and uploads post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
+    "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
+    "nightly-next-deltas-prebuild": "the CI pool tokens (ci-routing-agent) for its artifact reads; keyless BinaryDelta on the nightly-only Mac pool",
+    "nightly-next-deltas-publish": "feed R2 keys to upload the signed deltas; the one-job secret nightly Linux label",
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
     'nightly-next-hedge': "nightly-next-one's unsigned compile on the signer Mac the pick did not take (hedge_pin); "
                           "its GH_TOKEN_SPARES gh steps, no signing secret",
@@ -716,6 +724,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    # default (JIT) route is test_nightly_next_republish_off_signer.py's.
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
+                                   else {OWN_LABEL} if name in OWN_LABEL_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS or name in JIT_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
                                    else {CMUX_LINUX} if name in RESERVED_LINUX_CONTROLS
