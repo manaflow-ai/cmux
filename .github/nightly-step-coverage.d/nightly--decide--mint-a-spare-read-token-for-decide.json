@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Mint a spare read token for decide",
+  "nightly_only": "mints an optional glaeda-route GitHub App token for decide's rate-limit fallback; pull requests do not run the scheduled nightly decision"
+}

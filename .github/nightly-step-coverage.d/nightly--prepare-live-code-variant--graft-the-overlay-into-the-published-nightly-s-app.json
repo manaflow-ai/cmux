@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-live-code-variant",
+  "step": "Graft the overlay into the published nightly's app",
+  "nightly_only": "copies the published nightly app, places the live code overlay in it and packs the unsigned variant for the signer, no bundle code (scripts/ci/nightly-steps/live-code-variant.sh pack)"
+}

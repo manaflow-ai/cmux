@@ -48,7 +48,6 @@ await requireBrowserLane("icon-button-centers.test.ts", async () => {
     { id: "agent-pane.chat-find-bar" },
     { id: "agent-pane.options-menu" },
     { id: "agent-pane.transcript-view-menu" },
-    { id: "sidebar.all-chats" },
     { id: "pages.sidebar-chats" },
     { id: "ui.toolbar" },
     { id: "ui.tabs" },

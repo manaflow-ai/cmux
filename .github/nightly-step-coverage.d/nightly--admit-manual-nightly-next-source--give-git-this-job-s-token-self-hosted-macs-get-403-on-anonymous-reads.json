@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "admit-manual-nightly-next-source",
+  "step": "Give git this job's token (self-hosted Macs get 403 on anonymous reads)",
+  "nightly_only": "authenticates the Nightly job's trusted checkout"
+}

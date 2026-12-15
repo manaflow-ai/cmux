@@ -77,7 +77,9 @@ async fn the_unix_socket_reads_the_table_the_lists_and_a_session() {
             "effort",
             "reasoning_effort",
             "thought_level",
+            "thinking_level",
             "thinking",
+            "reasoning",
             "session-recap"
         ]),
         "{r}"
@@ -111,6 +113,8 @@ async fn asks_reports_the_guard_decision_for_a_config_value() {
         ("mode", "bypassPermissions", false),
         ("model", "anything", true),
         ("effort", "high", true),
+        ("thinking_level", "high", true),
+        ("reasoning", "high", true),
         ("approval_policy", "never", false),
     ] {
         let p = json!({"sessionId": s, "configId": id, "value": value});

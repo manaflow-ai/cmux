@@ -240,6 +240,12 @@ public final class AgentChatStore {
     public private(set) var hasEarlierHistory = false
     /// The Mac holds older records than the oldest it sent (``AgentSessionEvent/earlierHistory(_:)``).
     @ObservationIgnored private var sourceHasEarlier = false
+    /// Older turns exist but none can go in now: they are on the Mac alone (none on this phone's
+    /// disk), the link is down, and an ask for the page before the oldest turn held came back
+    /// with nothing. The transcript says so where they would load, instead of keeping a
+    /// spinner's room empty (`ChatTranscriptList.keepEdgeBlocks`). Over when the link is back or
+    /// a page goes in.
+    public private(set) var olderNeedsMac = false
     /// An older page is being read (``loadEarlier()``).
     public private(set) var isLoadingEarlier = false
     /// That page comes off this phone's disk. A page the Mac reads goes in before every turn held,
@@ -259,9 +265,6 @@ public final class AgentChatStore {
     /// The first message this phone is sending has not shown in the transcript yet (New Task):
     /// the chat still says it is starting. Read live: the source's note goes once the send ends.
     public var awaitsFirstPrompt: Bool { !hasTurns && source.awaitsFirstPrompt }
-    /// The chat's history is on its way and its source already knows there is no turn in it
-    /// (``AgentSessionSource/opensEmpty``).
-    public var opensEmpty: Bool { !hasTurns && source.opensEmpty }
     /// The source can't reach its Mac now (``AgentSessionSource/isOffline``). Read live.
     public var isOffline: Bool { source.isOffline }
 
@@ -341,6 +344,10 @@ public final class AgentChatStore {
     public private(set) var subagents: [AgentSubagent] = []
     /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
+    /// What the source's failing read of this chat says, nil while none fails
+    /// (``AgentSessionEvent/loadFailed(_:)``): the source takes it back when a read catches up, so
+    /// the top toast never goes on saying "Couldn't connect" over a chat that is current.
+    public internal(set) var loadFailure: String?
     /// What a message says when it comes back to the composer because the link to `macName` was
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
@@ -446,10 +453,13 @@ public final class AgentChatStore {
     /// (``linkGrace`` with Retry, else ``quietStatus``), or "Updating…" once a catch-up has lasted
     /// the shared quiet bound. A chat with nothing kept shows its loading state instead
     /// (``AgentChatLoadingState``).
+    /// What ``connectionLine`` says while the link is down.
+    public var connectingLine: String { "Connecting to \(summary.macName)…" }
+
     public var connectionLine: String? {
         guard hasTurns else { return nil }
         if summary.status == .disconnected {
-            return (reconnect == nil ? quietStatus : linkGrace).isShown ? "Connecting to \(summary.macName)…" : nil
+            return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectingLine : nil
         }
         return isLoadingHistory && quietStatus.isShown ? "Updating…" : nil
     }
@@ -470,13 +480,10 @@ public final class AgentChatStore {
         self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
-        let openMark = ChatOpenTrace.mark()
         let (held, stream) = source.openEvents()
         // What the source holds now (a reopened chat's kept turns) is applied here, so the
         // chat's first frame draws it: read from the stream, it came a main-queue turn later.
         for event in held { receive(event) }
-        ChatOpenTrace.end("store.open", openMark)
-        ChatOpenTrace.count("store.heldEvents", Double(held.count))
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
@@ -1409,6 +1416,7 @@ public final class AgentChatStore {
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
+            if !earlier { assign(\.olderNeedsMac, false) }
             // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
             // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
             if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
@@ -1424,6 +1432,7 @@ public final class AgentChatStore {
             sourceHasEarlier = hasEarlier
             if !hasEarlier { dropFirstPage() }
             refreshEarlierHistory()
+            assign(\.olderNeedsMac, events.isEmpty && macEarlier && turnsOnDisk == 0 && summary.status == .disconnected)
             // On the first page (or once its turns met the ones held) nothing older is left to
             // go in: a page asked before then is not this window's.
             if !onFirstPage, !startJoined { prependEarlier(events) }
@@ -1438,6 +1447,7 @@ public final class AgentChatStore {
             fillGap(events, done: done)
         case .status(let status):
             summary.status = status
+            if status != .disconnected { assign(\.olderNeedsMac, false) }
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
@@ -1455,6 +1465,8 @@ public final class AgentChatStore {
             startLabels[turnId] = nil
             queue.removeAll { promptIDs.contains($0.id) }
             seenPromptIDs.subtract(promptIDs)
+        case .loadFailed(let said):
+            if loadFailure != said { loadFailure = said }
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
@@ -1512,14 +1524,7 @@ public final class AgentChatStore {
     /// How far ahead of the reader older history is read: within this many screens of the
     /// oldest turn shown, the page before it is asked for (the desktop's transcript reads six
     /// viewports ahead; a phone's screen holds less, and its source holds one more page ahead).
-    ///
-    /// Developer builds: `CMUX_MOBILE_CHAT_READ_AHEAD_SCREENS` sets it for a bench run (how far a
-    /// fling outruns the pages at each distance); unset, it is 4.
-    #if DEBUG
-    public static let readAheadScreens: Double = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_READ_AHEAD_SCREENS"].flatMap(Double.init) ?? 4
-    #else
     public static let readAheadScreens: Double = 4
-    #endif
 
     /// The reader is `screensAbove` screens below the oldest turn shown (the list's scroll, each
     /// step): within ``readAheadScreens``, the page before it is asked for, long before the top
@@ -1696,20 +1701,10 @@ public final class AgentChatStore {
     // MARK: Spill
 
     /// Turns the chat keeps in memory once the reader is back at the newest (`spillOlder`).
-    public static let windowKeep = benchWindow.map { $0 * 2 / 3 } ?? 80
+    public static let windowKeep = 80
     /// The chat spills only past this many turns, so a reader at the bottom does not spill a
     /// turn per new turn.
-    public static let windowTrigger = benchWindow ?? 120
-    /// A bench's window (`CMUX_MOBILE_CHAT_WINDOW`, DEBUG builds): the turns a chat holds before it
-    /// spills, so a bench can stream into a list of thousands of rows (a phone gets there with
-    /// turns of many rows; the stress chat's turns are short).
-    private static let benchWindow: Int? = {
-        #if DEBUG
-        return ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_WINDOW"].flatMap(Int.init)
-        #else
-        return nil
-        #endif
-    }()
+    public static let windowTrigger = 120
     /// Turns kept on a memory warning (with the reader's own and those after it).
     public static let pressureKeep = 20
 
