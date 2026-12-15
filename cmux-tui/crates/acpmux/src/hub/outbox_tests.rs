@@ -93,6 +93,54 @@ fn list_is_newest_first_by_sender_without_bookkeeping() {
     assert_eq!(ids(outbox.list(None, 1)), ["d-0"]);
 }
 
+/// A short status listing should copy only the selected rows, even when the book contains
+/// many larger requests and bookkeeping entries. The pending count still covers all matches.
+#[test]
+fn list_clones_only_selected_deliveries_and_counts_all_pending() {
+    let outbox = Outbox::default();
+    for n in 0..256 {
+        let mut d = delivery(n);
+        d.caller = Some("sender".into());
+        d.created_at = (n / 2) as u64;
+        if n >= 4 {
+            d.state = State::Delivered;
+        }
+        outbox.add(d).unwrap();
+    }
+    let mut other = delivery(300);
+    other.caller = Some("other".into());
+    outbox.add(other).unwrap();
+    let mut intent = delivery(301);
+    intent.caller = Some("sender".into());
+    intent.request["_meta"]["acpmux"]["forwardProjection"] = json!({"text": "x"});
+    intent.state = State::Held;
+    outbox.add(intent).unwrap();
+    assert!(outbox.record_team_receipt("receipt", "team", Some("sender")));
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(Some("sender"), 3);
+    let ids: Vec<_> = rows.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["d-3", "d-2", "d-1"]);
+    assert_eq!(waiting, 4);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 3);
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(Some("sender"), 0);
+    assert!(rows.is_empty());
+    assert_eq!(waiting, 4);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 0);
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(None, 20);
+    assert_eq!(rows.len(), 20);
+    assert_eq!(waiting, 5);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 20);
+
+    let (rows, waiting) = outbox.list(Some("sender"), usize::MAX);
+    assert_eq!(rows.len(), 256);
+    assert_eq!(waiting, 4);
+}
+
 #[test]
 fn forward_intents_do_not_alias_other_senders_targets_or_queued_deliveries() {
     let outbox = Outbox::default();

@@ -294,7 +294,7 @@ fn a_hookless_agy_session_is_kept_after_it_ends_until_the_next_command() {
     wait_for_screen(&harness.socket, surface, "agy-running");
     wait_for_relaunch_agent(&harness, &terminal_id, "agy's conversation", holds(AGY_SESSION));
     let pid: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
-    super::pty_custody::signal_pid(pid, libc::SIGTERM);
+    signal_pid(pid, libc::SIGTERM);
     // No key after it: a shutdown sends none.
     still(AGY_SESSION, "a SIGTERM ended agy and its conversation was forgotten");
 

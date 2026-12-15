@@ -145,21 +145,33 @@ def stable_tui_session_dirs(home: Path | None = None) -> list[Path]:
     )
 
 
+def darwin_user_temp_dir() -> str | None:
+    try:
+        return subprocess.run(
+            ["getconf", "DARWIN_USER_TEMP_DIR"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def default_daemon_sockets(tmpdir: str | None = None, uid: int | None = None) -> list[Path]:
-    t = tmpdir or os.environ.get("TMPDIR")
-    if not t:
-        try:
-            t = subprocess.run(
-                ["getconf", "DARWIN_USER_TEMP_DIR"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-        except (OSError, subprocess.CalledProcessError):
-            t = "/tmp"
+    # The app is launched by `open`, so its daemon lives in launchd's per-user temp dir
+    # (DARWIN_USER_TEMP_DIR). This script's own $TMPDIR can differ (an agent session's
+    # private TMPDIR), so look there first and $TMPDIR only as a fallback.
+    roots = [tmpdir] if tmpdir else [darwin_user_temp_dir(), os.environ.get("TMPDIR"), "/tmp"]
     u = os.getuid() if uid is None else uid
-    base = Path(t) / f"cmux-tui-{u}"
-    return [base / "cmux-app.sock", base / "cmux-app"]
+    sockets: list[Path] = []
+    for root in roots:
+        if not root:
+            continue
+        base = Path(root) / f"cmux-tui-{u}"
+        for path in (base / "cmux-app.sock", base / "cmux-app"):
+            if path not in sockets:
+                sockets.append(path)
+    return sockets
 
 
 def sha256_file(path: Path) -> str:
@@ -196,9 +208,64 @@ def write_info_plist(app_path: Path, data: dict[str, Any]) -> None:
         plistlib.dump(data, fh)
 
 
+MACHO_MAGICS = frozenset(
+    {
+        b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",  # 32-bit
+        b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",  # 64-bit
+        b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",  # universal
+    }
+)
+NESTED_BUNDLE_SUFFIXES = (".app", ".framework", ".xpc", ".appex", ".bundle", ".plugin")
+
+
+def is_macho(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def nested_code_inside_out(app_path: Path) -> list[Path]:
+    """Every nested bundle and loose Mach-O in `app_path` (not the app itself), deepest first.
+
+    `codesign --deep` signs only code in the standard nested locations (Frameworks, PlugIns,
+    Helpers, ...); helpers under Contents/Resources/bin, Contents/Resources/libexec and
+    Contents/Library keep their Team ID signature. A team-signed `cmux-tui` daemon inside an
+    ad-hoc app then trusts only a peer with its Team ID (cmux_link::app_caller), so every
+    verified-app call from the ad-hoc app (classic_import.plan, ...) is origin.forbidden.
+    Ad-hoc signing all of it makes the daemon fall back to the install-key proof.
+    """
+    found: list[Path] = []
+    for path in app_path.rglob("*"):
+        if path.is_symlink() or "_CodeSignature" in path.parts:
+            continue
+        if path.is_dir():
+            if path.name.endswith(NESTED_BUNDLE_SUFFIXES) and (path / "Contents").is_dir() or path.name.endswith(".framework"):
+                found.append(path)
+        elif path.is_file() and is_macho(path):
+            found.append(path)
+    main_exe = app_path / "Contents" / "MacOS"
+    found = [p for p in found if p.parent != main_exe]
+    return sorted(found, key=lambda p: len(p.parts), reverse=True)
+
+
+def team_signed_nested_code(app_path: Path) -> list[Path]:
+    """Nested code that still carries a Team ID (should be empty after ad-hoc signing)."""
+    left: list[Path] = []
+    for path in nested_code_inside_out(app_path) + [app_path]:
+        res = subprocess.run(["codesign", "-dv", str(path)], capture_output=True, text=True)
+        team = re.search(r"^TeamIdentifier=(.+)$", res.stderr, re.MULTILINE)
+        if team and team.group(1).strip() != "not set":
+            left.append(path)
+    return left
+
+
 def strip_profile_entitlements_and_adhoc_sign(app_path: Path) -> None:
     """Ad-hoc re-sign an app bundle without profile-bound entitlements so Sparkle XPC and AMFI accept it."""
     subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app_path)], capture_output=True, text=True)
+    for nested in nested_code_inside_out(app_path):
+        run_cmd(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements", str(nested)])
     run_cmd(["codesign", "--force", "--deep", "--sign", "-", "--preserve-metadata=entitlements", str(app_path)])
 
     ent_xml = subprocess.run(
@@ -233,6 +300,12 @@ def strip_profile_entitlements_and_adhoc_sign(app_path: Path) -> None:
         cmd.append(str(app_path))
         run_cmd(cmd)
         run_cmd(["codesign", "--verify", "--strict", "--deep", str(app_path)])
+        left = team_signed_nested_code(app_path)
+        if left:
+            raise RuntimeError(
+                "ad-hoc signing left Team ID signed code (its daemon would refuse the app as unverified): "
+                + ", ".join(str(p.relative_to(app_path)) for p in left[:8])
+            )
     finally:
         if ent_path is not None and ent_path.exists():
             ent_path.unlink()

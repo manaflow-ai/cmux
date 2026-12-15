@@ -75,6 +75,14 @@ FANOUT_REL = 0.05        # ... and by at least this fraction
 WAIT_P95_ABS_S = 120     # a label set's p95 wait grows by more than this ...
 WAIT_P95_FLOOR_S = 600   # ... and ends above this
 BACKLOG_ABS = 25         # or the backlog left at the end grows by at least this many jobs
+# SATURATED_BASE (2026-12-14): the replay prices every job of every workflow on every push (no `if:` or router skip;
+# 300 s for each job --durations does not name) at 40 pushes an hour, so on that day's census the base tree alone asked
+# cmux-linux for about 3.7x its 165 runners: feat-cmux-next replayed p95 31076 s with 23171 jobs left at the end while
+# the live queue held 1 job. On a queue the base replay itself cannot drain, any head that adds a minute of work reads
+# as a regression (cmux#78472: p95 30754 s -> 30777 s, backlog +125; cmux#78127: cmux-need-gate-control backlog
+# 117 -> 146). There the replayed wait says nothing about the head; the head fails only when the work it adds is a real
+# share of what that queue's runners serve between two pushes.
+LOAD_SHARE = 0.10        # on a queue the base cannot drain: the head adds at least this share of its runners' time
 ELASTIC_BOOT_S = 20.0    # a vendor runner's measured start (Blacksmith about 20 s, Namespace about 12 s)
 DEFAULT_PUSH_RATE = 40.0  # pull request pushes an hour when none is measured
 DEFAULT_HOURS = 4.0
@@ -111,6 +119,7 @@ class Job:
 class TreeResult:
     jobs: list[Job]
     replay: dict[str, Any] = field(default_factory=dict)
+    live: frozenset[str] = frozenset()  # the tree's .github/live-runner-labels.txt
 
     @property
     def per_push(self) -> float:
@@ -540,9 +549,26 @@ def _guess(j: Job) -> float:
 
 
 # ---- compare -------------------------------------------------------------------------------------------------------
+LIVE_LIST = Path(".github") / "live-runner-labels.txt"
+
+
+def live_labels(tree: Path) -> frozenset[str]:
+    """The labels TREE's .github/live-runner-labels.txt lists (lower case), each with a live runner behind it.
+
+    Leo, 2026-12-12 (paraphrased): stop making complexity; the label sprawl is one more failure point. A literal label
+    the base tree already lists as live is no new routing decision: moving a job onto it adds no label, so
+    new-literal-label leaves it to the capacity replay. Only the base's list counts, so a pull request cannot bless a
+    label by listing it in the same change (tests/test_ci_runs_on_live_set.py holds the list to live runners)."""
+    try:
+        text = (tree / LIVE_LIST).read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    return frozenset(line.strip().lower() for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
 def analyse(tree: Path, args, variables, runners, durations, expr) -> TreeResult:
     jobs = expand(tree, args.repo, args.base_ref, variables, expr)
-    res = TreeResult(jobs)
+    res = TreeResult(jobs, live=live_labels(tree))
     if runners is not None:
         res.replay = replay(jobs, runners, durations, args.push_rate, args.hours)
     return res
@@ -552,6 +578,14 @@ def _by_labels(jobs: Iterable[Job]) -> dict[tuple, float]:
     out: dict[tuple, float] = defaultdict(float)
     for j in jobs:
         out[j.labels] += j.weight
+    return out
+
+
+def _load(jobs: Iterable[Job], durations: Mapping[str, float] | None) -> dict[str, float]:
+    """Runner-seconds a push asks of each label set (the replay's keys), with the replay's own durations."""
+    out: dict[str, float] = defaultdict(float)
+    for j in jobs:
+        out[" ".join(j.labels) or "<none>"] += j.weight * (durations or {}).get(f"{j.workflow}|{j.job}", _guess(j))
     return out
 
 
@@ -575,11 +609,12 @@ def broad_labels(variables: Mapping[str, str]) -> set[str]:
     return out
 
 
-def compare(base: TreeResult, head: TreeResult, runners, variables) -> list[str]:
+def compare(base: TreeResult, head: TreeResult, runners, variables, durations: Mapping[str, float] | None = None,
+            push_rate: float = DEFAULT_PUSH_RATE) -> list[str]:
     findings: list[str] = []
     # 1. new literal self-hosted labels in runs-on text
     base_lits = {l.lower() for j in base.jobs for l in j.literal}
-    known = broad_labels(variables) | GENERIC
+    known = broad_labels(variables) | GENERIC | base.live
     for j in head.jobs:
         for lit in j.literal:
             low = lit.lower()
@@ -606,8 +641,19 @@ def compare(base: TreeResult, head: TreeResult, runners, variables) -> list[str]
             findings.append(f"stranded: {w:.0f} jobs a push ask for [{', '.join(labels)}], which no listed runner "
                             "carries")
     # 4. queue regressions
+    load_base, load_head = _load(base.jobs, durations), _load(head.jobs, durations)
     for key, hs in head.replay.items():
         bs = base.replay.get(key, {"p95_wait_s": 0.0, "backlog_end": 0, "jobs": 0})
+        if bs["backlog_end"] >= BACKLOG_ABS:
+            # SATURATED_BASE: the base replay never drains this queue, so its wait and backlog cannot tell the head
+            added = load_head.get(key, 0.0) - load_base.get(key, 0.0)
+            capacity = hs["servers"] * 3600.0 / push_rate if push_rate > 0 else 0.0
+            if capacity and added > LOAD_SHARE * capacity:
+                findings.append(
+                    f"load: [{key}] ({hs['servers']} online runners, a queue the base replay already leaves "
+                    f"{bs['backlog_end']} jobs behind on) gets {added:.0f} more runner-seconds a push, "
+                    f"{added / capacity:.0%} of what those runners serve between two pushes")
+            continue
         worse_wait = hs["p95_wait_s"] - bs["p95_wait_s"] > WAIT_P95_ABS_S and hs["p95_wait_s"] > WAIT_P95_FLOOR_S
         worse_backlog = hs["backlog_end"] - bs["backlog_end"] >= BACKLOG_ABS
         if worse_wait or worse_backlog:
@@ -651,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("compare needs --base and --head")
     base = analyse(Path(args.base), args, variables, runners, durations, expr)
     head = analyse(Path(args.head), args, variables, runners, durations, expr)
-    findings = compare(base, head, runners, variables)
+    findings = compare(base, head, runners, variables, durations, args.push_rate)
     if args.json:
         print(json.dumps({"findings": findings, "jobs_per_push": [round(base.per_push, 1), round(head.per_push, 1)],
                           "head_replay": head.replay, "base_replay": base.replay}, indent=1))

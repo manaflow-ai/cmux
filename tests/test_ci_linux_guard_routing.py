@@ -334,7 +334,8 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             "if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
             + LABEL_EVENT_GUARD
             # A failed router skips its jobs on a PR (#58306).
-            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}",
+            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped')"
+            + " && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}",
             block,
         )
 
