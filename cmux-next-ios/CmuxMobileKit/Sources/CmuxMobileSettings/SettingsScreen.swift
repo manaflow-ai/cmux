@@ -298,6 +298,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
         }
         .cmuxMobileNeutralControlTint()
+        // cmux Wrapped, full screen over Settings (its row only asks for it).
+        .modifier(WrappedCoverHost())
     }
 
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows

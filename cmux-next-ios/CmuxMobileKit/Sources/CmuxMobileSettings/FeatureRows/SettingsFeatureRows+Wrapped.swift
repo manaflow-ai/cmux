@@ -36,7 +36,6 @@ extension View {
 private struct WrappedRow: View {
     let store: AppStore
     @Environment(\.wrappedSource) private var source
-    @State private var presented: WrappedPresentation?
     #if DEBUG
     @MainActor private static var openedAtLaunch = false
     #endif
@@ -68,10 +67,6 @@ private struct WrappedRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.wrapped")
-        .fullScreenCover(item: $presented) { presentation in
-            WrappedScreen(source: presentation.source, macs: presentation.macs, snapshot: presentation.snapshot,
-                          year: presentation.year) { presented = nil }
-        }
         .onAppear {
             #if DEBUG
             // Once per launch: the row appears again when Wrapped closes.
@@ -86,7 +81,7 @@ private struct WrappedRow: View {
     private func present() {
         let year = Self.year()
         let macs = MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID).map { (id: $0.id, name: $0.name) }
-        var presentation = WrappedPresentation(
+        let presentation = WrappedPresentation(
             source: source, macs: macs, snapshot: WrappedSnapshot.of(workspaces: store.workspaces, macs: macs.count), year: year)
         #if DEBUG
         if let kind = WrappedFixtureSource.requested() ?? (source == nil && DeveloperOptions.mockData ? .full : nil) {
@@ -95,16 +90,47 @@ private struct WrappedRow: View {
             presentation.snapshot = kind == .empty ? WrappedSnapshot(macs: 1, workspaces: 2, terminals: 3) : WrappedFixtureSource.snapshot
         }
         #endif
-        presented = presentation
+        WrappedPresenter.shared.presentation = presentation
     }
 }
 
-private struct WrappedPresentation: Identifiable {
-    let id = UUID()
-    var source: (any WrappedSessionSource)?
+/// One showing of cmux Wrapped: what it reads, the read itself and the card on screen. It lives in
+/// ``WrappedPresenter``, not in a view, so a Settings row SwiftUI rebuilds never starts the story over.
+@MainActor
+@Observable
+final class WrappedPresentation: Identifiable {
+    @ObservationIgnored var source: (any WrappedSessionSource)?
     var macs: [(id: String, name: String)]
     var snapshot: WrappedSnapshot
-    var year: Int
+    let year: Int
+    let loader = WrappedLoader()
+    var cardIndex = 0
+
+    init(source: (any WrappedSessionSource)?, macs: [(id: String, name: String)], snapshot: WrappedSnapshot, year: Int) {
+        self.source = source
+        self.macs = macs
+        self.snapshot = snapshot
+        self.year = year
+    }
+}
+
+/// The Wrapped showing, if any: Settings presents it full screen from its own root (``WrappedCoverHost``).
+@MainActor
+@Observable
+final class WrappedPresenter {
+    static let shared = WrappedPresenter()
+    var presentation: WrappedPresentation?
+}
+
+/// Presents ``WrappedPresenter``'s showing over Settings.
+struct WrappedCoverHost: ViewModifier {
+    @State private var presenter = WrappedPresenter.shared
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: $presenter.presentation) { presentation in
+            WrappedScreen(presentation: presentation) { presenter.presentation = nil }
+        }
+    }
 }
 
 /// The row's icon: the summary card's two hues, a prompt glyph on top.

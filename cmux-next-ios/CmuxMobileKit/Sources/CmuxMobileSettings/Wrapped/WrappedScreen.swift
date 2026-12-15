@@ -7,34 +7,36 @@ import UIKit
 
 /// cmux Wrapped, full screen: reads the year from the account's Macs, then plays it as story cards.
 struct WrappedScreen: View {
-    let source: (any WrappedSessionSource)?
-    let macs: [(id: String, name: String)]
-    let snapshot: WrappedSnapshot
-    let year: Int
+    let presentation: WrappedPresentation
     let close: () -> Void
-    @State private var loader = WrappedLoader()
-    @State private var attempt = 0
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let loader = presentation.loader
         ZStack {
             switch loader.state {
             case .idle, .loading:
-                WrappedLoadingView(state: loader.state, year: year, close: close)
+                WrappedLoadingView(state: loader.state, year: presentation.year, close: close)
                     .transition(.opacity)
             case .unreachable(let count):
-                WrappedUnreachableView(macs: count, retry: { attempt += 1 }, close: close)
+                WrappedUnreachableView(macs: count, retry: { Task { await load() } }, close: close)
                     .transition(.opacity)
             case .loaded(let counted):
-                WrappedStory(year: counted, close: close)
+                WrappedStory(year: counted, index: Bindable(presentation).cardIndex, close: close)
                     .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
         }
         .animation(.smooth(duration: 0.5), value: loader.state)
         .statusBarHidden()
-        .task(id: attempt) {
-            await loader.load(source: source, macs: macs, snapshot: snapshot, year: year)
+        .task {
+            // Once per showing: a view rebuilt mid-story keeps the year it read.
+            if loader.state == .idle { await load() }
         }
+    }
+
+    private func load() async {
+        await presentation.loader.load(source: presentation.source, macs: presentation.macs,
+                                       snapshot: presentation.snapshot, year: presentation.year)
     }
 }
 
@@ -148,11 +150,11 @@ struct WrappedCloseButton: View {
 /// (the share card) stays.
 struct WrappedStory: View {
     let year: WrappedYear
+    @Binding var index: Int
     let close: () -> Void
 
     static let cardDuration: TimeInterval = 7
 
-    @State private var index = 0
     @State private var forward = true
     @State private var held = false
     @State private var pausedByButton = false
