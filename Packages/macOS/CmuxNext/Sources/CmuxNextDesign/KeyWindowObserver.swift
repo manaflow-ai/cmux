@@ -76,6 +76,13 @@ final class KeyWindowObserver {
         })
     }
 
+    /// The resign and the become of one key change, as their two posts deliver them (a test hands in the
+    /// notices of a window in deallocation this way: a post of one aborts in the system's own observers).
+    func keyNotice(leaves old: NSWindow?, goesTo new: NSWindow?) {
+        if let old { resign(old) }
+        if let new { become(new) }
+    }
+
     /// Where the key goes is not known yet: the become of this change posts after the resign, in
     /// this pass, or no window of the app takes the key.
     private func resign(_ window: NSWindow?) {
