@@ -393,7 +393,9 @@ impl KittyCommand {
             let growth = take.max(self.bytes.capacity().max(64)).min(room);
             self.bytes.reserve_exact(growth);
         }
-        self.bytes.extend_from_slice(&run[..take]);
+        if let Some(kept) = run.get(..take) {
+            self.bytes.extend_from_slice(kept);
+        }
     }
 
     fn set_max_bytes(&mut self, max_bytes: usize) {

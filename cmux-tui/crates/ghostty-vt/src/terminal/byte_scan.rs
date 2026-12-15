@@ -208,7 +208,10 @@ pub(crate) fn printable_run_end(data: &[u8], from: usize) -> usize {
         }
         at += BLOCK;
     }
-    while at < data.len() && !outside(data[at]) {
+    while let Some(&byte) = data.get(at) {
+        if outside(byte) {
+            break;
+        }
         at += 1;
     }
     at

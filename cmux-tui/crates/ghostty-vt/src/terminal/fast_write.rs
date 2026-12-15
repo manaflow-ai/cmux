@@ -114,7 +114,7 @@ impl Terminal {
                 }
             } else if (0x20..=0x7e).contains(&byte) && self.trackers_absorb_printable_run() {
                 let end = byte_scan::printable_run_end(data, at);
-                let run = &data[at..end];
+                let run = data.get(at..end).unwrap_or_default();
                 self.kitty_inflight.absorb_printable_run(run);
                 self.vt_boundary.absorb_printable_run(run);
                 at = end;
