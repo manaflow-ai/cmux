@@ -6,6 +6,7 @@
 // drew as a plain tool row with the prompt nowhere and the report as raw text (AgentCallCard.tsx).
 import type { AcpmuxActivity } from "../model";
 import { canonicalCall } from "../toolNames";
+import { DEFAULT_SESSION, viewChat } from "./transcriptDisclosureModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -49,6 +50,16 @@ export function agentCall(tool: Tool): AgentCall | undefined {
     failed,
     ...split?.usage,
   };
+}
+
+/// The subagent a Claude Agent call ran, as acpmux names it: `<chat>/<call id>`, the id its lines and
+/// its own transcript go by (claude_stdio/subagent_route.rs). Its card opens it in the subagent pane,
+/// as every other mention of a subagent does (Leo, 2026-12-14: "still cant see subagent
+/// transcripts............."). `session` is the transcript's disclosure session: the chat, a
+/// subagent's view of it (`<chat>:subagent:<id>`) or its replay. None outside a chat's transcript.
+export function agentCallSubagent(session: string | undefined, callId: string): string | undefined {
+  const chat = session === DEFAULT_SESSION ? undefined : viewChat(session);
+  return chat && callId ? `${chat}/${callId}` : undefined;
 }
 
 /// Claude Code's Agent result: the report, then a trailer of its own (the agentId a SendMessage

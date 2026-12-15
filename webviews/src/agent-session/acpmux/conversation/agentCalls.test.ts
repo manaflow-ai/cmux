@@ -3,7 +3,8 @@
 // reads as its subagent and draws as its card (AgentCallCard.tsx), never as a plain "Agent: …" row.
 import { expect, test } from "bun:test";
 import type { AcpmuxActivity } from "../model";
-import { agentCall, splitReport } from "./agentCalls";
+import { agentCall, agentCallSubagent, splitReport } from "./agentCalls";
+import { DEFAULT_SESSION } from "./transcriptDisclosureModel";
 import { staysInSight, toolGroups } from "./toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -94,4 +95,17 @@ test("toolGroups draws it as its own card that stays in sight, not as a plain to
   const card = groups[1]!;
   expect(card.type === "agentCall" && card.call.type).toBe("Explore");
   expect(staysInSight(card)).toBe(true);
+});
+
+// Leo, 2026-12-14: "still cant see subagent transcripts.............": the card opens the subagent
+// its call ran, by the id acpmux gives it (`<chat>/<call id>`), from the chat or any view of it.
+test("a call's subagent is <chat>/<call id>, read from the chat, a subagent's view or a replay", () => {
+  expect(agentCallSubagent("chat", "toolu_a")).toBe("chat/toolu_a");
+  expect(agentCallSubagent("chat:subagent:chat/toolu_parent", "toolu_a")).toBe("chat/toolu_a");
+  expect(agentCallSubagent("replay:chat", "toolu_a")).toBe("chat/toolu_a");
+  // Outside a chat's transcript (a gallery, a test) there is no chat to name it by.
+  expect(agentCallSubagent(DEFAULT_SESSION, "toolu_a")).toBeUndefined();
+  expect(agentCallSubagent(undefined, "toolu_a")).toBeUndefined();
+  expect(agentCallSubagent("", "toolu_a")).toBeUndefined();
+  expect(agentCallSubagent("chat", "")).toBeUndefined();
 });
