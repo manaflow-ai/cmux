@@ -803,6 +803,18 @@ def load_budgets_module():
     return mod
 
 
+def load_changepoint_module():
+    """scripts/cmux-next/perf_changepoint.py (change points and each row's noise band), loaded by path: `python3 -I`
+    puts no script folder on sys.path. Loaded when first used, so a job that checks out perf-cron.py alone still runs."""
+    mod = sys.modules.get("perf_changepoint")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("perf_changepoint", os.path.join(HERE, "perf_changepoint.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["perf_changepoint"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
 _BUDGET_TABLE = {}
 
 
@@ -851,7 +863,7 @@ def empty_state(t):
     measured and within its threshold (a row that regresses later gets its own culprit range from there). Each
     regression carries its own range {good, bad, skip, steps} and first_bad."""
     return {"schema": SCHEMA, "created_at": iso(t), "current": None, "last": None, "last_tried": None, "last_good": None,
-            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": []}
+            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": [], "band_closed": True}
 
 
 def is_sha(value):
@@ -1736,20 +1748,55 @@ def os_changed(rows, base_rows):
 
 
 NO_REFERENCE = "over target, no reference on this host"
+BAND_WHY = "inside the row's noise band"
+# The fewest good values a row's noise band is read from: the fewest whose median successive difference (perf_changepoint
+# .noise_sigma) one outlier cannot move (2 of 5 differences). Over [19.5, 20, 34, 20.5, 19.8] the band was 22, so a
+# step to 33 read as noise and entered the baseline; such a row keeps the flat rule until its history fills (2 to 3
+# days of tips). On the 2026-12-15 state 21 of the 155 open rows had 6 values or more and sat inside their band.
+BAND_MIN_VALUES = 6
+# The fewest good values before perf_changepoint.confirms gates a confirmation (band_confirms). Its exceedance test asks
+# that the streak sit past the midpoint more often than the baseline makes likely: over 5 values no streak under 4
+# can pass, so a short baseline keeps the spread rules alone (2 outside the spread, 3 above its max, REF_RUNS in a row).
+BAND_CONFIRM_MIN = 10
 
 
-def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
+def history_values(state, name):
+    """A row's good p95 values, oldest first (state['row_history'], pure)."""
+    hist = (state.get("row_history") or {}).get(name) if isinstance(state.get("row_history"), dict) else None
+    return [e["p95"] for e in hist or [] if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))
+            and not isinstance(e.get("p95"), bool)]
+
+
+def noise_floors(state, names):
+    """Each named row's noise band from its own history (pure): perf_changepoint.noise_floor, K_SIGMA x the row's robust
+    sigma; 0.0 below BAND_MIN_VALUES values (no band yet: the row keeps its perf-budgets floor). On the 2026-12-15
+    state (run 49454303040) the flat 10 % rule sat inside 3 sigma for 1,229 of the 2,026 rows with 5 values or more."""
+    cp = load_changepoint_module()
+    out = {}
+    for n in names:
+        values = history_values(state, n)
+        out[n] = cp.noise_floor(values) if len(values) >= BAND_MIN_VALUES else 0.0
+    return out
+
+
+def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod, noise=None):
     """Rows worse than the last good run: past perf-budgets' 10 % and floor rule, or newly over target. A frame row
     measured at another display refresh than its last good value, or a row measured on another macOS or measurement
     version, is not compared
     (the next good run rebases it). A row with no reference (its first value on this host) is listed only when it is
-    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass."""
+    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass.
+    noise: {name: the row's noise band} (noise_floors): a row's floor is the larger of its perf-budgets floor and its
+    band, so a change its own history makes likely is no candidate, and an open regression back inside it recovers."""
+    noise = noise or {}
+
+    def floor_of(name, row):
+        return max(row_floor(name, row), float(noise.get(name) or 0.0))
     skipped = (set(refresh_skipped(rows, base_rows, refresh_ms, base_refresh_ms)) | set(os_changed(rows, base_rows))
                | set(version_changed(rows, base_rows)))
     # A row measured another way is rebased, whatever the runner's speed; any other is judged only at its baseline's.
     skipped |= set(speed_skipped(rows, base_rows))
     rows = {n: r for n, r in rows.items() if n not in skipped and not REPORT_ONLY_ROW_RE.match(base_row(n))}
-    listed = [{"name": n, "p95": r["p95"], "floor": row_floor(n, r)} for n, r in rows.items()]
+    listed = [{"name": n, "p95": r["p95"], "floor": floor_of(n, r)} for n, r in rows.items()]
     worse = {r["name"]: r for r in budgets_mod.compare(listed, {n: b["p95"] for n, b in base_rows.items() if b.get("p95") is not None})}
     out = []
     for name in sorted(rows):
@@ -1761,12 +1808,12 @@ def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
                             "why": NO_REFERENCE, **({"sources": row["sources"]} if row_sources(row) else {})})
             continue
         crossed = (over_target(name, row, refresh_ms) and not over_target(name, base, base_refresh_ms)
-                   and row["p95"] - base["p95"] > row_floor(name, row))
+                   and row["p95"] - base["p95"] > floor_of(name, row))
         if name in worse or crossed:
             # floor: outside_spread's margin is the row's own noise floor, not a default.
             out.append({"name": name, "p95": row["p95"], "base": base["p95"], "unit": row.get("unit", "ms"),
                         "target": target_of(name, row, refresh_ms), "refresh_ms": row_refresh(row, refresh_ms),
-                        "floor": row_floor(name, row),
+                        "floor": floor_of(name, row),
                         "why": "worse than last good" if name in worse else "newly over target",
                         **({"sources": row["sources"]} if row_sources(row) else {})})
     return out
@@ -2727,7 +2774,17 @@ def tip_due(state, t):
     Benches reads those rows within 48 h. On 2026-11-21 the rows were 136.8 h old when a tip measurement that waited
     for the fleet was abandoned; that abandon counted as a tip tried, so the next tick started a bisect step instead
     (run 44846739082), and the rows could not refresh before the bisect finished. A bisect against a reference that
-    old also judges less than a fresh tip would."""
+    old also judges less than a fresh tip would.
+
+    While a bisect step is possible (the only time this is asked), tips and steps alternate: when the newest finished
+    measurement is a tip, the next is a step, stale rows or not. At about 75 merges an hour a newer tip always waits,
+    and with no complete tip since 2026-11-15 the rows were always stale, so from 2026-11-21 no bisect step ran: on
+    2026-12-15 all 155 open regressions of cmux#24569 had 0 steps. A tip still runs every other measurement, so the
+    rows keep refreshing; an abandoned or empty tip measured nothing and does not count."""
+    newest = next((h for h in reversed(state.get("history") or []) if isinstance(h, dict)
+                   and h.get("kind") in ("tip", "bisect")), None)
+    if newest and newest.get("kind") == "tip" and newest.get("status") not in ("abandoned", "empty"):
+        return False
     if stale_hours(state, t) > STALE_HOURS:
         return True
     times = [(state.get("last_tried") or {}).get("at")]
@@ -4167,6 +4224,7 @@ def issue_body(state, repo, now):
     else:
         lines.append("No confirmed regression.")
     lines += ["", *budget_issue_lines(state, now)]
+    lines += wins_lines(state, repo)
     unconfirmed = [u for u in state.get("unconfirmed") or [] if isinstance(u, dict)]
     if unconfirmed:
         lines += ["", f"**Unconfirmed ({len(unconfirmed)} row(s), not a regression):** a row is a regression only with "
@@ -4220,7 +4278,8 @@ def issue_body(state, repo, now):
     if rebases:
         lines += ["", "Rebases (a row measured another way starts a new reference and is not compared; a regression open "
                       "on it closes, not judged):"]
-        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')} changed, "
+        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')}"
+                  f"{'' if x.get('band') else ' changed'}, "
                   f"{len(x.get('rows') or [])} row(s) ({', '.join((x.get('rows') or [])[:6])}"
                   + (", ..." if len(x.get("rows") or []) > 6 else "") + ")"
                   + (f"; closed: {', '.join(x['closed'][:6])}" if x.get("closed") else "") + f" ([run]({x.get('run_url')}))"
@@ -4685,6 +4744,21 @@ def confirming_tail(reg, streak, samples, regression):
     return REF_RUNS if len(streak) >= REF_RUNS else 0
 
 
+def band_confirms(state, reg, streak, window):
+    """Whether a candidate streak is a shift out of its row's noise band (pure): perf_changepoint.confirms over the
+    row's good values up to the newest of its baseline window (a creep's window ends a week ago) and then the streak's.
+    A row's whole history, not its REF_RUNS-value window, is the baseline: five values cannot tell two high values
+    from its noise (the exceedance test), and its own sigma is the band. True under BAND_CONFIRM_MIN good values."""
+    hist = [e for e in (state.get("row_history") or {}).get(reg["name"]) or []
+            if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))]
+    newest = window[-1] if window else None
+    base = hist[:hist.index(newest) + 1] if newest in hist else list(window)
+    if len(base) < BAND_CONFIRM_MIN:
+        return True  # too short a baseline for the exceedance test: the spread rules alone
+    values = [e["p95"] for e in base] + [v["p95"] for v in streak]
+    return load_changepoint_module().confirms(values, len(streak), floor=reg.get("floor", 0.0))
+
+
 def confirm_regressions(state, regs, cur, run_url, t, regression):
     """Judge this tip measurement's candidates (rows worse than their reference) of rows not regressed already.
     Returns (confirmed, unconfirmed, building names).
@@ -4693,7 +4767,8 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
       it restarted the baseline after every measurement version bump whose first value was low, a false alarm a
       person had to close). It is listed as unconfirmed.
     - confirmed: CONFIRM_SAMPLES baseline values and a confirming_tail of the row's streak of consecutive candidate
-      values (state['pending']); first_bad is the first value of that tail. The range starts at row_ok, or for a creep
+      values (state['pending']) that is also a shift out of the row's noise band (band_confirms); first_bad is the
+      first value of that tail. The range starts at row_ok, or for a creep
       (baseline_window) at creep_range_good. The regression keeps the reference it was confirmed against ('ref').
     - unconfirmed: every other candidate, with why. Its value never enters the baseline. finish_measurement ends a
       streak when the row is judged within its threshold, when its host's next tip run that ran its part does not
@@ -4719,6 +4794,9 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             unconfirmed.append(entry)
             continue
         tail = confirming_tail(r, streak, samples, regression)
+        in_band = bool(tail) and not band_confirms(state, r, streak, window)
+        if in_band:
+            tail = 0
         if tail:
             first = streak[-tail]
             reg = {**r, "confirmed": True, "ref": aged_ref if aged_ref is not None else r.get("base"),
@@ -4732,7 +4810,10 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             pending.pop(name, None)
             continue
         pending[name] = {"values": streak, "at": iso(t), "sha": cur["sha"]}
-        if outside_spread(r, r["p95"], samples, regression):
+        if in_band:
+            entry["why"] = (f"{BAND_WHY} ({len(streak)} candidate(s) in a row are no shift its own history makes "
+                            "unlikely); held out of the baseline")
+        elif outside_spread(r, r["p95"], samples, regression):
             entry["why"] = "outside the baseline's spread once; the next tip measurement confirms it or clears it"
         else:
             entry["why"] = (f"within the baseline's values (its max {fmt(max(samples))}); held out of it ({len(streak)} "
@@ -4789,7 +4870,8 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     state["history"] = state["history"][-60:]
     base_rows = judging_rows(state, t)
     good_refresh = (good or {}).get("refresh_ms")
-    found = find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod) if part_rows else []
+    found = (find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod,
+                              noise=noise_floors(state, part_rows)) if part_rows else [])
     # A row over target with no reference has no culprit range: it is listed, never a regression.
     regs = [r for r in found if r.get("base") is not None]
     no_ref = [{"name": r["name"], "p95": r["p95"], "unit": r.get("unit"), "base": None, "max": None, "samples": 0,
@@ -5083,11 +5165,45 @@ def cmd_fetch_state(o):
     print_calls("fetch-state")
 
 
+def close_inside_band(state, t):
+    """Once per state (state['band_closed']): close each open regression whose newest value (last_p95, else p95) is
+    within its row's noise band (noise_floors) of the reference it was confirmed against. Those were opened by the flat
+    10 % rule before the band was part of the candidate rule (2026-12-15: 21 of the 155 rows open on cmux#24569; 58
+    by a band of 3 values or more, see BAND_MIN_VALUES); the rule now would not open them, and one that is real opens
+    again. Logged in state['rebases'] with why BAND_WHY.
+    Returns the closed names."""
+    if state.get("band_closed"):
+        return []
+    state["band_closed"] = True
+    regs = [r for r in state.get("regressions") or [] if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    bands = noise_floors(state, [r["name"] for r in regs])
+    closed = []
+    for r in regs:
+        value = r.get("last_p95") if isinstance(r.get("last_p95"), (int, float)) else r.get("p95")
+        ref = r.get("ref") if isinstance(r.get("ref"), (int, float)) else r.get("base")
+        if isinstance(value, (int, float)) and isinstance(ref, (int, float)) and bands[r["name"]] > 0 \
+                and value - ref <= bands[r["name"]]:
+            closed.append(r["name"])
+    if closed:
+        state["regressions"] = [r for r in state.get("regressions") or [] if not (isinstance(r, dict) and r.get("name") in closed)]
+        log = state.setdefault("rebases", [])
+        log.append({"at": iso(t), "sha": None, "run_url": None, "why": BAND_WHY, "band": True,
+                    "rows": sorted(closed), "closed": sorted(closed)})
+        state["rebases"] = log[-20:]
+        state["dirty"] = True
+    return closed
+
+
 def load_state(d, t):
     try:
         state = json.load(open(os.path.join(d, "state.json")))
         if isinstance(state, dict) and state.get("schema") == SCHEMA:
-            return migrate_state(state)
+            state = migrate_state(state)
+            closed = close_inside_band(state, t)
+            if closed:
+                print(f"perf-cron: closed {len(closed)} open regression(s) {BAND_WHY}: {', '.join(closed[:8])}"
+                      + (f" and {len(closed) - 8} more" if len(closed) > 8 else ""))
+            return state
     except (OSError, ValueError):
         pass
     return empty_state(t)
@@ -6387,6 +6503,73 @@ def stale_parts(state, now):
     return [n for _, n in sorted(old)]
 
 
+TREND_SCHEMA = "perf-trend/v1"
+TREND_FILE = "perf-trend.json"
+CHANGES_DAYS = 30
+WINS_SHOWN = 10
+
+
+def row_trends(state):
+    """Each row's trend (perf_changepoint.trend over its row_history, nothing else; pure): {name: {unit, better, n,
+    sigma, floor, latest, first, changes, points}}. Every cron row is lower-is-better."""
+    cp = load_changepoint_module()
+    hist = state.get("row_history") if isinstance(state.get("row_history"), dict) else {}
+    units = {n: (r or {}).get("unit") for n, r in ((state.get("last_good") or {}).get("rows") or {}).items()}
+    out = {}
+    for name in sorted(hist):
+        points = [{k: e[k] for k in ("sha", "at", "p95") if k in e} for e in hist[name] or []
+                  if isinstance(e, dict) and isinstance(e.get("p95"), (int, float)) and not isinstance(e.get("p95"), bool)]
+        if not points:
+            continue
+        tr = cp.trend(points)
+        out[name] = {"unit": units.get(name) or "ms", "better": "lower", **tr}
+    return out
+
+
+def remember_changes(state, trends, t):
+    """Keep every change point of the rows' trends in state['changes'] (both kinds, keyed row and sha, CHANGES_DAYS
+    days by when the change landed, else when it was first seen; pure but for t). A change found again replaces its
+    record (more points move its before and after); one the history window has passed stays until it ages out."""
+    since = t - datetime.timedelta(days=CHANGES_DAYS)
+    keep = {}
+    for c in state.get("changes") or []:
+        if isinstance(c, dict) and isinstance(c.get("row"), str):
+            keep[(c["row"], c.get("sha"))] = c
+    for name, tr in trends.items():
+        for c in tr.get("changes") or []:
+            key = (name, c.get("sha"))
+            seen = (keep.get(key) or {}).get("seen_at") or iso(t)
+            keep[key] = {"row": name, "unit": tr.get("unit"), **{k: v for k, v in c.items() if k != "index"},
+                         "seen_at": seen}
+
+    def when(c):
+        return _history_time({"at": c.get("at") or c.get("seen_at")}) or t
+    state["changes"] = sorted((c for c in keep.values() if when(c) >= since), key=lambda c: (str(c.get("at") or ""), c["row"]))
+    return state["changes"]
+
+
+def trend_doc(trends, t):
+    """The perf-trend/v1 document of the rows' trends (pure)."""
+    return {"schema": TREND_SCHEMA, "generated_at": iso(t), "source": "perf-cron", "rows": trends}
+
+
+def wins_lines(state, repo):
+    """The issue's Wins section (pure): the WINS_SHOWN largest wins of state['changes'] by their relative change."""
+    # A value that crosses zero (a fitted slope) has no relative speedup: it is in the trend file, not listed here.
+    wins = [c for c in state.get("changes") or [] if isinstance(c, dict) and c.get("kind") == "win"
+            and isinstance(c.get("rel"), (int, float)) and isinstance(c.get("before"), (int, float))
+            and isinstance(c.get("after"), (int, float)) and c["before"] > 0 and c["after"] >= 0]
+    if not wins:
+        return []
+    wins.sort(key=lambda c: c["rel"])
+    lines = ["", f"**Wins** ({len(wins)} change point(s) faster over the last {CHANGES_DAYS} days, by each row's "
+                 "noise band; the largest):"]
+    for c in wins[:WINS_SHOWN]:
+        lines.append(f"- {c['row']}: {fmt(c.get('before'))} → {fmt(c.get('after'))} {c.get('unit') or ''} "
+                     f"({round(100 * c['rel'])} %) at {link(repo, c['sha']) if is_sha(c.get('sha')) else '?'}")
+    return lines
+
+
 def report(o, t=None):
     t = t or now_utc()
     state = load_state(o.dir, t)
@@ -6554,6 +6737,17 @@ def report(o, t=None):
                    "partial": f"{sha[:12]}: no measured row regressed ({len(rows)} rows); {note}",
                    "narrowed": f"bisect {sha[:12]}: {note}",
                    "skipped": f"bisect {sha[:12]}: {note}"}[event]
+    # Each row's change points (wins too) and the trend file, from the row histories as they are now.
+    try:
+        trends = row_trends(state)
+        before_changes = json.dumps(state.get("changes"), sort_keys=True)
+        remember_changes(state, trends, t)
+        changed = changed or json.dumps(state.get("changes"), sort_keys=True) != before_changes
+        trend_path = getattr(o, "trend", None) or os.path.join(o.dir, TREND_FILE)
+        with open(trend_path, "w") as f:
+            json.dump(trend_doc(trends, t), f)
+    except Exception as error:  # the trend never fails the tick
+        print(f"perf-cron report: no trend this tick ({error!r})", file=sys.stderr)
     if event == "empty":
         event = None  # neither a baseline nor a verdict: the issue is left as it is (staleness still counts)
     line = summary or "no measurement finished this tick"
@@ -7366,6 +7560,7 @@ def main(argv=None):
                    help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
+    s.add_argument("--trend", default="", help=f"where to write {TREND_FILE} (perf-trend/v1); default: beside state.json")
     s.add_argument("--output")
     s = sub.add_parser("fetch-result", help="write a controller result's result.json and report.json (report job)")
     s.add_argument("--result", required=True, help="the perf_result JSON")
