@@ -91,6 +91,8 @@ struct State {
     stream_generation: u64,
     streaming_generation: u64,
     tick: u64,
+    #[cfg(test)]
+    stream_reconciliations: usize,
 }
 
 /// The live preview's cards and watchers (see the module docs).
@@ -113,22 +115,43 @@ impl PreviewHub {
     }
 
     fn change(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(true, f);
+    }
+
+    /// Publish card updates that leave stream membership and generation unchanged.
+    fn publish(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(false, f);
+    }
+
+    fn update(&self, refresh_streams: bool, f: impl FnOnce(&mut State, &mut Out)) {
         let (lines, stream, watchers) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut out = Out::default();
             f(&mut state, &mut out);
-            let wanted = wanted_windows(&state);
-            if wanted != state.streaming {
-                // A change in the set also invalidates callbacks from the
-                // stream that is being stopped (including an unwatch).
-                state.stream_generation = state.stream_generation.wrapping_add(1);
+            if refresh_streams {
+                #[cfg(test)]
+                {
+                    state.stream_reconciliations += 1;
+                }
+                let wanted = wanted_windows(&state);
+                if wanted != state.streaming {
+                    // A change in the set also invalidates callbacks from the
+                    // stream that is being stopped (including an unwatch).
+                    state.stream_generation = state.stream_generation.wrapping_add(1);
+                }
+                if wanted != state.streaming
+                    || state.stream_generation != state.streaming_generation
+                {
+                    state.streaming = wanted.clone();
+                    state.streaming_generation = state.stream_generation;
+                    out.stream = Some((wanted, state.streaming_generation));
+                }
             }
-            if wanted != state.streaming || state.stream_generation != state.streaming_generation {
-                state.streaming = wanted.clone();
-                state.streaming_generation = state.stream_generation;
-                out.stream = Some((wanted, state.streaming_generation));
-            }
-            let watchers: Vec<Watcher> = state.watchers.iter().map(|(_, w)| w.clone()).collect();
+            let watchers: Vec<Watcher> = if out.lines.is_empty() {
+                Vec::new()
+            } else {
+                state.watchers.iter().map(|(_, w)| w.clone()).collect()
+            };
             (out.lines, out.stream, watchers)
         };
         if let Some((windows, generation)) = stream {
@@ -204,7 +227,9 @@ impl PreviewHub {
 
     /// The session's Computer Use is active (its cursor shows): its card runs.
     pub fn activate(&self, session: &str, label: &str) {
-        self.change(|state, out| {
+        // A newly activated card starts without a window. Reactivating an
+        // existing card retains its window; both leave the stream set intact.
+        self.publish(|state, out| {
             state.tick += 1;
             let tick = state.tick;
             let card = state.cards.entry(session.to_string()).or_default();
@@ -305,7 +330,7 @@ impl PreviewHub {
             _ => return,
         };
         let session = event.session();
-        self.change(|state, out| {
+        self.publish(|state, out| {
             let Some(card) = state.cards.get_mut(session) else { return };
             card.pointer = Some(at);
             if click {
@@ -327,14 +352,35 @@ impl PreviewHub {
     /// A frame from a particular source generation. Frames arriving after a
     /// handoff are ignored when their source has already been replaced.
     pub fn frame_for_generation(&self, window: &str, generation: u64, jpeg: &[u8]) {
+        self.frame_with_encoder(window, generation, jpeg, |bytes| {
+            Arc::from(format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
+        });
+    }
+
+    fn frame_with_encoder(
+        &self,
+        window: &str,
+        generation: u64,
+        jpeg: &[u8],
+        encode: impl FnOnce(&[u8]) -> Arc<str>,
+    ) {
         if jpeg.is_empty() {
             return;
         }
-        let url: Arc<str> = Arc::from(format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ));
-        self.change(|state, out| {
+        // Reject frames already known to be obsolete before doing the
+        // expensive conversion. Never hold the shared mutex while encoding.
+        {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.enabled || generation != state.streaming_generation {
+                return;
+            }
+        }
+        let url = encode(jpeg);
+        // The stream can change during encoding; retain the publication fence.
+        self.publish(|state, out| {
             if !state.enabled {
                 return;
             }

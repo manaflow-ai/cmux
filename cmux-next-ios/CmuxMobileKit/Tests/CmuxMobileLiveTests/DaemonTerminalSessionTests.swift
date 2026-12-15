@@ -1586,14 +1586,33 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
     init(_ inner: any LinkChannel) { self.inner = inner }
     var id: UInt32 { inner.id }
     func mute() { lock.withLock { muted = true } }
+    /// Muted for as long as `silent` says so (a link outage that ends).
+    func mute(while silent: @escaping @Sendable () -> Bool) { lock.withLock { mutedWhile = silent } }
+    private var mutedWhile: (@Sendable () -> Bool)?
+    /// Writes wait, in order, until ``release()`` (a stream full of another channel's bytes).
+    func hold() { lock.withLock { holding = true } }
+    private var holding = false
+    private var held: [Data] = []
+    var heldCount: Int { lock.withLock { held.count } }
+    func release() async throws {
+        while let next = lock.withLock({ () -> Data? in
+            if held.isEmpty { holding = false; return nil }
+            return held.removeFirst()
+        }) { try await inner.send(next) }
+    }
     /// Writes made while muted (never reached the daemon).
     var swallowed: [Data] { lock.withLock { dropped } }
     func send(_ data: Data) async throws {
         let swallow = lock.withLock { () -> Bool in
+            let muted = muted || (mutedWhile?() ?? false)
             if muted { dropped.append(data) }
             return muted
         }
         if swallow { return }
+        if lock.withLock({ () -> Bool in
+            if holding { held.append(data) }
+            return holding
+        }) { return }
         try await inner.send(data)
     }
     func receive() async throws -> Data? { try await inner.receive() }

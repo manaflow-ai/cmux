@@ -3,8 +3,6 @@
 set -euo pipefail
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
 trap 'rm -rf "$work"' EXIT
-find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
-[ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
 src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
 if [[ -n "$pin" && ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
@@ -46,11 +44,12 @@ if [ -z "$src" ] && [ -z "$pin" ] && [ -d "$cache" ]; then
 fi
 [ -n "$src" ] || { echo "cmux-infra local overlay: no local copy present; using in-tree scripts/ci (zero network)"; exit 0; }
 n=0
-while IFS= read -r d; do
-  hit=""
-  for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
-  [ -n "$hit" ] || continue
-  cp -R "$src/." "$d/" && n=$((n + 1)) || true
-done < "$work/checkouts"
+# Only this job's staged checkout. A reused workspace can contain stale siblings.
+d="$(dirname "${BASH_SOURCE[0]}")/.."
+for f in "$d"/*; do
+  [ -e "$src/${f##*/}" ] || continue
+  cp -R "$src/." "$d/" && n=1 || true
+  break
+done
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
 echo "cmux-infra local overlay (${sha:+${sha:0:12}, }$how, zero network): laid over $n checkout(s)"

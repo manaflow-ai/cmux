@@ -31,6 +31,8 @@ import argparse
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -86,7 +88,66 @@ SKIPPED_CONCLUSIONS = frozenset({"cancelled", "skipped"})
 MAX_SOURCES = 3  # candidate push runs main tries when the nearest one uploaded no artifact
 
 
-def sources(repo: str, base: str, token: str, get=api_json):
+def local_compare(root: Path, ancestor: str, base: str) -> dict | None:
+    """Use complete local commit history; unknown or shallow history uses the API."""
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (ancestor, base)):
+        return None
+
+    def git(*args):
+        return subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args],
+                              capture_output=True, timeout=2, check=False)
+
+    try:
+        shallow = git("rev-parse", "--is-shallow-repository")
+        if shallow.returncode or shallow.stdout.strip() != b"false":
+            return None
+        for sha in (ancestor, base):
+            result = git("cat-file", "-t", sha)
+            if result.returncode or result.stdout.strip() != b"commit":
+                return None
+        ancestry = git("merge-base", "--is-ancestor", ancestor, base)
+        if ancestry.returncode == 1:
+            return {"status": "diverged"}
+        if ancestry.returncode:
+            return None
+        count = git("rev-list", "--count", f"--max-count={MAX_BEHIND + 1}", f"{ancestor}..{base}")
+        if count.returncode:
+            return None
+        ahead = int(count.stdout)
+        result = {"status": "ahead", "ahead_by": ahead, "behind_by": 0}
+        if ahead > MAX_BEHIND:
+            return result
+        diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", ancestor, base, "--")
+        if diff.returncode:
+            return None
+        paths = diff.stdout.decode("utf-8").split("\0")
+        if paths.pop() != "":
+            return None
+        result["files"] = [{"filename": path} for path in paths]
+        return result
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def compared_paths(compare: dict) -> list[str] | None:
+    """Keep both sides of a rename; reject an incomplete or truncated listing."""
+    files = compare.get("files")
+    if not isinstance(files, list) or len(files) >= 300:
+        return None
+    paths = []
+    for file in files:
+        if not isinstance(file, dict) or not isinstance(file.get("filename"), str) or not file["filename"]:
+            return None
+        paths.append(file["filename"])
+        previous = file.get("previous_filename")
+        if previous is not None or file.get("status") in {"renamed", "copied"}:
+            if not isinstance(previous, str) or not previous:
+                return None
+            paths.append(previous)
+    return sorted(set(paths))
+
+
+def sources(repo: str, base: str, token: str, get=api_json, root: Path | None = None):
     """Each (push run, ancestor..base changed paths or None at the base itself) that may hold the base's verdicts,
     nearest first. The runs come newest first and feat-cmux-next only moves forward, so the first ancestor is the
     nearest and every older run is further: no compare is read past the first ancestor until it is needed."""
@@ -102,15 +163,17 @@ def sources(repo: str, base: str, token: str, get=api_json):
         if not sha or sha in seen:
             continue
         seen.add(sha)
-        compare = get(f"repos/{repo}/compare/{sha}...{base}", token)
+        compare = local_compare(root, sha, base) if root is not None else None
+        if compare is None:
+            compare = get(f"repos/{repo}/compare/{sha}...{base}", token)
         # "ahead": base is ahead of the run's commit, which is then an ancestor of the base.
         if compare.get("status") != "ahead" or int(compare.get("behind_by") or 0) != 0:
             continue
         if int(compare.get("ahead_by") or 0) > MAX_BEHIND:
             return  # every older run is further back still
-        files = compare.get("files")
         # The compare lists at most 300 files: a full listing, or nothing is reused from this ancestor.
-        paths = [f["filename"] for f in files] if isinstance(files, list) and len(files) < 300 else None
+        # Renames must reach both the old and new path, even when the row count is small.
+        paths = compared_paths(compare)
         yield run, (paths if paths is not None else ["<unlisted>"] * 10_000)
 
 
@@ -230,7 +293,7 @@ def main(argv: list[str]) -> int:
     try:
         downloaded = None
         tried: list[str] = []
-        for run, changed in sources(args.repo, args.base, token):
+        for run, changed in sources(args.repo, args.base, token, root=Path(args.root)):
             downloaded = download_results(args.repo, run, token)
             if downloaded is not None:
                 break

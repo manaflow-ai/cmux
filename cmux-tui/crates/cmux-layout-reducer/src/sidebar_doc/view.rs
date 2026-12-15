@@ -64,7 +64,8 @@ pub struct ViewRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub key: String,
-    /// `section` for a header, else the body kind (`workspace`, `group`, ...).
+    /// `section` for a header, `app_section` for a titleless provider-owned section,
+    /// else the body kind (`workspace`, `group`, ...).
     pub kind: String,
     pub section: SectionId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,9 +358,9 @@ pub(super) fn unplaced_row(section: &Section, live: &LiveWorkspace) -> Row {
     }
 }
 
-/// A section's header row, when it shows one: a titled section, a machine
-/// section only when more than one shows, and with a text filter only when
-/// a row of it shows.
+/// A section's header or provider-owned band anchor. A machine header shows
+/// only when more than one machine shows; a text filter needs a matching row.
+/// Titleless app sections still need their band anchor when unfiltered.
 pub(super) fn header_row(
     section: &Section,
     context: &Context<'_>,
@@ -369,18 +370,19 @@ pub(super) fn header_row(
     let header = section.shows_title
         && (section.kind.machine().is_none() || machine_count > 1)
         && (context.needle.is_none() || !body_empty);
-    header.then(|| {
+    let app_section = matches!(section.kind, SectionKind::App { .. }) && context.needle.is_none();
+    (header || app_section).then(|| {
         count_row();
         Row {
             key: section.id.clone(),
-            kind: "section".into(),
+            kind: if header { "section" } else { "app_section" }.into(),
             section: section.id.clone(),
             parent: None,
             depth: 0,
             item: None,
             dimmed: false,
             reference: None,
-            collapsed: context.is_collapsed(&section.id, false),
+            collapsed: header && context.is_collapsed(&section.id, false),
             archived: false,
         }
     })

@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentDisplayName } from "./agents";
 import { translate, type Translate } from "./i18n";
@@ -250,7 +251,7 @@ export async function sessionLogin(
   }
   const command = auth.login?.command;
   if (!command || !canSessionLogin(auth)) return authText(auth);
-  await open({ kind: "terminal", text: command, ...(cwd ? { cwd } : {}), run: true });
+  await open(loginTerminal(command, cwd));
 }
 
 /// What `/login` runs (Lawrence, via Leo: "in gui, having /resume would be nice, maybe /login as

@@ -234,19 +234,6 @@ pub(crate) fn stop_chat(chat: &str) -> anyhow::Result<bool> {
     Ok(stopped)
 }
 
-/// Stops every live sync with the machine whose link socket is `socket` (the machine paused).
-pub(crate) fn stop_socket(socket: &Path) -> anyhow::Result<bool> {
-    let mut stopped = false;
-    for record in records()? {
-        if record.get("socket").and_then(Value::as_str) == Some(&*socket.to_string_lossy())
-            && let Some(at) = record.get("at").and_then(Value::as_str)
-        {
-            stopped |= stop_at(at)?;
-        }
-    }
-    Ok(stopped)
-}
-
 /// Stops the server for `remote`: a stop mark it reads between rounds, then its process group
 /// when it has not exited within [`STOP_WAIT`]. Whether one ran.
 pub(crate) fn stop_at(remote: &str) -> anyhow::Result<bool> {

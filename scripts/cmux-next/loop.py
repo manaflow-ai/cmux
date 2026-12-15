@@ -47,6 +47,17 @@ Verbs (stable; the dev-build router calls them):
         move an unleased slot to latest-ish feat-cmux-next now (the newest commit whose cmux-tui is published,
         nightly's rule; --exact-tip: the tip itself, its daemons built here when unpublished); exit 5 when leased
   loop shot [--host H] [--slot S] --out FILE   a PNG of the slot's side instance window, copied here
+  loop history (--slot HOST/NAME | --lease ID) [--json]
+        the builds the slot's side instance ran, newest first (side-instance.sh history: each rebuild keeps the
+        one it replaces, the newest 5)
+  loop rollback (--slot HOST/NAME | --lease ID) [--to N|COMMIT] [--holder NAME] [--json]
+        put an earlier build back in seconds (default the one before; two renames and a relaunch, same data and
+        sign-in); run it again to go back. The next push first puts the slot's own build back, then takes its rung
+  loop clone (--slot HOST/NAME | --lease ID) NEW [--launch] [--json]
+        fork the slot's side instance with its data (APFS clone) as side instance NEW on that Mac, its own bundle
+        id, socket and data from then on (side-instance.sh clone); the slot keeps going
+  Leo (2026-12-10): "you can roll back and clone and whatever the thing really quickly. we want it to feel as
+  ergonomic as an electron app".
 
 A push to a leased slot needs that lease (--lease ID) or its holder (--holder NAME); exit 5 otherwise.
 
@@ -59,7 +70,9 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 (LOOP_PR_ONTO_BASE=0: the bare head).
 
 `--json` prints one object; push's is
-  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error"}
+  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error",
+   "edit_to_running_s", "edit_to_running_target_s", "edit_to_running_target_met",
+   "receipt_schema", "harness", "owner"}
 """
 
 from __future__ import annotations
@@ -84,6 +97,26 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# The dev-build measurement is part of the loop's JSON contract. Existing `total_s` and phase fields
+# remain unchanged for older callers.
+DEV_BUILD_RECEIPT_SCHEMA = "cmux-next.dev-build/v1"
+DEV_BUILD_RECEIPT_HARNESS = "cmux-next-loop"
+DEV_BUILD_RECEIPT_OWNER = "Prism"
+DEV_BUILD_TARGET_S = 300.0
+
+
+def annotate_dev_build_receipt(out: dict) -> dict:
+    """Add stable edit-to-running fields to a completed loop result."""
+    out["receipt_schema"] = DEV_BUILD_RECEIPT_SCHEMA
+    out["harness"] = DEV_BUILD_RECEIPT_HARNESS
+    out["owner"] = DEV_BUILD_RECEIPT_OWNER
+    total = out.get("total_s")
+    if isinstance(total, (int, float)) and not isinstance(total, bool):
+        out["edit_to_running_s"] = total
+        out["edit_to_running_target_s"] = DEV_BUILD_TARGET_S
+        out["edit_to_running_target_met"] = bool(out.get("ok")) and total <= DEV_BUILD_TARGET_S
+    return out
 
 # A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
 # (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
@@ -203,6 +236,15 @@ KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
 # runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
 # LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
 KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
+# A slot more than this many commits behind the feat-cmux-next tip builds the tip now, on a busy Mac and inside the
+# gap: its build is niced and capped at the slot's cores, so CI on the Mac keeps the rest. Leo, 2026-12-14: "<1min dev
+# build changes!!!! all warm everywhere!!! all self-cleaning everywhere!!!". The same day a one-line edit on a
+# warm Mac slot rebuilt 91 files (edit to running 802 s): its keep-warm had skipped ticks as "host busy" and
+# each of its tip builds took 150-1650 s, so the slot sat whole builds behind the tip it was asked to follow.
+KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
+# After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
+# waiting up to a whole 600 s tick with the slot behind.
+KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
 def log(msg: str) -> None:
@@ -495,6 +537,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     unmet = s.get("unhealthy")
     if unmet or s.get("state") == "unhealthy":
         return "unhealthy", "; ".join(unmet) if isinstance(unmet, list) else str(unmet or "unhealthy")
+    if s.get("state") == NO_CAPTURE:
+        return NO_CAPTURE, str(s.get("no_capture") or "its side app cannot take a screenshot")
     owner = str(s.get("owner") or "")
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
@@ -828,6 +872,7 @@ def cmd_push(args) -> int:
     out["phases"] = {**phases, **out.get("phases", {})}
     out["total_s"] = out["seconds"] = round(time.monotonic() - t0, 2)
     out["host"] = host
+    annotate_dev_build_receipt(out)
     if args.json:
         print(json.dumps(out))
     else:
@@ -1065,6 +1110,36 @@ def cmd_shot(args) -> int:
     return 0 if out.get("ok") and Path(args.out).is_file() else 1
 
 
+def cmd_side(args) -> int:
+    """history, rollback and clone of a slot's side instance, run on the slot's Mac (remote_side)."""
+    if getattr(args, "lease", None) and not getattr(args, "slot", None):
+        host, slot, _ = split_lease(args.lease)
+    elif getattr(args, "slot", None):
+        host, slot = resolve_slot(args)
+    else:
+        raise SystemExit(f"loop {args.verb}: name the slot (--slot HOST/NAME or --lease ID)")
+    op = [args.verb, "--slot", slot]
+    if args.verb == "rollback":
+        op += ["--to", args.to] + (["--lease", args.lease] if args.lease else []) + (
+            ["--holder", args.holder] if args.holder else [])
+    elif args.verb == "clone":
+        op += ["--new", args.new] + (["--launch"] if args.launch else [])
+    res = remote(host, op, check=False, timeout=900)
+    out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or res.stdout or "").strip()[-400:]}
+    out.setdefault("host", host)
+    if args.json:
+        print(json.dumps(out))
+    elif args.verb == "history":
+        for b in out.get("builds") or []:
+            print(f"{b.get('n'):<3} {str(b.get('commit') or '(no commit)')[:12]:<12}  built {b.get('built', ''):<20}  "
+                  f"{b.get('state', '')}")
+        if out.get("error"):
+            print(out["error"], file=sys.stderr)
+    else:
+        print(out.get("detail") or out.get("error") or json.dumps(out))
+    return 0 if out.get("ok", True) and not out.get("error") else (res.returncode or 1)
+
+
 # ============================================================ remote side (the slot's Mac)
 
 
@@ -1225,6 +1300,32 @@ def slot_rustup_home(p) -> str | None:
     return str(home)
 
 
+HELPER_SCRIPT = "scripts/cmux-next/build-screen-sharing-helper.sh"
+
+
+def helper_inputs(script_text: str) -> list[str]:
+    """The paths whose change changes the Screen Sharing helper (the script's inputs=( ... ) and stub_inputs=( ... ))."""
+    paths: list[str] = []
+    for name in ("inputs", "stub_inputs"):
+        match = re.search(rf"^{name}=\(([^)]*)\)", script_text, re.M)
+        if match:
+            paths += match.group(1).split()
+    return paths
+
+
+def helper_source_changed(p) -> bool:
+    """Whether the checkout's HEAD differs from the base branch in what the Screen Sharing helper is built from."""
+    try:
+        paths = helper_inputs((p["checkout"] / HELPER_SCRIPT).read_text(encoding="utf-8"))
+        if not paths:
+            return False
+        done = subprocess.run(["git", "-C", str(p["checkout"]), "diff", "--quiet", f"refs/remotes/origin/{BASE_BRANCH}",
+                               "HEAD", "--", *paths], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 1
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
@@ -1241,6 +1342,10 @@ def build_env(p, state) -> dict:
     # own ~420 MB copy into its checkout's cmux-tui/target, which disk hygiene removes, at 7 MB/s from files.cmux.com
     # on the office Macs (cmuxs-mac-mini-6:b 2026-12-11: 530 s of a 734 s one-line Swift push).
     env.setdefault("CMUX_TUI_TREE_STORE", str(TREE_STORE))
+    # The slot builds a detached commit: the branch or PR it stands for names the build (reload.sh CMUXBranch, the DEV
+    # window's DevBuildMark).
+    if state.get("branch"):
+        env["CMUX_BUILD_BRANCH"] = str(state["branch"])
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
     # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
     env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
@@ -1254,6 +1359,15 @@ def build_env(p, state) -> dict:
         env["CMUX_TUI_TREE_KEY"] = state["tui_key"]
         if state.get("acpmux_bin"):
             env["CMUX_NEXT_ACPMUX_BIN"] = state["acpmux_bin"]
+    # A change to the Computer Use helper's own crates gets its own helper in the slot's app (reload.sh builds it on a
+    # cache miss when this is set): without one the app runs Computer Use in the installed NIGHTLY's helper, so a
+    # lease could never prove the change (cmux#83668, 2026-12-14). Other changes keep the NIGHTLY fallback: a
+    # fat-LTO helper build is minutes.
+    if helper_source_changed(p):
+        env.setdefault("CMUX_NEXT_SCREEN_HELPER_BUILD", "1")
+        # The slot builds the change's own tree, and a tree cut before cmux#83703 ignores the variable above (cmux#83668,
+        # 2026-12-14: the lease built no helper). Its build_allowed() reads a fleet tag, so give it one.
+        env.setdefault("CMUX_FLEET_BUILD_TAG", f"warm-{state.get('slot', 'slot')}-helper")
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
@@ -1849,6 +1963,11 @@ UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
 # 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
 # bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+
+
+def last_used(st: os.stat_result) -> float:
+    """When a cargo entry was last written or marked live by touch_live_units (which sets only the access time)."""
+    return max(st.st_mtime, st.st_atime)
 LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
@@ -1858,7 +1977,12 @@ def touch_live_units(prof: Path, stdout: str) -> int:
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
     entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
-    239-1085 s a push). Returns the entries touched."""
+    239-1085 s a push). The mark is the access time only: cargo reads modification times, and a dependency's rlib
+    in deps/ written newer than a build script's own output inside build/NAME-HASH/ (a directory entry, whose inner
+    files the mark never reached) made cargo rerun every build script and recompile everything above it on every
+    build (a warm Mac, 2026-12-14: 237 of 838 units, ring, aws-lc-sys and zstd-sys among them, rebuilt by two
+    keep-warm builds 21 min apart with no Rust dependency change; cargo 445-563 s each). budget_profile and
+    trim_stale_deps read the later of the two times. Returns the entries touched."""
     hashes: set[str] = set()
     for line in stdout.splitlines():
         if not line.startswith("{"):
@@ -1881,7 +2005,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
             m = UNIT_HASH.search(e.name)
             if m and m.group(1) in hashes:
                 try:
-                    os.utime(e.path, (now, now), follow_symlinks=False)
+                    st = e.stat(follow_symlinks=False)
+                    os.utime(e.path, ns=(int(now * 1e9), st.st_mtime_ns), follow_symlinks=False)
                     touched += 1
                 except OSError:
                     pass
@@ -2031,9 +2156,12 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     """The slot's side instance made anew from APP and launched; with launch=False (keep-warm's rebuild of a slot
     whose app quit while unleased, IDLE_RELEASE_S) made and left stopped, so a lease launches the new build."""
     name = side_name(state["slot"])
+    # The slot's own build goes back in place: an earlier rollback is over (the build it put back stays in history).
+    state.pop("rolled_back", None)
     side(p, "stop", name, check=False, timeout=120)
     live = ["--live-code"] if state.get("build") == "live" else []
-    side(p, "make", name, "--from", app, *live, "--label", f"cmux warm {state['slot']}", timeout=600)
+    # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
+    side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
     if not launch:
         return
     side(p, "launch", name, f"--{placement}", timeout=300)
@@ -2088,10 +2216,32 @@ def patch_name(line: str) -> str:
     return Path(m.group(1)).stem if m else Path(line.split()[1]).stem
 
 
+def read_live_log_since(log_path: Path, before_stat: os.stat_result | None) -> str:
+    """Read UTF-8 text appended to live-code.log since before_stat using binary byte offsets.
+    Handles multi-byte UTF-8 prefixes, partial writes, truncation, and log rotation."""
+    try:
+        with log_path.open("rb") as fh:
+            cur = os.fstat(fh.fileno())
+            if before_stat is not None:
+                same_file = (cur.st_dev == before_stat.st_dev and cur.st_ino == before_stat.st_ino)
+                offset = before_stat.st_size if (same_file and cur.st_size >= before_stat.st_size) else 0
+            else:
+                offset = 0
+            if offset:
+                fh.seek(offset)
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
 def swift_patch(p, state, files: list[str]) -> dict:
     live = side_live_dir(p, state)
     log_path = live / "live-code.log"
-    before = log_path.stat().st_size if log_path.is_file() else 0
+    try:
+        before_stat = log_path.stat()
+    except OSError:
+        before_stat = None
     res = run(["python3", str(p["checkout"] / "scripts/live-code/patch.py"), "--log", str(p["build"] / "xcodebuild.log"),
                "--live", str(live), "--jobs", str(state.get("cores") or 6),
                *[str(p["checkout"] / f) for f in files]], check=False, timeout=600, cwd=p["checkout"])
@@ -2101,7 +2251,7 @@ def swift_patch(p, state, files: list[str]) -> dict:
     name = patch_name(line)
     end = time.monotonic() + 30
     while time.monotonic() < end:
-        text = log_path.read_text(errors="replace")[before:] if log_path.is_file() else ""
+        text = read_live_log_since(log_path, before_stat)
         for l in text.splitlines():
             if name in l and "applied" in l:
                 return {"ok": True, "patch": name, "detail": line}
@@ -2671,6 +2821,26 @@ def descendants(root: int) -> list[int]:
     return out[::-1]
 
 
+def on_console_user() -> str:
+    """The account whose session is on the physical console (IOConsoleUsers entry with kCGSSessionOnConsoleKey true,
+    login done), "" at the login window or when ioreg does not answer.
+
+    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login moves it while the
+    build user keeps the console. The same read as bench_launch.console_user."""
+    import plistlib
+    done = run(["ioreg", "-n", "Root", "-d1", "-a"], check=False)
+    try:
+        data = plistlib.loads((done.stdout or "").encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - an unreadable answer is "no console user", never a crash of status
+        return ""
+    entries = data[0] if isinstance(data, list) and data else data
+    for entry in (entries or {}).get("IOConsoleUsers") or []:
+        if entry.get("kCGSSessionOnConsoleKey") and entry.get("kCGSessionLoginDoneKey", True):
+            name = entry.get("kCGSSessionUserNameKey") or ""
+            return "" if name == "loginwindow" else str(name)
+    return ""
+
+
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2689,7 +2859,7 @@ def remote_setup(args) -> int:
     phases = {}
     with Busy(p, state, f"setup by {os.environ.get('SSH_CLIENT', 'local').split()[0]}"):
         t = time.monotonic()
-        console = run(["stat", "-f", "%Su", "/dev/console"], check=False).stdout.strip()
+        console = on_console_user()
         sessions = run(["who"], check=False).stdout
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
@@ -2827,20 +2997,24 @@ class DiskAdmissionRefused(Exception):
 
 
 def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
-    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below its floor.
+    keep-warm already warns under DISK_FLOOR_GB and builds down to DISK_STOP_GB (monitored by its stop watchdog), so
+    admitting keep-warm above DISK_STOP_GB prevents lean 228 GiB minis at 30-39.9 GiB free from staying unhealthy."""
     t = time.monotonic()
     report: list = []
     trim_slot(p, report)
     trim_shared([p], report)
     free = free_gb()
+    refuse_below = DISK_STOP_GB if owner == KEEP_WARM_OWNER else DISK_FLOOR_GB
     result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
               "trimmed": report}
     phases["disk"] = round(time.monotonic() - t, 2)
     state["disk"] = result
     if result["low"]:
         disk_alarm(free, report)
+    if free < refuse_below:
         raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
-                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+                                   f"under the {refuse_below:g} GiB floor after trimming")
     return result
 
 
@@ -2979,6 +3153,12 @@ def remote_apply(args) -> int:
             web_after = rung == "swift-web-live"
             if web_after:
                 rung = "swift-live"
+            if state.get("rolled_back") and rung != "rebuild":
+                # `loop rollback` put an earlier build in place, while the slot's build (and every rung's base) is still
+                # built_sha: that build goes back first, a relaunch and no build, then the rung applies on it.
+                t = time.monotonic()
+                remake_side(p, state, state["app"], state.get("placement") or "parked")
+                phases["unroll"] = round(time.monotonic() - t, 2)
             if rung == "swift-live":
                 require_disk_room(p, state, phases, owner=owner)
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
@@ -3056,6 +3236,7 @@ def remote_apply(args) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
+        annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
@@ -3140,7 +3321,7 @@ def install_keep_warm() -> None:
 # slot wrote had a size bound: the cargo target (two profiles, most of it incremental sessions), the per-Mac CAS,
 # side-instance try-out copies (cmux-side/builds/*, pr-*) after their app quit, and a failed tip build retried
 # every 10 minutes, each retry adding incremental sessions. keep-warm runs `trim_disk` first, every 10 minutes,
-# and builds nothing while the volume is under the floor.
+# and, under the floor, warns and still builds down to DISK_STOP_GB.
 GIB = 1 << 30
 # A speculative background build must not take a Mac under the fleet's free-disk floor: keep-warm filled a host from 39
 # to 11.8 GiB free in about an hour (stopped at the old half-of-20 = 10 GiB bound, six times in 12 h). It starts above
@@ -3266,7 +3447,7 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.mkdir(exist_ok=True)
         for e in os.scandir(deps):
             try:
-                if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < cutoff:
+                if e.is_file(follow_symlinks=False) and last_used(e.stat(follow_symlinks=False)) < cutoff:
                     os.rename(e.path, aside / e.name)
                     moved += 1
             except OSError:
@@ -3284,19 +3465,33 @@ def trim_stale_deps(deps: Path, report: list) -> None:
 PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
 
 
-def entry_bytes(path: Path) -> int:
-    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+def inode_blocks(st: os.stat_result, seen: set | None) -> int:
+    """st's allocated bytes, or 0 when another hard link to the same inode was already counted in SEEN."""
+    if seen is not None and st.st_nlink > 1:
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return 0
+        seen.add(key)
+    return st.st_blocks * 512
+
+
+def entry_bytes(path: Path, seen: set | None = None) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry. With SEEN, a
+    file with more than one hard link counts once across every call that shares SEEN, as du counts it: rustc links
+    an object of incremental/ into deps/ and the fleet's dedupe links identical files, so a try/ that du put at 13.2
+    GiB summed to 46.5 GiB per link (a slot Mac, 2026-12-14: 485029 linked files in deps/), every keep-warm pass
+    logged \"34.8 GiB after the trim, over 12 GiB\" and dropped 11.7 GiB of units the next build compiled again."""
     try:
         st = path.lstat()
     except OSError:
         return 0
     if not path.is_dir() or path.is_symlink():
-        return st.st_blocks * 512
+        return inode_blocks(st, seen)
     total = 0
     for root, dirs, files in os.walk(path):
         for name in files + dirs:
             try:
-                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+                total += inode_blocks(os.lstat(os.path.join(root, name)), seen)
             except OSError:
                 pass
     return total
@@ -3392,13 +3587,14 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
             continue
         for e in os.scandir(d):
             try:
-                mtime = e.stat(follow_symlinks=False).st_mtime
+                mtime = last_used(e.stat(follow_symlinks=False))
             except OSError:
                 continue
             entries.append((mtime, Path(e.path)))
-    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    seen: set = set()  # one inode counts once: a hard link in deps/ and incremental/ is one file's blocks, not two
+    sized = [(m, path, entry_bytes(path, seen)) for m, path in entries]
     total = sum(b for _, _, b in sized) + sum(
-        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+        inode_blocks(f.lstat(), seen) for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
         return freed_objects
     goal = cap * 0.8
@@ -3528,7 +3724,7 @@ def disk_alarm(free: float, report: list) -> None:
     ALARM_LOG.parent.mkdir(parents=True, exist_ok=True)
     with ALARM_LOG.open("a") as fh:
         fh.write(json.dumps(row) + "\n")
-    log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm builds nothing")
+    log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm still builds above its stop bound")
 
 
 class DiskWatch:
@@ -3711,6 +3907,20 @@ def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | No
     return None
 
 
+def commits_behind_tip(p, state) -> int | None:
+    """Commits on origin feat-cmux-next past the slot's built commit (fetched now); None when git cannot say."""
+    built = str(state.get("built_sha") or "")
+    if not built:
+        return None
+    try:
+        run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "origin",
+             f"+{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}"], check=False, timeout=600)
+        out = git(p, "rev-list", "--count", f"{built}..refs/remotes/origin/{BASE_BRANCH}", check=False)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return int(out) if out.isdigit() else None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3779,8 +3989,13 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
             continue
         if disk["low"]:
-            report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
-            continue
+            # The floor warns and the slot still builds: disk floors warn, never refuse. A refused start left the warm
+            # tree stale for every tip while a few GiB under the floor. The alarm row is already written (disk_alarm);
+            # the build's own watch stops it under DISK_STOP_GB, so only that bound still holds a start back.
+            if disk["free_gb"] < DISK_STOP_GB:
+                report.append({"slot": slot, "skipped": f"disk {disk['free_gb']:g} GiB under the {DISK_STOP_GB:g} GiB stop bound"})
+                continue
+            report.append({"slot": slot, "warned": f"disk under the {DISK_FLOOR_GB:g} GiB floor; building anyway"})
         if held:
             report.append({"slot": slot, "skipped": held})
             continue
@@ -3803,31 +4018,47 @@ def remote_keep_warm(args) -> int:
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
             report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
             continue
-        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
-        if not cpu["startable"]:
-            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
-                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
-            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it,
+        # unless the slot is more than KEEP_WARM_STALE_COMMITS behind the tip (a stale slot makes every lease rebuild
+        # the whole gap on the agent's clock).
         kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
-        if not forced and time.time() - kept < args.gap:
-            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
-                                                    f"(every {args.gap // 60} min at most)"})
-            continue
+        gated = ""
+        if not cpu["startable"]:
+            gated = (f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                     f"keep-warm starts under {START_BELOW_RATIO:g} per core")
+        elif not forced and time.time() - kept < args.gap:
+            gated = f"kept warm {int((time.time() - kept) / 60)} min ago (every {args.gap // 60} min at most)"
+        if gated:
+            behind = commits_behind_tip(p, state)
+            if behind is None or behind <= KEEP_WARM_STALE_COMMITS:
+                report.append({"slot": slot, "skipped": gated, "behind": behind})
+                continue
+            log(f"slot-{slot}: {behind} commits behind {BASE_BRANCH} (over {KEEP_WARM_STALE_COMMITS}): "
+                f"building the tip past \"{gated}\"")
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        with DiskWatch() as watch:
-            row = refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
-                               owner=KEEP_WARM_OWNER)
-        if watch.tripped is not None:
-            # Stopped for disk, not failed: the next tick with room builds the same target again.
-            fresh = load_state(p)
-            if (fresh.get("last") or {}).get("ok") is False:
-                fresh["last"]["ok"] = None
-                fresh["last"]["stopped"] = "disk"
-                save_state(p, fresh)
-            row["disk_stopped_gb"] = round(watch.tripped, 1)
-        report.append(row)
+        exact = KEEP_WARM_TRACK == "tip" or state.get("track") == "tip"
+        for round_ in range(max(1, KEEP_WARM_ROUNDS)):
+            with DiskWatch() as watch:
+                row = refresh_slot(p, state, exact_tip=exact, owner=KEEP_WARM_OWNER)
+            if watch.tripped is not None:
+                # Stopped for disk, not failed: the next tick with room builds the same target again.
+                fresh = load_state(p)
+                if (fresh.get("last") or {}).get("ok") is False:
+                    fresh["last"]["ok"] = None
+                    fresh["last"]["stopped"] = "disk"
+                    save_state(p, fresh)
+                row["disk_stopped_gb"] = round(watch.tripped, 1)
+            report.append(row)
+            if not exact or watch.tripped is not None or row.get("exit") != 0 or round_ + 1 >= KEEP_WARM_ROUNDS:
+                break
+            # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
+            state = load_state(p)
+            behind = commits_behind_tip(p, state)
+            if not behind or (behind <= KEEP_WARM_STALE_COMMITS and not host_capacity()["cpu"]["startable"]):
+                break
+            log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
@@ -3851,7 +4082,10 @@ def resolve_target(p, exact_tip: bool) -> dict:
         run(["git", "-C", str(wt), "update-ref", "--no-deref", "HEAD", tip])
         res = run([str(p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh"), "resolve-newest-published"],
                   check=False, cwd=wt, timeout=600)
-    except (RuntimeError, subprocess.TimeoutExpired) as e:
+    # OSError: a push left the checkout on a branch with no pin-cmux-tui.sh (a classic `main` push, 2026-12-14): the
+    # tip goes back on, whose tree has it. Raising here failed every keep-warm and refresh of that slot, and it read
+    # unhealthy (no side-instance.sh) for 19 h.
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
         out["why"] = str(e)[-300:]
         return out
     fields = dict(line.split("=", 1) for line in (res.stdout or "").splitlines() if "=" in line)
@@ -4004,6 +4238,72 @@ def slot_unmet(p, state: dict) -> list[str]:
     return unmet
 
 
+# A slot whose side app holds no Screen Recording grant reads `no-capture`, never free: no lease picks it (every lease
+# takes a first-pixel screenshot and its holder works by looking); a push, which takes none, still may. 2026-12-14,
+# a fleet Mac: both slots read free while `computer-use status` in their app said permissions.screen_capture
+# denied, so a lease got a slot whose every screenshot failed "the screen_capture permission is not granted". The
+# verdict lives on the host (slot-X/capture.json), so every client that reads status sees it. status asks a running
+# app at most every CAPTURE_PROBE_EVERY_S; a stopped app keeps its last verdict, a denial for CAPTURE_DENIED_TTL_S
+# (its next run asks again; a push or an explicit --slot lease runs it).
+NO_CAPTURE = "no-capture"
+CAPTURE_PROBE_EVERY_S = 600
+CAPTURE_DENIED_TTL_S = 6 * 3600
+
+
+def capture_verdict(text: str | None) -> dict | None:
+    """`computer-use status --json` from a slot's app: {"ok", "detail"} for its screen_capture grant, None when it
+    names none (the app is not running, an older CLI)."""
+    got = last_json(text)
+    perms = got.get("permissions") if isinstance(got, dict) else None
+    grant = perms.get("screen_capture") if isinstance(perms, dict) else None
+    if grant == "granted":
+        return {"ok": True, "detail": "screen_capture granted"}
+    if grant == "denied":
+        return {"ok": False, "detail": "its side app's screen_capture permission is denied (computer-use status): "
+                                       "a screenshot of its window fails"}
+    return None
+
+
+def read_capture(p) -> dict | None:
+    try:
+        got = json.loads((p["cache"] / "capture.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) and isinstance(got.get("ok"), bool) else None
+
+
+def write_capture(p, ok: bool, detail: str, now: float | None = None) -> dict:
+    verdict = {"ok": ok, "ts": time.time() if now is None else now, "detail": str(detail)[:300]}
+    try:
+        p["cache"].mkdir(parents=True, exist_ok=True)
+        tmp = p["cache"] / "capture.json.tmp"
+        tmp.write_text(json.dumps(verdict) + "\n")
+        tmp.replace(p["cache"] / "capture.json")
+    except OSError:
+        pass  # an unwritable cache keeps no verdict; status still answers
+    return verdict
+
+
+def capture_probe(p, slot: str) -> dict | None:
+    """Ask the slot's running app for its screen_capture grant (no screenshot, no prompt) and keep the answer."""
+    try:
+        res = side(p, "cli", side_name(slot), "--", "computer-use", "status", "--json", check=False, timeout=30,
+                   touch=False)
+    except Exception:  # noqa: BLE001 - a probe that hangs or fails says nothing; status still answers
+        return None
+    verdict = capture_verdict(res.stdout)
+    return write_capture(p, verdict["ok"], verdict["detail"]) if verdict else None
+
+
+def no_capture(verdict: dict | None, now: float | None = None) -> str | None:
+    """Why this slot cannot screenshot its window, from its kept verdict, else None."""
+    now = time.time() if now is None else now
+    if isinstance(verdict, dict) and verdict.get("ok") is False \
+            and now - float(verdict.get("ts") or 0) < CAPTURE_DENIED_TTL_S:
+        return str(verdict.get("detail") or "its last screenshot failed for want of the screen_capture permission")
+    return None
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
     try:
@@ -4015,8 +4315,12 @@ def shot(p, slot: str, out_png: str) -> dict:
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
-    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2),
-            "detail": "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])}
+    detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
+    if ok:
+        write_capture(p, True, "a screenshot of its window succeeded")
+    elif "screen_capture permission is not granted" in detail:
+        write_capture(p, False, detail)
+    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
 
 
 def app_commit(p, slot: str) -> str | None:
@@ -4025,6 +4329,49 @@ def app_commit(p, slot: str) -> str | None:
         return None
     res = run(["/usr/libexec/PlistBuddy", "-c", "Print :CMUXCommit", f"{path}/Contents/Info.plist"], check=False)
     return res.stdout.strip() or None
+
+
+def remote_side(args) -> int:
+    p = slot_paths(args.slot)
+    state = load_state(p)
+    name = side_name(args.slot)
+    if args.op == "history":
+        res = side(p, "history", name, "--json", check=False, timeout=60)
+        out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or "").strip()[-400:]}
+        out.update(slot=args.slot, ok=res.returncode == 0)
+        print(json.dumps(out), flush=True)
+        return res.returncode
+    out: dict = {"slot": args.slot, "side": name, "ok": False}
+    if args.op == "rollback":
+        lease = live_lease(p)
+        if not lease_allows(lease, args.lease, args.holder):
+            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; roll back with --lease ID", lease=lease)
+            print(json.dumps(out), flush=True)
+            return 5
+    t = time.monotonic()
+    with Busy(p, state, owner=f"{args.op} {name}", slot=args.slot):
+        if args.op == "rollback":
+            res = side(p, "rollback", name, args.to or "1", check=False, timeout=600)
+            if res.returncode == 0:
+                state["rolled_back"] = app_commit(p, args.slot) or "unknown"
+        else:
+            res = side(p, "clone", name, args.new, *(["--launch", "--parked"] if args.launch else []), check=False,
+                       timeout=600)
+            out["clone"] = args.new
+            out["path"] = side(p, "path", args.new, check=False).stdout.strip() or None
+    out["seconds"] = round(time.monotonic() - t, 2)
+    out["ok"] = res.returncode == 0
+    lines = [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
+    out["detail"] = "\n".join(ln for ln in lines if "rolled back" in ln or "cloned" in ln or "goes back" in ln) or (
+        lines[-1] if lines else "")
+    if args.op == "rollback":
+        out["app_commit"] = app_commit(p, args.slot)
+        if out["ok"]:
+            out["health"] = health(p, args.slot)
+    if not out["ok"]:
+        out["error"] = ((res.stderr or "") + (res.stdout or "")).strip()[-600:]
+    print(json.dumps(out), flush=True)
+    return 0 if out["ok"] else 1
 
 
 def remote_shot(args) -> int:
@@ -4372,6 +4719,7 @@ def release_lease(args) -> int:
 def remote_status(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     slots = []
+    console_now = on_console_user()
     for d in sorted(root.glob("slot-*")):
         p = slot_paths(d.name[len("slot-"):])
         state = load_state(p)
@@ -4387,15 +4735,23 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        # Live, not the value setup stored: a console that changed since (a login, a switch) changes capture.
+        state["console_user"] = console_now or "(no console session)"
         lease = read_lease(p)
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()
         state["lease"] = lease
         unmet = slot_unmet(p, state) if state.get("ready") else []
         state["unhealthy"] = unmet or None
+        cap = read_capture(p)
+        if state["running"] and (cap is None or time.time() - float(cap.get("ts") or 0) >= CAPTURE_PROBE_EVERY_S):
+            cap = capture_probe(p, state["slot"]) or cap
+        state["capture"] = cap
+        state["no_capture"] = no_capture(cap)
         # An app that quit while idle (stop_app) is a free slot: a lease or push starts it.
         state["state"] = ("leased" if lease and not lease["lapsed"] else
                           "busy" if state.get("busy") else "unhealthy" if unmet else
+                          NO_CAPTURE if state["no_capture"] and state.get("ready") else
                           "free" if state.get("ready") and (state["running"] is not False or state.get("stopped"))
                           else "down" if state.get("ready") else "setup")
         since = last_use(p, state, lease if lease and not lease["lapsed"] else None)
@@ -4599,6 +4955,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_shot)
 
+    for verb in ("history", "rollback", "clone"):
+        s = sub.add_parser(verb)
+        s.add_argument("--host")
+        s.add_argument("--slot", help="HOST/NAME")
+        s.add_argument("--lease", help="the lease's slot (and, for rollback, the right to change it)")
+        s.add_argument("--json", action="store_true")
+        if verb == "rollback":
+            s.add_argument("--to", default="1", help="N (1: the build before) or a commit's hex prefix")
+            s.add_argument("--holder")
+        if verb == "clone":
+            s.add_argument("new", help="the clone's side instance name")
+            s.add_argument("--launch", action="store_true")
+        s.set_defaults(fn=cmd_side, verb=verb, to="1", holder=None, new=None, launch=False)
+
     r = sub.add_parser("remote", help=argparse.SUPPRESS)
     rsub = r.add_subparsers(dest="op", required=True)
     s = rsub.add_parser("setup")
@@ -4687,6 +5057,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
+    for verb in ("history", "rollback", "clone"):
+        s = rsub.add_parser(verb)
+        s.add_argument("--slot", default="a")
+        s.add_argument("--json", action="store_true")
+        s.add_argument("--to", default="1")
+        s.add_argument("--lease")
+        s.add_argument("--holder")
+        s.add_argument("--new")
+        s.add_argument("--launch", action="store_true")
+        s.set_defaults(fn=remote_side)
     return ap
 
 
