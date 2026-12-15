@@ -112,15 +112,30 @@ class LandGateLabelTest(unittest.TestCase):
                 self.assertEqual(runs_on.count(GATE_LABEL), 1, name)
                 self.assertTrue(runs_on.endswith(FLEET_ENDINGS), name)
 
-    def test_pr_router_land_status_jobs_lead_with_the_gate_label(self) -> None:
-        text = (WORKFLOWS / "pr-router.yml").read_text(encoding="utf-8")
-        marked = [line for line in text.splitlines() if "land waits on it" in line and "runs-on:" in line]
+    def test_every_job_marked_land_waits_on_it_leads_with_the_gate_label(self) -> None:
+        # Every workflow, not pr-router alone: a marked job off the gate label waits behind cmux-linux's backlog.
+        leads = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", FORK)
+        marked = 0
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if "land waits on it" not in line or "runs-on:" not in line:
+                    continue
+                marked += 1
+                # These hold a secret (cmux#79871): the gate label on attempt 1, owned cmux-linux on a re-run.
+                runs_on = line.split("runs-on:", 1)[1].split("}}", 1)[0].strip() + " }}"
+                self.assertTrue(any(owned_gate(runs_on, lead) for lead in leads), f"{path.name}: {line}")
         self.assertTrue(marked)
-        lead = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-        for line in marked:
-            # These hold a secret (cmux#79871): the gate label on attempt 1, owned cmux-linux on a re-run.
-            runs_on = line.split("runs-on:", 1)[1].split("}}", 1)[0].strip() + " }}"
-            self.assertTrue(owned_gate(runs_on, lead), line)
+
+    def test_jobs_land_waits_on_start_on_the_gate_label(self) -> None:
+        """Required checks land waits on start on the gate label, not behind cmux-linux's FIFO.
+
+        On 2026-12-14 a pull request's `private-names / check` and `cmux-next path routing` queued on cmux-linux for
+        24-26 minutes (jobs that run under 90 s) while every other check had finished; land read them as pending and
+        timed out (twice that night). Their publisher was never lost: the job had simply not started.
+        """
+        for workflow, job in (("private-names.yml", "check"), ("cmux-next.yml", "path_route")):
+            runs_on = str(jobs(workflow)[job].get("runs-on", ""))
+            self.assertTrue(owned_gate(runs_on), f"{workflow} {job}: {runs_on}")
 
 
 if __name__ == "__main__":
