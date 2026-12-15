@@ -1,0 +1,16 @@
+[package]
+name = "cmux-review-inbox"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The Review inbox's cards: from a pull request's snapshot (title, body, labels, files, checks) and its route (decision, fix or proof, from the configured route command), the plain line of what changes, the decision asked, the media in its body, its check state and hold, duplicates folded into one card. Pure: acpmux does the GitHub reads and the actions"
+
+[lints]
+workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true

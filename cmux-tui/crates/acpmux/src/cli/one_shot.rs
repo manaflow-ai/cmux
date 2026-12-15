@@ -43,6 +43,7 @@ pub(crate) fn one_shot_kind(command: &Command) -> Option<crate::client_deadline:
         Command::Send { .. } | Command::Register(_) => Some(Kind::Write),
         Command::Gh { .. }
         | Command::GhRead(_)
+        | Command::Review(_)
         | Command::GhWrite(_)
         | Command::GhMerged(_)
         | Command::PrWait(_)

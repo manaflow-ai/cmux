@@ -1,0 +1,1398 @@
+{
+ "prs": [
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83873,
+   "title": "Install DeepSeek from the picker, list only a model's own reasoning levels, one logo on the chip",
+   "body": "Follow-up to https://github.com/manaflow-ai/cmux/pull/82840, which merged before its last commits landed.\n\n## What changed\n- **DeepSeek Install works.** Every `@deepseek-ai/dsh` release is a prerelease, so it installs by its `@latest` dist-tag. dsh needs Node `^24.22.3 || >=26.13.1`; when the Mac's Node misses that range, Install uses cmux's own Node from nodejs.org (checksum-checked) and puts launchers in `~/.local/bin`. OpenClaw gets the same engines check.\n- **Reasoning column lists only the selected model's own levels.** It no longer shows the union of the tab's levels with the missing ones dimmed (Grok, Opus 5.5 showed dimmed Minimal, None and Extra High).\n- **The composer chip draws one logo.** The harness's mark when another brand makes the model (Grok, OpenCode, Antigravity), else the maker's, then the model name.\n- Checks on feat-cmux-next after the squash: `// timeout:` comments on the per-model effort walk's two bounds, the probe-retry exhaustion test back to a plain call, and Grok's probe tests moved to `model_probe_grok_tests.rs` under the god-file budget.\n\n## Testing\n- `env -u BUN_OPTIONS bash ../scripts/ci/run-webviews-tests.sh test/model-chip-face.test.tsx test/grok-opus-levels.test.tsx test/harness-install-command.test.ts test/model-picker-install-in-background.test.tsx src/agent-session/acpmux/QuickModelColumns.test.tsx`: red on the base for the chip, levels and DeepSeek tests (committed first), green on the head except one test that fails identically on feat-cmux-next.\n- `check-no-godfiles.sh --base origin/feat-cmux-next` and `check_short_timeouts.py`: pass.\n\n### Observed / Not run\n- Observed: the webview tests above; `QuickModelColumns.test.tsx` \"an expired default claude auth verdict does not bleed onto claude-sr2\" fails on feat-cmux-next itself too. `bun run typecheck` has one error, in `QuickModelMenu.test.tsx:1294`, a file this PR does not touch (same on the base).\n- Not run yet: acpmux Rust tests on the fleet for this head; a live DeepSeek install in the dev build.\n\n## Changelog\n\n- Fixed: After you sign in to a harness from the model picker, its models appear as soon as the login finishes.\n\n- Fixed: A signed-out harness, such as Cursor, shows Log In in the model picker instead of an endless Refresh models.\n- Fixed: DeepSeek installs from the model picker on a Mac whose Node is older than dsh needs.\n- Fixed: the Reasoning column shows only the levels the selected model offers.\n- Fixed: the model chip shows one logo, the harness's, before the model name.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83873",
+   "state": "closed",
+   "merged": true,
+   "draft": false,
+   "head": "b6eeb79efea4761c914d67b75b2ff8b55828ce2e",
+   "base": "feat-cmux-next",
+   "author": "austinywang",
+   "labels": [],
+   "files": [
+    "cmux-tui/crates/acpmux/src/harness_install.rs",
+    "cmux-tui/crates/acpmux/src/harness_install_tests.rs",
+    "cmux-tui/crates/acpmux/src/hub/model_probe_efforts.rs",
+    "cmux-tui/crates/acpmux/src/hub/model_probe_grok_tests.rs",
+    "cmux-tui/crates/acpmux/src/hub/model_probe_tests.rs",
+    "cmux-tui/crates/acpmux/src/hub/probe_retry_tests.rs",
+    "webviews/src/agent-session/acpmux/ModelPicker.tsx",
+    "webviews/src/agent-session/acpmux/QuickModelColumns.test.tsx",
+    "webviews/src/agent-session/acpmux/QuickModelColumns.tsx",
+    "webviews/src/agent-session/acpmux/chipFace.ts",
+    "webviews/src/agent-session/acpmux/harnesses/harnessRows.ts",
+    "webviews/src/agent-session/acpmux/modelPicker.css",
+    "webviews/src/agent-session/acpmux/pickerHeldOrder.test.ts",
+    "webviews/src/agent-session/acpmux/pickerHeldOrder.ts",
+    "webviews/test/grok-opus-levels.test.tsx",
+    "webviews/test/harness-install-command.test.ts",
+    "webviews/test/model-chip-face.test.tsx"
+   ],
+   "additions": 597,
+   "deletions": 377,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83793,
+   "title": "Group agent browser tabs across CLI, MCP and browser sessions",
+   "body": "HOLD: Draft for UI review. Keep this draft off the landing queue. Notify the UI owner before any merge.\n\n## What to try\n\nOpen two tabs from the same agent in one pane, then open another from a second session with the same display name. The first two should share a colored group. The other session should get its own group. Try a linked tab with `tabs.use()` and read its title. The strip should stay put until the agent takes control.\n\nThis revisits #81426 after #83778. The earlier CLI hook missed the browser REPL. The new path uses the Mac app's existing TabGroupWrites for CLI and MCP app opens, CEF and WebKit session opens, driving leases on linked tabs, and successful native input from a named CLI agent.\n\n- The browser host supplies session and label from its lease identity. An open request cannot supply its own grouping metadata.\n- Each pane serializes group writes. A browser leaving Home or a chat waits for the store to show its move. If the chat docks instead, the browser groups in its original pane. Pinned tabs, personal groups, incognito panes and remote tabs are left alone.\n- On panes with a durable resource ID, the app requests a fresh tab group ID through the existing tab-groups-v1 command. The ID contains a random nonce and a truncated digest of the nonce, pane, session key, initial name and color. This is a display hint only. A saved group, custom icon, changed name or changed color prevents reuse. Older groups and panes without a durable ID have no restart recovery.\n- A group records how a tab arrived. The existing lease badge shows who currently controls it. Releasing a lease leaves the group in place.\n\n## Review and verification still needed\n\n- Check the tab strip on a real tagged Mac with both engines, first opens beside a chat, simultaneous opens, a manual ungroup and a human takeover. Check tab order, focus, color, attribution and layout on a narrow pane.\n- Check a reconnect during a write, a group moved between panes, a session restart, and a tab closed before the store echo. Relaunch with an unchanged group and confirm another tab from the same session joins it. Rename the group and verify the next tab starts a new group.\n- The chat caller and the browser REPL have separate session namespaces. A caller with only an acpmux environment ID and no app caller session needs verification. Try a popup, an open from Home, a split below an existing column and a new tab beside the same agent\u2019s previous tab. Confirm slot placement preserves group membership.\n\n## Testing\n\n- Passed locally on the proposed diff: `git diff --check` and `scripts/ci/language_boundaries.py`.\n- Added Rust coverage for the caller-assigned group ID in the store and strip, host metadata, both engines and incognito. Added Swift tests for placement, lease transitions, same-name sessions, manual edits, restart recovery and pane isolation. Nine independent Python assertions checked the shared ID fixture and separation cases.\n- An earlier revision (e21c4716f756) compiled on a hosted Mac. The latest revision still needs a native build and test run. The local Linux workspace lacks Swift, Cargo and a running Mac app.\n- No capture: pending a tagged Mac run. No new localized strings. The group uses the session's own label.\n- No port: NEXT browser host and app only.\n\n## Changelog\n\n- Added: Named, colored tab groups for agent browser sessions on Mac.\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799877320&installation_model_id=21920&pr_number=83793&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83793&variant=show_it_working&signature=fc0c2df53e0131c9e782f66cd0f1cd0c6a47c342a7b93c0fc662ccd3b3efc9ff\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmit",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83793",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "2899e3307903c2a62e815e37616de5d12013d00b",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "area: cli",
+    "risk:normal"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppServices.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AgentBrowserGroups.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHost.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHostTabs.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/AgentBesidePlacement.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/TabLifecycle.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserAutomation/AutomationTabPlace.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/ControlRouter+BrowserOpenSplit.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/TabGroupWrites.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentBrowserGroupTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextBrowserAutomationTests/DriverRulesFFITests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/BrowserOpenSplitTests.swift",
+    "cmux-next-ios/verify/parity-mac/2026-12-14-agent-browser-groups.md",
+    "cmux-tui/crates/cmux-browser-host/src/provider_engine.rs",
+    "cmux-tui/crates/cmux-browser-host/src/provider_engine_incognito_tests.rs",
+    "cmux-tui/crates/cmux-browser-host/src/provider_engine_tests.rs",
+    "cmux-tui/crates/cmux-tui-core/src/server/group_icon_raw_tests.rs",
+    "release-notes/next/highlights/2026-12-14-agent-browser-groups.md"
+   ],
+   "additions": 482,
+   "deletions": 15,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83758,
+   "title": "Fit window-scoped native views to their pane",
+   "body": "Part of manaflow-ai/cmuxterm-hq#58063 (Cmuxception).\n\nA window stream has a fixed source size until its actual window is resized. The native session currently selects one-to-one device pixels for local window records, clipping a larger window and shrinking a smaller window on Retina. Use the existing aspect-fit renderer and coordinate mapping for window records, keeping display/virtual and Cloud behavior unchanged.\n\nThis is the presentation-side change only: it does not authorize capture, change input routing, select a child, relax the generic cmux-window exclusion, or assert an embedded instance is available. The window source still needs to be bound to a verified, authorized side-instance generation. No new renderer or transport.\n\nVerification:\n- Isolated Swift 6.2.1 Linux harness (copied scaling method and geometry with Foundation and minimal record/session shims): base 3/8 assertions pass; proposed 8/8 pass. Larger window fit, center/padding mapping, smaller window fit, unchanged display/virtual/Cloud behavior.\n- Added three Swift Testing regressions in CmuxNextAppTests. Full macOS package, tagged installed-build proof and live child interaction not run (connector + Linux only). Please run the focused test and native capture through the existing fleet route; this PR remains unready to land until actual native evidence.\n\nMac native presentation only; no iOS behavior change. Keep the existing OS consent, local confirmation, and scope checks intact.\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799875385&installation_model_id=21920&pr_number=83758&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83758&variant=prove_it_works&signature=5c12125aa7c67278fbdfc83605f1c56c75d64faf50706a620fb05fe62a0d93fa\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83758?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes window-scoped native views being clipped or shrunk on Retina by fitting them to the pane instead of mapping one-to-one device pixels. Display, virtual, and cloud desktops are unchanged.\n\n- Uses the existing aspect-fit geometry for window targets until the real child window is resized.\n- Adds regression tests for larger-window fit, smaller-window fit, and unchanged scaling for other target types.\n- Presentation-side only; no capture, input routing, or selection changes.\n\n<sup>Written for commit b2130d1025211fbf1ef5b18e0ed76ab6fb6d33c1. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83758?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83758?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83758&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(p",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83758",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "b2130d1025211fbf1ef5b18e0ed76ab6fb6d33c1",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "risk:normal"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteViewSessions/RemoteViewPageSession+Scaling.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/RemoteWindowPresentationTests.swift"
+   ],
+   "additions": 44,
+   "deletions": 1,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83750,
+   "title": "Mac Screen: an offline quiet row offers Start cmux again",
+   "body": "Authorship: opened by the lander GitHub App.\n\nBase red on the cmux-next tip Swift suite: `MacScreenAppKitViewTests.swift:156` (`quietOfflineRowOffersStartCmux`).\n\nCause: the row redesign in #77080 dropped the offline quiet row's only button, Start cmux on NAME. It was `if setup.showsStart { startButton(...) }` and became `trailing = nil`, so an offline Mac had no action left. The test quotes Leo (2026-11-14): \"agents need to be able to help set up and propagate the app for me\".\n\nFix: the offline row's trailing view is Start cmux again where the daemon's verbs allow it (`setup.showsStart`). Rows without the verbs stay bare, as the test's second half checks.\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-b8407900440788762f4b)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799875556&installation_model_id=21920&pr_number=83750&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83750&variant=prove_it_works&signature=acf4e9db4c507384d06759c97722974c063c15aa781a2f4da870e8487e0ff7fb\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83750?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83750",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "4a037778998f447cc846a439ffaf29fb20a84b6c",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9001",
+   "labels": [
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHomeDevices.swift"
+   ],
+   "additions": 4,
+   "deletions": 1,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83627,
+   "title": "Draw no scroll rail in the relaunch chat copy",
+   "body": "<!-- auto-draft: opened by git push at the branch's first push -->\nDraft opened automatically by lane `claude-internal router-1` at the first push of `lane/no-rail-hold-storage-viewE` (goal pr-in-an-hour). Its own `gh pr create` replaces this title and body and marks it ready.\n\n- Draw no scroll rail in the relaunch chat copy\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Chat copy load phase: loading while the copy shows, loaded after the swap\n- feat(agent chat): show saved-copy loading cue\n- Chat copy: show loading skeleton under saved history\n- Show the pane spinner beside the saved chat skeleton\n- Capture chat loading before handoff\n- Chat copy: capture-only load hold query (cmux-chat-load-hold, 10 s at most, off by default)\n- feat(chat): show relaunch load cue\n- fix(chat): reuse snapshot window reference\n- Capture-only: hold the loading copy from a page storage key set by a chord\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799861350&installation_model_id=21920&pr_number=83627&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83627&variant=show_it_working&signature=9d4d0b47e07d3dbacc98788305d49b1834df451bba05083fd55c2f282e1ced55\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83627?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nThe relaunch chat copy no longer draws the scroll rail, and it now shows a loading cue while the live page catches up.\n\n- The copy's placeholder rail drew a second, offset column of ticks beside the live one; capture now drops the whole minimap, so only the live rail draws from real tick positions.\n- The swap and tick drawing no longer wait on the copy's rail boxes.\n- A `data-chat-load` phase (`loading`/`loaded`) drives a quiet cue: the pane spinner under the last copied message and an accent edge, cleared when the live page takes over.\n- The cue reuses the `PaneSpinner` ring before React mounts, and the saved copy otherwise stays frozen.\n- Dev-only switches (`cmux-chat-load-hold` query or `ctrl+option+shift+H` chord) can hold the copy on screen for up to 10 s so the loading state can be filmed.\n\n<sup>Written for commit 5d5e087fe3e48788d7db2ab8fcf2e64899b0f5dd. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83627?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83627?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83627&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83627",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "5d5e087fe3e48788d7db2ab8fcf2e64899b0f5dd",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9000",
+   "labels": [
+    "area: agents",
+    "risk:normal"
+   ],
+   "files": [
+    "scripts/cmux-next/web-overlay.sh",
+    "webviews/src/agent-session/acpmux/App.tsx",
+    "webviews/src/agent-session/acpmux/chatLoad.css",
+    "webviews/src/agent-session/acpmux/chatLoad.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/live.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadHoldChord.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadPhase.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/paint.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts",
+    "webviews/src/agent-session/acpmux/conversation/conversation.css",
+    "webviews/src/agent-session/acpmux/paneMark.test.tsx",
+    "webviews/src/agent-session/acpmux/styles.css",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/test/thread-rail-no-copy-rail.test.tsx"
+   ],
+   "additions": 569,
+   "deletions": 26,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83626,
+   "title": "Draw no scroll rail in the relaunch chat copy",
+   "body": "<!-- auto-draft: opened by git push at the branch's first push -->\nDraft opened automatically by lane `claude-internal router-1` at the first push of `lane/no-rail-hold-storage-viewA` (goal pr-in-an-hour). Its own `gh pr create` replaces this title and body and marks it ready.\n\n- Draw no scroll rail in the relaunch chat copy\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Chat copy load phase: loading while the copy shows, loaded after the swap\n- fix(agent chat): show saved history loading cue\n- fix(agent chat): correct loading cue spinner arc\n- Capture-only: hold the loading copy from a page storage key set by a chord\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799861218&installation_model_id=21920&pr_number=83626&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83626&variant=prove_it_works&signature=5b0ca10bbd718beaa91397b43d4a0720c3a4b897b827fc0eacaea287576d6a7c\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83626?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nThe relaunch chat copy no longer draws a scroll rail, so only the live rail's ticks ever show, and the chat now reports a loading phase with a visible cue while the saved history is on screen.\n\n**Bug Fixes**\n- The copy's rail was an old-chat stand-in that drew a second, offset tick column beside the live rail; capture now leaves it out and the swap no longer waits on rail or tick boxes.\n- Rail ticks draw only once real tick positions exist, with no delay for the copy.\n\n**New Features**\n- The root element reports `data-chat-load=\"loading\"` while the saved copy shows and `loaded` after the live page takes over with the same history.\n- A light-DOM loading cue (top bar and spinner) appears during the loading phase and is removed at the swap.\n- A capture hold keeps the copy on screen up to 10 s via a `cmux-chat-load-hold` query parameter or a page-storage key toggled by ctrl+option+shift+H; on this scratch branch the hold defaults to 9 s and must be reverted before anything lands.\n\n<sup>Written for commit 178fe432c4b2b2eaeb2864d20a8b50f838c74428. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83626?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83626?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83626&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source media=\"(prefers-color-sch",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83626",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "178fe432c4b2b2eaeb2864d20a8b50f838c74428",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9001",
+   "labels": [
+    "area: agents",
+    "risk:normal"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/App.tsx",
+    "webviews/src/agent-session/acpmux/chatSnapshot/live.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadHoldChord.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadPhase.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/paint.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/test/thread-rail-no-copy-rail.test.tsx"
+   ],
+   "additions": 369,
+   "deletions": 25,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83612,
+   "title": "Draw no scroll rail in the relaunch chat copy",
+   "body": "<!-- auto-draft: opened by git push at the branch's first push -->\nDraft opened automatically by lane `claude-internal router-1` at the first push of `lane/no-rail-hold-storage` (goal pr-in-an-hour). Its own `gh pr create` replaces this title and body and marks it ready.\n\n- Draw no scroll rail in the relaunch chat copy\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Chat copy load phase: loading while the copy shows, loaded after the swap\n- Chat copy: capture-only load hold query (cmux-chat-load-hold, 10 s at most, off by default)\n- Capture-only: hold the loading copy from a page storage key set by a chord\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799859286&installation_model_id=21920&pr_number=83612&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83612&variant=prove_it_works&signature=d276c497d5c54afae85db2579fc55d105bbbde8183c83ad962a5a96c80e7ad21\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83612?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nStops the relaunch chat copy from drawing its scroll rail so the copy no longer shows a second, offset tick column beside the live rail. Only the live rail draws, and only once real tick positions exist; the swap no longer waits on rail or tick boxes.\n\n- Adds a chat load phase on `<html>` (`data-chat-load`): \"loading\" while the copy shows, \"loaded\" after the swap with history kept.\n- Adds a capture-only load hold (query `cmux-chat-load-hold` or a localStorage key toggled by Ctrl+Alt+Shift+H, 10 s at most, off by default) that keeps the copy on screen after the page is ready for filming.\n\n<sup>Written for commit 561c7d473b59cc815e09fb015e74031099955570. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83612?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83612?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83612&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img alt=\"Turn on auto-fix\" src=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83612",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "561c7d473b59cc815e09fb015e74031099955570",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9000",
+   "labels": [
+    "area: agents"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/App.tsx",
+    "webviews/src/agent-session/acpmux/chatSnapshot/live.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadHoldChord.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadPhase.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/paint.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/test/thread-rail-no-copy-rail.test.tsx"
+   ],
+   "additions": 269,
+   "deletions": 23,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83343,
+   "title": "Draw no scroll rail in the relaunch chat copy",
+   "body": "<!-- auto-draft: opened by git push at the branch's first push -->\nDraft opened automatically by lane `load-cue-c2-p1-build-one-visible-treatm` at the first push of `lane/load-cue-c2-base` (goal pr-in-an-hour). Its own `gh pr create` replaces this title and body and marks it ready.\n\n- Draw no scroll rail in the relaunch chat copy\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/no-rail-skeleton\n- Chat copy load phase: loading while the copy shows, loaded after the swap\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-28f1677d4973e21ebab5)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799849903&installation_model_id=21920&pr_number=83343&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83343&variant=show_it_working&signature=991e4e0961ff23bd1d76be6e4c0c6b9d28e6de38aeebc1838b39572e7f25f937\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83343?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nStops the relaunch chat copy from drawing a scroll rail, so only the live rail's ticks show. The copy previously cloned the live rail at the saved chat length and drew an offset second column of ticks beside the live one during the swap.\n\n- Adds `data-chat-load` on `<html>`: `loading` while the copy shows, `loaded` after the live page takes over with the same history.\n- The swap no longer waits on rail or tick boxes, and the live rail draws its ticks without waiting an extra paint for the copy.\n\n<sup>Written for commit b2251143d6f13f29eba4aecdd758ec363aafbd78. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83343?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83343?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83343&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img alt=\"Turn on auto-fix\" src=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83343",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "b2251143d6f13f29eba4aecdd758ec363aafbd78",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9001",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "harness:codex"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/chatSnapshot/live.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/loadPhase.test.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/paint.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts",
+    "webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/test/thread-rail-no-copy-rail.test.tsx"
+   ],
+   "additions": 187,
+   "deletions": 23,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83606,
+   "title": "Chat list: follow a streaming reply by a bounded per-frame step",
+   "body": "Replaces #83057 (same change, its branch was owned by another host so the typecheck fix could not be pushed there).\n\nLeo, 2026-12-13: \"this send up thing isn't getting the thinking to catch up with it; it needs to move closer up, this may be a partial regression from some other layout shift reducing things\"\n\n## Cause\nTanStackTranscript (the default list since #75544) followed a streaming reply with the virtualizer's instant end pin plus layout-effect \"follow\" pins; the legacy spring chase was never ported, so a block landing moved rows 35-96 px in one frame. For one painted frame Thinking also sat at its stale translate while the reply row had already grown (gap 156.5 px against 8 either side; chat-flow-shift \"send\" 135 vs 24.5, red on main).\n\n## Change\n- While `working` (motion on) the list chases the live edge in a rAF loop, at most 19 px a frame.\n- Thinking is placed in the same layout commit that grows the reply row above it (translate = geometry top + the row above's growth).\n- send-stream-motion fails on a Thinking gap over 16 px or a jump of it between frames.\n\n## Same test, before and after\n- send-motion: gap 156.5 -> 8.5 px, worst frame 96/35/48/223 -> about 22/11/16; whole file passes at 7e680cf3 (job 68a9acc08c1b32daeb665f9e).\n- shift-budget (chromium): compaction-steer \"follow reversed 23px\" and compaction \"Thinking stray 8px\" still red at 7e680cf3 (job ee0d614816a1de3e5f94c861); compaction-steer is 0 px on main. Not fixed yet; fleet reruns at 770320dc are queued (jobs 7c333cf61d30683f4e0e4a26, a1183f714d227a9c60cb554a).\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83606",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "3a0b36a8702582cd72a07ac4542a212109947fc4",
+   "base": "feat-cmux-next",
+   "author": "quota-goblin-9000",
+   "labels": [
+    "area: agents",
+    "area: browser",
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+    "webviews/test/browser/send-stream-motion.harness.tsx",
+    "webviews/test/send-stream-motion.test.ts",
+    "webviews/test/support/sendStreamMotionReport.ts"
+   ],
+   "additions": 162,
+   "deletions": 4,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83403,
+   "title": "Keep tab drag landing momentum tied to pointer movement",
+   "body": "A tab ghost could inherit old pointer velocity after a stationary dwell or a mouse-up at the same position. The session records a sample even during autoscroll and dwell hit-testing; those repeated coordinates refreshed the sample timestamp. A subsequent movement after a pause also retained the previous velocity.\n\nOnly changing, time-ordered pointer positions refresh the sample. A gap longer than the existing 50 ms idle interval clears the previous momentum. A release immediately after actual motion still carries its velocity.\n\nRegression commit: `1abd6a4ea555fa4bd4b23432f5bcaaf7d205ad5a`. Fix: `2392a5c374eac1fe0c8eb7ecb81364513e5cb1de`. Focused native command: `swift test --filter TabDragFollowsPointerTests` from `Packages/macOS/CmuxNext` on a display-equipped Mac. The new test drives a real drag fixture, then uses explicit sample times to exercise recent motion, repeated coordinates, dwell and motion resumption.\n\n### Observed / Not run\nA deterministic arithmetic model of the previous and proposed sampling rules gives release velocities of 96 versus 0 pt/s after the stationary dwell, and 240 versus 600 pt/s after the immediate same-position update (rounded). The actual Swift regression, native compilation and installed-app drag replay remain outstanding; no native red/green evidence is claimed. Independent review required before landing.\n\nRelated: #22287, #45954; the broader frame-coalescing proposal #26877 remains separate.\n\n## Changelog\nFixed: Tab drag landing animations discard stale momentum after the pointer rests.\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799852477&installation_model_id=21920&pr_number=83403&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83403&variant=show_it_working&signature=2aa23eaeef2d68395cc2fb914ae99ac48ed6fe94b708dea9463861db980aece4\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83403?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes tab drag landing animations so stale pointer momentum doesn't carry into a release after the pointer rests.\n\nPreviously, repeated hit-tests during dwell, autoscroll, or a mouse-up at the same position refreshed the pointer velocity sample, keeping old momentum alive. Now only changing, time-ordered pointer positions update the sample, and any gap longer than 50 ms without movement clears the prior velocity.\n\n- Adds a `pointerIdleInterval` constant shared between the sampling and release-velocity logic.\n- Adds a deterministic test that exercises recent motion, repeated coordinates, dwell, and motion resumption.\n\n<sup>Written for commit 2392a5c374eac1fe0c8eb7ecb81364513e5cb1de. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83403?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83403",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "2392a5c374eac1fe0c8eb7ecb81364513e5cb1de",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "risk:normal"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Drag/TabDragSession+State.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabDragFollowsPointerTests.swift"
+   ],
+   "additions": 56,
+   "deletions": 6,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83290,
+   "title": "Replay interactive demos in the same chat message",
+   "body": "HOLD: Leo will merge this UI change manually.\n\n## Summary\n\nA running demo lost its Run button, leaving the reader with no way to start over unless the author built a reset control. Run now becomes Replay in the same chat message. The reader can start the example again without a command, a second file read or a new agent turn.\n\n> go follow up!!! and those renderings i ideally want you guys to be able to/cmux should be abel to render them inside hte chats!!! i dont even want to run a command!!! i just want an interactive replayable example!!!\n\nThe shared card covers inline HTML, file-backed renders and completed `cmux-render` blocks. Only the sandboxed frame restarts. Its single-use handshake gets a new action token and the parent keeps pending confirmations and the expanded height. This is a view lifecycle change. The existing render protocol and permissions stay in place.\n\n## Benefits / Drawbacks / Side effects / Past data\n\n- Readers can try another path through an existing demo without leaving the transcript.\n- Replay clears the example\u2019s local state. Scripted content still waits for the first click on Run.\n- A failed file read returns to Run for retry. Views without a native endpoint still show the source. Phone previews remain static.\n- No chat store or settings changes are needed for existing messages.\n\n## Testing\n\n### Observed / Not run\n\nThe [browser comparison](https://github.com/manaflow-ai/cmux/actions/runs/49311363851) used the RenderCard and frame code from `77287eccf178` and `a26046d127b6`. In both WebKit and Chromium, the original card lost its Run button and offered no way to replay. The updated card kept **Replay** after both **Stop & Send** and **Let it finish**. Each replay restored the same starting image in light and dark mode. Expanded cards stayed expanded. A file demo recovered from a failed read. Enter restarted it at 240, 320 and 560 px. Ten rapid clicks left a single frame and reused the loaded file.\n\nThe [focused checks](https://github.com/manaflow-ai/cmux/actions/runs/49313703404) passed on `a26046d127b6`. They cover the default cursor, card actions, completed render blocks, chat updates, opening a render and the browser frame. They exercise stale frames, fresh action tokens and a confirmation that stays pending through replay. The Replay label covers the same 21 locales as Run. The broader localization and web checks reported issues outside the changed files.\n\nThe browser check uses the app\u2019s offline frame document, a local test URL and a simulated file reader. Native app verification is pending.\n\n## Changelog\n\nAdded: Replay an interactive demo in the same chat message.\n\n## Proof\n\nThe [before and after screenshots](https://github.com/manaflow-ai/cmux/actions/runs/49311363851) are in the `fast-checks-output` artifact. Compare `before-webkit-light-stop.png`, `after-webkit-light-stop.png` and `after-webkit-light-restarted-stop.png`. The `after-webkit-dark-file-keyboard-240.png` screenshot shows the compact layout. The passive gallery illustrates the demo\u2019s starting and sent states without running scripts.\n\nVisual-change: agent-pane.render-card/replay: Show the queued message at the start of the demo.\nVisual-change: agent-pane.render-card/replay-sent: Show how the demo looks after Stop & Send.\n\n## UI review\n\nVerdict: approve with changes\n\nTry: `scripts/cmux-next/try-pr.sh 83290`\n\n### Findings\n\nThe secondary Replay button fits beside Expand and Open. It keeps its accessible name when a narrow pane hides the label. Compared a primary button, an icon and the secondary button at 240, 320 and 560 px.\n\n### Needs a human / needs a device\n\nVerify the restart in a native chat before merging.\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-3419ae742f418ae75f9e)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83290",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "a26046d127b68cd24f10590802c419bf961d8dd6",
+   "base": "feat-cmux-next",
+   "author": "quota-goblin-9000",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "harness:codex"
+   ],
+   "files": [
+    "cmux-next-ios/verify/parity-mac/2026-12-14-replay-chat-demos.md",
+    "release-notes/next/highlights/2026-12-14-replay-chat-demos.md",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/render.replay.xcstrings",
+    "webviews/src/agent-session/acpmux/conversation/RenderCard.gallery.ts",
+    "webviews/src/agent-session/acpmux/conversation/RenderCard.tsx",
+    "webviews/src/agent-session/acpmux/conversation/renderFrame.ts",
+    "webviews/test/render-card-actions.test.tsx",
+    "webviews/test/render-fence.test.tsx",
+    "webviews/test/render-update.test.tsx"
+   ],
+   "additions": 367,
+   "deletions": 37,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83185,
+   "title": "Show agent renderings inline in chat",
+   "body": "Leo asked: \u201cinline agent-produced renderings must appear inside chat transcripts as interactive replayable elements, no command needed.\u201d\n\nThis change mounts transcript `RenderCard` frames immediately in the isolated artifact sandbox, so agent-produced renderings are visible and interactive without a Run command. Path-backed render calls load their saved HTML automatically. The side-panel `ArtifactPanel` keeps its explicit Run consent and session/provenance action safeguards.\n\nAlso updates render receipts and focused coverage for immediate mounting, replay rows, action security, and render-frame CSS isolation.\n\nVerification:\n- `cmux-ci` focused `render-card-actions.test.tsx`: passed on head `8aff055e1b0d` (run `49281725145`)\n- Local focused `render-base-css.test.tsx` and `render-card-actions.test.tsx`: passed after selector fix\n- Push preflight: passed on head `57796dc08da6`\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-fcabcf0842e5e6e1e60d)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799843087&installation_model_id=21920&pr_number=83185&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83185&variant=show_it_working&signature=61355c130b02b4e854e721cffa5e35e37cebe0a8cf05d1ebe53e5bc612a56d2a\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83185?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83185",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "57796dc08da6c80a7ea982077ea33c19afddbfe3",
+   "base": "feat-cmux-next",
+   "author": "quota-goblin-9000",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "harness:codex"
+   ],
+   "files": [
+    "cmux-tui/crates/cmux-tui/src/cli/mcp/render_tool.rs",
+    "webviews/src/agent-session/acpmux/conversation/RenderCard.tsx",
+    "webviews/src/agent-session/acpmux/conversation/renderBase.ts",
+    "webviews/src/agent-session/acpmux/conversation/renderCall.ts",
+    "webviews/src/agent-session/acpmux/rows/RenderRow.test.tsx",
+    "webviews/test/render-base-css.test.tsx",
+    "webviews/test/render-card-actions.test.tsx"
+   ],
+   "additions": 65,
+   "deletions": 63,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82886,
+   "title": "Chat \u22ef menu: submenus stay open, Hand off to\u2026 removed, one menu for every agent",
+   "body": "Leo (2026-12-14): \"this is weird i dont think hand off to necessarily does anything? or idk. regardless, these hoverable expandable things in the top right ellipsis of the session are kinda bad... because when i hover over them, the context menu disappears!!! idk... we can either cut them or make them properly functional. but we should already have fork capable stuff that's enough... idk why antigravity is different options compared to claude or whatever... they prob shouldnt differ\"\n\n## Submenus now work (Copy \u203a, Transcript View \u203a)\n**Why they closed:** since #77412 the chat's \"\u22ef\" is a native Swift button, and React draws the menu anchored at its rect with **no web trigger**. Base UI registers a top-level menu's floating-tree node through its `Menu.Trigger`. With no trigger, the root had no node, so an opening submenu reported the same parent as the root, and Base UI closed the root as its sibling (close reason `sibling-open`, captured live in a DEV build). Hover and \u2192 both did this.\n\n**Fix:** `ui/Menu.tsx` adds `MenuAnchorTrigger`, a hidden, unfocusable, zero-size `Menu.Trigger` for menus that no web control opens. It's used by the anchored `ChatMenu` and `NativeRowMenuPopup`, the two trigger-less menus. Submenus now use Base UI's normal hover (safe triangle), \u2192 and \u2190. `ui/MenuAnchorTrigger.test.tsx` covers both sides: with the trigger the root stays open; without it the root closes, which is the bug.\n\n## \"Hand off to\u2026\" leaves the \u22ef menu\nIt was Continue In\u2026: it moved the conversation to another agent harness (`chat.switchModel` / `chat.handoff.prepare`). That path still exists in the composer's agent picker and `/continue <agent>`, and Fork covers branching, so the row is cut per Leo. The row is still built as `expandOnly`, so a bare `/continue` and the palette's Continue In\u2026 still open the menu on the list of agents. The native host gets the row as `hidden` (`PaneTabRowMenuItem.hidden`, drawn as a hidden `NSMenuItem`), so `pane.tabRowTools.openMenu {menuItemId: \"continue\"}` still finds it; the independent review caught that dropping it outright broke a bare `/continue` with native header buttons. It doesn't overlap \"move session to another Mac\" (the session info host row).\n\n## One menu for every agent\n`pane/chatMenu.ts` is the single definition. The rows and their order no longer depend on the agent kind or transient state: Fork, Share\u2026, Copy \u203a, Transcript View \u203a, Mark as Unread, Archive, Delete. A row the chat can't run *now* is disabled instead of dropped: Fork before the first answer or mid-turn on an agent that forks only at the end; Copy's items before an answer; Mark as Unread when already unread. Rows are left out only where the chat can never do them, each with a code comment: Fork where acpmux serves no forks, Share/Archive/Mark as Unread for chats this Mac's acpmux doesn't hold. Both `canFork` and `canHandoff` are daemon capabilities, not per-agent ones.\n\n**Why Antigravity looked different:** its menu opened with \"\u25b6 Preview\". That isn't a chat action. It's the header's Preview quick action (shown when the last turn mentions a local page), folded into \u22ef because the pane was narrow. The rest of the difference was state-dependent rows dropping out. Header overflow is being reworked in a follow-up.\n\n## Verified\n- Leased DEV build, Claude chat: \u22ef shows Fork, Share\u2026, Copy \u203a, Transcript View \u203a, Mark as Unread, Archive, Delete, with no Hand off. \u2192 on Copy opens Copy Chat Link / Copy Last Response / Copy as Markdown / Save as Markdown\u2026 with the parent still open; \u2190 returns; \u2193 \u2192 opens Transcript View's submenu. Before the fix the same \u2192 closed the whole menu.\n- Antigravity: installed on the DEV build's machine, but a chat can't start there without a Google sign-in (\"Authentication required\"). `chatMenu.test.ts` asserts identical rows for claude/codex/antigravity/gemini/opencode.\n- `bun test` on the 6 affected files passes; Swift `AgentPaneTabRowToolsTests.decodesHiddenMenuRows` covers decoding `hidden`.\n- Independent review:",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82886",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "1e694e714360d6c13ee4c8b6d9f8f17bca77016b",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9001",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTabRowTools.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/PaneTabRowTool.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/PaneToolbarView.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTabRowToolsTests.swift",
+    "webviews/scripts/unbounded-list-maps-baseline.tsv",
+    "webviews/src/agent-session/acpmux/header/ChatHeaderTools.tsx",
+    "webviews/src/agent-session/acpmux/header/NativeRowPopups.tsx",
+    "webviews/src/agent-session/acpmux/header/archiveRow.ts",
+    "webviews/src/agent-session/acpmux/header/chatHeaderToolsModel.ts",
+    "webviews/src/agent-session/acpmux/header/copyRow.test.ts",
+    "webviews/src/agent-session/acpmux/header/copyRow.ts",
+    "webviews/src/agent-session/acpmux/header/nativeMenuBindings.ts",
+    "webviews/src/agent-session/acpmux/header/nativeRowTools.ts",
+    "webviews/src/agent-session/acpmux/pane/chatMenu.test.ts",
+    "webviews/src/agent-session/acpmux/pane/chatMenu.ts",
+    "webviews/src/ui/Menu.tsx",
+    "webviews/src/ui/MenuAnchorTrigger.test.tsx"
+   ],
+   "additions": 413,
+   "deletions": 63,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82786,
+   "title": "Machine picker: no one-row popover over the prompt, no (3) in this Mac's name",
+   "body": "## Summary\n\nFixes https://github.com/manaflow-ai/cmux/issues/82714.\n\nThe composer's machine control in a started chat on this Mac opened a popover holding one row, this Mac itself, drawn over the prompt. It offered nothing to pick. The chip also read \"cmux's MacBook Pro (3)\".\n\n- **No popover when there is nothing to pick.** `EnvironmentPicker` now works out the list a press would open (`opened`, the rows of its `rows` layout). When every row there is the row already picked and no machine card applies, a press, the \u2325\u2318 shortcut and automation's `openPicker` open nothing. The control gets `data-nothing-to-pick`, and CSS hides its chevron and press tint. Machines\u2026 and the setup actions stay on the right-click menu, and any list with a second row opens as before.\n- **No \"(3)\".** The \"(3)\" is not a duplicate registration: macOS adds it to the computer name after another device on the network claimed the same name, and it stays in Sharing (`scutil --get ComputerName` here reads `cmux\u2019s MacBook Pro (3)`). `MacName.computerName()` now drops that trailing counter (`withoutConflictCounter`). That covers every reader of this Mac's name: the composer's This Mac name (`displayName`), Cloud registration, the iPhone host name, terminal sizing and the phone-access replica. acpmux's share host read the raw `ComputerName` for a new device, so it drops the counter the same way (`without_conflict_counter`, using no slicing or arithmetic, for the panic ratchet). iPhone shows the name the Mac sends, so it gets the fix too.\n- The chevron in the location face has its own class (`acpmux-location-chevron`), so the nothing-to-pick rule hides only the chevron and never the machine icon. The icon wears `ui-ghost-icon` too; an independent review caught this.\n\n## Benefits / Drawbacks / Side effects / Past data\n\n- Benefits: no one-row popover over the prompt, and this Mac reads \"cmux's MacBook Pro\" everywhere.\n- Drawbacks: a chip with nothing to pick doesn't respond to a left click. Its right-click menu still has Machines\u2026 and setup.\n- Side effects: the name sent to Cloud and iPhone loses its \" (N)\". Device IDs are unchanged, so nothing keys on the name.\n- Past data: none stored. Names already registered update on the next registration.\n\n## Testing\n\nRegression tests:\n- `webviews/src/agent-session/acpmux/EnvironmentPicker.test.tsx`: \"a list holding only the row already picked opens no popover over the prompt\" (press and `openPicker`; Machines\u2026 still lists every machine) and \"a list with another row to pick still opens\".\n- The same file's \"nothing to pick hides the chevron alone, not the machine icon\" (reads the CSS and the face).\n- `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacNameTests.swift`: `MacNameConflictCounterTests`.\n- `cmux-tui/crates/acpmux/src/share_host/tests.rs`: `computer_name_drops_the_clash_counter`.\n\nEvery command ran on the build fleet (`cmux-ci test --ref SHA`); nothing was built on a laptop.\n\n| Check | Test commit (red) | Fix (green) |\n| --- | --- | --- |\n| `cd webviews && bun test src/agent-session/acpmux/EnvironmentPicker.test.tsx` | `abc994f7bd48`: 36 pass, 1 fail (\"opens no popover over the prompt\") | `d399deaf8ebf`: 50 pass with `ComposerContext.test.ts` and `composerControls.test.tsx` |\n| same, chevron test | `ccaa5393e5af`: 37 pass, 1 fail (\"hides the chevron alone\") | `b44a27e69ca6` (head): 51 pass, 0 fail across the three files |\n| `cargo test -p acpmux --lib -- share_host::tests::computer_name_drops_the_clash_counter` (`--cfg acpmux_tests_rest`) | `ccaa5393e5af`: FAILED (stub kept the counter) | `b44a27e69ca6` (head): `1 passed` (Actions run https://github.com/manaflow-ai/cmux/actions/runs/49322324086; three earlier fleet attempts ran past the 60-minute bound in a cold compile, with no verdict) |\n| `scripts/ci/run-swift-testing-suites.sh` with `MacNameConflictCounterTests,MacNameTests,MacNameHostTests` | not run: the red run sat 30 min in the fleet queue and was cancelled | `b401b5c20e31`: all 3 suites pass, the new cases ran",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82786",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "b44a27e69ca61f556770218b07d9138b7cc14c2a",
+   "base": "feat-cmux-next",
+   "author": "austinywang",
+   "labels": [],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/MacName.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacNameTests.swift",
+    "cmux-tui/crates/acpmux/src/share_host/mod.rs",
+    "cmux-tui/crates/acpmux/src/share_host/tests.rs",
+    "webviews/src/agent-session/acpmux/ComposerContext.tsx",
+    "webviews/src/agent-session/acpmux/EnvironmentPicker.test.tsx",
+    "webviews/src/agent-session/acpmux/EnvironmentPicker.tsx",
+    "webviews/src/agent-session/acpmux/composerLocation.css"
+   ],
+   "additions": 126,
+   "deletions": 17,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82739,
+   "title": "Read grant card: Always Allow This Folder, Allow All Reads, and a Folder Access list in Settings",
+   "body": "Leo: \"i need our \"... wants to read a folder on this Mac\" thing to have an allow all\" ... \"there should be a \"these are whitelisted files/folders and you dont have to keep asking\"\"\n\nThis is cmux's own read grant card (not macOS TCC).\n\n## What changes\n- **Always Allow This Folder** (was Allow) grants the folder and everything under it, for that machine, persisted in acpmux's `read-grants.json`. One grant covers its subtree: pending asks it covers are dropped, and later reads under it never ask.\n- **Allow All Reads** grants every read from that one requesting machine (owner-confirmed like Allow). Scoping follows the existing model, which is per requesting machine: credential and startup-file asks (`kind: owner`) still ask. The button only shows where acpmux advertises `read-grants-scope-v1`.\n- **Settings > Devices > Folder Access** lists each grant (folder, or All reads, with its machine) with Remove, which calls `_acpmux/read_grant_revoke`. The policy and persistence stay in Rust; Swift and the webview only show and forward.\n\n## Where the noise came from (fixed in Rust, `machine_read_grant.rs`)\n- `suggest_folder` asked for the file's immediate parent folder, so every subfolder of a project asked again. It now names the project root (nearest `.git` ancestor under home, never home or `/`).\n- Nested pending asks were not merged. Now an ask for a folder inside a pending one joins it.\n- Not Now led to an immediate re-ask on the next read. That folder now stays quiet for 15 minutes (`QUIET_TTL`).\n\n## Tests\n- Rust: `machine_read_grant_tests` (allow-all covers every read but not owner asks; subtree dedupe; project-root suggestion; Not Now quiet).\n- Swift: `ReadGrantAskTests` (all scope only where acpmux takes it; grants list follows acpmux; Remove revokes).\n- Web: `folderAccess.test.tsx` (list, All reads, Remove sends revoke, empty text).\n\nThe prompt window's capture and material are untouched (owned elsewhere).\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799803861&installation_model_id=21920&pr_number=82739&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82739&variant=show_it_working&signature=f193b905fbbd681e73b01d70d70588967c6c91c3c092649caeb2e8ea7ea888f1\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/82739?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nAdds \"Always Allow This Folder\" and \"Allow All Reads\" to the read grant card, and a Folder Access list in Settings to view and remove standing grants. Also merges `feat-cmux-next` and brings in the annotation strings the agent pane needs after that merge.\n\n**New Features**\n\n- The card's Allow is now \"Always Allow This Folder\": one grant covers the folder and everything under it for that machine. \"Allow All Reads\" grants every read from that machine and shows only where acpmux advertises `read-grants-scope-v1`. Owner asks (credentials, startup files) still ask each time.\n- Settings > Devices > Folder Access lists each grant (folder or All reads, with its machine); Remove revokes",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82739",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "4ab216405de49522308ea201bde0d1618be58f78",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "area: agents",
+    "area: settings",
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/PageFactory+Settings.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/ReadGrantAsk+App.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings/SettingsWindowService+Page.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/ReadGrantAsk+Acpmux.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/ReadGrantAsk.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/ReadGrantAskPanel.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/ReadGrantsSettingsPart.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/settingsPage.folderAccess.allReads.xcstrings",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/settingsPage.folderAccess.empty.xcstrings",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/settingsPage.folderAccess.help.xcstrings",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/settingsPage.folderAccess.title.xcstrings",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ReadGrantAskTests.swift",
+    "cmux-tui/crates/acpmux/src/capabilities.rs",
+    "cmux-tui/crates/acpmux/src/cli/mac_read_grants.rs",
+    "cmux-tui/crates/acpmux/src/machine_files.rs",
+    "cmux-tui/crates/acpmux/src/machine_read_grant.rs",
+    "cmux-tui/crates/acpmux/src/machine_read_grant_tests.rs",
+    "cmux-tui/crates/acpmux/src/server/read_grant.rs",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.count.one.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.count.other.xcstrings",
+    "webviews/src/pages/settings/components/DevicesCard.tsx",
+    "webviews/src/pages/settings/components/FolderAccessGroup.tsx",
+    "webviews/src/pages/settings/folderAccess.test.tsx",
+    "webviews/src/pages/settings/mockProvider.ts",
+    "webviews/src/pages/settings/ops.ts",
+    "webviews/src/pages/settings/store.ts"
+   ],
+   "additions": 1499,
+   "deletions": 87,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82725,
+   "title": "Drop the send seat: Thinking sits right under Working again",
+   "body": "Authorship: opened by the lander GitHub App.\n\nLeo, 2026-12-13: \"when i sent you a message just now there was this weird gap between working and thinking\"\n\nLeo, 2026-12-13: \"this send up thing isn't getting the thinking to catch up with it; it needs to move closer up, this may be a partial regression from some other layout shift reducing things\"\n\n## Cause\n\n#79690 (\"chat-flow-shift-budget green again \u2026 send seat\") added `liveLift` to `webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx`: while a sent turn keeps its last-turn room under the reply, the running turn's live line (\"Thinking\") was placed at the *foot* of that room, so it would hold still while the reply streamed in (send CLS 0.0114 \u2192 0). That opened a blank band the height of the room between the turn's rows (\"Working for Ns\") and \"Thinking\" until the reply filled it. This is the gap in both screenshots: about 350 px, and about 800 px on a taller pane.\n\n## Fix\n\n- The seat is gone: `liveLift`, its `seat`/`seatFor` state, and the `data-pin-live` it set. The room a sent turn keeps now lies under the live line, so \"Thinking\" rides directly under the rows over it.\n- The send prompt still moves to the top (the room itself is unchanged).\n\n## Test\n\n`chat-flow-shift-budget-browser.test.ts`, send flow: on every painted frame, it measures the blank band from the foot of the nearest row above `thinking-live` to its top. It asserts the band is \u2264 40 px (the turn gap plus a frame's slack) across every send step. This replaces the seat's \"live line drifts \u2264 1 px\" check, which encoded the gap.\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799802271&installation_model_id=21920&pr_number=82725&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82725&variant=show_it_working&signature=73b59abca3d4800a3b21d7f1a5c457b147439a5d87220b06640a891a51875098\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/82725?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRemoves the send seat so \u201cThinking\u201d stays directly under the rows above it instead of leaving a blank band; the send prompt still moves to the top. As the reply streams in, \u201cThinking\u201d now follows it down, adding about 0.0139 CLS in Chromium.\n\nThe send-flow test checks that the gap above the live line stays within 9 px at every painted frame.\n\n<sup>Written for commit 453398c501020427a2b5320ef404493e6e79f919. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/82725?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/82725?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflo",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82725",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "453398c501020427a2b5320ef404493e6e79f919",
+   "base": "feat-cmux-next",
+   "author": "quota-goblin-9002",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+    "webviews/test/chat-flow-shift-budget-browser.test.ts",
+    "webviews/test/support/chatFlowShiftBudget.ts"
+   ],
+   "additions": 63,
+   "deletions": 57,
+   "updatedAt": "",
+   "checks": {
+    "passed": 1,
+    "failed": [],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82652,
+   "title": "iOS: a Search tab at the tab bar's bottom right that searches every Mac's workspaces",
+   "body": "## Summary\n\nThe iPhone tab bar gets a **Search** button at the bottom right, drawn apart from Chief, Workspaces, (Feed) and Settings: the system's search tab (`Tab(role: .search)`). Tapping it turns the bar into a search field that already has the cursor and the keyboard. The field searches every workspace on every Mac in the team: name, branch, folder, Mac name, and agent chat titles and tasks.\n\n- **Placement**: `Tab(\"Search\", systemImage: \"magnifyingglass\", value: .search, role: .search)` plus `.tabViewSearchActivation(.searchTabSelection)` on the `TabView`. Without that modifier, iOS 27.2 draws Search inline as a fifth tab. I checked five variants live on an ios-live slot (screenshots below), and only this one draws it apart. It also makes picking the tab activate the field.\n- **Field** (`SearchTabContent`): `.searchable` on the tab's `NavigationStack`, `.searchFocused`, no autocapitalization or autocorrection. Picking the tab focuses it. Scrolling the results, Return, or opening a result puts the keyboard away. The system's \u2715 cancels and clears. The query is kept on `ShellModel.searchQuery`, so going back to Search finds it.\n- **Results** (`WorkspaceSearchResults`, pure, unit tested): `WorkspaceInbox(scope: .all)` with the query.\n  - An empty field shows **Needs You**, then the 8 most **Recent** online workspaces.\n  - A query shows Needs You, Pinned, **Workspaces**, then **Last Known** last (an offline Mac's workspaces, dimmed, named for their Mac; titled as the Workspaces list calls them, so no connection-state word: the connection-notices guard).\n  - Rows name their Mac when the team has more than one.\n  - A row found only through an agent chat shows that chat's title on a second line. When the row's status line already shows that task (\"Claude is waiting \u00b7 Refactor transport layer\"), it is not repeated.\n- **Empty states**: \"Search Workspaces\" with a hint under an empty field and no workspaces, and the system's `ContentUnavailableView.search` for no results.\n- **Opening a result** (`ShellModel.openSearchResult`): the same route as a Workspaces row (`route(toWorkspace:)` and `live.select(macID:)`). A Needs You row opens the waiting agent's tab. A workspace on an offline Mac shows the \"<Mac> is offline\" toast instead of opening.\n- `RootTab.search` is a root tab (depth 0, bar shown). The Feed's shown Macs logic covers it, and a saved \"search\" restores nothing, as the Feed does.\n\n## Implications\n\n- The bar's other tabs are unchanged. They lose some width to the separate Search button, and the system then sizes each tab to its title. FeedHiddenUITests now measures gaps between tab edges instead of centers, and its count leaves out Search.\n- Search reads only the store's in-memory workspaces. It adds no network call and no Rust.\n- iPhone Duo: the system lays the search tab out for each display's size class. I could not check the Duo visually: no slot host's runtime offers the iPhone Duo simulator (checked 8 hosts), and capturing the real phone needs explicit permission. The dev build is installed on the Duo.\n- Other agents' areas (the tab drawer, the browser menu, terminal links) are untouched. This PR touches only `ShellTabs`, `ShellModel` and new files.\n\nMerge-case: a new Search tab, unit tested and UI tested across sizes, appearances and iOS 26.5/27.2 on fleet simulators, so it lands once Aziz approves.\nVisual-change: Tab bar: a separate Search button at the bar's bottom right, and the Search screen it opens.\n\n## Testing\n\n- `WorkspaceSearchResultsTests` (Swift Testing, 6 tests): the empty-field suggestions, a query across Macs, a match on the Mac's name, an agent chat match, a task the row already shows, no match, and no workspaces. 6/6 passed on the iOS simulator.\n- `SearchTabUITests` (light and dark). It checks that:\n  - Search sits right of every tab.\n  - A tap focuses the field with the keyboard up and the suggestions showing.\n  - \"cmux\" finds rows on the Mac Studio and on the offline MacBook Pro (branch `cmux-fork`).\n ",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82652",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "95a4f7bbb67a4cd3b8678f7ecfcceb91d9678188",
+   "base": "feat-cmux-next",
+   "author": "azooz2003-bit",
+   "labels": [],
+   "files": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+Search.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceSearch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceSearchScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspaceSearchResultsTests.swift",
+    "cmux-next-ios/UITests/FeedHiddenUITests.swift",
+    "cmux-next-ios/UITests/SearchTabUITests.swift"
+   ],
+   "additions": 509,
+   "deletions": 6,
+   "updatedAt": "",
+   "checks": {
+    "passed": 1,
+    "failed": [],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82555,
+   "title": "iOS terminal: Open Link and Copy Link from any selection over a link",
+   "body": "## Summary\n\nOn the iPhone terminal you can now open a link the way Cmd-click works on the Mac. Select any part of a link (one word of it, the whole URL, or the whole row around it). The selection's edit menu then offers **Open Link**, which opens the link in a cmux browser tab beside the terminal. It also offers **Copy Link** (**Copy Path** for a file) and, for web links the phone can reach, **Open in Safari**.\n\n- **Detection** (`TerminalLinkFinder.links(touching:)`) finds the full link around any selected cell. It handles:\n  - URLs the terminal wrapped at the right edge\n  - URLs a program broke over rows with a continuation mark (the Mac's `TerminalWrappedLink` rules)\n  - `http`, `https` and `file` URLs\n  - `localhost`, `127.0.0.1`, `0.0.0.0` and `[::1]` with a port\n  - Absolute file paths (a trailing `:line:col` is dropped)\n  - Trailing punctuation (`.,;:!?'\"`) and an unbalanced `)`\n- **OSC 8 hyperlinks**: the terminal surface asks Ghostty which hyperlink sits under each selected cell, using `GHOSTTY_ACTION_MOUSE_OVER_LINK` with a Cmd-hover probe that it resets right after. A program's link wins even when its label is plain words. `link-url = false` keeps Ghostty from reporting text-pattern URLs, so the probe returns only OSC 8 links.\n- **Ambiguity**: a selection that touches two links offers no link items. You get Copy and Select All only.\n- **Routing** (`TerminalLinkRoute.menu`):\n  - Open Link goes through the existing `linkOpener` \u2192 `WorkspaceTabsSource.openLink` \u2192 `new-browser-tab`.\n  - Mac-only links (localhost on the Mac, files) open beside the Mac's terminal.\n  - A file link with no Mac connected says \"Connect to <Mac> to open <file>.\"\n- A tap opens only web links, as before. File paths need the explicit menu.\n\n## ELI5\n\nThe terminal already let you select text. Now, when your selection touches a link, the copy menu also says \"Open Link\". Pressing it opens that link in cmux's own browser tab. You don't have to select the link exactly: a few letters in the middle are enough, and the whole link is found even when it spans two or three lines. Some programs show a link as plain words (like \"cmux blog\") with the real address hidden. In that case the terminal engine tells us the hidden address, and that is what opens.\n\n## Implications\n\n- Only the edit menu and the tap path change. Selection, copying and scrolling work as before.\n- The OSC 8 probe sends two synthetic mouse-position events per probed cell, at most 2048 cells per selection. It is skipped while a program captures the mouse, so TUIs that track the mouse never see it.\n- The menu has at most three link items. A phone shows two per page, so Copy Link comes before Open in Safari and both requested items are on the first page.\n\nMerge-case: link detection is unit tested across every case, and the UI test exercises each scenario in both appearances on a simulator, so it lands once Aziz approves.\n\n## Testing\n\n- Unit tests:\n  - `TerminalSelectionLinkTests` (new, 15)\n  - `TerminalLinkRouteTests` (rewritten)\n  - `TerminalLinkFinderTests` (updated)\n  - Fleet `ios-live test`, iOS simulator: 25 passed, 0 failed.\n- UI tests: `TerminalLinkSelectionUITests`. It covers 13 scenarios in light and dark (partial, whole and row selections; wrapped head and tail; a broken URL; an OSC 8 word and its whole label; localhost; a file; punctuation; prose; two links). It also checks that Open Link opens a cmux.com browser tab, Copy Link and Copy Path, and a long press on an OSC 8 label.\n  - Run 1: the app behaved correctly. Copy Link was on the menu's second page, and the demo workspace's existing browser tab matched the address query. Both are fixed in 3abaac3: Copy Link now comes before Open in Safari, and the test pages through the menu.\n  - At 325b48a: 25/25 unit tests and 4/4 UI tests passed on an iPhone 17 Pro simulator, and the scenarios passed on an iPhone 16e simulator. Details are in the comment below.\n  - Run 2 found the XCTest runner can't read the app's pasteboard, so the DEBUG de",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82555",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "e352f00c91cb72b86996c8ea7f80275b388ead2a",
+   "base": "feat-cmux-next",
+   "author": "azooz2003-bit",
+   "labels": [],
+   "files": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalLinkDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/CmuxMobileGhosttyApp.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalSelectionController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/MockTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalLinkFinder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalLinkRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalLinkFinderTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalLinkRouteTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalSelectionLinkTests.swift",
+    "cmux-next-ios/UITests/TerminalLinkSelectionUITests.swift",
+    "cmux-next-ios/verify/parity-mac/2026-12-13-terminal-open-link-from-selection.md",
+    "release-notes/next/clips/2026-12-13-iphone-terminal-open-link.json",
+    "release-notes/next/highlights/2026-12-13-iphone-terminal-open-link.md"
+   ],
+   "additions": 934,
+   "deletions": 165,
+   "updatedAt": "",
+   "checks": {
+    "passed": 1,
+    "failed": [],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82519,
+   "title": "cmux-next-ios: Chief stays on its Mac when the link drops, and says when it is not connected",
+   "body": "## What Aziz saw\n\nOn his iPhone, 2026-12-13: \"when my phone isnt connected to my mac for even a moment i get shown a placeholder chief conversation. I should be shown whatever is stored on disk (the last pages stored, at the very least the last page should be present). If nothing on disks exists show a pretty looking content unavailable banner indicating the connection isnt there.\"\n\nThe Chief tab showed a conversation with only \"Welcome to cmux! I'm Chief.\" in it, no notice, the message box enabled.\n\n## Root cause\n\nEvery cmux build is listed as its own Mac, and each runs its own Chief with its own conversation. Chief followed the focus (`chiefFollowsFocus`), and the focus falls to any other Mac that is online when the one in use drops off (`LinkMachine.target`, `refocusIfFocusedLinkLost`). So a moment without the link opened the other Mac's Chief in place of the conversation, and when that Mac had never been written to, its welcome was all there was. The conversation the phone keeps for the first Mac was dropped from the screen at the same time (`ConversationStore.useTranscriptCache` lets go of another conversation's kept rows when the session is renamed to another Mac).\n\nThe cause is read from the code and reproduced in a coordinator test (below). It was not observed on the phone itself.\n\ncmux#79335 treated \"the focused Mac quits: Chief on the other Mac\" as intended. This PR overrules it for Chief on the person's report.\n\n## The change\n\n1. **Chief stays on its Mac.** `LinkMachine.chiefMac(current:picked:focused:listed:)`: Chief belongs to the Mac the person picked for the team (\"Chief on\" in Chief's menu, the Workspaces filter, opening one of a Mac's workspaces, a Chief notification), else the Mac it is on, else the focused one. A focus that fell to another Mac no longer moves it. Its Mac keeps its link slot and is dialed again when it is back, so Chief returns on its own. Meanwhile the conversation shows what the phone keeps (the SQLite history that was already there), and what is sent waits for the Mac as before.\n2. **Nothing kept and no link.** The conversation's place shows the system's content-unavailable view: a Mac symbol, \"Not Connected to <Mac>\", one line on what brings it back and **Try Again**, where the first-load spinner used to turn without end. Try Again dials the link of Chief's Mac now, even when presence calls it offline; the spinner shows while that try runs. It shows only when the transcript is empty, the phone's history was looked for and holds nothing, no link is opening (a first dial or a link that is up keeps the spinner) and no toast already explains the missing Chief. While it shows, the header's \"Connecting\u2026\" line stays off, so the screen says one thing. It is not a bar: with anything kept, nothing is said about the connection (Aziz, 2026-11-12, no connection bar over a conversation).\n\nParts: `ConversationStore.hasCheckedKeptTranscript` (the host waits for the disk look before saying there is nothing), `ConversationViewController.unavailableContent`, `ChiefSession.notConnected` / `isLinkOpening`, `ChiefNotConnected`, three strings in nine locales.\n\n## Behaviour change to know about\n\nWith two Macs, Chief no longer hops to the other Mac when its own quits or sleeps. It stays, shows the kept conversation, and the person moves it with \"Chief on\" or by opening the other Mac's workspace. Notification routes, push replies and Mention in Chief pick the Mac they name, so they still land on the right Chief.\n\n## Limits\n\n- Across launches, for someone who never picked a Mac, Chief starts on the Mac the launch focuses.\n- \"Chief on\" still selects only a Mac that is online.\n- A team with no Mac, and a linked Mac whose Chief refused, keep their toast and show no empty state.\n- Send in that state is unchanged: a Chief the phone has never met has no sender for the message, so the draft stays and the screen's \"Not sent\" alert shows, as before.\n- The state's text stops growing at the first accessibility size: the syste",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82519",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "77259fe746212d83666adcb99151e81cd1e3e921",
+   "base": "feat-cmux-next",
+   "author": "azooz2003-bit",
+   "labels": [],
+   "files": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWithoutMacDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkMachine.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+PushReply.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+ChiefWithoutMac.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+NotificationRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ChiefStaysOnItsMacTests.swift",
+    "cmux-next-ios/FlowSuite/README.md",
+    "cmux-next-ios/FlowSuite/flows/chief-stays-on-its-mac.json",
+    "cmux-next-ios/UITests/ChiefWithoutMacUITests.swift",
+    "release-notes/next/highlights/iphone-chief-stays-on-its-mac.md"
+   ],
+   "additions": 461,
+   "deletions": 39,
+   "updatedAt": "",
+   "checks": {
+    "passed": 1,
+    "failed": [],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82481,
+   "title": "annotations: the comment box takes files (attach button, chips, drop and paste)",
+   "body": "The comment box's file UI: an Attach button beside Send, a row of chips (thumbnail or glyph, name, x) between the words and the buttons, drop and paste onto the box, and Send held while a file is still being read. Follows #82473 (files on a comment: storage, reads, composer send), so it lands after that PR: until then this diff also shows its commit (GitHub could not retarget it onto that branch), and the net count here is the +205 of the one commit after it. Split from #81349, which was over the NEXT source-growth allowance with attachments in it.\n\nLeo, 2026-12-12: \"i also think attachment support for the annotations should be doable; just make sure you guys review it so that it doesnt cause a weird crash or erroneous//unexpected behaviour with data/state/rendering.\"\n\nNet NEXT web source against its base: +205 lines. Gallery variants editor-files and editor-edit-files, with a capture spec; look flow scripts/cmux-next/look-flows/annotation-attachments.json (annotate a reply, show the box with its Attach button).\n\nTests: cmux-ci job 1b1c4eca9bcc74425e041229: 46 pass; tsc red only on the two base files (cloudOptionsChipShown.test.tsx, test/support/realAcpmux.ts).\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-972c3a8138125b5f0cc7)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82481",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "c53c45cb93a32addf81e7e66551708ff1bd4c3bf",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9001",
+   "labels": [
+    "area: agents",
+    "area: localization",
+    "harness:claude"
+   ],
+   "files": [
+    "scripts/cmux-next/look-flows/annotation-attachments.json",
+    "webviews/scripts/gallery/annotation-attachments.capture.json",
+    "webviews/src/agent-session/acpmux/Composer.tsx",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.fileDuplicate.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.fileGone.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.fileLimit.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.fileNotSaved.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.fileReading.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.readTimedOut.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/annotation.sendTooLarge.xcstrings",
+    "webviews/src/agent-session/acpmux/annotations/AnnotationLayer.tsx",
+    "webviews/src/agent-session/acpmux/annotations/annotationModel.test.ts",
+    "webviews/src/agent-session/acpmux/annotations/annotationModel.ts",
+    "webviews/src/agent-session/acpmux/designSelection.shots.test.ts",
+    "webviews/src/agent-session/acpmux/designSelection.ts",
+    "webviews/src/annotations/AnnotationEditor.test.tsx",
+    "webviews/src/annotations/AnnotationOverlay.gallery.tsx",
+    "webviews/src/annotations/AnnotationOverlay.tsx",
+    "webviews/src/annotations/annotations.css"
+   ],
+   "additions": 2589,
+   "deletions": 60,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82463,
+   "title": "[ask-083cb1e333] Color native link cards by pull request state",
+   "body": "What: Improve native link preview cards with pull request lifecycle colors and deterministic simulator variants while preserving existing layout and loading behavior.\nWhy: Make pull request state legible at a glance and address Leo\u2019s request for purple, better depiction, and polish across iOS and macOS.\nDone when: The pinned PR is merged into feat-cmux-next, published in NIGHTLY, and read back with all four lifecycle fixtures and wire-decoding coverage.\nAuthorship: opened by the lander GitHub App.\n\n## Summary\n\n- Adds an optional `pullRequestState` lifecycle field to native link previews: `open`, `merged`, `closed`, or `draft`.\n- Keeps loading/tap-to-load metadata state independent; missing and unknown lifecycle values remain neutral.\n- Tints the GitHub/link glyph consistently in iOS and macOS native renderers: open green, merged purple, closed neutral, draft yellow.\n- Extends conversation-sim with canonical wire output and deterministic gallery fixtures for all four states (`#64800`\u2013`#64803`).\n- Adds wire-decoding regression coverage for all states, legacy `prState` compatibility, unknown values, and loading-state preservation.\n\n## Leo's ask\n\n> As for this thing, I feel like this should be purple, and I don't know if there's any more, like, better ways we can depict how things are.\n\nThis preserves the existing glass, hover, layout, image-derived tint, and loading visuals while making PR lifecycle state legible through the link glyph.\n\nLeo-ask: ask-083cb1e333\nLeo-Ask-Trace: ask-083cb1e333\n\n## Verification\n\n- `bun run services/conversation-sim/selftest.ts` \u2014 PASS, 205 checks.\n- `git diff --check` \u2014 PASS.\n- Pre-push gate \u2014 PASS for `8f7bdd38f6ba23966d37f15465f0b495f0d18f49`; native type-check and package compile remain CI-owned.\n- Duress: the conversation simulator self-test exercises reconnect/resume, lagged history, retries, generated history, and link-preview round trips; it passed all 205 checks at the pushed head. A long live native agent session and offline chat-sim capture are not available from this lane yet.\n\n## Capture notes\n\n- Four deterministic simulator gallery URLs are included in `services/conversation-sim/links.ts`: `pull/64800` open, `pull/64801` merged, `pull/64802` closed, `pull/64803` draft.\n- Native `CmuxConversation` has no documented gallery scene, and the browser preview could not be created because the caller's preview tab was unavailable. The private design-reference checkout and usable HIG fetch were also unavailable; implementation follows the existing native/sidebar status-color convention.\n\n## Brief checklist\n\n- Native iOS/macOS parity: implemented.\n- Four PR lifecycle states and neutral fallback: implemented and decoded.\n- Loading state and image tint preserved: implemented.\n- Wire regression tests: implemented.\n- Three-plus deterministic variants: implemented (four).\n- Screenshots attached: not available from this lane because no native gallery route or preview tab was available; capture limitation is recorded above.\n\nagent-identity footer --repo manaflow-ai/cmux\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e8ad3c8f4164d69cc769)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799774771&installation_model_id=21920&pr_number=82463&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82463&variant=show_it_working&signature=fbc9502d1dad6388666841201a16b1e9769c7cbd821e55f6e71f42e3c9f2860a\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82463",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "e556d464b5c9aaf134ced2fd381df21dac9d9306",
+   "base": "feat-cmux-next",
+   "author": "quota-goblin-9000",
+   "labels": [
+    "area: cloud",
+    "risk:normal",
+    "harness:codex"
+   ],
+   "files": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationLinkPreview.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationSimBackend.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationMacUI/MacLinkPreviewView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationLinkPreviewView.swift",
+    "Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationLinkPreviewTests.swift",
+    "services/conversation-sim/links.ts",
+    "services/conversation-sim/server.ts"
+   ],
+   "additions": 85,
+   "deletions": 2,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82713,
+   "title": "feat(dictation): direct in-box OpenAI and Gemini cloud transcription",
+   "body": "## Summary\nLeo-ask: ask-1c571c41dd\n\nAdds **direct in-box cloud dictation transcription** for **ChatGPT (OpenAI)** and **Gemini** in cmux NEXT so choosing **ChatGPT** or **Gemini** on the composer mic transcribes straight into cmux's composer text box using cmux's own waveform UI \u2014 zero Accessibility permission, zero global hotkey fragility, and works even when ChatGPT.app or Gemini.app are not installed.\n\n### Architecture\n- **`CmuxNextDictation` (`CloudDictationTranscriber`, `CloudDictationRequests`, `CloudDictationCredential`, `CloudDictationCredentialStore`)**:\n  - `CloudDictationTranscriber` conforms to `SpeechTranscribing`, captures microphone audio via `AVAudioEngine` (with `.AVAudioEngineConfigurationChange` recovery) into a 16 kHz mono 16-bit WAV (`DictationAudioRecording`) while feeding cmux's live waveform meter (`DictationAudioLevelMeter`).\n  - On `finishTranscribing()`, releases the microphone immediately and uploads the WAV off the main actor via an `.ephemeral` `CmuxEgress.session(site: \"CmuxNextDictation.CloudDictationTranscriber\", configuration: .ephemeral)` (with injectable `sendRequest` and `CloudDictationAudioCapturing` seams for deterministic tests):\n    - **OpenAI**: `POST https://api.openai.com/v1/audio/transcriptions` (`multipart/form-data`, `gpt-4o-mini-transcribe` with automatic `whisper-1` fallback on model-availability 404/400/403 errors, optional ISO-639-1 `language`).\n    - **Gemini**: `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent` (`x-goog-api-key`, inline base64 `audio/wav`, `thinkingBudget: 0`, verbatim transcription prompt, filtering any thought parts and surfacing safety-block errors).\n  - `SpeechTranscribing` gains optional `flushDeadline` (35s for cloud upload/inference vs 3s for on-device) and `cancelTranscribing()` so Esc / \u2715 cancels in-flight HTTP uploads and discards audio immediately without API spend.\n  - `SystemCloudDictationCredentialStore` resolves `OPENAI_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_API_KEY` (via `LoginEnvironment` + `ProcessInfo.processInfo.environment`) and cmux's `AccountsService` Keychain entries (`openai`, `gemini`) off the main actor using the single `AppServices.loginKeychain.withoutUI` + `KeychainNoPromptContext` (attributes-only probe for menu listing, never prompting or decrypting until dictation starts).\n- **`CmuxNextAgentPane` (`AgentPaneCloudDictation`, `AgentPaneDictation`, `AgentPaneModel`, `AgentPaneView`)**:\n  - When `agentPane.dictationSource` is `.chatgpt` or `.gemini`, an API key is available, and no custom `agentPane.dictationShortcut` override is set, both the mic button (`dictation.handoff`) and Toggle Dictation shortcut (`AgentPaneView.toggleDictation`) run direct in-box cloud transcription straight into the composer.\n  - `dictation.sources` offers ChatGPT / Gemini whenever their API key is available (even without the desktop `.app` installed, keeping the app icon `bundleId` when installed) and falls back cleanly to desktop app handoff when no API key is present or a custom shortcut override is configured.\n- **Unit tests (`CloudDictationTranscriberTests`, `AgentPaneCloudDictationTests`)**:\n  - OpenAI multipart & Gemini `generateContent` request construction and response/error parsing, `gpt-4o-mini-transcribe` -> `whisper-1` fallback, secret redaction, credential store priority, `DictationSession` end-to-end (listening -> finalizing -> idle, cancel while listening, cancel mid-upload, HTTP failure, silent audio), and `AgentPaneModel` routing / `dictation.sources` / desktop handoff fallback.\n\nSwift-growth: 0 lines in `CmuxNextApp`; new cloud dictation engine and credential resolver live in `CmuxNextDictation` and routing helper in `CmuxNextAgentPane` (shrinking `AgentPaneModel.swift` and `AgentPaneView.swift`).\nVisual: none (reuses cmux's existing composer mic button and live waveform pill with no visual or layout changes).\n\n## Benefits / Drawbacks / Side effects / Past data\n- Benefits: Selecting ChatGPT",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82713",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "cdc831e408e5ce0f5f4ddeacdf68d8f039fba45f",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "area: localization",
+    "risk:high",
+    "kind:feature"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudDictation.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneDictation.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneShared.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneStrings.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/Localizable.xcstrings",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Accounts/AccountsService.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs+Wiring.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/AudioEngineConfigurationChanges.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/CloudDictationCredential.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/CloudDictationCredentialStore.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/CloudDictationRequests.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/CloudDictationTranscriber.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/DictationFailure.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/DictationSession.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/SFSpeechDictationTranscriber.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/SpeechAnalyzerDictationTranscriber.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/SpeechTranscribing.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeVoiceDictation.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneCloudDictationTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/CloudDictationTranscriberTests.swift"
+   ],
+   "additions": 2875,
+   "deletions": 76,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82693,
+   "title": "feat(preview): pair live interactive cards, snap shots/videos, and improve tool discoverability",
+   "body": "What:\nAdd side-by-side pairing, snap screenshot/video capture, and entry discovery to 1:1 interactive gallery cards (`bun run gallery:card`), add paired side-by-side card rendering (`pair: [{ path | html, label? }, { path | html, label? }]`) to `cmux.render` and `RenderCard`, and fix the tool-discoverability gaps in `cmux_exec`, agent guidance, `cmux-ui-preview`, and `cmux-rich-output`.\n\nWhy:\nLeo asked for generated 1:1 interactive previews to pair up cleanly as either live side-by-side interactive cards or screenshots/videos that an agent can render in a snap in chat \u2014 and to improve tool findability/identifiability where our tools or prompts fell short:\n1. `bun run gallery:card` (PR #81310) and file-backed `render({ path })` (PR #81325) existed, but were absent from `cmux_exec`'s description, `agent_card`, `prompt_sources`, `cmux-ui-preview`, and `cmux-rich-output`.\n2. `skills/cmux-ui-preview/SKILL.md` had two broken instructions: it told agents to run `cmux browser \"$TAB\" screenshot` (always refused with \"Only a person in cmux can run this action\") and called the screenshot tool `look` instead of `acpmux_look`.\n3. There was no one-command way to discover the right gallery entry for an edited source file (`--for <file>`), pair two variants or Dark vs Light live (`--pair-variants`, `--pair-schemes`, or `render({ pair: [...] })`), or snap a PNG screenshot / H.264 MP4 clip straight from the built card (`--screenshot`, `--video`).\n\nChanges:\n- **1:1 card discovery, pairing & snap capture** (`webviews/scripts/gallery/render-card.ts`, `webviews/scripts/gallery/capture-card.ts`, `webviews/src/gallery/card/runtime.tsx`, `webviews/src/gallery/card/card.css`):\n  - `--list` and `--for <file>[,<file>]` discover matching gallery entries from `covers` and report entry IDs, titles, hosts, and variants (with `--json`).\n  - `--pair-variants <a,b>` and `--pair-schemes` (Dark vs Light) with optional `--labels <a,b>` mount both sides live in a responsive 2-column grid. For `--pair-schemes`, `installScopedPaneRootRebindings()` re-binds `:root`-derived tokens (`--page-*`, `--ds-color-*`, `--ui-*`, `--glass-*`) onto `[data-cmux-card-pane]` so both Dark and Light render natively side-by-side without leaking `@media (prefers-color-scheme)` across panes.\n  - `--screenshot <out.png>` and `--video <out.mp4>` (plus `--viewport WxH`, `--fps N`, `--steps <json>`) serve the built card on ephemeral loopback `http://127.0.0.1:0`, capture via cmux's bundled `cmux-browser-host eval` (no Playwright install needed), and encode H.264 `yuv420p` `+faststart` MP4 via `ffmpeg`.\n- **Paired `RenderCard` in chat** (`cmux-tui/crates/cmux-tui/src/cli/mcp/render_tool.rs`, `webviews/src/agent-session/acpmux/conversation/renderCall.ts`, `RenderCard.tsx`, `conversation.css`):\n  - `render({ pair: [{ path | html, label? }, { path | html, label? }], title?, id? })` validates both pages (up to 1 MiB each), never echoes file HTML back into model context, and renders two sibling sandboxed `cmux-page://cmux.agent/__artifact` iframes side-by-side in one card with optional pane headers (preserving `frame-src 'none'` CSP).\n- **Discoverability & identifiability** (`cmux-tui/crates/cmux-tui/src/cli/mcp/code_mode.rs`, `cmux-tui/crates/acpmux/src/agent_tools/prompt_sources.rs`, `agent_card.rs`, `agent_guidance.rs`, `skills/cmux-ui-preview/SKILL.md`, `cmux-tui/crates/acpmux/skills/cmux-rich-output/SKILL.md`):\n  - Fixed `look` -> `acpmux_look` and replaced person-only `cmux browser ... screenshot` with `browser_repl_eval` (`screenshot(tab)`, `previewProof`, `verifyFlow`) and `gallery:card --screenshot/--video`.\n  - Documented `gallery:card`, `render({ html | path | pair })`, and inline Before/After image/video pairing (including the built-in synchronized video Compare viewer) across MCP descriptions, system card, and skills while staying under `CLAUDE_GUIDANCE` (<=900 B) and `AGENT_GUIDANCE` (<=1500 B) budgets.\n\nDone when:\n- `bun test test/gallery-render-card.test.ts src/agent-session/acpmux/",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82693",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "c4f41539718fb90f56b516e824f1e1b863d6b934",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "area: agents",
+    "risk:normal",
+    "kind:feature"
+   ],
+   "files": [
+    "cmux-tui/crates/acpmux/skills/cmux-rich-output/SKILL.md",
+    "cmux-tui/crates/acpmux/src/agent_card.rs",
+    "cmux-tui/crates/acpmux/src/agent_guidance.rs",
+    "cmux-tui/crates/acpmux/src/agent_tools/prompt_sources.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/mcp/code_mode.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/mcp/render_tool.rs",
+    "skills/cmux-ui-preview/SKILL.md",
+    "webviews/scripts/gallery/capture-card.ts",
+    "webviews/scripts/gallery/render-card.ts",
+    "webviews/src/agent-session/acpmux/conversation/RenderCard.tsx",
+    "webviews/src/agent-session/acpmux/conversation/conversation.css",
+    "webviews/src/agent-session/acpmux/conversation/renderCall.test.ts",
+    "webviews/src/agent-session/acpmux/conversation/renderCall.ts",
+    "webviews/test/gallery-render-card.test.ts"
+   ],
+   "additions": 1309,
+   "deletions": 103,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82301,
+   "title": "Settings: show Claude Code and Codex MCP servers on the Agents page",
+   "body": "Leo: \"try them out in a dev build\". This was tried on a leased warm DEV build; the before and after screenshots are below.\n\n## What broke\n\nThe Phase 1 Settings overhaul (#71825, landed 2026-12-01 10:43Z) added `mcpServers` to `HIDDEN_CATEGORIES` in `webviews/src/pages/settings/categories.ts`. Settings > MCP Servers was the only page that drew `<AgentMcpServers />`, the Claude Code and Codex MCP servers behind Labs `labs.agentCustomization`. With Labs on, those servers now showed nowhere:\n\n- `settings.open {setting: \"agents.mcpServers.enabled\"}` lands on General (`shownSection` falls back to the default category).\n- The synthetic check that walks this page has failed every run since the first Nightly that carried #71825, with `Settings > mcpServers shows no 'cmuxprobe-user-mcp'`.\n\n## Fix\n\n- The agents' MCP servers now sit first in **Settings > Agents > Claude Code & Codex** (`AgentCustomizationCard`), right under the cmux Tools group and above the agents' Settings and Hooks.\n- They are still drawn only with Labs on, and the app still reads and writes the agents' own files.\n- The hidden MCP Servers page no longer renders them.\n- Lucas's decision to hide MCP Servers is left as it is.\n- `agentMcpServers.test.tsx` now renders the card the servers live in, and checks that its MCP section is there.\n\nThe synthetic check is changed separately to open the Agents page.\n\n## Evidence (warm DEV build, Labs on)\n\nBefore (feat-cmux-next): Settings > Agents > Claude Code & Codex has only Settings and Hooks. The agents' MCP servers are not drawn anywhere, and the MCP Servers deep link lands on General.\n\n![before agents mcp](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82301/before-agents-mcp.png)\n\nAfter (this branch, d35faa06, same view): an MCP Servers section opens the card, followed by the Claude Code servers.\n\n![after agents mcp 1](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82301/after-agents-mcp-1.png)\n\n![after agents mcp 2](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82301/after-agents-mcp-2.png)\n\n(The after view is split in two only to leave out the folder-path row.)\n\n## Tests\n\nFleet run at d35faa06: `bunx vp fmt --check`, `bun run typecheck`, `bun test` on the 4 touched settings test files: 25 tests passed.\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-a7cebf14727ec32e3d45)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799758092&installation_model_id=21920&pr_number=82301&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82301&variant=show_it_working&signature=a05ede4e4cddfa1a7a60ef6bea95b1c062d9c88557373f2f1830695fede564fa\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/82301?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes Claude Code and Codex MCP servers disappearing from Settings when the Labs `labs.agentCustomization` flag is on. The Phase 1 Settings overhaul hid Settings > MCP Servers, which was the only page that drew these servers, so with the flag on they showed nowhere.\n\nThe servers now render at the top of Settings > Agents > Claude Code & ",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82301",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "d35faa0618d3f4031b7bed873bbf5d803c7e50b6",
+   "base": "feat-cmux-next",
+   "author": "cmux-agents-lanes",
+   "labels": [
+    "area: settings",
+    "needs a call",
+    "risk:normal",
+    "kind:feature",
+    "harness:claude"
+   ],
+   "files": [
+    "webviews/src/pages/settings/agentMcpServers.test.tsx",
+    "webviews/src/pages/settings/components/AgentCustomizationCard.tsx",
+    "webviews/src/pages/settings/components/AgentMcpServers.tsx",
+    "webviews/src/pages/settings/components/McpServersCard.tsx"
+   ],
+   "additions": 33,
+   "deletions": 16,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83776,
+   "title": "nightly: skip the classic Zig archive for a distinct managed cache",
+   "body": "### Rollout dependency\n\nKeep this draft until the checked-in Nightly helpers include the published versions of [the dual-tree probe](https://github.com/manaflow-ai/cmux-infra/pull/8421), [the archive cache selection](https://github.com/manaflow-ai/cmux-infra/pull/8425), and [the managed probe path](https://github.com/manaflow-ai/cmux-infra/pull/8447#issuecomment-7714523400). The old warm-checkout path can leave helpers pinned in the product tree. Infra publication alone does not establish that the builder runs those bytes.\n\nThe split builders, one-job publisher and hedge share a restore of a classic archive into `~/.cache/zig`. That archive cannot fill a distinct runner cache. On nightly-next skip that provider call when a separate, absolute runner cache directory exists. Keep the existing provider for legacy, same-directory aliases, uncertain paths and RC. Leave the classic key and writer contract intact. Both source trees still use the pinned mirror, Zig verification and blocking notice checks. No signer, feed or credential changes.\n\n### Observed / Not run\n\n* The added workflow test failed on cf49c5475f25 and passed with the change. It executes the probe shell on six paths and checks all four job expansions. Both source-archive checks, 16 Nightly coverage tests, size checks and prepush passed.\n* Replayed the merged probe changes from 41e66ccac586 and b0d8c6ab01c7 with the archive wrapper from 6e7efd727c8a. The actual archive and zig-fetch-all scripts used the real seed tool and a loopback HTTP mirror with two SHA-pinned test tarballs. The provider step was evaluated as a branch. Zig, gitlinks and license validators were fixtures. With a warm managed cache the old scripts fetched 2 tarballs, the combined route fetched 0. Warm legacy also fetched 0. Cold managed fetched 2. Missing NEXT fetched only NEXT even with a full legacy cache. Incomplete legacy retained the provider. Injected license and notice failures each failed the corresponding step. This workflow alone removes only the unused provider call. No live savings claimed.\n* The registry suite flagged existing out-of-order entries in swift.toml on the base. nightly.toml is sorted. Static checks passed 9/10, with the same localization parity failure as on the base. No release or Mac job dispatched.\n\n* Separate tests with the repository's real validators passed at 1038e0b9acd4. These included 21 Ghostty VT notice tests, four link graph tests, the Ghostty license fixture suite, 18 mirror tests and the whole-or-no-archive seeder suite. The four fake-Zig fetch tests passed in an isolated environment after an inherited HTTPS proxy affected their off-CI assertion.\n* Live baseline on [ultra2 XL-3](https://github.com/manaflow-ai/cmux/actions/runs/49396104590/job/152034592595), [XL-2](https://github.com/manaflow-ai/cmux/actions/runs/49397528445/job/152041586326) and [XL-1](https://github.com/manaflow-ai/cmux/actions/runs/49398687440/job/152043891292) skipped the provider already. Their source-archive steps took 10s, 16s and 14s respectively. The provider condition itself would save zero on those three samples.\n\n\n### Combined replay with [the cache-first seeder](https://github.com/manaflow-ai/cmux/pull/83792#issuecomment-7715256566)\n\nI repeated the local HTTP replay using the real 60 package names and tag relationships (40 classic, 43 NEXT, 23 shared), fixture tarballs with matching test SHA256s, and the exact 8d52d3f1f519 and 225b148bf1dc scripts from #83792. HTTP request counts exclude the GitHub provider action, which was evaluated as a branch only.\n\n| Fixture | HTTP GETs | Observed route |\n|---|---:|---|\n| Warm distinct cache, current checked-in helper stack | 60 | Legacy directory selected, both trees fetched |\n| Warm distinct cache, combined changes | 0 | Both trees present |\n| Warm legacy, combined changes | 0 | Both trees present |\n| Both trees cold | 2 | Same .tar.zst requested twice, first call installed 40 and second installed 20 |\n| One NEXT-only package missing | 1 | Sc",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83776",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "1038e0b9acd4e69dfc9d971f61a6690fcc2d2e7b",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "area: build-and-ci",
+    "risk:high"
+   ],
+   "files": [
+    ".github/workflows/ci-guards.yml",
+    ".github/workflows/nightly.yml",
+    "tests/test-execution.d/nightly.toml",
+    "tests/test_nightly_zig_restore.py"
+   ],
+   "additions": 72,
+   "deletions": 2,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83142,
+   "title": "cmux try: one command and /try in the composer, no checkout, no API limit",
+   "body": "<!-- auto-draft: opened by git push at the branch's first push -->\nDraft opened automatically by lane `rescuer-1214-0719-r2` at the first push of `lane/rescue-71809` (goal pr-in-an-hour). Its own `gh pr create` replaces this title and body and marks it ready.\n\n- cmux try: one command and /try in the composer, no checkout, no API limit\n- cmux try: copies.rs owns list/stop/open/share; cmux-next cache root; tests beside their code\n- cmux try: bless the acpmux IR and wire manifest for _acpmux/app_try_run; format tryCommand\n- cmux try: keep try_cmd/tests.rs at its line count\n- cmux try: shorter /try strings; build fallbacks say what happens, not try again\n- cmux try: name the reload-build workflow without a retry-looking paren\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/app-try-anywhere\n- Merge remote-tracking branch 'origin/feat-cmux-next' into HEAD\n- acpmux: move the person-only customize and try runs into requests/person_runs.rs\n- cmux try: refuse an --app path with a newline instead of trimming it to a valid one\n- Merge origin/feat-cmux-next into lane/app-try-anywhere-rebase\n- chore: pre-push fixes (format, generated files)\n- Keep app try checkout helper compatibility\n- Merge branch 'feat-cmux-next' into lane/app-try-anywhere\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/app-try-anywhere\n- fix app try rebuild invocation\n- chore: pre-push fixes (format, generated files)\n- Merge remote-tracking branch 'origin/feat-cmux-next' into lane/rescue-71809\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e528cf0394a1f98e519a)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799836019&installation_model_id=21920&pr_number=83142&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83142&variant=prove_it_works&signature=98ec0b6ac26a1f1aed62bcb86e8800c1b2359183b425504f1b64770cf4daa93d\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83142?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\n`cmux try` is now the one command for trying a PR, branch, or commit, and `/try` in the composer runs the same `cmux try` code on this Mac \u2014 no checkout, no copy of the repo, and no GitHub API limit.\n\n**New Features**\n- A branch or commit with no build of its own runs in a copy beside your cmux, like a PR does: `cmux try <target>` tries it, `cmux try` lists the copies, and `stop`, `open`, `undo`, and `--share` manage them.\n- PR and branch lookup uses the person's `gh` login or `GH_TOKEN`, else git's own transport, so the anonymous API limit (60 reads/hour per address) no longer stops a try.\n- `/try` in the composer sends one allowlisted request to the new `_acpmux/app_try_run` protocol method, which becomes the `cmux try` argv with no shell, person-only.\n- The engine runs from a shared shallow, blobless cache repo (`~/Library/Caches/cmux-next/app-try/repo` by default) that is deleted with the last copy.\n\n<sup>Written for commit d72eda1f74dbb43048017cf80724a8b50332079b. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83142?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83142",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "d72eda1f74dbb43048017cf80724a8b50332079b",
+   "base": "feat-cmux-next",
+   "author": "yap-goblin-9000",
+   "labels": [
+    "area: agents",
+    "area: cli",
+    "risk:high",
+    "harness:codex"
+   ],
+   "files": [
+    "cmux-next-ios/verify/parity-mac.md",
+    "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+    "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+    "cmux-tui/crates/acpmux/src/app_try_run.rs",
+    "cmux-tui/crates/acpmux/src/app_try_run_tests.rs",
+    "cmux-tui/crates/acpmux/src/capabilities.rs",
+    "cmux-tui/crates/acpmux/src/lib.rs",
+    "cmux-tui/crates/acpmux/src/protocol/mod.rs",
+    "cmux-tui/crates/acpmux/src/protocol/params.rs",
+    "cmux-tui/crates/acpmux/src/rpc.rs",
+    "cmux-tui/crates/acpmux/src/server/requests.rs",
+    "cmux-tui/crates/acpmux/src/server/requests/initialize.rs",
+    "cmux-tui/crates/acpmux/src/server/requests/person_runs.rs",
+    "cmux-tui/crates/acpmux/tests/request_stack/arms.rs",
+    "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
+    "cmux-tui/crates/cmux-tui/src/cli.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/copies.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/copies_tests.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/copy.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/live.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/resolve.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/resolve_tests.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/tests.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/github_read.rs",
+    "cmux-tui/crates/cmux-tui/src/cli/github_read_tests.rs",
+    "cmux-tui/crates/cmux-tui/src/localization/app_control.rs",
+    "cmux-tui/crates/cmux-tui/src/localization/app_control/japanese.rs",
+    "cmux-tui/spec/wire/acpmux.json",
+    "docs/cmux-next/hot-reload.md",
+    "schemas/agent-pane/methods.json",
+    "webviews/src/agent-session/acpmux/App.tsx",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/composer.cmuxTryUnavailable.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/composer.cmuxTryUsage.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/composer.slashTry.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/tryCommand.failed.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/tryCommand.running.xcstrings",
+    "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/tryCommand.shareLine.xcstrings",
+    "webviews/src/agent-session/acpmux/cmuxCommands.test.ts",
+    "webviews/src/agent-session/acpmux/cmuxCommands.ts",
+    "webviews/src/agent-session/acpmux/direct.ts",
+    "webviews/src/agent-session/acpmux/newtab/useNewTabCommand.tsx",
+    "webviews/src/agent-session/acpmux/pane/cmuxCommands.ts",
+    "webviews/src/agent-session/acpmux/tryCommand.test.ts",
+    "webviews/src/agent-session/acpmux/tryCommand.ts"
+   ],
+   "additions": 2950,
+   "deletions": 52,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83115,
+   "title": "fix(render): keep replayed cards visible without native endpoint",
+   "body": "## Problem\n\nLeo reported: \u201cbut i still cant see anything here that's rendered!!!\u201d\n\nA replayed `cmux.render` event can arrive without the native render endpoint (gallery snapshots, restored chats, and the development server). The transcript currently drops or hides the card in that state, so the rendered output Leo is looking at is missing.\n\nThis PR is stacked on [#82170](https://github.com/manaflow-ai/cmux/pull/82170). The parent carries the inline render tool flow; this PR keeps the emitted card visible when replay cannot attach a native frame.\n\n## Change\n\n- Keep closed render fences and replayed render rows in the transcript without a `canRender` gate.\n- When no native endpoint exists, preview HTML inline only when the gallery policy allows it.\n- Otherwise show an inert source card with its title, source, and Copy action; scripts never run and no Run action is offered.\n- Carry the render label through `InlinePreview` and keep gallery replacement keyed to the updated render.\n\n## Verification\n\n- Managed exact-head run: job `21ba39ad65c836cbc82162a7`, source `8075ebcab78d36f5e75c00850926f4dac781b320`, `cmux-ci test` on the four focused webview files, exit 0. The parallel pass retried `session-info-gallery-replace.test.tsx` alone; all four files passed on the final attempt. Receipt tree: `abeb65ec078aded5d3bdd5eced0643b5cde7134c`.\n- The image replacement test's first-run contention red reproduces on parent `2262453e5765dcf324fedfb7a31ab7fb411c3f2f`; its render replacement and streaming cases pass.\n\nThe PR remains draft while Leo checks the appearance in a leased DEV build. It is not queued for merge.\n\n\ud83e\udd16 Generated with [Codex](https://openai.com/codex)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-a36dde0e7dd9329c781b)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83115",
+   "state": "open",
+   "merged": false,
+   "draft": true,
+   "head": "8075ebcab78d36f5e75c00850926f4dac781b320",
+   "base": "feat-cmux-next",
+   "author": "cmux-agents-lanes",
+   "labels": [
+    "area: agents",
+    "risk:high",
+    "kind:bug",
+    "harness:codex"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/CEFShim/src/artifact_page.h",
+    "Packages/macOS/CmuxNext/CEFShim/src/cmux_page_path.h",
+    "Packages/macOS/CmuxNext/CEFShim/src/shim_page_scheme.mm",
+    "Packages/macOS/CmuxNext/CEFShim/tests/cmux_page_path_test.cpp",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageProvider.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRenderFrame.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageArtifactFrame.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSchemeHandler.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextPagesTests/PageArtifactFrameTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextPagesTests/PageArtifactsParentTests.swift",
+    "cmux-tui/crates/cmux-tui/src/cli/mcp/render_tool.rs",
+    "release-notes/next/highlights/agent-pages-run-inline-in-own-process.md",
+    "scripts/cmux-next/build-agent-pane-web.sh",
+    "webviews/README.md",
+    "webviews/scripts/gallery/render-card.ts",
+    "webviews/src/agent-session/acpmux/App.tsx",
+    "webviews/src/agent-session/acpmux/conversation/InlinePreview.tsx",
+    "webviews/src/agent-session/acpmux/conversation/Markdown.tsx",
+    "webviews/src/agent-session/acpmux/conversation/RenderCard.tsx",
+    "webviews/src/agent-session/acpmux/conversation/RenderInline.tsx",
+    "webviews/src/agent-session/acpmux/conversation/StreamingThought.gallery.ts",
+    "webviews/src/agent-session/acpmux/conversation/artifactSandbox.ts",
+    "webviews/src/agent-session/acpmux/conversation/moreBelow.ts",
+    "webviews/src/agent-session/acpmux/conversation/outputScrollBox.css",
+    "webviews/src/agent-session/acpmux/conversation/renderBase.ts",
+    "webviews/src/agent-session/acpmux/conversation/renderCall.ts",
+    "webviews/src/agent-session/acpmux/conversation/renderFrame.ts",
+    "webviews/src/agent-session/acpmux/conversation/renderInline.css",
+    "webviews/src/agent-session/acpmux/index.html",
+    "webviews/src/agent-session/acpmux/rows/RenderRow.tsx",
+    "webviews/src/agent-session/acpmux/summary/GalleryDialog.tsx",
+    "webviews/src/agent-session/acpmux/summary/summary.css",
+    "webviews/src/gallery/card/runtime.tsx",
+    "webviews/test/artifact-html.test.tsx",
+    "webviews/test/artifact-native-frame-browser.test.ts",
+    "webviews/test/artifact-panel-sandbox.test.tsx",
+    "webviews/test/artifact-shared-preview.test.tsx",
+    "webviews/test/fixtures/agent-page-csp.txt",
+    "webviews/test/gallery-render-card-browser.test.ts",
+    "webviews/test/gallery-render-card.test.ts",
+    "webviews/test/inline-html-svg-preview.test.tsx",
+    "webviews/test/render-card-actions.test.tsx",
+    "webviews/test/render-fence.test.tsx",
+    "webviews/test/render-tool-open.test.tsx",
+    "webviews/test/render-update.test.tsx",
+    "webviews/test/session-info-gallery-replace.test.tsx"
+   ],
+   "additions": 1109,
+   "deletions": 233,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82674,
+   "title": "cmux-next: read-folder prompt can be screenshotted; floating glass follows the system's by default",
+   "body": "Authorship: opened by the lander GitHub App.\n\nLeo, 2026-12-13:\n\n> and i also want it to be screenshot/screen-recordable. right now i cant even take a picture of it; it's weird, and it's also at a different glass intensity level than my apple settings. it hsould be able to jsut inherit those by default, switchable if desired, but right now it's far more translucent than my system glass\n\nThe prompt is \"<app/agent> wants to read a folder on this Mac\" (`ReadGrantAskPanel`).\n\n## Causes\n1. **No screenshot or recording.** `ReadGrantAskPanel.init` set `sharingType = .none` (`Sources/CmuxNextServer/AddDevice/ReadGrantAskPanel.swift:33`). macOS leaves `.none` windows out of `screencapture`, \u2318\u21e74/5 and recordings.\n2. **Glass unlike the system's.** Every over-apps prompt draws `Glass.makeSurface(.prompt)` (`CmuxDialogCardSurface.swift:27`). Its style sets `veilTakesThemeTint: true` (`SurfaceRole.swift:98-100`), so `OverlaySurfaceView.applyTheme` set the Liquid Glass `tintColor` to the theme tint (`OverlaySurface.swift:377`). On macOS 26 that replaces the system glass look, including the Clear/Tinted setting, with our tinted glass. Before macOS 26 it painted the tint over the blur. The transient material (`Glass+Transient.swift:14`: menus, popovers, toasts and sheets on it) takes the same path.\n\n## Changes\n- **Capture.** The read-folder card keeps the default sharing type. It holds no secret (who is asking, for which folder). Allow still answers only to the person's own HID click (`CmuxDialogPersonClick`), never to a capture, a key, an Accessibility press or a program's click.\n- **Other `.none` windows: all kept.** Each has a real reason, now listed in a test allowlist: the join consent, the Mac Screen approval, cookie-import consent, Computer use \"act as me\", the Passwords reveal sheet, and the invisible agent render windows. No other window changed.\n- **`appearance.matchSystemGlass`** (Settings > Appearance > **Match System Glass**). **On by default.** Any style whose veil takes the theme tint (`.prompt`, `.transient`) now draws:\n  - macOS 26: untinted `NSGlassEffectView` with no theme edge, so the system's Liquid Glass look applies;\n  - before macOS 26: a plain `NSVisualEffectView` `.popover` blur;\n  - under Reduce Transparency: the existing opaque surface.\n  \n  Turning it off restores the theme tint. The agent policy is `settable`.\n\n## Tests\n- `CaptureSharingAllowlistTests` (CmuxNextCompatTests) scans Sources. Every `sharingType = .none` needs an allowlisted reason, and ReadGrantAskPanel must not have one.\n- `ReadGrantAskTests.cardShowsInScreenshotsAndRecordings`.\n- `MatchSystemGlassTests`: on by default; prompt and transient follow the setting; the gray-veiled dialog style is unaffected; with vibrancy, no tint is drawn over the blur.\n\nThe settings exports (`settings-schema.json` and the others) come from the PR autofix.\n\n## Changelog\n\nnone\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-e4f47a636cdc9966c9cd)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799797533&installation_model_id=21920&pr_number=82674&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F82674&variant=prove_it_works&signature=05e958a35d49749e17787e8d53c051ce4d7c4a0e30f0df007f92daf3965cf66b\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-light.svg\"><img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-prove-it-works-v2-dark-3x.png\" width=\"129\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/82674?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smi",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82674",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "4d0b265e535da9f9fd290348525c9d70b4c6906b",
+   "base": "feat-cmux-next",
+   "author": "cmux-agents-ci-watch-5",
+   "labels": [
+    "area: settings",
+    "risk:high",
+    "harness:claude"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/OverlaySurface.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/ReadGrantAskPanel.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/MatchSystemGlassSetting.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsApplier.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ReadGrantAskTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextCompatTests/CaptureSharingAllowlistTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/MatchSystemGlassTests.swift",
+    "schemas/settings/source/agent-policy/appearance.matchSystemGlass.json",
+    "schemas/settings/source/appearance.json",
+    "scripts/cmux-next/prepush-gate.py"
+   ],
+   "additions": 173,
+   "deletions": 8,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [],
+    "pending": [
+     "ci"
+    ],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 83091,
+   "title": "Feed owns and cancels its GitHub settings observation",
+   "body": "The post-first-frame GitHub settings observation was started by AppServices as an unowned task. Replacing the observation or stopping the feed could leave a suspended iterator retaining the old settings. FeedService now owns the subscription, cancels it on replacement, shutdown and owner destruction, and retains the existing post-frame start order and poller policy.\n\nHQ follow-up: manaflow-ai/cmuxterm-hq#57139. Three focused Swift Testing cases exercise the real SettingsController and observation path: replacement before load, replacement after first delivery plus subsequent update and stop, and owner deallocation while following.\n\n### Observed / Not run\n- Checked the three production source blobs at base `c85c98008f56aeef55ce11640e2c79b1df0c816d`; edits are anchored and limited to the feed ownership seam and quit cleanup.\n- Created through the documented HQ ChatGPT/GitHub-only workflow. Native compile, focused `CmuxNextAppTests/FeedGitHubSettingsObservationTests`, exact-head pushed-commit preflight, and isolated launch/quit remain to be observed; no test pass or benchmark claimed. The new tests have not been run on base or head. Normal routed CI first; request a focused fleet receipt if it does not execute this suite.\n- HOLD: keep out of landing until the new native suite and merged-tip compile have actually passed.\n\nSwift-growth: one native observation lifecycle owner and focused tests, no portable policy or visual change.\nVisual: none\nNo capture: lifecycle-only; no visual change.\n\n## Changelog\nnone\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://dashboardbackend.blacksmith.sh/track/run-proof?expires=1799829390&installation_model_id=21920&pr_number=83091&ref=codesmith_pr_footer&repository=manaflow-ai%2Fcmux&return_to=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83091&variant=show_it_working&signature=4555257ddd5c35c7a2d5e983dc56bc3df117ae3759fc95aa7fd24cd099d909f0\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-light.svg\"><img alt=\"Show it working\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png\" width=\"140\" height=\"28\"></picture></a>\n<sup><a href=\"https://app.blacksmith.sh/manaflow-ai/codesmith/cmux/pr/83091?autoLogin=true&ref=codesmith_pr_footer\">Open in [code]smith</a> \u00b7 Need help on this PR? Tag <code>@codesmith-bot</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the GitHub settings observation lifecycle so replacing or stopping the feed can't leave a suspended iterator retaining stale settings.\n\nFeedService now owns the observation, cancels it on replacement, stop, and deinit, and keeps the existing post-frame start order and poller policy. Three new tests cover replacement before load, replacement after delivery with a subsequent update and stop, and owner deallocation.\n\n<sup>Written for commit 91919ac1ddab14e9738fdcfa7df146307513a236. Summary will update on new commits.</sup>\n\n<a href=\"https://cubic.dev/pr/manaflow-ai/cmux/pull/83091?utm_source=github\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img alt=\"View guided diff\" src=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a> <a href=\"https://www.cubic.dev/action/auto-fix/pr/manaflow-ai/cmux/83091?returnTo=https%3A%2F%2Fgithub.com%2Fmanaflow-ai%2Fcmux%2Fpull%2F83091&source=description\" target=\"_blank\" rel=\"noopener noreferrer\" data-no-image-dialog=\"true\"><picture><source media=\"(p",
+   "url": "https://github.com/manaflow-ai/cmux/pull/83091",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "91919ac1ddab14e9738fdcfa7df146307513a236",
+   "base": "feat-cmux-next",
+   "author": "teamleaderleo",
+   "labels": [
+    "hold",
+    "risk:normal"
+   ],
+   "files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppServices+AfterFirstFrame.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/FeedGitHubSettingsObservation.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/FeedService.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/FeedGitHubSettingsObservationTests.swift"
+   ],
+   "additions": 154,
+   "deletions": 7,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  },
+  {
+   "repo": "manaflow-ai/cmux",
+   "number": 82768,
+   "title": "Draw no scroll rail in the relaunch chat copy",
+   "body": "Leo, 2026-12-13: \"the placeholder scroll rail is kinda bad sometimes because it causes doubling ups.. maybe we should justnot have the scrol rail skeleton placeholder drawn\"\n\n## What drew the placeholder, and why it doubled\n\nOn relaunch, the chat's saved copy (`chatSnapshot/`: `capture.ts` clones `#root`, `paint.ts` draws it in a shadow host) carried the thread minimap: its rail and every tick, at the chat's old length. The live page draws its own rail underneath it, and the swap waited on the rail and tick boxes to match (`swapDiff.ts`). Whenever the copy and the live page both showed (a chrome-only copy, a chat that grew since the copy was saved, a swap held past the cap), two tick columns of different lengths drew side by side.\n\n## Change\n\n- `ThreadMinimap.tsx`: the minimap carries `SNAPSHOT_TRANSIENT_ATTRIBUTE`, so `capture.ts` drops it. The copy never has a rail. The `showsChatSnapshot()` branches that drew ticks at once to match the copy are removed. Ticks come only from the live rail, the frame after its first paint, once real positions exist.\n- `swapDiff.ts`: `liveMatchesCopy` no longer compares the rail or tick boxes (the copy has none).\n- New `test/thread-rail-no-copy-rail.test.tsx`: renders a 48-turn chat, captures it, asserts the copy has no minimap and no `data-tick`, then shows that copy beside a live 30-turn chat (the two-columns-of-different-lengths case) and asserts exactly one rail and 30 ticks are drawn across the page and the copy.\n\nThe code is removed, not flagged off.\n\n## Proof\n\n- `cmux-ci test --before HEAD~1`: the new test fails on the base (1 fail of 47) and passes at the head (47 pass). Also covered: `thread-rail-ticks-after-paint` and the `chatSnapshot/` tests.\n- Live, in a `cmux app try` copy of NIGHTLY with a 45-turn chat, relaunched with and without the patch. This short-reply chat did not show the doubling on either side, so the before and after relaunch frames look the same. The test above is the proof for the doubled case.\n\nBefore (base), first frame after relaunch:\n\n![before: relaunch](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82768/before-relaunch.png)\n\nAfter (this PR), first frame after relaunch:\n\n![after: relaunch](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82768/after-relaunch.png)\n\n## Not in this PR\n\nA native picture of the pane (the launch or reload cover) can still show a stale rail. In the try copy above, after a workspace switch the pane kept showing a picture taken at turn 26 while the chat was at turn 45, rail included, and a relaunch showed it for a moment again. That picture comes from the Swift covers (`AgentPaneView+ReloadCover.swift`, hibernation launch images), not the web copy, and needs its own fix.\n\nStale native picture (turn 26 while the chat was at 45):\n\n![stale native picture](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82768/after-open.png)\n\n## Changelog\n\nFixed: A chat reopened after a restart no longer draws a second, stale column of scroll-rail ticks beside the real one\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAgent session: [agent session](https://cmux.com/deeplink/agent?id=aid-735b3ec635c1b75469a5)\n",
+   "url": "https://github.com/manaflow-ai/cmux/pull/82768",
+   "state": "open",
+   "merged": false,
+   "draft": false,
+   "head": "6b1f15429eba54e2002a019665d4407ce9a7eda7",
+   "base": "feat-cmux-next",
+   "author": "cmux-agents-ci-watch-5",
+   "labels": [
+    "area: agents",
+    "hold",
+    "risk:normal",
+    "harness:claude"
+   ],
+   "files": [
+    "webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/test/thread-rail-no-copy-rail.test.tsx"
+   ],
+   "additions": 153,
+   "deletions": 23,
+   "updatedAt": "",
+   "checks": {
+    "passed": 0,
+    "failed": [
+     "ci"
+    ],
+    "pending": [],
+    "read": true
+   }
+  }
+ ],
+ "verdicts": {
+  "83873": {
+   "route": "leo",
+   "held": ""
+  },
+  "83793": {
+   "route": "leo",
+   "held": "HOLD: Draft for UI review. Keep this draft off the landing queue. Notify the UI owner before any merge."
+  },
+  "83758": {
+   "route": "leo",
+   "held": ""
+  },
+  "83750": {
+   "route": "proof",
+   "held": ""
+  },
+  "83627": {
+   "route": "leo",
+   "held": ""
+  },
+  "83626": {
+   "route": "leo",
+   "held": ""
+  },
+  "83612": {
+   "route": "leo",
+   "held": ""
+  },
+  "83343": {
+   "route": "leo",
+   "held": ""
+  },
+  "83606": {
+   "route": "leo",
+   "held": ""
+  },
+  "83403": {
+   "route": "fix",
+   "held": ""
+  },
+  "83290": {
+   "route": "leo",
+   "held": "HOLD: Leo will merge this UI change manually."
+  },
+  "83185": {
+   "route": "leo",
+   "held": ""
+  },
+  "82886": {
+   "route": "leo",
+   "held": ""
+  },
+  "82786": {
+   "route": "leo",
+   "held": ""
+  },
+  "82739": {
+   "route": "leo",
+   "held": ""
+  },
+  "82725": {
+   "route": "leo",
+   "held": ""
+  },
+  "82652": {
+   "route": "leo",
+   "held": ""
+  },
+  "82555": {
+   "route": "leo",
+   "held": ""
+  },
+  "82519": {
+   "route": "leo",
+   "held": ""
+  },
+  "82481": {
+   "route": "leo",
+   "held": ""
+  },
+  "82463": {
+   "route": "leo",
+   "held": ""
+  },
+  "82713": {
+   "route": "leo",
+   "held": ""
+  },
+  "82693": {
+   "route": "leo",
+   "held": ""
+  },
+  "82301": {
+   "route": "leo",
+   "held": "label needs a call"
+  },
+  "83776": {
+   "route": "fix",
+   "held": ""
+  },
+  "83142": {
+   "route": "leo",
+   "held": ""
+  },
+  "83115": {
+   "route": "fix",
+   "held": ""
+  },
+  "82674": {
+   "route": "leo",
+   "held": ""
+  },
+  "83091": {
+   "route": "leo",
+   "held": "label hold; - HOLD: keep out of landing until the new native suite and merged-tip compile have actually passed."
+  },
+  "82768": {
+   "route": "leo",
+   "held": "label hold"
+  }
+ }
+}

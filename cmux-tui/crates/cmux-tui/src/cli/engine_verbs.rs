@@ -13,6 +13,7 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "send",
     "prompt",
     "inbox",
+    "review",
     "team-inbox",
     "new",
     "new-session",
