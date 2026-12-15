@@ -154,8 +154,8 @@ import UIKit
     /// Row tops in the card's preview laid out at the page's size (window points), by row id.
     static func previewRows(_ harness: Harness, store: AgentChatStore, topInset: CGFloat, bottomInset: CGFloat) async -> [String: CGRect] {
         var rows: [String: CGRect] = [:]
-        PreviewRowProbe.report = { id, frame in rows[id] = frame }
-        defer { PreviewRowProbe.report = nil }
+        PreviewRowProbe.report(store) { id, frame in rows[id] = frame }
+        defer { PreviewRowProbe.report(store, nil) }
         harness.show(CardPage(store: store, topInset: topInset, bottomInset: bottomInset))
         await harness.frames(10)
         return rows
