@@ -1551,6 +1551,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
+      - name: Validate read-only Nightly and RC candidate planning
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_prepare_candidate_plan.py
+
       - name: Validate nightly prune Python compatibility
         if: ${{ matrix.group == 'release-tooling' }}
         run: |

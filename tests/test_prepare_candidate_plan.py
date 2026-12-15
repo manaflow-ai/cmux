@@ -28,6 +28,9 @@ class Plans(unittest.TestCase):
             n = len(self.jobs) + 1
             self.jobs.append(dict(name=name, run_attempt=2, id=n, status="completed", conclusion="success",
                                   head_sha=sha, run_id=run))
+            self.jobs[-1]["steps"] = [dict(name=step, conclusion="success") for step in
+                                      ("Notarize app ticket through final DMG", "Verify final DMG artifact",
+                                       "Finish verifying the final DMG")]
             self.data[f"jobs/{n}/logs"] = "".join(f"2026-12-15T17:09:12.145Z {x}\n" for x in log)
 
         job("resolve-nightly-cmux-tui-client", [f"built_sha={'a'*40} tip_sha={sha}"])
@@ -60,6 +63,16 @@ class Plans(unittest.TestCase):
                 self.assertEqual(result["run_id"], run)
                 self.assertFalse(result["publish"])
 
+    def test_nightly_one_job_and_later_r2_upload_require_the_same_attempt(self):
+        self.fixture("nightly-next", legs=("arm64",))
+        self.jobs[1]["name"] = "nightly-next-one"
+        self.jobs[2]["name"] = "nightly-next-variant-from-r2"
+        self.data["jobs/2/logs"], self.data["jobs/3/logs"] = self.data["jobs/3/logs"], self.data["jobs/2/logs"]
+        arm = plan.inspect(self.c, self.read)["lanes"]["arm64"]
+        self.assertEqual((arm["signer"], arm["verifier"], arm["uploader"]), (2, 2, 3))
+        self.jobs[2]["run_attempt"] = 1
+        self.assertEqual(plan.inspect(self.c, self.read)["lanes"]["arm64"]["state"], "rejected")
+
     def test_missing_intel_is_separate_from_matched_arm(self):
         self.fixture(legs=("arm64",))
         lanes = plan.inspect(self.c, self.read)["lanes"]
@@ -67,9 +80,13 @@ class Plans(unittest.TestCase):
         self.assertEqual(lanes["x86_64"]["state"], "unfinished")
 
     def test_mixed_digests_or_attempts_do_not_pass(self):
-        for mismatch in ("zip", "tested", "attempt", "expired", "upload", "source"):
+        for mismatch in ("zip", "tested", "attempt", "expired", "upload", "source", "notary", "verify"):
             with self.subTest(mismatch=mismatch):
                 self.fixture()
+                if mismatch == "notary":
+                    self.jobs[3]["steps"][0]["conclusion"] = "skipped"
+                if mismatch == "verify":
+                    self.jobs[4]["steps"][1]["conclusion"] = "failure"
                 if mismatch == "zip":
                     self.c["artifacts"]["x86_64"]["zip_sha256"] = "f"*64
                 if mismatch == "tested":
