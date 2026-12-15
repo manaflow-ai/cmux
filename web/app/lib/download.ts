@@ -57,11 +57,13 @@ export function macDownloadUrl(
   arch: MacDownloadArch = DEFAULT_MAC_DOWNLOAD_ARCH,
   edition: MacDownloadEdition = "classic",
 ): string {
-  const filename = MAC_DMG_FILENAMES[arch];
   if (edition === "next") {
-    return `${CMUX_RELEASES_URL}/latest/download/${filename}`;
+    // cmux NEXT stable (v2.0.0 on) ships one universal cmux-macos.dmg and no
+    // per-arch DMGs (release.yml on feat-cmux-next). The classic release that is
+    // latest until then has the same file, so this link works across the switch.
+    return `${CMUX_RELEASES_URL}/latest/download/${MAC_DMG_FILENAMES.universal}`;
   }
-  return `${CMUX_RELEASES_URL}/download/${CLASSIC_RELEASE_TAG}/${filename}`;
+  return `${CMUX_RELEASES_URL}/download/${CLASSIC_RELEASE_TAG}/${MAC_DMG_FILENAMES[arch]}`;
 }
 
 export const DOWNLOAD_URL = macDownloadUrl(DEFAULT_MAC_DOWNLOAD_ARCH, "classic");
