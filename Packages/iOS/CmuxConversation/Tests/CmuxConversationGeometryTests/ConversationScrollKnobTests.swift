@@ -2,11 +2,11 @@ import CmuxConversationGeometry
 import CoreGraphics
 import Testing
 
-/// The transcript's scroll indicator shows the reader's place in the whole conversation the
-/// phone knows, not in the window of rows held (`ConversationScrollKnobModel`): it may change
-/// only when the reader scrolls, and when the conversation grows (a page nobody had before, a
-/// new message). A trim of the window's far side and a page of known messages coming back
-/// change nothing in it.
+/// The transcript's scroll indicator shows the reader's place in the conversation as reached
+/// since it opened, not in the window of rows held (`ConversationScrollKnobModel`): it may
+/// change only when the reader scrolls, and when the conversation reached grows (an older page
+/// read for the first time, a new message). A trim of the window's far side and a page of
+/// messages reached before coming back change nothing in it.
 @Suite struct ConversationScrollKnobTests {
     typealias Model = ConversationScrollKnobModel
     typealias Window = ConversationScrollKnobWindow
@@ -248,6 +248,87 @@ import Testing
         }
     }
 
+    // MARK: The conversation as reached
+
+    /// Aziz, 2026-12-14: "in iMessage the indicator shrinks as I Scroll up to show an increased
+    /// scroll capacity. This is what I want ours to be like. I don't want us to prematurely make
+    /// the scroll indicator be a reflection of the list from the very top." The conversation
+    /// opens at its newest page, 5,000 messages long on the server and in the phone's history:
+    /// the bar counts that page and nothing else, so it is long, and at the end of its track.
+    @Test func theConversationOpensCountingItsNewestPageOnly() {
+        var model = Model()
+        let page = Self.window(4951...5000, newest: 5000)
+        model.sync(page)
+        #expect(model.known == 4951...5000)
+        #expect(abs(model.all - page.contentHeight) < 0.0001)
+        let content = page.contentHeight
+        let bar = model.geometry(top: content - Self.screen, bottom: content, track: Self.track).bar
+        // The screen's share of one page, as the system's indicator over the same content.
+        let share = (Self.track - 6) * Self.screen / content
+        #expect(abs(bar.length - share) < 0.0001)
+        #expect(abs(bar.top + bar.length - (Self.track - 3)) < 0.0001)
+        // Longer than the bar of the same screen counted against all 5,000 messages (the
+        // shortest there is): 49.7 pt against 36.
+        var whole = Model()
+        whole.sync(Self.window(1...5000, newest: 5000))
+        let all = whole.window.contentHeight
+        let short = whole.geometry(top: all - Self.screen, bottom: all, track: Self.track).bar
+        #expect(short.length == ConversationScrollKnobGeometry.shortest)
+        #expect(bar.length > short.length + 10)
+    }
+
+    /// Each older page the reader reaches makes the bar shorter, and puts it lower for the same
+    /// row: the sawtooth of the system's indicator over content that grows at its top.
+    @Test func eachOlderPageReachedShortensTheBarAndLowersIt() {
+        var model = Model()
+        var low = 4951
+        model.sync(Self.window(low...5000, newest: 5000))
+        var length = Self.bar(model, at: low).length
+        for _ in 0..<6 {
+            // The reader is at the top of what is held when the page above lands.
+            let reader = Self.bar(model, at: low)
+            #expect(abs(reader.top - 3) < 0.0001)
+            let top = low
+            low -= 50
+            model.sync(Self.window(low...5000, newest: 5000))
+            #expect(model.known == low...5000)
+            let landed = Self.bar(model, at: top)
+            #expect(landed.length < length - 0.01 || landed.length == ConversationScrollKnobGeometry.shortest,
+                    "the page at \(low) left the bar \(landed.length) long, from \(length)")
+            #expect(landed.top > reader.top + 1, "the page at \(low) left the bar at \(landed.top), from \(reader.top)")
+            length = landed.length
+        }
+    }
+
+    /// The window lets its newest side go far up in history, and its oldest side on the way
+    /// back: the conversation reached is what it was, so the bar is no longer and no shorter.
+    @Test func theBarNeverGrowsBackWhenRowsAreLetGo() {
+        var model = Model()
+        // Up 60 pages from the newest one, the window trimmed to 1,500 messages as the store does.
+        var low = 4951
+        model.sync(Self.window(low...5000, newest: 5000))
+        while low > 1951 {
+            low -= 50
+            model.sync(Self.window(low...min(5000, low + 1549), newest: 5000))
+            if low + 1549 < 5000 { model.sync(Self.window(low...(low + 1499), newest: 5000)) }
+        }
+        #expect(model.known == 1951...5000)
+        var reached: CGFloat = 0
+        for seq in 1951...5000 { reached += Self.height(seq) }
+        #expect(abs(model.all - reached) < 0.5)
+        let far = Self.bar(model, at: 2000)
+        // Back at the newest message: the oldest side is gone from memory.
+        model.sync(Self.window(3501...5000, newest: 5000))
+        #expect(model.known == 1951...5000)
+        #expect(abs(model.all - reached) < 0.5)
+        #expect(abs(Self.bar(model, at: 4000).length - far.length) < 0.0001)
+        // And the same row is where it was when the pages come back.
+        model.sync(Self.window(1951...3450, newest: 5000))
+        let again = Self.bar(model, at: 2000)
+        #expect(abs(again.top - far.top) < 0.0001)
+        #expect(abs(again.length - far.length) < 0.0001)
+    }
+
     // MARK: The conversation grows
 
     @Test func aPageNobodyHadGrowsTheConversation() {
@@ -293,13 +374,13 @@ import Testing
         model.sync(Self.window(1...1800, newest: 1800))
         model.sync(Self.window(1...1400, newest: 1800))
         let was = model.geometry(top: 2000, bottom: 2700, track: Self.track)
-        model.know(oldest: nil, newest: 1810)
+        model.know(newest: 1810)
         let now = model.geometry(top: 2000, bottom: 2700, track: Self.track)
         let each = try #require(model.estimate)
         #expect(abs(now.before - was.before) < 0.0001)
         #expect(abs(now.after - was.after - each * 10) < 0.001)
         // Told again, nothing more.
-        model.know(oldest: nil, newest: 1810)
+        model.know(newest: 1810)
         #expect(model.geometry(top: 2000, bottom: 2700, track: Self.track) == now)
     }
 
@@ -387,68 +468,6 @@ import Testing
         #expect(abs(model.all - all + removed) < 0.001)
     }
 
-    // MARK: History the phone holds but this screen has not measured
-
-    @Test func historyFromAnEarlierRunWeighsTheSameBeforeAndAfterItIsMeasured() throws {
-        var model = Model()
-        model.sync(Self.window(4901...5000, newest: 5000))
-        model.know(oldest: 1, newest: nil)
-        #expect(model.known == 1...5000)
-        let each = try #require(model.estimate)
-        var measured: CGFloat = 0
-        for seq in 4901...5000 { measured += Self.height(seq) }
-        #expect(abs(each - measured / 100) < 0.001)
-        #expect(abs(model.all - (measured + each * 4900)) < 0.5)
-        // The reader's place in the rows held is the same row of the whole.
-        let all = model.all
-        var low = 4901
-        var last = Self.bar(model, at: low).top
-        while low > 1 {
-            let reader = Self.bar(model, at: low + 10, into: 5)
-            low = max(1, low - 50)
-            model.sync(Self.window(low...min(5000, low + 1599), newest: 5000))
-            let landed = Self.bar(model, at: low + 60, into: 5)
-            #expect(abs(landed.top - reader.top) < 0.0001, "the page at \(low) moved the bar \(landed.top - reader.top)")
-            #expect(abs(model.all - all) < 0.5, "the conversation changed length at \(low): \(model.all - all)")
-            #expect(model.estimate == each)
-            let now = Self.bar(model, at: low).top
-            #expect(now <= last + 0.0001)
-            last = now
-        }
-        #expect(abs(Self.bar(model, at: 1).top - 3) < 0.0001)
-    }
-
-    @Test func whatAnEarlierRunMeasuredIsUsedForWhatThisOneHasNot() {
-        var stored = ConversationSeqWeights()
-        for seq in 1...5000 { stored[seq] = Self.height(seq) }
-        var model = Model()
-        model.restore(stored, estimate: 123)
-        model.sync(Self.window(4901...5000, newest: 5000))
-        model.know(oldest: 1, newest: nil)
-        var whole: CGFloat = 0
-        for seq in 1...5000 { whole += Self.height(seq) }
-        #expect(abs(model.all - whole) < 0.5)
-        // So the bar moves with the content there as it does where rows are held.
-        model.sync(Self.window(3401...5000, newest: 5000))
-        var exact = Model(kind: .held)
-        exact.sync(Self.window(1...5000, newest: 5000))
-        let ours = Self.bar(model, at: 3500, into: 9)
-        let theirs = Self.bar(exact, at: 3500, into: 9)
-        #expect(abs(ours.top - theirs.top) < 0.01)
-    }
-
-    @Test func aStretchToldBeforeTheFirstLayoutCounts() {
-        var model = Model()
-        model.know(oldest: 200, newest: nil)
-        model.sync(Self.window(901...1000, newest: 1000))
-        #expect(model.known == 200...1000)
-        // The conversation's first message is in the window: nothing is older, whatever was told.
-        var whole = Model()
-        whole.know(oldest: -50, newest: nil)
-        whole.sync(Self.window(1...100, newest: 100))
-        #expect(whole.known == 1...100)
-    }
-
     // MARK: Ends
 
     @Test func pulledPastTheOldestRowHeldTheBarIsSqueezedOnlyAtTheConversationsStart() {
@@ -510,12 +529,12 @@ import Testing
     /// known only by number is measured.
     @Test func replacingAnEstimateWithAMeasureMovesTheBar() {
         var heights = Model(kind: .heights)
-        heights.sync(Self.window(4901...5000, newest: 5000) { _ in 40 })
-        heights.know(oldest: 1, newest: nil)
-        let was = Self.bar(heights, at: 4950).top
-        // The page above is all tall messages.
-        heights.sync(Self.window(4801...5000, newest: 5000) { $0 <= 4900 ? 400 : 40 })
-        #expect(abs(Self.bar(heights, at: 4950).top - was) > 1)
+        heights.sync(Self.window(1...100, newest: 200) { _ in 40 })
+        heights.know(newest: 200)
+        let was = Self.bar(heights, at: 50).top
+        // The messages that arrived below are all tall.
+        heights.sync(Self.window(1...200, newest: 200) { $0 > 100 ? 400 : 40 })
+        #expect(abs(Self.bar(heights, at: 50).top - was) > 1)
     }
 
     /// Padding that takes what leaves and gives what comes back holds through a trim, and is
@@ -526,14 +545,14 @@ import Testing
         let was = Self.bar(extent, at: 1500).top
         extent.sync(Self.window(201...1800, newest: 1800))
         #expect(abs(Self.bar(extent, at: 1500).top - was) < 0.0001)
-        // History known only by number is padded at the mean of the rows held.
+        // Messages known only by number are padded at the mean of the rows held.
         var guess = Model(kind: .extent)
-        guess.sync(Self.window(4901...5000, newest: 5000) { _ in 40 })
-        guess.know(oldest: 4501, newest: nil)
+        guess.sync(Self.window(1...100, newest: 500) { _ in 40 })
+        guess.know(newest: 500)
         let all = guess.all
-        // It was all tall: the padding runs out long before the first message.
-        guess.sync(Self.window(4801...5000, newest: 5000) { $0 <= 4900 ? 400 : 40 })
-        guess.sync(Self.window(4501...5000, newest: 5000) { $0 <= 4900 ? 400 : 40 })
+        // They were all tall: the padding runs out long before the newest message.
+        guess.sync(Self.window(1...200, newest: 500) { $0 > 100 ? 400 : 40 })
+        guess.sync(Self.window(1...500, newest: 500) { $0 > 100 ? 400 : 40 })
         #expect(guess.all - all > 1000)
     }
 
@@ -563,9 +582,5 @@ import Testing
         #expect(weights[4] == nil)
         #expect(weights.count == 1066)
         #expect(weights.tally(5000..<6000).count == 0)
-        // As stored and read back.
-        let copy = ConversationSeqWeights(base: weights.base, values: weights.values)
-        #expect(copy == weights)
-        #expect(abs(copy.tally(-300..<515).sum - weights.tally(-300..<515).sum) < 0.001)
     }
 }
