@@ -5,10 +5,12 @@ import XCTest
 /// and dark, at small, default, large and Accessibility text sizes; the screenshots
 /// (`buddy-<surface>-<look>-<size>`) are the review set:
 ///
-/// - `compose`: the New Workspace panel with New Agent Workspace opened to its agents.
+/// - `compose`: the New Workspace panel with New Agent Chat, and New Agent Workspace opened to its
+///   agents (Claude and Codex draw their own marks).
 /// - `rowmenu`: a workspace row's long-press menu, which lists its tabs by symbol.
 /// - `strip`, `drawer`, `palette`: an agent tab's chip, its tab drawer, and the Command Palette's
-///   tab rows and Ask in New Agent Chat.
+///   tab rows and Ask in New Agent Chat. A Claude or Codex tab draws its agent's logo
+///   (`cmux.agent.claude`, `cmux.agent.codex`); buddy is the mark of an agent without one.
 /// - `feed`: the Feed's "Asked you" caption over an agent's quoted request.
 final class AgentBuddySymbolUITests: XCTestCase {
     private static let sizes = [
@@ -51,11 +53,12 @@ final class AgentBuddySymbolUITests: XCTestCase {
         compose(look, size, category)
     }
 
-    /// The New Workspace panel, New Agent Workspace opened to its agents.
+    /// The New Workspace panel, New Agent Workspace opened to its agents, New Agent Chat (the agent's
+    /// own chat, as a live Mac offers it) above it.
     @MainActor
     private func compose(_ look: String, _ size: String, _ category: String) {
         let app = launch(look, category, environment: ["CMUX_MOBILE_MOCK_STRIP": "1"],
-                         arguments: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access"])
+                         arguments: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access", "-cmux-mobile-agent-chats"])
         defer { app.terminate() }
         let new = app.buttons.matching(identifier: "workspaces.new").firstMatch
         guard new.waitForExistence(timeout: 15) else { return XCTFail("New Workspace button (\(look) \(size))") }

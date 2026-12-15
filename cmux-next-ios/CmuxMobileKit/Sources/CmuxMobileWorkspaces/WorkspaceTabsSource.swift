@@ -607,7 +607,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let session = AgentSessionDirectory.shared.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle ?? tab.subtitle ?? tab.title
             return TabsKitTab(
                 id: tab.id, kind: TabsKitTabKind("agent"), title: session, subtitle: "\(tab.title) · \(workspace.title)",
-                systemImage: tab.isPinned ? "pin.fill" : CmuxSymbol.agent,
+                systemImage: tab.isPinned ? "pin.fill" : tab.systemImage,
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
@@ -620,7 +620,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
-                systemImage: tab.isPinned ? "pin.fill" : "apple.terminal",
+                systemImage: tab.isPinned ? "pin.fill" : tab.systemImage,
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],

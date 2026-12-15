@@ -168,14 +168,7 @@ extension WorkspaceTabsSource {
         return tab.title
     }
 
-    static func symbol(_ tab: WorkspaceTab) -> String {
-        switch tab.kind {
-        case .agent: CmuxSymbol.agent
-        case .terminal: "apple.terminal"
-        case .browser: "globe"
-        case .simulator: "iphone"
-        }
-    }
+    static func symbol(_ tab: WorkspaceTab) -> String { tab.systemImage }
 
     /// Shows `tabID`: here when it is this workspace's, else in its own workspace's page.
     public func go(toTab tabID: String, in workspaceID: String) {
