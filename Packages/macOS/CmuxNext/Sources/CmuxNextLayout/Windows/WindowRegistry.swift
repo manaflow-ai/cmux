@@ -277,13 +277,6 @@ public struct WindowRegistry: Equatable, Sendable {
         run(Action(kind: "gather", id: id, workspaceIds: workspaceIDs, givers: givers))
     }
 
-    /// The windows other than `id` that own one of `workspaceIDs`, once each: the givers of a move of them into `id`.
-    /// Move Workspace to Window gathers with them, so a window that gave its last own workspace closes, also when it
-    /// still lists its space's other workspaces as guests (shared spaces, #44275); a view that owned none stays.
-    public func givers(of workspaceIDs: [String], to id: String) -> [String] {
-        workspaceIDs.compactMap { owner(of: $0) }.reduce(into: []) { if $1 != id, !$0.contains($1) { $0.append($1) } }
-    }
-
     /// Orders each window's workspaces like `live` (the daemons' order); workspaces not in it keep their place after
     /// the ordered ones.
     public mutating func order(like live: [String]) { _ = run(Action(kind: "order", live: live)) }
