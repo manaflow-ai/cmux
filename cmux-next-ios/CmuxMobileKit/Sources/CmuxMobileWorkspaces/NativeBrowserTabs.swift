@@ -197,6 +197,19 @@ public final class NativeBrowserTabs {
         return pieces.count == 2 ? String(pieces[0]) : nil
     }
 
+    /// The Cloud machine the tab of `key` shows, as its Mac's tree lists it (`browser_machine`,
+    /// RFD 0089). Nil for a tab of the Mac itself or one not listed.
+    public static func machine(ofKey key: String, in workspaces: [Workspace]) -> String? {
+        let macID = macID(ofKey: key)
+        let tabID = tab(ofKey: key)
+        for workspace in workspaces where macID == nil || workspace.macID == macID {
+            if let tab = workspace.tabs.first(where: { $0.id == tabID && $0.kind == .browser }) {
+                return tab.machine
+            }
+        }
+        return nil
+    }
+
     /// Whether a Mac's `localhost` pages can open on this iPhone.
     func canForward(macID: String?) -> Bool {
         forwarder != nil && macForwardsLocalhost(macID)

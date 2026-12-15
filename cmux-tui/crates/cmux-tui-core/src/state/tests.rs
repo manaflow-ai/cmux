@@ -1444,6 +1444,7 @@ fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
                 favicon_url: None,
                 profile_id: None,
                 owner: Some("install_mac_a".into()),
+                machine: None,
             },
             None,
         )

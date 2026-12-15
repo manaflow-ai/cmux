@@ -134,6 +134,9 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     public var harness: String?
     /// Browser tabs: the page URL.
     public var url: URL?
+    /// Browser tabs of a Cloud machine (`browser_machine`, RFD 0089): its id, so the phone forwards the
+    /// tab's `localhost` pages through that machine, not the Mac. Nil for a tab of the Mac itself.
+    public var machine: String?
     /// What the tab's agent is doing, when it runs one (an agent tab, or a
     /// terminal running Claude or Codex). Nil when idle or unknown.
     public var agentStatus: AgentStatus?
