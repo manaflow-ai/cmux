@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49547322909",
+  "recorded_at": "2026-12-15T13:24:56Z",
+  "reason": "cmux-tui b97eabb9f014 changes the image's cmux-tui (pinned 6e80603bab54)",
+  "dry_run": false,
+  "cmux_tui": "b97eabb9f0140f23a99988e59da950cd7bdd6b12",
+  "fixes": [
+    {
+      "sha": "5fcc48143218b4b1322eb767d2d2e843aab5d189",
+      "mergedAt": "2026-12-15T04:43:22-08:00",
+      "subject": "Fix Claude browser sign-in when the CLI launcher requires a terminal (#84597)"
+    },
+    {
+      "sha": "3a958d325d5a426ea54e5dd0e1e3fd04276b1373",
+      "mergedAt": "2026-12-15T12:17:39Z",
+      "subject": "fix(cmux-git): a header line that names no path no longer ends the path search (#84487)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T13:24:56Z",
+    "snapshot_id": "sh-68688a4dc45b438196bf2b30e234376d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49547322909): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "76831cae0dda884f75ac8b7b7aeb6495e7357163",
+    "image": "cloud-native-auto-b97eabb9-49547322909-1",
+    "revision": "ci-49547322909-1",
+    "at": "2026-12-15T13:24:56Z"
+  },
+  "rolled_back": false
+}
