@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regression: fish shell integration keeps startup and first-prompt spawns bounded.
 
-Two hot paths slowed down every new cmux fish terminal before the first prompt:
+Three hot paths slowed down every new cmux fish terminal before the first prompt:
 
 1. `_cmux_private_dirs` spawned `/usr/bin/find` two or three times for every
    ancestor of each checked directory (and again for the resolved realpath
@@ -13,7 +13,14 @@ Two hot paths slowed down every new cmux fish terminal before the first prompt:
 2. `_cmux_tmux_publish_cmux_environment` spawned one `tmux set-environment`
    process per `CMUX_*` variable (~20+ sequential spawns) on the first prompt
    whenever a default tmux server socket existed. It now batches all
-   `set-environment -g` / `-gu` commands into a single `tmux` invocation.
+   `set-environment -g` / `-gu` commands into a single `tmux` invocation, and
+   uses fish's builtin `$EUID` instead of spawning `id -u`.
+3. `_cmux_send_bg` ran `_cmux_send "$payload" ... &`, but fish cannot fork a
+   shell function so `&` ran synchronously in the foreground — blocking the
+   first prompt on 4 sequential `nc -w 1 -U` calls (up to 4s if cmux stalls).
+   It now backgrounds the external socket-send pipeline directly and disowns
+   it, and `_cmux_prompt` passes its timestamp into `_cmux_ports_kick` instead
+   of spawning `date +%s` twice.
 """
 
 from __future__ import annotations
@@ -24,6 +31,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 
@@ -417,6 +426,161 @@ _cmux_tmux_publish_cmux_environment
     return failures
 
 
+def check_first_prompt_send_bg_and_spawns(fish: str, root: Path) -> list[str]:
+    """First `_cmux_prompt` must not block on `_cmux_send_bg` or spawn redundant `id`/`date`."""
+    if not os.path.exists("/usr/bin/nc"):
+        return []
+
+    root.mkdir()
+    failures: list[str] = []
+
+    home = root / "home"
+    home.mkdir(mode=0o700)
+    tmpdir = root / "tmp"
+    tmpdir.mkdir()
+    tmpdir.chmod(0o1777)
+    sock_path = root / "slow-cmux.sock"
+    cap = "budget-test-cap"
+
+    # Each accepted connection sleeps 0.35s before reading and replying OK.
+    # Four sequential synchronous sends would block for >= 1.4s; true
+    # background pipelines return immediately while all 4 still deliver.
+    stall_s = 0.35
+    received: list[str] = []
+    lock = threading.Lock()
+    stop = threading.Event()
+    ready = threading.Event()
+    handlers: list[threading.Thread] = []
+
+    def handle_conn(conn: socket.socket) -> None:
+        try:
+            with conn:
+                conn.settimeout(2.0)
+                time.sleep(stall_s)
+                buf = bytearray()
+                while b"\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                line = buf.partition(b"\n")[0].decode("utf-8", errors="replace")
+                with lock:
+                    received.append(line)
+                conn.sendall(b"OK\n")
+        except OSError:
+            pass
+
+    def serve() -> None:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+            srv.bind(str(sock_path))
+            srv.listen(16)
+            srv.settimeout(0.1)
+            ready.set()
+            deadline = time.monotonic() + 5.0
+            while not stop.is_set() and time.monotonic() < deadline:
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                t = threading.Thread(target=handle_conn, args=(conn,), daemon=True)
+                t.start()
+                handlers.append(t)
+
+    server_thread = threading.Thread(target=serve, daemon=True)
+    server_thread.start()
+    if not ready.wait(timeout=2.0):
+        return ["send-bg: slow unix socket listener did not start"]
+
+    env = base_env(home, tmpdir, make_fake_bundle(root))
+    env.update(
+        {
+            "CMUX_PANEL_ID": "panel-bg-test",
+            "CMUX_SOCKET_CAPABILITY": cap,
+            "CMUX_SOCKET_PATH": str(sock_path),
+            "CMUX_TAB_ID": "tab-bg-test",
+            "CMUX_TERMINAL_LIFECYCLE_ID": "lifecycle-bg-test",
+            "TMUX_TMPDIR": str(tmpdir),
+        }
+    )
+    script = f"""
+source "{FISH_INTEGRATION}"
+function tmux
+    return 0
+end
+set -g _CMUX_TTY_NAME ttys-budget
+set -g fish_trace 1
+_cmux_prompt
+set -e fish_trace
+printf "PWD_SENT=%s\\n" "$_CMUX_PWD_LAST_PWD"
+"""
+    t0 = time.monotonic()
+    result = run_fish(fish, script, env)
+    elapsed = time.monotonic() - t0
+
+    # Wait for backgrounded nc processes to finish delivering against the 0.35s stall.
+    wait_deadline = time.monotonic() + 3.0
+    while time.monotonic() < wait_deadline:
+        with lock:
+            if len(received) >= 4:
+                break
+        time.sleep(0.05)
+    stop.set()
+    server_thread.join(timeout=2.0)
+    for t in handlers:
+        t.join(timeout=1.0)
+
+    if result.returncode != 0:
+        return [f"send-bg: fish exited {result.returncode}: {result.stderr[-1000:]}"]
+
+    # Four stalled sends take >= 1.4s if synchronous; allow 1.0s headroom for busy CI.
+    if elapsed >= 1.0:
+        failures.append(
+            f"send-bg: first `_cmux_prompt` blocked for {elapsed:.2f}s against a "
+            f"{stall_s:.2f}s-stalled socket (expected < 1.0s; `_cmux_send_bg` ran synchronously)"
+        )
+
+    if "PWD_SENT=" not in result.stdout or result.stdout.strip().endswith("PWD_SENT="):
+        failures.append(f"send-bg: `_CMUX_PWD_LAST_PWD` was not updated:\n{result.stdout}")
+
+    with lock:
+        delivered = list(received)
+    expected_prefixes = (
+        f"_cmux_capability_v1 {cap} report_tty ttys-budget ",
+        f"_cmux_capability_v1 {cap} report_shell_state prompt ",
+        f"_cmux_capability_v1 {cap} report_pwd ",
+        f"_cmux_capability_v1 {cap} ports_kick ",
+    )
+    for prefix in expected_prefixes:
+        if not any(msg.startswith(prefix) for msg in delivered):
+            failures.append(
+                f"send-bg: missing delivered message starting with {prefix!r}; got:\n  "
+                + "\n  ".join(delivered)
+            )
+
+    # Trace check on `_cmux_prompt`: no `id` spawn (use $EUID) and at most 1 `date` spawn.
+    id_spawns = 0
+    date_spawns = 0
+    for line in result.stderr.splitlines():
+        stripped = line.lstrip("-")
+        if not stripped.startswith("> "):
+            continue
+        cmd = stripped[2:].lstrip().split(" ", 1)[0]
+        if cmd in ("id", "/usr/bin/id"):
+            id_spawns += 1
+        elif cmd in ("date", "/bin/date", "/usr/bin/date"):
+            date_spawns += 1
+    if id_spawns > 0:
+        failures.append(f"first-prompt: spawned `id` {id_spawns} time(s); use builtin $EUID")
+    if date_spawns > 1:
+        failures.append(
+            f"first-prompt: spawned `date` {date_spawns} times (budget 1); reuse timestamp in `_cmux_ports_kick`"
+        )
+
+    return failures
+
+
 def main() -> int:
     fish = find_fish()
     previous_umask = os.umask(0o022)
@@ -429,6 +593,7 @@ def main() -> int:
             failures.extend(check_private_dir_spawn_budget(fish, base / "budget"))
             failures.extend(check_private_dir_rules(fish, base / "rules"))
             failures.extend(check_tmux_publish_is_batched(fish, base / "tmux"))
+            failures.extend(check_first_prompt_send_bg_and_spawns(fish, base / "prompt"))
     finally:
         os.umask(previous_umask)
 
@@ -438,7 +603,10 @@ def main() -> int:
             print(f"- {failure}", file=sys.stderr)
         return 1
 
-    print("PASS: fish private-dir checks use bounded spawns, match find rules, and batch tmux publish")
+    print(
+        "PASS: fish private-dir checks use bounded spawns, match find rules, "
+        "batch tmux publish, and background first-prompt socket sends"
+    )
     return 0
 
 
