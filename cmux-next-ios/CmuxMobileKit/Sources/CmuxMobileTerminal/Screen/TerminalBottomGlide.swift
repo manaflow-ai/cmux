@@ -105,6 +105,7 @@ final class BottomGlide {
         startTime = time
     }
 
+    // perf-hot: 0.1ms ios-terminal-scroll (every display frame of Jump to bottom's glide)
     @objc private func step(_ link: CADisplayLink) {
         guard let scrollView else { return finish() }
         if let entry = waitingFor {

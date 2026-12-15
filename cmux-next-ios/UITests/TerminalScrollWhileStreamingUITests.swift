@@ -138,7 +138,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
             }
             if key.hasPrefix("following") {
-                XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(stats["followBackMaxPt"] ?? "-") pt)")
+                XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(stats["followBackMaxPt"] ?? "-") pt): \(scroll["followBack"] ?? "-")")
             }
         }
     }
@@ -198,7 +198,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
             }
             // A page that follows only goes down (where rows stay: at the scrollback's limit the rows renumber).
             if rowsStay, key.hasPrefix("following") {
-                XCTAssertEqual(phase["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(phase["followBackMaxPt"] ?? "-") pt)")
+                XCTAssertEqual(phase["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(phase["followBackMaxPt"] ?? "-") pt): \(scroll["followBack"] ?? "-")")
             }
         }
         // The scrollback checks ran on real rows.

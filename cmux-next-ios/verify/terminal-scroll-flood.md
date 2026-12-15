@@ -1,0 +1,121 @@
+# Scrolling a terminal while an agent streams into it
+
+Aziz, 2026-12-14: scrolling a terminal page lags and hitches while the agent in it (not a
+full-screen app) writes a lot. This page says how that is measured, what was wrong, and what
+is still open.
+
+## How it is measured
+
+`TerminalFloodBench` (`-CmuxMobileFloodBench`, DEBUG and Demo builds) shows one terminal fed by
+a fake Mac inside the app. `-CmuxMobileFloodBenchScroll script` adds a person who scrolls:
+
+| Step (under the flood, then again after it) | What it is |
+| --- | --- |
+| nudge up | a short drag up, then rest on those rows for 1.5 s |
+| slow fling up, fling up, fast fling up | decelerating scrolls at 900, 3,500 and 7,000 pt/s |
+| fling down | 2,500 pt/s toward the end |
+| jump to bottom | the Jump to bottom pill, after each of the above |
+
+`-CmuxMobileFloodBenchScroll touch` leaves the scrolling to a UI test's real finger
+(`XCUICoordinate` drags through UIScrollView's own pan and deceleration).
+
+Workloads:
+
+| Case | Launch arguments | What it is |
+| --- | --- | --- |
+| busy agent | `-CmuxMobileFloodBenchMode agent -CmuxMobileFloodBenchAgentLines 6 -CmuxMobileFloodBenchAgentHz 60` | Claude Code's screen: the live area erased and redrawn 60 times a second, 6 lines of tool output above it each time (360 rows a second) |
+| long session | the same plus `-CmuxMobileFloodBenchPrefillRows 14000` | the same agent with its scrollback at Ghostty's limit (8 MiB, about 11,600 rows): old rows are pruned a page at a time while it streams |
+| `cat` | `-CmuxMobileFloodBenchMode rate -CmuxMobileFloodBenchMbps 10` | 10 Mbit/s of 999-column lines: about 290 rows per display frame, the scrollback replaced every second |
+
+`TerminalScrollProbe` looks at the page once per display frame, right before Core Animation
+commits it, and files the frame under the page's state (`following`, `reading`, `interacting`),
+with `+flood` while output arrives:
+
+| Number | Meaning | Gate |
+| --- | --- | --- |
+| `blankFrames` | the band a person reads shows a row's height or more of background where the document has rows | 0 |
+| `misplacedFrames` | scrollback rows never change, so a row's pixels must be the ones first seen for it; a frame placed at the wrong rows, or drawn for another viewport, shows others | 0 (agent cases) |
+| `readerMovedFrames` | while the page rests on rows the person scrolled to, they moved on screen | 0 |
+| `followBackFrames` | a following page went back up by more than a row and a half | 0 (agent cases) |
+| `unexpectedSteps` | a gesture left the page in the wrong state (a fling up must end `reading`, Jump to bottom `following`) | 0 |
+| `restBelowBottomPt` | how far the page rests from the last row once the output stopped | ≤ 0.5 |
+| `hitchMsPerS`, `intervalP99ms`, `intervalMaxms` | display link intervals over 1.5 frames, as milliseconds lost per second | reported |
+| `processCPUmsPerS`, `mainCPUmsPerS` | CPU of the whole app and of the main thread | reported |
+
+The gates are counts, so they are the same on a loaded simulator host and on a phone. Frame
+times are not: a simulator has no 120 Hz display and shares its host, so hitch numbers are
+reported, never asserted (CLAUDE.md, performance never blocks).
+
+Run it:
+
+```sh
+# simulator, with a recording
+cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
+  --arg test --arg ui=TerminalScrollWhileStreamingUITests --arg video
+# the numbers as a bench (reads the step's evidence.zip)
+scripts/bench/cmux-bench ios-terminal-scroll --import artifacts/ios-sim/evidence.zip --no-ledger
+# a phone: launch the tagged build with the arguments above plus
+# -CmuxMobileFloodBenchScrollNoRows (frame times only), then read Documents/flood-bench.json
+```
+
+FlowSuite flow: `terminal-scroll-while-streaming`.
+
+## What was wrong
+
+### Jump to bottom showed blank rows above the composer
+
+Before, with the busy agent, every Jump to bottom ended on frames whose last rows were the
+page's background: 4 to 9 blank frames per run on the simulator (3 taps), and 16 to 21 with
+`cat`. Nothing else was wrong in the agent case: no misplaced frame in about 47,000 row
+comparisons per run, no reader's row moved, every gesture ended in the right state.
+
+Two causes, both the same fact: while output streams, the page knows rows a display frame or
+more before the frame that draws them is on screen.
+
+1. **The glide aimed at the document's end.** `BottomGlide` eased the offset to
+   `maxOffsetY`, which the output path grows as bytes are parsed. The frame that draws those
+   rows comes a frame later, so the last steps of the glide ran past the surface's last row.
+   Now a step goes no lower than the frame on screen reaches (`frameReach`,
+   `BottomGlide.stepOffset`), and the glide's end follows the bottom the way output does: the
+   page moves with the frame that draws the rows. From far up, the glide also enters in the
+   transaction of the frame it waited for (`framePlaced`), not a display tick later.
+
+2. **The end was asked for by a row number that was already stale.** Near the end,
+   `updateViewport` asked Ghostty for row `total - surfaceRows`. Ghostty reads a row at or
+   below its active area's top as "the active area", and anything above it as a row to pin.
+   With rows arriving between the page's count and the request, the same request was the
+   active area one time and a pin a few rows above it the next. The frames alternated, and
+   each pinned frame moved the surface back up under a page that had already gone down to the
+   one before it:
+
+   ```
+   place 4542>4560   off=72770.7 reach=72844   (active area)
+   place 4560>4554   off=72770.7 reach=72748   BLANK (pinned 6 rows up)
+   place 4554>4573   off=73021.7 reach=73052   (active area)
+   ```
+
+   Now a page that follows, or glides to the bottom, asks for the newest rows by name
+   (`TerminalSurfaceView.scrollToNewestRows`: a row no scrollback holds). A reader resting
+   near the end still asks for its row.
+
+### Not found on the simulator
+
+- No scroll offset fighting auto-follow: a reader's rows never moved (0 of about 16,000
+  frames checked per run), and a drag or a fling is never touched by `applyScroll`.
+- No relayout or redraw of the grid on the main thread per chunk: with the frame log on, the
+  main thread's work per frame under the agent's flood is p95 1.2 ms while a finger or a fling
+  owns the page, 0.3 ms while reading, 2.6 ms while following (the row read that places each
+  frame, 1.1 ms p95). Output batches are coalesced to one per display frame.
+
+## Open
+
+- **120 Hz on a phone.** The simulator cannot show a ProMotion hitch. One thing to check
+  there: Ghostty redraws and presents a frame for every output wake, also while the viewport
+  is parked in the scrollback and nothing in it changed (`present-known.reading+flood` is one
+  present per display frame). That costs GPU and a main-thread hop per frame for an identical
+  picture; the fix would be in the renderer (skip the present when no row in the viewport was
+  rebuilt), which means a GhosttyNextKit change and a pin move.
+- **`cat` at 10 Mbit/s.** At about 290 new rows per display frame with the scrollback at its
+  limit, a page of rows is pruned every other frame and consecutive frames share no row, so a
+  frame cannot be placed by its pixels and Jump to bottom still shows single blank frames
+  (8 in a run, from 16 to 21). The agent's case does not go there.

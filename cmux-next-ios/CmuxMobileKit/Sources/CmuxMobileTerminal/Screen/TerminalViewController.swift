@@ -352,9 +352,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probe.count(name, phase: probePhase)
     }
 
-    /// How the frames since the last sample were placed, and the samples still described after a glide.
+    /// How the frames since the last sample were placed.
     private var placeDebug = ""
-    private var glideTraceFrames = 0
 
     private var probePhase: TerminalScrollProbe.Phase {
         switch scroll.state {
@@ -385,12 +384,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             immutableBelow: max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows)), blank: legibleRowsBlank,
             signatures: skip || band.isEmpty || !readRows ? nil
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
-        if glide != nil || glideTraceFrames > 0 {
-            glideTraceFrames = glide != nil ? 6 : glideTraceFrames - 1
-            sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ presents=%d place=%@",
+        // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
+        if readRows {
+            sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
                                  scrollbar.offset, scrollbar.total, viewportTop, surface.frame.maxY, frameReach,
                                  scrollView.contentInset.bottom, bottomStack.frame.minY,
-                                 glide.map { $0.pendingEntry != nil ? "wait" : "run" } ?? "-", surface.presents, placeDebug)
+                                 glide.map { $0.pendingEntry != nil ? "wait" : "run" } ?? "-", followAwaitsPresent ? "y" : "n",
+                                 surface.presents, placeDebug)
             placeDebug = ""
         }
         return sample
@@ -2844,6 +2844,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// frame's viewport is read from its pixels: its cell rows are matched
     /// against the previous frame's rows for the candidate shifts (none, the
     /// last report, the last request), and the best match places it.
+    // perf-hot: 3ms ios-terminal-scroll (every presented frame: one per display frame while output streams)
     private func surfacePresented() {
         latencyMeter.framePresented()
         #if DEBUG
@@ -2895,7 +2896,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 let result = match.match(previous: previous, current: rows)
                 top = result.top
                 #if DEBUG
-                if glide != nil { presentDebug = result.matched ? "m" : "u" }
+                if TerminalScrollProbe.shared != nil { presentDebug = result.matched ? "m" : "u" }
                 #endif
                 #if DEBUG
                 if !result.matched, top != presentedTop, TerminalFrameLog.isEnabled {
@@ -2919,7 +2920,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         #endif
         #if DEBUG
-        if glide != nil { placeDebug += " \(presentedTop)>\(placesFromReport ? scrollbar.offset : top)\(presentDebug.isEmpty ? "" : "(\(presentDebug))")" }
+        if TerminalScrollProbe.shared != nil, placeDebug.count < 200 { placeDebug += " \(presentedTop)>\(placesFromReport ? scrollbar.offset : top)\(presentDebug.isEmpty ? "" : "(\(presentDebug))")" }
         #endif
         place(atRow: placesFromReport ? scrollbar.offset : top)
         // Jump to bottom from far up waits for this frame: the page moves to it in the same

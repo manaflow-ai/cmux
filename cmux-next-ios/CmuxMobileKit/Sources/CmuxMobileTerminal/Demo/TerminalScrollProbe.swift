@@ -113,8 +113,12 @@ public final class TerminalScrollProbe {
     private var bounds: [Int] = []
     private static let boundLag = 30
     private var lastReading: (row: Int, y: CGFloat)?
-    /// The absolute row at the bottom of the band a person reads, in the last frame.
-    private var lastBottomRow: Double?
+    /// The absolute row at the page's top edge in the last frame, and that frame as text.
+    private var lastTopRow: Double?
+    private var lastFrame = ""
+    private var followBackLog: [String] = []
+    /// Frames in which a following page was more than 20 rows above the newest row.
+    private var followLagLog: [String] = []
     private var misplacedLog: [String] = []
     private var blankLog: [String] = []
     private var hitchLog: [String] = []
@@ -168,7 +172,7 @@ public final class TerminalScrollProbe {
         known = moved
         bounds = bounds.map { $0 + rows }
         if let reading = lastReading { lastReading = (reading.row + rows, reading.y) }
-        if let row = lastBottomRow { lastBottomRow = row + Double(rows) }
+        if let row = lastTopRow { lastTopRow = row + Double(rows) }
     }
 
     /// The mirror was reset and replayed: no row is the one it was.
@@ -176,7 +180,7 @@ public final class TerminalScrollProbe {
         known.removeAll(keepingCapacity: true)
         bounds.removeAll(keepingCapacity: true)
         lastReading = nil
-        lastBottomRow = nil
+        lastTopRow = nil
     }
 
     private func tick(_ tick: FrameClock.Tick) {
@@ -196,7 +200,7 @@ public final class TerminalScrollProbe {
         }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
-            lastBottomRow = nil
+            lastTopRow = nil
             lastCPU = nil
             return
         }
@@ -257,14 +261,21 @@ public final class TerminalScrollProbe {
         if sample.phase == .following {
             bucket.followLagRows.append(Double(max(0, sample.bottomY - sample.offsetY) / sample.cellHeight))
         }
-        // A page that follows only goes down: the row above the composer is the last one's or a newer one
+        // A page that follows only goes down: its top edge is on the last frame's row or a newer one
         // (a Jump to bottom that ended short of the newest rows went back up by the composer's height).
-        let bottomRow = Double(sample.presentedTop) + Double((sample.legibleBottom - sample.surfaceMinY) / sample.cellHeight)
-        if sample.phase == .following, let lastBottomRow, lastBottomRow - bottomRow > 1.5 {
+        let topRow = Double(sample.presentedTop) + Double((sample.offsetY - sample.surfaceMinY) / sample.cellHeight)
+        let frameText = String(format: "%@ [%@] off=%.1f bottom=%.1f band=%.0f top=%d %@", key, step, sample.offsetY, sample.bottomY,
+                               sample.legibleBottom - sample.legibleTop, sample.presentedTop, sample.note)
+        if sample.phase == .following, let lastTopRow, lastTopRow - topRow > 1.5 {
             bucket.followBack += 1
-            bucket.followBackMaxPt = max(bucket.followBackMaxPt, (lastBottomRow - bottomRow) * Double(sample.cellHeight))
+            bucket.followBackMaxPt = max(bucket.followBackMaxPt, (lastTopRow - topRow) * Double(sample.cellHeight))
+            if followBackLog.count < 12 { followBackLog.append(lastFrame + " => " + frameText) }
         }
-        lastBottomRow = bottomRow
+        if sample.phase == .following, sample.bottomY - sample.offsetY > 20 * sample.cellHeight, followLagLog.count < 40 {
+            followLagLog.append(frameText)
+        }
+        lastTopRow = topRow
+        lastFrame = frameText
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
         // ago may still show a newer row as it was before its last write.
         bounds.append(sample.immutableBelow)
@@ -385,7 +396,8 @@ public final class TerminalScrollProbe {
             ] as [String: Any]
         }
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
-                "hitched": hitchLog, "trace": traceLog]
+                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
+                "followLag": followLagLog]
     }
 }
 #endif

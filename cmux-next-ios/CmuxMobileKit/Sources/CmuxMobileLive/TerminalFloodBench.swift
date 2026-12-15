@@ -164,15 +164,18 @@ final class TerminalFloodBench {
         // A person who scrolls is not typing: a key brings the prompt back.
         let focuses = agent && scrollMode == nil && !CommandLine.arguments.contains("-CmuxMobileFloodBenchNoFocus")
         if focuses { model.benchFocusTerminal() }
-        // A long session's history first: the run starts once Ghostty has parsed all of it.
+        try? await clock.sleep(for: .seconds(2))
+        // A long session's history, once the phone's size claim and its replay are done (output
+        // sent before the replay is replaced by it): the run starts when Ghostty has parsed it all.
         let prefill = UserDefaults.standard.integer(forKey: "CmuxMobileFloodBenchPrefillRows")
         if agent, prefill > 0 {
-            daemon.prefill(rows: prefill)
-            probe.timeDrain(until: daemon.emittedTotal + 2, since: CACurrentMediaTime())
-            while probe.take().drainMs == nil { try? await clock.sleep(for: .milliseconds(50)) }
-            log("prefilled \(prefill) rows (\(daemon.emittedTotal / 1024) KB)")
+            let before = probe.take().processed
+            let bytes = daemon.prefill(rows: prefill)
+            let deadline = clock.now + .seconds(60)
+            while probe.take().processed - before < bytes, clock.now < deadline { try? await clock.sleep(for: .milliseconds(50)) }
+            log("prefilled \(prefill) rows: \(probe.take().processed - before) of \(bytes) bytes parsed")
+            try? await clock.sleep(for: .seconds(1))
         }
-        try? await clock.sleep(for: .seconds(2))
         sampler.start()
         let keys = KeystrokeTimer(probe: probe, every: agent ? .milliseconds(125) : .milliseconds(200)) { [weak self] in
             guard let self else { return }
@@ -612,17 +615,23 @@ final class FloodDaemon: @unchecked Sendable {
     }
 
     /// A long session's history: `rows` lines of the agent's tool output, as fast as the phone reads them.
-    func prefill(rows: Int) {
-        guard agentLiveRows > 0 else { return }
+    /// Returns the bytes it sent.
+    @discardableResult
+    func prefill(rows: Int) -> Int {
+        guard agentLiveRows > 0 else { return 0 }
         var left = rows
+        var bytes = 0
         while left > 0 {
             let batch = min(left, 400)
             left -= batch
             agentLock.withLock {
                 agentScreen.write(lines: batch)
-                main.push([output(Data(agentScreen.redraw(rows: agentLiveRows).utf8))])
+                let render = Data(agentScreen.redraw(rows: agentLiveRows).utf8)
+                bytes += render.count
+                main.push([output(render)])
             }
         }
+        return bytes
     }
 
     func startFlood() {
