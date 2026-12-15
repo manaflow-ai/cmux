@@ -107,8 +107,11 @@ final class DiagnosticsOnboardingUITests: XCTestCase {
         XCTAssertTrue(share(app).waitForExistence(timeout: 30), "the question\n\(app.debugDescription)")
         app.terminate()
 
-        app = launch(Self.firstRun + ["-cmux-mobile-setup-step", "diagnostics"], forget: false)
-        XCTAssertTrue(share(app).waitForExistence(timeout: 30), "asked again: nothing was stored\n\(app.debugDescription)")
+        // A plain first run, not the page by name: it shows only because no choice is stored.
+        app = launch(Self.firstRun, forget: false)
+        app.passFirstRunSetup()
+        XCTAssertTrue(share(app).waitForExistence(timeout: 20), "asked again: nothing was stored\n\(app.debugDescription)")
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "setup waits for an answer")
         capture(app, "asked-again-unanswered")
         app.terminate()
     }

@@ -125,7 +125,7 @@ private struct DiagnosticsFactRow: View {
 /// The question's words, from this module's catalog (nine languages).
 enum DiagnosticsOptInCopy {
     /// The catalog's bundle.
-    static let bundle = Bundle.module
+    static var bundle: Bundle { .module }
 
     static var title: String {
         String(localized: "onboarding.diagnostics.title", defaultValue: "Help improve cmux?", bundle: .module)

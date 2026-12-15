@@ -75,7 +75,8 @@ import Testing
         let suite = "DiagnosticsStepTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        await confirmation { changed in
+        // At least once: other suites store choices on the same center while this runs.
+        await confirmation(expectedCount: 1...) { changed in
             let token = NotificationCenter.default.addObserver(forName: TelemetryPreference.didChange, object: nil, queue: nil) { _ in changed() }
             DiagnosticsStep.store(shares: false, defaults: defaults)
             NotificationCenter.default.removeObserver(token)
