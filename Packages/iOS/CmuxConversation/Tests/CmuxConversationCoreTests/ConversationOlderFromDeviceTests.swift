@@ -143,6 +143,50 @@ import Testing
         #expect(!changes.contains { if case .live = $0 { return true } else { return false } })
     }
 
+    /// The device's history keeps no bytes (`ConversationHistoryDatabase.stored`), so a video
+    /// lands from it without its poster and the server's copy of the page is what brings it.
+    /// Before, that copy was dropped because nothing the history stores differed, and the
+    /// video kept its placeholder (kit test `ChiefDevicePageRefreshTests`, 2026-12-14: five
+    /// videos a page, no poster shown).
+    @Test func aPosterTheServersCopyBringsShowsThoughNothingStoredDiffers() async throws {
+        let cache = ConversationTranscriptCache(directory: Self.directory())
+        defer { cache.removeAll() }
+        let backend = ScriptedBackend(total: 400)
+        let poster = Data(repeating: 7, count: 64), picture = Data(repeating: 9, count: 64)
+        var video = backend.makeMessage(seq: 320, sender: "lc")
+        video.attachments = [ConversationAttachment(
+            id: "v", kind: .video, width: 1280, height: 720, url: nil,
+            video: ConversationVideoInfo(durationMs: 3_000, width: 1280, height: 720, poster: poster)
+        )]
+        var photo = backend.makeMessage(seq: 321, sender: "lc")
+        photo.attachments = [ConversationAttachment(id: "p", kind: .image, width: 4, height: 3, url: nil)]
+        photo.attachments[0].localData = picture
+        backend.setHistoryMessage(video)
+        backend.setHistoryMessage(photo)
+        _ = try await cache.sync("k", pageSize: 100, fetch: Self.fetch(backend))
+        let store = ConversationStore(backend: backend, pageSize: 50)
+        store.useTranscriptCache(cache, key: "k")
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        let gate = PreparationGate()
+        backend.nextHistoryGate = gate
+        store.loadOlder()
+        try await waitUntil { store.messages.count == 100 }
+        // From the device: the messages, no bytes.
+        #expect(store.message(id: "m320")?.attachments.first?.video != nil)
+        #expect(store.message(id: "m320")?.attachments.first?.video?.poster == nil)
+        #expect(store.message(id: "m321")?.attachments.first?.localData == nil)
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+        gate.open()
+        try await waitUntil { store.message(id: "m320")?.attachments.first?.video?.poster == poster }
+        #expect(store.message(id: "m321")?.attachments.first?.localData == picture)
+        // One update for the page, no row added.
+        #expect(changes.filter { $0 == .live(insertedRowIDs: [], sentByMe: false) }.count == 1)
+        #expect(!changes.contains(.prepended))
+        #expect(store.messages.compactMap(\.seq) == Array(301...400))
+    }
+
     @Test func aChangeMadeHereSinceThePageLandedBeatsTheServersCopy() async throws {
         let cache = ConversationTranscriptCache(directory: Self.directory())
         defer { cache.removeAll() }

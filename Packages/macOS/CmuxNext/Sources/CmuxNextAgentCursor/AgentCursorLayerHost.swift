@@ -61,13 +61,12 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             show(cursor, indicates: false)
             guard let last = plan.samples.last else { return }
             let end = CGPoint(x: last.x, y: last.y)
-            // The tag rides with the pointer, laid out for where the glide ends. A streamed human
-            // path (one short segment per sample) keeps its pace and draws no comet.
+            // The tag rides with the pointer, laid out for where the glide ends.
             let realTime = plan.duration <= AgentCursorOverlayModel.maxFollowSeconds
             let speed = Motion.cursor.agentCursorGlideSpeed(plan.duration, realTime: realTime,
                                                             in: Motion.window(showing: hostLayer))
             let played = cursor.kite.play(plan, from: cursor.shownTip, animated: speed != nil, speed: speed ?? 1,
-                                          trail: !realTime)
+                                          trail: false)
             cursor.lastGlideDuration = played
             cursor.layOutTag(tip: end)
             cursor.armIdleHide(after: played + Self.idleHideDelay)
