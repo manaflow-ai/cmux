@@ -181,7 +181,18 @@ public final class AcpmuxHub {
     /// `AcpmuxHub+ListFollow.swift`): the next connection's watch follows from it instead of reading
     /// the list again. Nil until a list is read to its end from a Mac that follows, and while one
     /// is being read.
-    @ObservationIgnored var listCursor: AcpmuxListCursor?
+    @ObservationIgnored var listCursor: AcpmuxListCursor? {
+        didSet { listCursorChanged(from: oldValue) }
+    }
+    /// Where this hub's list is kept across relaunches (`AcpmuxHub+ListDisk.swift`); nil: nowhere.
+    @ObservationIgnored var listKeeper: ListKeeper?
+    /// The read of the copy kept on disk, until it lands: the first bind waits for it.
+    @ObservationIgnored var listRestoring: Task<Void, Never>?
+    /// The position being set is the one read from disk: not a new one to write.
+    @ObservationIgnored var restoringList = false
+    /// The rows of the copy kept on disk, until the Mac answers this run's first watch: a follow
+    /// takes them into `sessions`, a list lets them go.
+    @ObservationIgnored var restoredRows: [AcpmuxSession]?
     /// Names the list this hub keeps to the Mac's phone host (``followParams(_:)``).
     @ObservationIgnored var listHolder = UUID().uuidString
     /// The position of the first page of the list being read on this connection: ``listCursor``
@@ -337,6 +348,9 @@ public final class AcpmuxHub {
     /// `gate` says this phone's own check of the Mac passed; when it fails the channel just closes.
     public func bind(_ channel: (any LinkChannel)?, requestTimeout: Duration = .seconds(20),
                      until gate: (@Sendable () async -> Bool)? = nil) async {
+        // The list kept by the last run is read first (a launch's first bind only): the watch
+        // below follows from its position.
+        if channel != nil, let restoring = listRestoring { await restoring.value }
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
@@ -428,6 +442,8 @@ public final class AcpmuxHub {
             // A follow: the rows changed and gone since the position held, and nothing else read.
             var followed: (rows: Int, gone: Int)?
             if let keeps = followKeeps, AcpmuxListFollow(page) != nil {
+                // The rows the last run kept are what this follow continues.
+                takeRestoredRows()
                 if listWhole != keeps.whole { listWhole = keeps.whole }
                 if missingIDs != keeps.missing { missingIDs = keeps.missing }
                 switch try await readFollow(page, on: connection, told: { [weak self] in self?.toldSinceWatch ?? [] },
@@ -439,6 +455,8 @@ public final class AcpmuxHub {
                 guard !(await connection.isClosed), self.connection === connection else { return }
             }
             followKeeps = nil
+            // The Mac answered its list: the rows the last run kept are not this list's.
+            restoredRows = nil
             var first: (rows: [JSONValue], cursor: String?) = ([], nil)
             var firstIDs: Set<String> = []
             if followed == nil {
