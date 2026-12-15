@@ -384,9 +384,23 @@ extension AgentIncoming {
             return "[\(label)](\(url))"
         }
         // Without the structured parts, the notice reads as sent rather than losing them.
-        guard let title else { return text.trimmed }
-        let parts = ["**\(title)**", noticeLines(text), links.joined(separator: " · ")]
+        guard let title else { return fencingOutput(text.trimmed) }
+        let parts = ["**\(title)**", fencingOutput(noticeLines(text)), links.joined(separator: " · ")]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// A background command's output (after "Last N lines of its output:") as a code block: its lines
+    /// keep their breaks and its `$VARS`, `*` and `_` read as written, not as one paragraph of Markdown.
+    static func fencingOutput(_ text: String) -> String {
+        guard let range = text.range(of: #"Last \d+ lines? of (?:its|the) output:[ \t]*"#, options: .regularExpression) else { return text }
+        var output = String(text[range.upperBound...])
+        while output.first == "\n" || output.first == "\r" { output.removeFirst() }
+        while output.last?.isWhitespace == true { output.removeLast() }
+        guard !output.isEmpty else { return text }
+        var fence = "```"
+        while output.contains(fence) { fence += "`" }
+        let head = text[..<range.upperBound].trimmingCharacters(in: .whitespaces)
+        return "\(head)\n\n\(fence)text\n\(output)\n\(fence)"
     }
 
     /// A notice prompt's body without the rendered head (`[notice from SENDER( on HOST)?( · FIRE| · WARN)?] TITLE`)

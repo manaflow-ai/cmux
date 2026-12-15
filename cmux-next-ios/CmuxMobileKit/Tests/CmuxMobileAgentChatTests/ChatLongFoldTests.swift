@@ -74,4 +74,14 @@ import Testing
         #expect(ChatLongFold.level(rowID: "r", in: disclosures) == 3)
         #expect(ChatLongFold.level(rowID: "r", in: nil) == 0)
     }
+
+    @Test func noticeOutputDrawsAsCode() {
+        let text = "[notice from acpmux] Background command finished: bench (exit 0)\nLast 2 lines of its output:\nW=$PWD; F=$(mktemp)\nmed 9.38 p50 151"
+        let fenced = AgentIncoming.fencingOutput(text)
+        #expect(fenced.hasSuffix("```text\nW=$PWD; F=$(mktemp)\nmed 9.38 p50 151\n```"))
+        #expect(fenced.contains("Last 2 lines of its output:\n\n```"))
+        #expect(AgentIncoming.fencingOutput("no output here") == "no output here")
+        let ticks = AgentIncoming.fencingOutput("Last 1 lines of its output:\n```x```")
+        #expect(ticks.hasSuffix("\n````"))
+    }
 }
