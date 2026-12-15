@@ -33,6 +33,9 @@ struct TerminalKeyBar: View {
                         .accessibilityLabel(model.composerPresented ? "Hide Text Field" : "Show Text Field")
                 }
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
+                // The pinned keys keep their own width (the keyboard key widens to spell out
+                // "Tap Mode"); the scroller beside them gives way.
+                .fixedSize(horizontal: true, vertical: false)
             }
             .contentShape(.rect)
             ScrollView(.horizontal) {
