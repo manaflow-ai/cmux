@@ -94,12 +94,15 @@ fn the_minimum_frame_interval_stays_clear_of_the_display_cadence() {
 
 #[test]
 fn the_queue_depth_override_stays_in_screencapturekits_range() {
-    assert_eq!(queue_depth(None), QUEUE_DEPTH);
-    assert_eq!(queue_depth(Some("6")), 6);
-    assert_eq!(queue_depth(Some(" 8 ")), 8);
-    assert_eq!(queue_depth(Some("1")), 3);
-    assert_eq!(queue_depth(Some("99")), 8);
-    assert_eq!(queue_depth(Some("deep")), QUEUE_DEPTH);
+    assert_eq!(queue_depth(None, 60), QUEUE_DEPTH);
+    assert_eq!(queue_depth(None, 120), QUEUE_DEPTH_HIGH_FPS);
+    assert_eq!(queue_depth(Some("5"), 120), 5);
+    assert_eq!(queue_depth(Some("6"), 60), 6);
+    assert_eq!(queue_depth(Some(" 8 "), 60), 8);
+    assert_eq!(queue_depth(Some("1"), 120), 3);
+    assert_eq!(queue_depth(Some("99"), 60), 8);
+    assert_eq!(queue_depth(Some("deep"), 60), QUEUE_DEPTH);
+    assert_eq!(queue_depth(Some("deep"), 120), QUEUE_DEPTH_HIGH_FPS);
 }
 
 #[test]

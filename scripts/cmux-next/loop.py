@@ -1633,7 +1633,54 @@ def health(p, slot: str) -> dict:
     return {"ok": ok, "detail": (detail[-1] if detail else "")[:200], "seconds": round(time.monotonic() - t, 2)}
 
 
+# A git killed mid-write (an ssh drop, a lease's timeout) leaves .git/index.lock behind, and every later checkout in
+# the slot then fails "Unable to create '.../index.lock': File exists" until a person removes it (2026-12-15, a fleet
+# Mac: a 0-byte lock with no git process failed the next lease). git holds its lock file open while it writes, so a
+# lock nobody has open and older than DEAD_LOCK_AGE_S is dead: it is moved aside (kept, never deleted) before git runs.
+DEAD_LOCK_AGE_S = 30
+
+
+def git_dir(checkout: Path) -> Path:
+    dot = checkout / ".git"
+    if dot.is_file():  # a worktree or submodule: "gitdir: PATH"
+        text = dot.read_text(errors="replace").strip()
+        if text.startswith("gitdir:"):
+            target = Path(text[len("gitdir:"):].strip())
+            return target if target.is_absolute() else (checkout / target).resolve()
+    return dot
+
+
+def lock_open(path: Path) -> bool:
+    """Whether any process has PATH open (lsof); True when lsof cannot say, so an unknown lock is left alone."""
+    try:
+        done = subprocess.run(["lsof", "-t", "--", str(path)], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if done.stdout.strip():
+        return True
+    return done.returncode not in (0, 1)  # lsof exits 1 when nothing has it open
+
+
+def clear_dead_index_lock(checkout: Path, now: float | None = None, is_open=lock_open) -> Path | None:
+    """Move a dead index.lock aside; the new path, or None when there was none or it may be live."""
+    lock = git_dir(checkout) / "index.lock"
+    try:
+        age = (time.time() if now is None else now) - lock.stat().st_mtime
+    except OSError:
+        return None
+    if age < DEAD_LOCK_AGE_S or is_open(lock):
+        return None
+    aside = lock.with_name(f"index.lock.dead-{int(lock.stat().st_mtime)}")
+    try:
+        lock.rename(aside)
+    except OSError:
+        return None
+    log(f"moved a dead {lock} ({int(age)} s old, no process has it open) to {aside.name}")
+    return aside
+
+
 def git(p, *args, check=True) -> str:
+    clear_dead_index_lock(Path(p["checkout"]))
     return run(["git", "-C", str(p["checkout"]), *args], check=check).stdout.strip()
 
 
@@ -4918,6 +4965,29 @@ APP_MAIN = re.compile(r"^(/.*?\.app)/Contents/MacOS/[^/]+$")
 LSTART = "%a %b %d %H:%M:%S %Y"
 
 
+def ios_live_lease(bundle: str, now: float | None = None) -> dict | None:
+    """The live lease of the iOS live pair or slot whose Mac app BUNDLE is (scripts/ios-live/host.sh `lease`:
+    <pair or slot>/lease/owner.json, {"owner", "since", "until"}), as a dev_apps lease ({"id", "holder", "until"}),
+    or None when no live one holds it. The pair's own lease is the only lease such an app has: without it a leased
+    pair app was listed as unleased."""
+    parts = Path(bundle).parts
+    if "ios-live" not in parts:
+        return None
+    top = parts.index("ios-live")
+    now = time.time() if now is None else now
+    for end in range(len(parts) - 1, top, -1):
+        owner = Path(*parts[:end]) / "lease" / "owner.json"
+        try:
+            cur = json.loads(owner.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(cur, dict) or not cur.get("owner") or float(cur.get("until") or 0) <= now:
+            return None
+        return {"id": "ios-live:" + "/".join(parts[top + 1:end]), "holder": str(cur["owner"]),
+                "until": cur.get("until")}
+    return None
+
+
 def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
     """Every DEV app running as this user here: a main executable of a cmux bundle that is a DEV build (its name says
     DEV, or it lives under the warm slots or the side-instance copies). Each with the slot or copy it is, its lease
@@ -4967,7 +5037,7 @@ def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
         kind = (known or {}).get("kind") or ("side-copy" if under else "linux-slot" if "/linux-slot/" in bundle else
                                              "ios-live" if "/ios-live/" in bundle else
                                              "dev-build-try" if "try" in base.lower() else "other")
-        lease = (known or {}).get("lease")
+        lease = (known or {}).get("lease") or (ios_live_lease(bundle) if kind == "ios-live" else None)
         out.append({"pid": int(parts[0]), "app": bundle, "name": (known or {}).get("name") or base,
                     "kind": kind, "slot": (known or {}).get("slot"), "started_at": started,
                     "lease_id": (lease or {}).get("id"), "holder": (lease or {}).get("holder"),
