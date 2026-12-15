@@ -142,8 +142,7 @@ export class SessionListHost {
     return this.post("list.page", { sid, ...fields }).then(
       (reply) => {
         const remote = typeof (reply as { id?: unknown })?.id === "string" ? (reply as { id: string }).id : id;
-        this.store.renameQuestion(sid, id, remote);
-        this.store.commit(sid);
+        for (const touched of this.store.renameQuestion(sid, id, remote)) this.store.commit(touched);
         return remote;
       },
       (error) => {

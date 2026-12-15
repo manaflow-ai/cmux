@@ -318,16 +318,12 @@ test("list projection keeps fallback activity, origin and chat id ties in order"
   store.open(sid);
   store.apply({ kind: "rows", sid, slot: "all", upserts: rows, remove: [], complete: true });
   store.commit(sid);
-  expect(store.snapshot(sid)!.slots.get("all")!.map((row) => row.sessionId)).toEqual([
-    "new",
-    "a",
-    "b",
-    "first",
-    "second",
-    "z",
-    "old",
-    "default",
-  ]);
+  expect(
+    store
+      .snapshot(sid)!
+      .slots.get("all")!
+      .map((row) => row.sessionId),
+  ).toEqual(["new", "a", "b", "first", "second", "z", "old", "default"]);
 });
 
 test("session list publications preserve unchanged collection snapshots", () => {
@@ -431,4 +427,50 @@ test("a shared row update rebuilds all affected session list projections", () =>
   expect(beforeB.questions.get("q")?.rows[0]?.title).toBe("shared");
   store.close(a);
   store.close(b);
+});
+
+// Found by store.property.test.ts (every published snapshot equals a whole rebuild): a change that
+// writes a question or a shared row without marking it dirty published the old one.
+test("an error for a shown question publishes it failed", () => {
+  const store = new SessionListStore();
+  store.open("s.err");
+  store.questionAsked("s.err", "q1", "family");
+  store.apply(pageChange("s.err", "q1", false));
+  store.commit("s.err");
+  expect(store.snapshot("s.err")!.questions.get("q1")?.state).toBe("pending");
+  store.apply({ kind: "error", sid: "s.err", id: "q1", code: "list.failed" });
+  store.commit("s.err");
+  expect(store.snapshot("s.err")!.questions.get("q1")?.state).toBe("failed");
+  expect(store.snapshot("s.err")!.questions.get("q1")?.error).toBe("list.failed");
+});
+
+test("a page held for a renamed question refreshes the other sids that show its rows", () => {
+  const store = new SessionListStore();
+  store.open("s.a");
+  store.open("s.b");
+  store.apply({ kind: "rows", sid: "s.b", slot: "all", upserts: [row("shared")], remove: [], complete: true });
+  store.commit("s.b");
+  // The page beats its operation reply: it waits for the question's remote name.
+  store.apply({ ...pageChange("s.a", "remote"), rows: [{ ...row("shared"), title: "Updated" }] });
+  store.questionAsked("s.a", "local", "family");
+  const touched = store.renameQuestion("s.a", "local", "remote");
+  for (const sid of touched) store.commit(sid);
+  expect([...touched].sort()).toEqual(["s.a", "s.b"]);
+  expect(store.snapshot("s.a")!.questions.get("remote")?.rows[0]?.title).toBe("Updated");
+  expect(store.snapshot("s.b")!.slots.get("all")?.[0]?.title).toBe("Updated");
+});
+
+test("a page whose rows name their chat by chatId alone refreshes the other sids that show them", () => {
+  const store = new SessionListStore();
+  store.open("s.a");
+  store.open("s.b");
+  store.apply({ kind: "rows", sid: "s.b", slot: "all", upserts: [row("shared")], remove: [], complete: true });
+  store.commit("s.b");
+  store.questionAsked("s.a", "q", "family");
+  const touched = store.apply({
+    ...pageChange("s.a", "q"),
+    rows: [{ chatId: "shared", title: "Updated" } as unknown as SessionListRow],
+  });
+  for (const sid of touched) store.commit(sid);
+  expect(store.snapshot("s.b")!.slots.get("all")?.[0]?.title).toBe("Updated");
 });
