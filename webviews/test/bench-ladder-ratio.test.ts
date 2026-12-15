@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
+  cycleEstimate,
   cycleRate,
+  cyclesEarliestEnd,
+  cyclesResolved,
   interpolate,
   majorGcEnds,
   marginalRatio,
   marginals,
   ratioInterval,
   rungSeTarget,
+  rungShares,
   BOUND,
   steadyStart,
   leastSe,
@@ -205,5 +209,87 @@ describe("sim-ladder windowsShort", () => {
   });
   test("a noisy mean reads more", () => {
     expect(windowsShort([60, 200, 61, 210, 62, 190, 63, 220, 64], 7.1).short).toBe(true);
+  });
+});
+
+describe("sim-ladder cycle budget", () => {
+  test("rungs share the budget in step with their count, each owed the base", () => {
+    const shares = rungShares([10, 50, 100], 1_500_000);
+    expect(shares.map(Math.round)).toEqual([240_000, 480_000, 780_000]);
+    expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1_500_000, 6);
+  });
+  test("a budget under the bases splits evenly", () => {
+    expect(rungShares([10, 50, 100], 300_000)).toEqual([100_000, 100_000, 100_000]);
+  });
+  test("the x100 cycles of the 06:43Z cron (160-205 s) fit its share; a fixed 300 s fit none", () => {
+    // first steady end at 90 s, then 3 cycles of 200 s: done at 690 s
+    const ends = [90, 290, 490, 690].map((s) => s * 1e6);
+    expect(cyclesEarliestEnd(ends, 0, 700e6, 3)).toBe(690e6);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3)).toBe(690e6);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3) > 300e6).toBe(true);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3) < 780e6).toBe(true);
+  });
+  test("the earliest end never assumes a cycle shorter than the time already open", () => {
+    // one end at 50 s, now 250 s: the open cycle is at least 200 s, so 3 cycles end at 650 s at the earliest
+    expect(cyclesEarliestEnd([50e6], 0, 250e6, 3)).toBe(650e6);
+    // no end yet at 120 s: the first may come now, then 3 cycles of at least 120 s
+    expect(cyclesEarliestEnd([], 0, 120e6, 3)).toBe(480e6);
+  });
+  test("a metric resolves only when every rung closed the minimum cycles (3 / 1 / 0 did not)", () => {
+    expect(cyclesResolved([3, 1, 0], 3)).toBe(false);
+    expect(cyclesResolved([4, 3, null], 3)).toBe(false);
+    expect(cyclesResolved([5, 3, 3], 3)).toBe(true);
+  });
+});
+
+describe("sim-ladder cost per cycle from too few cycles", () => {
+  // cumulative CPU ms at times in us
+  const times = [0, 10e6, 20e6, 500e6];
+  // x100, fleet 2026-12-13: a 9.7 s cycle at ~611 ms/s, then 480 s quiet at 22 ms/s.
+  const values = [0, 5926, 5926 + 220, 5926 + 220 + 0.022 * 480e3];
+  test("bounds the rate between the open cycle with no collection and with one charged now", () => {
+    const est = cycleEstimate([0, 10e6], times, values, 500e6)!;
+    expect(est.cycles).toBe(1);
+    const lowMsPerS = est.low * 1e6;
+    const highMsPerS = est.high * 1e6;
+    expect(lowMsPerS).toBeCloseTo((5926 + 220 + 10560) / 500, 1);
+    // one more collection: 5926 - 22 * 10 = 5706 ms over 500 s
+    expect(highMsPerS - lowMsPerS).toBeCloseTo(5706 / 500, 1);
+    expect(est.rate).toBeCloseTo((est.low + est.high) / 2, 12);
+    expect(est.se * 1e6).toBeCloseTo((highMsPerS - lowMsPerS) / 2 / 2, 3);
+  });
+  test("adds the windows' noise in quadrature", () => {
+    const a = cycleEstimate([0, 10e6], times, values, 500e6)!;
+    const b = cycleEstimate([0, 10e6], times, values, 500e6, 3e-6)!;
+    expect(b.se).toBeCloseTo(Math.hypot(a.se, 3e-6), 12);
+  });
+  test("no collection end or no open tail gives none", () => {
+    expect(cycleEstimate([], times, values, 500e6)).toBeNull();
+    expect(cycleEstimate([0, 10e6], times, values, 10e6)).toBeNull();
+  });
+  test("one end and no closed cycle charges that end's own collection (4 / 1 / 0, 11:30Z)", () => {
+    // quiet 22 ms/s; a 5,000 ms collection over the 15 s before the end at 100 s; then 400 s quiet
+    const t = [0, 85e6, 100e6, 500e6];
+    const v = [0, 0.022 * 85e3, 0.022 * 100e3 + 5000, 0.022 * 500e3 + 5000];
+    const est = cycleEstimate([100e6], t, v, 500e6)!;
+    expect(est.cycles).toBe(0);
+    expect(est.low * 1e6).toBeCloseTo(22, 3);
+    expect(est.collection).toBeCloseTo(5000, 3);
+    expect((est.high - est.low) * 1e6).toBeCloseTo(5000 / 400, 3);
+  });
+  test("a flat 10/50/100 ladder from one closed cycle each scores near flat, not floored", () => {
+    const rung = (gcMs: number, quiet: number, cycleS: number, tailS: number) => {
+      const t = [0, cycleS * 1e6, (cycleS + tailS) * 1e6];
+      const v = [0, gcMs + quiet * cycleS, gcMs + quiet * (cycleS + tailS)];
+      return cycleEstimate([0, cycleS * 1e6], t, v, (cycleS + tailS) * 1e6)!;
+    };
+    const r = [rung(1300, 20, 20, 200), rung(4000, 21, 145, 200), rung(5900, 22, 10, 480)];
+    const ci = ratioInterval(
+      "cpu_window_ms_per_s",
+      [10, 50, 100],
+      r.map((x) => x.rate * 1e6),
+      r.map((x) => x.se * 1e6),
+    );
+    expect(ci.hi).toBeLessThan(BOUND);
   });
 });

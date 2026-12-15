@@ -68,7 +68,7 @@ fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
     let manual = record("manual");
     assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
     let other = record("chat-page-key");
-    let records = [manual.clone(), other.clone()];
+    let records = [manual, other.clone()];
     assert!(detach_record(records.clone().into_iter(), None).is_err());
     assert!(detach_record(records.clone().into_iter(), Some("chat-removing")).is_err());
     assert_eq!(detach_record(records.into_iter(), Some(&other.name)).unwrap(), other);
@@ -134,7 +134,7 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
     let all = vec![stale.clone(), newer.clone(), newest.clone()];
     assert_eq!(pick(all.clone(), None), Some(newest.clone()));
     assert_eq!(pick(all.clone(), Some(&newer.name)), Some(newer));
-    assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
+    assert_eq!(pick(all, Some("chat-move-gone")), Some(newest));
     assert_eq!(pick(vec![stale.clone()], None), Some(stale));
     assert_eq!(pick(Vec::new(), Some("x")), None);
 }
@@ -151,7 +151,7 @@ fn bring_back_uses_only_this_machines_projection_records() {
     // named their machine; the chat now on machine "new" was copied there, not projected.
     let legacy = record("chat-move-p1d70602316aedee0-18ede56baaff8dc0", None);
     let gone = record("chat-move-p1d70602316aedee0-18ee02aba37128e0", Some("993114c5"));
-    let all = vec![legacy.clone(), gone.clone()];
+    let all = vec![legacy.clone(), gone];
     assert!(
         of_machine(all.clone(), Some("new"), None).is_empty(),
         "the copy's pull, not a stale projection"
@@ -362,9 +362,10 @@ fn a_silent_machine_ends_a_pull_at_its_deadline_not_at_answer_wait() {
     });
     PULL_DEADLINE.with(|d| d.set(Some(Instant::now() + Duration::from_millis(600))));
     let began = Instant::now();
-    let error = dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
-        .unwrap_err()
-        .to_string();
+    let error =
+        dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
+            .unwrap_err()
+            .to_string();
     PULL_DEADLINE.with(|d| d.set(None));
     assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
     assert!(error.contains("Bring Back stopped") || error.contains("did not answer"), "{error}");

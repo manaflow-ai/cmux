@@ -11,6 +11,7 @@ import {
   type ChatRowsPost,
   chatRowsNamer,
 } from "./host";
+import { adaptChat } from "./adapter";
 import {
   STORE_MAX_BYTES,
   STORE_MAX_ROWS,
@@ -427,6 +428,7 @@ describe("chatPage", () => {
     send(window(range(3, 20), { hasBefore: true }, false));
     let rows = store.snapshot("c")!.rows;
     expect(rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20]);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(true);
     // The stretch that holds the anchor (the end) pages from its own first row.
     expect(store.edge("c", "before")).toBe(20);
     expect(host.page("c", "before")).toBe(true);
@@ -435,6 +437,7 @@ describe("chatPage", () => {
     rows = store.snapshot("c")!.rows;
     expect(rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([15]);
     expect(store.snapshot("c")!.hasBefore).toBe(false);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(true);
     expect(host.page("c", "before")).toBe(true);
     expect(calls.at(-1)!.params).toEqual({ sid: "c", before: 15 });
     // This page reaches the rows the store held: the gap is closed.
@@ -442,6 +445,7 @@ describe("chatPage", () => {
     rows = store.snapshot("c")!.rows;
     expect(rows.map((entry) => entry.id)).toEqual(range(22).map((r) => r.id));
     expect(rows.some((entry) => entry.gapBefore || entry.unconfirmed)).toBe(false);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(false);
   });
 
   test("a page asks from the row it is given", async () => {

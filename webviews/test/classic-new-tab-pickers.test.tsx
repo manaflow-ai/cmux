@@ -100,7 +100,7 @@ async function mount(
   const { createRoot } = await import("react-dom/client");
   const { AcpmuxApp } = await import("../src/agent-session/acpmux/App");
   const { noChat } = await import("../src/gallery/fixtures/acpmux");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
   resetModelCatalogForTests();
   const draftHarness = options.cloudDraft ? "codex" : "claude";

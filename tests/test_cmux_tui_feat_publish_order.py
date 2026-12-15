@@ -112,6 +112,7 @@ def evaluate(expression, context):
 
 def context(ref, event="push", daemon_tests="true", daemon_result="success"):
     values = {
+        "inputs.rc_dry": "",
         "github.event_name": event,
         "github.ref": ref,
         "github.repository": "manaflow-ai/cmux",
@@ -120,6 +121,8 @@ def context(ref, event="push", daemon_tests="true", daemon_result="success"):
         "needs.tree-preflight.outputs.red_known": "",
         "needs.tree-preflight.outputs.daemon_tests": daemon_tests,
         "needs.tree-preflight.outputs.tree_ready": "false",
+        # Only an rc/* run sets a build mode (x86_64-only, reuse-universal); none of these refs is one.
+        "needs.tree-preflight.outputs.rc_build_mode": "",
         "needs.build.result": "success",
         "needs.build-darwin-fallback.result": "skipped",
         "needs.darwin-fallback-plan.outputs.recovered": "",

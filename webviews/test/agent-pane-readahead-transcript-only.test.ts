@@ -11,7 +11,7 @@
 // minute with 12 chats whose rows move every 10 s, for the PR's Performance table.
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { keptTail } from "../src/agent-session/acpmux/tailCache";
+import { keptTail, rememberTail } from "../src/agent-session/acpmux/tailCache";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -452,6 +452,63 @@ test("a chat whose page holds nothing to keep is not read again until its transc
     // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(first)).toEqual([started.sessionId]);
+  } finally {
+    client.close();
+  }
+}, 30_000);
+
+/// A Mac with many chats, its reader moving between them: a chat read ahead, then opened, then left,
+/// keeps the tail its open read (tailCache.ts `keptTails`), which a read ahead never replaces. It still
+/// had a read-ahead mark, so each transcript move re-read its whole newest page, then dropped it. The
+/// log prints bytes per minute for N such chats whose transcripts move, before and after.
+test("a chat this page opened is not read ahead again: its newest page would be dropped", async () => {
+  prefix = "01910000";
+  rows = makeRows();
+  let now = START;
+  setSystemTime(new Date(now));
+  const daemon = new Daemon();
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://readahead-opened.invalid/",
+      token: "t",
+      sessionId: id(0),
+    },
+    () => {},
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  try {
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.reads.length).toBe(RECENT);
+    const whole = daemon.pages[0]!.bytes;
+    // Every recent chat was opened since (a switch keeps its tail for this page), then left.
+    const opened = rows.slice(1);
+    for (const row of opened) rememberTail(row.sessionId, { ...keptTail(row.sessionId)! }, true, false);
+    const first = { reads: daemon.reads.length, bytes: daemon.bytes };
+
+    // One minute: each opened chat's transcript moves every 10 s (a turn ends, a reply lands).
+    for (let tick = 1; tick <= 60_000 / TICK_MS; tick += 1) {
+      now += TICK_MS;
+      setSystemTime(new Date(now));
+      for (const row of opened) {
+        row.updatedAt = now;
+        row.lastSeq += 1;
+        row.transcriptSeq = row.lastSeq;
+        daemon.changed("turn_result", { ...row });
+      }
+      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+      await settle();
+    }
+    const moved = { reads: daemon.reads.length - first.reads, bytes: daemon.bytes - first.bytes };
+    console.log(
+      `agent-pane-readahead: ${opened.length} opened chats, transcripts moved every ${TICK_MS / 1000} s: ` +
+        `before ${opened.length * (60_000 / TICK_MS) * whole} bytes/min (a newest page each), ` +
+        `after ${moved.bytes} bytes/min, ${moved.reads} reads/min`,
+    );
+    expect(moved.reads).toBe(0);
   } finally {
     client.close();
   }

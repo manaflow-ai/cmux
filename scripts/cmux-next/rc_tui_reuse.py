@@ -62,6 +62,7 @@ LINUX_REQUIRED_PREFIXES = (
     "cmux-tui-agent-screen-detection-",
 )
 ALLOWED_MANIFEST_NAMES = ("manifest.json", "manifest-universal.json")
+PREFIXES = ("cmux-tui", "cmux-relay", "chatmux-relay")
 DOWNLOAD_WORKERS = 8
 
 FetchJson = Callable[[str], dict[str, Any] | None]
@@ -140,6 +141,18 @@ def _manifest_has_chatmux_target(manifest: dict[str, Any], target: str) -> bool:
     )
 
 
+def _manifests_have_targets(get: FetchJson, targets: tuple[str, ...]) -> bool:
+    for prefix, has_target in (
+        ("cmux-tui", _manifest_has_tui_target),
+        ("cmux-relay", _manifest_has_relay_target),
+        ("chatmux-relay", _manifest_has_chatmux_target),
+    ):
+        manifest = get(prefix)
+        if not manifest or not all(has_target(manifest, target) for target in targets):
+            return False
+    return True
+
+
 def commit_has_targets(
     commit: str,
     manifest_name: str,
@@ -160,16 +173,7 @@ def commit_has_targets(
             cache[key] = fetch_json(f"{base_url}/{prefix}/{commit}/{manifest_name}?rc-reuse={run_id}")
         return cache[key]
 
-    tui = get("cmux-tui")
-    if not tui or not all(_manifest_has_tui_target(tui, t) for t in targets):
-        return False
-    relay = get("cmux-relay")
-    if not relay or not all(_manifest_has_relay_target(relay, t) for t in targets):
-        return False
-    chatmux = get("chatmux-relay")
-    if not chatmux or not all(_manifest_has_chatmux_target(chatmux, t) for t in targets):
-        return False
-    return True
+    return _manifests_have_targets(get, targets)
 
 
 def inspect_rc_reuse(
@@ -196,26 +200,30 @@ def inspect_rc_reuse(
     base = base_url.rstrip("/")
     cache: dict[tuple[str, str, str], dict[str, Any] | None] = {}
 
+    def exact_has_targets(manifest_name: str, targets: tuple[str, ...]) -> bool:
+        return commit_has_targets(
+            sha, manifest_name, targets, base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
+        )
+
     commit_manifest = fetch_json(f"{base}/cmux-tui/{sha}/manifest.json?preflight={run_id}-commit")
     cache[("cmux-tui", sha, "manifest.json")] = commit_manifest
-    if commit_manifest is not None:
+    if exact_has_targets("manifest.json", BASE_TARGETS):
         out["commit_manifest_ready"] = "true"
-        bins = commit_manifest.get("binaries") or {}
-        if isinstance(bins, dict) and _is_hex64(bins.get("cmux-tui-x86_64-apple-darwin")):
+        if exact_has_targets("manifest.json", (INTEL_TARGET,)):
             out["commit_manifest_has_x86_64"] = "true"
             out["rc_build_mode"] = "skip"
             return out
         # Commit already has an arm64-only write-once manifest.json (e.g. from feat-cmux-next).
         # Check whether a universal supplement manifest already exists; otherwise supplement it.
         out["rc_supplement_manifest"] = "true"
-        supp_manifest = fetch_json(f"{base}/cmux-tui/{sha}/manifest-universal.json?preflight={run_id}-commit-univ")
-        cache[("cmux-tui", sha, "manifest-universal.json")] = supp_manifest
-        if supp_manifest is not None:
-            supp_bins = supp_manifest.get("binaries") or {}
-            if isinstance(supp_bins, dict) and _is_hex64(supp_bins.get("cmux-tui-x86_64-apple-darwin")):
-                out["commit_manifest_has_x86_64"] = "true"
-                out["rc_build_mode"] = "skip"
-                return out
+
+    if exact_has_targets("manifest-universal.json", ALL_TARGETS):
+        out["commit_manifest_ready"] = "true"
+        out["commit_manifest_has_x86_64"] = "true"
+        out["rc_build_mode"] = "skip"
+        return out
+    if commit_manifest is not None and out["commit_manifest_ready"] != "true":
+        return out
 
     # Check if a previous universal run already published tree/$KEY/universal.json.
     univ_commit = ""
@@ -234,21 +242,17 @@ def inspect_rc_reuse(
     if out["rc_supplement_manifest"] == "true":
         # When supplementing an existing arm64-only commit prefix, base (arm64 + Linux) MUST come
         # from sha itself so manifest-universal.json matches the bytes already at cmux-tui/$sha/.
-        if commit_has_targets(sha, "manifest.json", BASE_TARGETS, base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache):
-            if univ_commit and commit_has_targets(
-                univ_commit, univ_manifest, (INTEL_TARGET,), base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
-            ):
-                out["rc_build_mode"] = "reuse-universal"
-                out["rc_reuse_commit"] = sha
-                out["rc_reuse_manifest"] = "manifest.json"
-                out["rc_reuse_x86_64_commit"] = univ_commit
-                out["rc_reuse_x86_64_manifest"] = univ_manifest
-                return out
-            out["rc_build_mode"] = "x86_64-only"
-            out["rc_target_set"] = "macos-x86_64"
-            out["rc_reuse_commit"] = sha
-            out["rc_reuse_manifest"] = "manifest.json"
+        out["rc_reuse_commit"] = sha
+        out["rc_reuse_manifest"] = "manifest.json"
+        if univ_commit and commit_has_targets(
+            univ_commit, univ_manifest, (INTEL_TARGET,), base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
+        ):
+            out["rc_build_mode"] = "reuse-universal"
+            out["rc_reuse_x86_64_commit"] = univ_commit
+            out["rc_reuse_x86_64_manifest"] = univ_manifest
             return out
+        out["rc_build_mode"] = "x86_64-only"
+        out["rc_target_set"] = "macos-x86_64"
         return out
 
     if not tree_ready or not _is_hex40(tree_key):
@@ -344,7 +348,7 @@ def _collect_manifest_downloads(
                 continue
             name = relay.get("name", "")
             sha = relay.get("sha256", "")
-            if not name or not _is_hex64(sha):
+            if not isinstance(name, str) or not name.startswith("chatmux-relay-") or Path(name).name != name or not _is_hex64(sha):
                 raise RuntimeError(f"malformed chatmux-relay manifest entry for {target}")
             dest = dest_dir / name
             if not overwrite and dest.is_file():
@@ -359,7 +363,7 @@ def _collect_manifest_downloads(
         is_intel = _is_intel_darwin_file(name)
         if is_intel != want_intel:
             continue
-        if not _is_hex64(sha):
+        if not name.startswith(f"{prefix}-") or Path(name).name != name or not _is_hex64(sha):
             raise RuntimeError(f"malformed {prefix} manifest entry for {name}")
         dest = dest_dir / name
         if not overwrite and dest.is_file():
@@ -380,6 +384,7 @@ def fetch_reused_from_r2(
     assets_dir: Path,
     manifests_out: Path,
     overwrite_base: bool,
+    base_prefixes: tuple[str, ...] = PREFIXES,
 ) -> None:
     if not _is_hex40(base_commit) or base_manifest not in ALLOWED_MANIFEST_NAMES:
         raise RuntimeError(f"invalid base commit/manifest: {base_commit!r} / {base_manifest!r}")
@@ -387,7 +392,7 @@ def fetch_reused_from_r2(
         raise RuntimeError(f"invalid x86 commit/manifest: {x86_commit!r} / {x86_manifest!r}")
 
     manifests_out.mkdir(parents=True, exist_ok=True)
-    for sub in ("cmux-tui", "cmux-relay", "chatmux-relay"):
+    for sub in PREFIXES:
         (assets_dir / sub).mkdir(parents=True, exist_ok=True)
 
     def load_manifest(prefix: str, commit: str, manifest_name: str, save_as: Path) -> dict[str, Any]:
@@ -400,7 +405,7 @@ def fetch_reused_from_r2(
         return data
 
     downloads: list[tuple[str, Path, str]] = []
-    for prefix in ("cmux-tui", "cmux-relay", "chatmux-relay"):
+    for prefix in base_prefixes:
         save_path = manifests_out / (f"base-{prefix}-manifest.json")
         manifest = load_manifest(prefix, base_commit, base_manifest, save_path)
         downloads.extend(
@@ -408,15 +413,22 @@ def fetch_reused_from_r2(
                 prefix, base_commit, manifest, assets_dir / prefix, want_intel=False, overwrite=overwrite_base
             )
         )
+        if overwrite_base:
+            downloads.extend(
+                _collect_manifest_downloads(
+                    prefix, base_commit, manifest, assets_dir / prefix, want_intel=True, overwrite=True
+                )
+            )
 
     if x86_commit:
-        for prefix in ("cmux-tui", "cmux-relay", "chatmux-relay"):
+        pinned = {dest for _, dest, _ in downloads}
+        for prefix in PREFIXES:
             save_path = manifests_out / (f"x86-{prefix}-manifest.json")
             manifest = load_manifest(prefix, x86_commit, x86_manifest, save_path)
             downloads.extend(
-                _collect_manifest_downloads(
+                item for item in _collect_manifest_downloads(
                     prefix, x86_commit, manifest, assets_dir / prefix, want_intel=True, overwrite=False
-                )
+                ) if item[1] not in pinned
             )
 
     def fetch_and_verify(item: tuple[str, Path, str]) -> str:
@@ -447,16 +459,30 @@ def detect_supplement_r2(
     sha: str,
 ) -> dict[str, str]:
     with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / "manifest.json"
-        rc = _r2_download(uploader, endpoint_url, bucket, f"cmux-tui/{sha}/manifest.json", dest)
-        if rc == 22:
+        manifests: dict[str, dict[str, Any]] = {}
+        for prefix in PREFIXES:
+            dest = Path(tmp) / f"{prefix}-manifest.json"
+            rc = _r2_download(uploader, endpoint_url, bucket, f"{prefix}/{sha}/manifest.json", dest)
+            if rc == 22:
+                continue
+            if rc != 0:
+                raise RuntimeError(f"could not check {prefix}/{sha}/manifest.json on R2 (exit {rc})")
+            try:
+                data = json.loads(dest.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"could not parse {prefix}/{sha}/manifest.json on R2") from exc
+            if not isinstance(data, dict):
+                raise RuntimeError(f"{prefix}/{sha}/manifest.json on R2 is not a JSON object")
+            manifests[prefix] = data
+
+        if not manifests or _manifests_have_targets(manifests.get, ALL_TARGETS):
             return {"supplement": "false", "manifest_name": "manifest.json"}
-        if rc != 0:
-            raise RuntimeError(f"could not check cmux-tui/{sha}/manifest.json on R2 (exit {rc})")
-        data = json.loads(dest.read_text(encoding="utf-8"))
-        bins = data.get("binaries") if isinstance(data, dict) else None
-        if isinstance(bins, dict) and _is_hex64(bins.get("cmux-tui-x86_64-apple-darwin")):
-            return {"supplement": "false", "manifest_name": "manifest.json"}
+        if not _manifests_have_targets(manifests.get, BASE_TARGETS):
+            return {
+                "supplement": "false",
+                "repair_prefixes": " ".join(manifests),
+                "manifest_name": "manifest-universal.json",
+            }
         return {"supplement": "true", "manifest_name": "manifest-universal.json"}
 
 
@@ -553,6 +579,7 @@ def main(argv: list[str]) -> int:
     p_fetch.add_argument("--assets-dir", required=True, type=Path)
     p_fetch.add_argument("--manifests-out", required=True, type=Path)
     p_fetch.add_argument("--overwrite-base", action="store_true")
+    p_fetch.add_argument("--base-prefixes", nargs="+", choices=PREFIXES, default=PREFIXES)
 
     p_detect = sub.add_parser("detect-supplement")
     p_detect.add_argument("--uploader", required=True, type=Path)
@@ -593,6 +620,7 @@ def main(argv: list[str]) -> int:
             assets_dir=args.assets_dir,
             manifests_out=args.manifests_out,
             overwrite_base=args.overwrite_base,
+            base_prefixes=tuple(args.base_prefixes),
         )
         return 0
     if args.cmd == "detect-supplement":

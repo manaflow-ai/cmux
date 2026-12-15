@@ -73,15 +73,86 @@ STATE_EVENTS = ("workflow_dispatch", "schedule", "push")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ISSUE_TITLE = "cmux-next perf regression"
 ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
-BENCH_WORKER = "cmux20-bench"
-# Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
-BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
+# The bench workers: controller workers (labels bench, measure) that run no CI job, read at run time from the fleet's
+# own record, never written here (Leo, 2026-12-13: "dont hardcode stuff"). Until 2026-12-13 this was a constant, and
+# when the bench moved to another worker on 2026-12-07 every tip still asked the old one first (goal tabs-keep-speed
+# stored no row from 12-08). bench_workers names the sources, in order; BENCH_HOSTS is the list, BENCH_WORKER its
+# first (its app cache).
+BENCH_WORKERS_ENV = "PERF_CRON_BENCH_WORKERS"  # comma list: a caller's override (tests name theirs in a fixture)
+BENCH_ROLE = "bench"  # the fleet registry's role_holders[BENCH_ROLE]: the hosts that hold the bench
+# The registry file the caller names (FLEET_REGISTRY): its role_holders map. The controller names a host's bench
+# worker HOST-bench: the registry holds hosts, the controller's queue holds workers.
+BENCH_WORKER_SUFFIX = "-bench"
+# Rows stored before host keys (3c2bfd8efbb) all came from the one bench worker of that time: a fact of the stored
+# history, not the bench of today (legacy_row_name, name_legacy_parts). Fleet host names stay out of public code
+# (private-names), so the operator names it (PERF_CRON_LEGACY_BENCH_WORKER); unnamed, it is the first bench worker,
+# as before 2026-12-13. Every run since 3c2bfd8efbb saved its state renamed (migrate_state), so few such rows remain.
+LEGACY_BENCH_WORKER_ENV = "PERF_CRON_LEGACY_BENCH_WORKER"
+
+
+def legacy_bench_worker(environ=None):
+    """The worker of rows and parts stored before host keys: LEGACY_BENCH_WORKER_ENV, else BENCH_WORKER."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get(LEGACY_BENCH_WORKER_ENV) or "").strip()
+    return named if HOST_RE.match(named) else BENCH_WORKER
+
+
+# The hosts feed's whys of a worker that is not there at all (HOST_REFUSING_WHYS has the rest, which pass).
+BENCH_ABSENT_WHYS = frozenset({"unavailable", "offline"})
+
+
+def registry_bench_workers(environ=None):
+    """The bench workers of the fleet registry's bench role (role_holders[BENCH_ROLE], hosts, each named as its
+    worker HOST-bench; a holder already named so is kept), or () when no registry is readable or it names none."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get("FLEET_REGISTRY") or "").strip()
+    for path in [named] if named else []:
+        try:
+            with open(path, encoding="utf-8") as f:
+                holders = (json.load(f).get("role_holders") or {}).get(BENCH_ROLE)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(holders, list):
+            out = [h if h.endswith(BENCH_WORKER_SUFFIX) else h + BENCH_WORKER_SUFFIX
+                   for h in holders if isinstance(h, str) and h.strip()]
+            return tuple(dict.fromkeys(w for w in out if HOST_RE.match(w)))
+    return ()
+
+
+def feed_bench_workers(raw):
+    """The bench workers the controller's hosts feed lists (CONTROLLER_HOSTS_URL), for a plan runner with no registry
+    file: every HOST-bench worker the feed does not read as absent (BENCH_ABSENT_WHYS), by name."""
+    hosts = raw.get("hosts") if isinstance(raw, dict) else None
+    if not isinstance(hosts, dict):
+        return ()
+    return tuple(sorted(w for w, h in hosts.items() if isinstance(w, str) and w.endswith(BENCH_WORKER_SUFFIX)
+                        and HOST_RE.match(w) and not (isinstance(h, dict) and h.get("why") in BENCH_ABSENT_WHYS)))
+
+
+def bench_workers(environ=None):
+    """The bench workers, first source that names one: BENCH_WORKERS_ENV, then the fleet registry's bench role
+    (registry_bench_workers). () when neither does: the plan then reads them from the hosts feed (adopt_bench_workers)."""
+    environ = os.environ if environ is None else environ
+    named = [w.strip() for w in (environ.get(BENCH_WORKERS_ENV) or "").split(",") if HOST_RE.match(w.strip())]
+    return tuple(dict.fromkeys(named)) or registry_bench_workers(environ)
+
+
+def adopt_bench_workers(workers):
+    """Set BENCH_HOSTS and BENCH_WORKER for this run (the plan, from the hosts feed, when bench_workers named none)."""
+    global BENCH_HOSTS, BENCH_WORKER
+    BENCH_HOSTS = tuple(workers)
+    BENCH_WORKER = BENCH_HOSTS[0] if BENCH_HOSTS else ""
+
+
+BENCH_HOSTS = ()
+BENCH_WORKER = ""
 # A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
 HOST_SEP = "@"
 # A worker name the cron puts into a request job's name (the controller's perfCronJobName takes the same).
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+adopt_bench_workers(bench_workers())
 # The Linux part's rows carry the GitHub runner class that measured them (diff.stream.p95@blacksmith-32vcpu-ubuntu-2404):
 # the classes differ in CPU, so a row is compared only within its class. Before host keys every Linux row came from
 # this class (the linux job's runs-on: vars.LINUX_RUNNER is blacksmith-4vcpu-ubuntu-2404 on 2026-10-24, so the job
@@ -309,7 +380,16 @@ PARTS = [
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+     # 1800 s for the bench, plus 1140 s since the two settled windows run 600 s (memory-agents-cron GOAL_WINDOW_S) for
+     # 30 s, plus a cold bench build (800 s) when this part runs first
+     "run_seconds": 3900},
+    # The app's memory growth per simulated hour (memory-day-replay.py): a typical day of use replayed in about 18
+    # minutes on the bench build (a chat workspace, a terminal tab with output, a browser tab, switches, the oldest
+    # workspace closed, each simulated hour), MB/h per process kind (app, Chromium renderers, GPU, daemons, total).
+    # Target flat: each row's budget is its noise floor (memory-day-replay.py FLOOR_MB_PER_H).
+    {"name": "memory-day", "args": [*MEASURE, "--config=bench", "--suite=memory-day"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-day",
+     "run_seconds": 3600},  # measured 3152 s on a measure host (2026-11-19, step e76354f35bf3): a cold bench build (about 2100 s) and the replay (about 1050 s)
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
     # CMUX-571 goal terminal-throughput reads terminal.throughput.ratio. One step runs both terminals. NEXT runs in the
@@ -449,7 +529,13 @@ PARTS = [
     # agent pane in 81 s, and seven benches, each building its page cold inside its own timeout, were killed with exit
     # 137 (Actions run 45457645242, 2026-11-24): no web-ui row stored. The suite now makes those builds once before the
     # benches, within its SHARED_BUILDS_CAP_MS, and the sum of its timeouts and that (SUITE_CAP_MS) sits 30 s under.
-    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000},
+    # feeds_goal: NOW's idle_cpu_wakeups_per_s (goal idle-cpu-wakeups) reads this part's webui.*.idle_wakeups rows.
+    # Untagged, it was never side-asked at a newer tip, so its rows waited on the Mac pass of the tip measurement in
+    # flight. goal_rows: on 2026-12-14 tip 53f79be8's run (13:16Z) lost its headless shell mid-job, stored 22 rows
+    # and no chat_switch row, and moved its date (store_part_rows), so webui.chat_switch.read_ahead.idle_wakeups read
+    # 31 h old while the Mac pass held the tip; a store without those rows now leaves the part due.
+    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000,
+     "feeds_goal": "idle-cpu-wakeups", "goal_rows": r"webui\.chat_switch\.(unread|read_ahead)\.idle_wakeups@"},
     # The update-one bench (webviews/bench/update-one.bench.ts): one session's change at 100, 1,000 and 3,000 listed
     # sessions, its cost and its growth. Its own part, so the suite's other benches keep their 30-minute cap.
     {"name": "web-ui-scale", "where": "linux", "kind": "webui", "needs": "web-ui-scale"},
@@ -599,7 +685,7 @@ ROW_PARTS = [
     (r"^(cmd_n|cmd_t|ctrl_backtick|cmd_d|cmd_shift_d)\.", "motion"),
     (r"^(tab_switch|palette)\.", "switch"), (r"^perf_gate\.", "perf-gate"), (r"^(sidebar|workspace_switch)\.", "sidebar"),
     (r"^workspace_scaling\.", "workspace-scaling"), (r"^workspace_scale\.", "workspace-scale"),
-    (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
+    (r"^memory\.app_agents\.", "memory-agents"), (r"^memory\.day_replay\.", "memory-day"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
     (r"^launch\.cold\.", "launch-cold"), (r"^launch\.chat\.", "launch-chat"),
     (r"^launch\.relaunch\.", "relaunch"), (r"^launch\.wake_proxy\.", "wake"), (r"^launch\.", "launch"),
     (r"^terminal\.throughput\.", "throughput"), (r"^typing\.", "typing-load"),
@@ -708,9 +794,24 @@ def hours_between(a, b):
 
 
 def load_budgets_module():
-    spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(HERE, "perf-budgets.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = sys.modules.get("perf_budgets")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(HERE, "perf-budgets.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["perf_budgets"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def load_changepoint_module():
+    """scripts/cmux-next/perf_changepoint.py (change points and each row's noise band), loaded by path: `python3 -I`
+    puts no script folder on sys.path. Loaded when first used, so a job that checks out perf-cron.py alone still runs."""
+    mod = sys.modules.get("perf_changepoint")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("perf_changepoint", os.path.join(HERE, "perf_changepoint.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["perf_changepoint"] = mod
+        spec.loader.exec_module(mod)
     return mod
 
 
@@ -762,7 +863,7 @@ def empty_state(t):
     measured and within its threshold (a row that regresses later gets its own culprit range from there). Each
     regression carries its own range {good, bad, skip, steps} and first_bad."""
     return {"schema": SCHEMA, "created_at": iso(t), "current": None, "last": None, "last_tried": None, "last_good": None,
-            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": []}
+            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": [], "band_closed": True}
 
 
 def is_sha(value):
@@ -930,11 +1031,11 @@ def macos_minor(version):
 
 
 def legacy_row_name(name):
-    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from BENCH_WORKER, and every
+    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from legacy_bench_worker(), and every
     Linux row from LEGACY_LINUX_CLASS (pure)."""
     if not isinstance(name, str) or HOST_SEP in name:
         return name
-    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else BENCH_WORKER}"
+    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else legacy_bench_worker()}"
 
 
 def rename_legacy_rows(state):
@@ -956,16 +1057,16 @@ def rename_legacy_rows(state):
 
 def name_legacy_parts(cur):
     """Give each done part of the measurement in flight that was stored before host keys its host, as
-    rename_legacy_rows does for rows: every Mac part then ran on BENCH_WORKER and the Linux part on LEGACY_LINUX_CLASS.
+    rename_legacy_rows does for rows: every Mac part then ran on legacy_bench_worker() and the Linux part on LEGACY_LINUX_CLASS.
     Since host keys the report stores the worker with every done part (one without is refused, not stored), so a done
-    part with no worker is one of those. Its later parts are asked for on BENCH_WORKER (its app cache)."""
+    part with no worker is one of those. Its later parts are asked for on legacy_bench_worker() (its app cache)."""
     if not isinstance(cur, dict) or not isinstance(cur.get("parts"), dict):
         return
     for name, p in cur["parts"].items():
         if isinstance(p, dict) and p.get("state") == "done" and not p.get("worker") and name in PART_BY_NAME:
-            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else BENCH_WORKER
+            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else legacy_bench_worker()
             if not is_linux_part(name):
-                cur.setdefault("host", BENCH_WORKER)
+                cur.setdefault("host", legacy_bench_worker())
 
 
 # ---------- rows and targets (pure) ----------
@@ -1647,20 +1748,55 @@ def os_changed(rows, base_rows):
 
 
 NO_REFERENCE = "over target, no reference on this host"
+BAND_WHY = "inside the row's noise band"
+# The fewest good values a row's noise band is read from: the fewest whose median successive difference (perf_changepoint
+# .noise_sigma) one outlier cannot move (2 of 5 differences). Over [19.5, 20, 34, 20.5, 19.8] the band was 22, so a
+# step to 33 read as noise and entered the baseline; such a row keeps the flat rule until its history fills (2 to 3
+# days of tips). On the 2026-12-15 state 21 of the 155 open rows had 6 values or more and sat inside their band.
+BAND_MIN_VALUES = 6
+# The fewest good values before perf_changepoint.confirms gates a confirmation (band_confirms). Its exceedance test asks
+# that the streak sit past the midpoint more often than the baseline makes likely: over 5 values no streak under 4
+# can pass, so a short baseline keeps the spread rules alone (2 outside the spread, 3 above its max, REF_RUNS in a row).
+BAND_CONFIRM_MIN = 10
 
 
-def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
+def history_values(state, name):
+    """A row's good p95 values, oldest first (state['row_history'], pure)."""
+    hist = (state.get("row_history") or {}).get(name) if isinstance(state.get("row_history"), dict) else None
+    return [e["p95"] for e in hist or [] if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))
+            and not isinstance(e.get("p95"), bool)]
+
+
+def noise_floors(state, names):
+    """Each named row's noise band from its own history (pure): perf_changepoint.noise_floor, K_SIGMA x the row's robust
+    sigma; 0.0 below BAND_MIN_VALUES values (no band yet: the row keeps its perf-budgets floor). On the 2026-12-15
+    state (run 49454303040) the flat 10 % rule sat inside 3 sigma for 1,229 of the 2,026 rows with 5 values or more."""
+    cp = load_changepoint_module()
+    out = {}
+    for n in names:
+        values = history_values(state, n)
+        out[n] = cp.noise_floor(values) if len(values) >= BAND_MIN_VALUES else 0.0
+    return out
+
+
+def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod, noise=None):
     """Rows worse than the last good run: past perf-budgets' 10 % and floor rule, or newly over target. A frame row
     measured at another display refresh than its last good value, or a row measured on another macOS or measurement
     version, is not compared
     (the next good run rebases it). A row with no reference (its first value on this host) is listed only when it is
-    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass."""
+    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass.
+    noise: {name: the row's noise band} (noise_floors): a row's floor is the larger of its perf-budgets floor and its
+    band, so a change its own history makes likely is no candidate, and an open regression back inside it recovers."""
+    noise = noise or {}
+
+    def floor_of(name, row):
+        return max(row_floor(name, row), float(noise.get(name) or 0.0))
     skipped = (set(refresh_skipped(rows, base_rows, refresh_ms, base_refresh_ms)) | set(os_changed(rows, base_rows))
                | set(version_changed(rows, base_rows)))
     # A row measured another way is rebased, whatever the runner's speed; any other is judged only at its baseline's.
     skipped |= set(speed_skipped(rows, base_rows))
     rows = {n: r for n, r in rows.items() if n not in skipped and not REPORT_ONLY_ROW_RE.match(base_row(n))}
-    listed = [{"name": n, "p95": r["p95"], "floor": row_floor(n, r)} for n, r in rows.items()]
+    listed = [{"name": n, "p95": r["p95"], "floor": floor_of(n, r)} for n, r in rows.items()]
     worse = {r["name"]: r for r in budgets_mod.compare(listed, {n: b["p95"] for n, b in base_rows.items() if b.get("p95") is not None})}
     out = []
     for name in sorted(rows):
@@ -1672,12 +1808,12 @@ def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
                             "why": NO_REFERENCE, **({"sources": row["sources"]} if row_sources(row) else {})})
             continue
         crossed = (over_target(name, row, refresh_ms) and not over_target(name, base, base_refresh_ms)
-                   and row["p95"] - base["p95"] > row_floor(name, row))
+                   and row["p95"] - base["p95"] > floor_of(name, row))
         if name in worse or crossed:
             # floor: outside_spread's margin is the row's own noise floor, not a default.
             out.append({"name": name, "p95": row["p95"], "base": base["p95"], "unit": row.get("unit", "ms"),
                         "target": target_of(name, row, refresh_ms), "refresh_ms": row_refresh(row, refresh_ms),
-                        "floor": row_floor(name, row),
+                        "floor": floor_of(name, row),
                         "why": "worse than last good" if name in worse else "newly over target",
                         **({"sources": row["sources"]} if row_sources(row) else {})})
     return out
@@ -2083,15 +2219,18 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         return why
     product = [p for p in goal_product_fixed(state, cur, newest, changed) if p in supported_parts(newest)]
     if product:
-        # No hold, as for a harness fix: the goal's row is what the measurement is for, and the part has not run, so
-        # nothing done is lost. Once in a row (last_tip_product_superseded).
+        # Only the parts whose code the newer commit changed give way: the tip in flight runs every other Mac part, and
+        # the next tip, which has the change, measures those first (part_order: their rows go stale). Ending every Mac
+        # part for one goal's change gave away every other tip's Mac pass: chat-anim's code (goal typing-latency)
+        # changes most hours, so from 2026-12-08 every other tip ended its 28 Mac parts "chat-anim has a product
+        # change to its goal's code" (0213fc206146, 2026-12-13 08:19Z) and the tip between waited for its own pass,
+        # and the tabs part (goal tabs-keep-speed) stored no row for five days. No cur["superseded"]: that record ends
+        # the measurement's remaining parts after SUPERSEDED_LINUX_HOURS.
         why = f"{', '.join(product)} {PRODUCT_FIX_MARK} at {newest[:12]}"
-        for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
-            cur["parts"][name] = {"state": "superseded", "reason": why}
-            cur["parts_todo"].remove(name)
-        cur.pop("host_asked_since", None)
-        end_yield(cur, t)
-        cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
+        for name in product:
+            if name in cur["parts_todo"]:
+                cur["parts"][name] = {"state": "superseded", "reason": why}
+                cur["parts_todo"].remove(name)
         return why
     missing = unread_missing(state, cur)
     if not missing or not newest or last_tip_product_superseded(state):
@@ -2635,7 +2774,17 @@ def tip_due(state, t):
     Benches reads those rows within 48 h. On 2026-11-21 the rows were 136.8 h old when a tip measurement that waited
     for the fleet was abandoned; that abandon counted as a tip tried, so the next tick started a bisect step instead
     (run 44846739082), and the rows could not refresh before the bisect finished. A bisect against a reference that
-    old also judges less than a fresh tip would."""
+    old also judges less than a fresh tip would.
+
+    While a bisect step is possible (the only time this is asked), tips and steps alternate: when the newest finished
+    measurement is a tip, the next is a step, stale rows or not. At about 75 merges an hour a newer tip always waits,
+    and with no complete tip since 2026-11-15 the rows were always stale, so from 2026-11-21 no bisect step ran: on
+    2026-12-15 all 155 open regressions of cmux#24569 had 0 steps. A tip still runs every other measurement, so the
+    rows keep refreshing; an abandoned or empty tip measured nothing and does not count."""
+    newest = next((h for h in reversed(state.get("history") or []) if isinstance(h, dict)
+                   and h.get("kind") in ("tip", "bisect")), None)
+    if newest and newest.get("kind") == "tip" and newest.get("status") not in ("abandoned", "empty"):
+        return False
     if stale_hours(state, t) > STALE_HOURS:
         return True
     times = [(state.get("last_tried") or {}).get("at")]
@@ -3614,7 +3763,7 @@ def supported_parts_at(sha):
             bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
                                    capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
-        elif need in ("perf-gate", "launch", "memory-agents", "relaunch", "wake", "power", "chat-size", "cef-resize",
+        elif need in ("perf-gate", "launch", "memory-agents", "memory-day", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -4075,6 +4224,7 @@ def issue_body(state, repo, now):
     else:
         lines.append("No confirmed regression.")
     lines += ["", *budget_issue_lines(state, now)]
+    lines += wins_lines(state, repo)
     unconfirmed = [u for u in state.get("unconfirmed") or [] if isinstance(u, dict)]
     if unconfirmed:
         lines += ["", f"**Unconfirmed ({len(unconfirmed)} row(s), not a regression):** a row is a regression only with "
@@ -4128,7 +4278,8 @@ def issue_body(state, repo, now):
     if rebases:
         lines += ["", "Rebases (a row measured another way starts a new reference and is not compared; a regression open "
                       "on it closes, not judged):"]
-        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')} changed, "
+        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')}"
+                  f"{'' if x.get('band') else ' changed'}, "
                   f"{len(x.get('rows') or [])} row(s) ({', '.join((x.get('rows') or [])[:6])}"
                   + (", ..." if len(x.get("rows") or []) > 6 else "") + ")"
                   + (f"; closed: {', '.join(x['closed'][:6])}" if x.get("closed") else "") + f" ([run]({x.get('run_url')}))"
@@ -4593,6 +4744,21 @@ def confirming_tail(reg, streak, samples, regression):
     return REF_RUNS if len(streak) >= REF_RUNS else 0
 
 
+def band_confirms(state, reg, streak, window):
+    """Whether a candidate streak is a shift out of its row's noise band (pure): perf_changepoint.confirms over the
+    row's good values up to the newest of its baseline window (a creep's window ends a week ago) and then the streak's.
+    A row's whole history, not its REF_RUNS-value window, is the baseline: five values cannot tell two high values
+    from its noise (the exceedance test), and its own sigma is the band. True under BAND_CONFIRM_MIN good values."""
+    hist = [e for e in (state.get("row_history") or {}).get(reg["name"]) or []
+            if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))]
+    newest = window[-1] if window else None
+    base = hist[:hist.index(newest) + 1] if newest in hist else list(window)
+    if len(base) < BAND_CONFIRM_MIN:
+        return True  # too short a baseline for the exceedance test: the spread rules alone
+    values = [e["p95"] for e in base] + [v["p95"] for v in streak]
+    return load_changepoint_module().confirms(values, len(streak), floor=reg.get("floor", 0.0))
+
+
 def confirm_regressions(state, regs, cur, run_url, t, regression):
     """Judge this tip measurement's candidates (rows worse than their reference) of rows not regressed already.
     Returns (confirmed, unconfirmed, building names).
@@ -4601,7 +4767,8 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
       it restarted the baseline after every measurement version bump whose first value was low, a false alarm a
       person had to close). It is listed as unconfirmed.
     - confirmed: CONFIRM_SAMPLES baseline values and a confirming_tail of the row's streak of consecutive candidate
-      values (state['pending']); first_bad is the first value of that tail. The range starts at row_ok, or for a creep
+      values (state['pending']) that is also a shift out of the row's noise band (band_confirms); first_bad is the
+      first value of that tail. The range starts at row_ok, or for a creep
       (baseline_window) at creep_range_good. The regression keeps the reference it was confirmed against ('ref').
     - unconfirmed: every other candidate, with why. Its value never enters the baseline. finish_measurement ends a
       streak when the row is judged within its threshold, when its host's next tip run that ran its part does not
@@ -4627,6 +4794,9 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             unconfirmed.append(entry)
             continue
         tail = confirming_tail(r, streak, samples, regression)
+        in_band = bool(tail) and not band_confirms(state, r, streak, window)
+        if in_band:
+            tail = 0
         if tail:
             first = streak[-tail]
             reg = {**r, "confirmed": True, "ref": aged_ref if aged_ref is not None else r.get("base"),
@@ -4640,7 +4810,10 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             pending.pop(name, None)
             continue
         pending[name] = {"values": streak, "at": iso(t), "sha": cur["sha"]}
-        if outside_spread(r, r["p95"], samples, regression):
+        if in_band:
+            entry["why"] = (f"{BAND_WHY} ({len(streak)} candidate(s) in a row are no shift its own history makes "
+                            "unlikely); held out of the baseline")
+        elif outside_spread(r, r["p95"], samples, regression):
             entry["why"] = "outside the baseline's spread once; the next tip measurement confirms it or clears it"
         else:
             entry["why"] = (f"within the baseline's values (its max {fmt(max(samples))}); held out of it ({len(streak)} "
@@ -4697,7 +4870,8 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     state["history"] = state["history"][-60:]
     base_rows = judging_rows(state, t)
     good_refresh = (good or {}).get("refresh_ms")
-    found = find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod) if part_rows else []
+    found = (find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod,
+                              noise=noise_floors(state, part_rows)) if part_rows else [])
     # A row over target with no reference has no culprit range: it is listed, never a regression.
     regs = [r for r in found if r.get("base") is not None]
     no_ref = [{"name": r["name"], "p95": r["p95"], "unit": r.get("unit"), "base": None, "max": None, "samples": 0,
@@ -4868,6 +5042,13 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         r["confirmed"] = True
         # The newest reading of an open regression (this run's value), as a recovering one keeps above.
         r["last_p95"], r["last_at"] = r["p95"], iso(t)
+        # The newest reading of an open regression, beside its first_bad record (which stays the detection): a tip
+        # measurement replaces it; a bisect step measures an older commit, so it keeps the one it had. Without it a
+        # still-regressed row showed its detection-time value and date, and the probe read it as unmeasured.
+        if cur.get("kind") == "tip" and isinstance(r.get("p95"), (int, float)):
+            r["latest"] = {"sha": cur["sha"], "p95": r["p95"], "measured_at": iso(t), "run_url": run_url}
+        elif prev and isinstance(prev.get("latest"), dict):
+            r["latest"] = prev["latest"]
         regressions.append(r)
     now_bad = {r["name"] for r in regressions} | held
     row_ok.update({name: cur["sha"] for name in judged if name not in now_bad})
@@ -4984,11 +5165,45 @@ def cmd_fetch_state(o):
     print_calls("fetch-state")
 
 
+def close_inside_band(state, t):
+    """Once per state (state['band_closed']): close each open regression whose newest value (last_p95, else p95) is
+    within its row's noise band (noise_floors) of the reference it was confirmed against. Those were opened by the flat
+    10 % rule before the band was part of the candidate rule (2026-12-15: 21 of the 155 rows open on cmux#24569; 58
+    by a band of 3 values or more, see BAND_MIN_VALUES); the rule now would not open them, and one that is real opens
+    again. Logged in state['rebases'] with why BAND_WHY.
+    Returns the closed names."""
+    if state.get("band_closed"):
+        return []
+    state["band_closed"] = True
+    regs = [r for r in state.get("regressions") or [] if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    bands = noise_floors(state, [r["name"] for r in regs])
+    closed = []
+    for r in regs:
+        value = r.get("last_p95") if isinstance(r.get("last_p95"), (int, float)) else r.get("p95")
+        ref = r.get("ref") if isinstance(r.get("ref"), (int, float)) else r.get("base")
+        if isinstance(value, (int, float)) and isinstance(ref, (int, float)) and bands[r["name"]] > 0 \
+                and value - ref <= bands[r["name"]]:
+            closed.append(r["name"])
+    if closed:
+        state["regressions"] = [r for r in state.get("regressions") or [] if not (isinstance(r, dict) and r.get("name") in closed)]
+        log = state.setdefault("rebases", [])
+        log.append({"at": iso(t), "sha": None, "run_url": None, "why": BAND_WHY, "band": True,
+                    "rows": sorted(closed), "closed": sorted(closed)})
+        state["rebases"] = log[-20:]
+        state["dirty"] = True
+    return closed
+
+
 def load_state(d, t):
     try:
         state = json.load(open(os.path.join(d, "state.json")))
         if isinstance(state, dict) and state.get("schema") == SCHEMA:
-            return migrate_state(state)
+            state = migrate_state(state)
+            closed = close_inside_band(state, t)
+            if closed:
+                print(f"perf-cron: closed {len(closed)} open regression(s) {BAND_WHY}: {', '.join(closed[:8])}"
+                      + (f" and {len(closed) - 8} more" if len(closed) > 8 else ""))
+            return state
     except (OSError, ValueError):
         pass
     return empty_state(t)
@@ -5232,6 +5447,14 @@ def plan(o):
     in_flight = state.get("current")
     hosts_raw = (controller_hosts_feed() if controller_route and ((candidate and not in_flight)
                                                                   or (in_flight and needs_mac(in_flight))) else None)
+    if not BENCH_HOSTS:
+        # No override and no registry copy on this runner (bench_workers): the controller's feed names them.
+        if hosts_raw is None and not no_mac:
+            hosts_raw_bench = controller_hosts_feed()
+        else:
+            hosts_raw_bench = hosts_raw
+        adopt_bench_workers(feed_bench_workers(hosts_raw_bench))
+        print(f"perf-cron: bench workers from the controller's hosts feed: {', '.join(BENCH_HOSTS) or 'none'}", flush=True)
     idle_hosts = idle_hosts_from(hosts_raw) if hosts_raw is not None and candidate and not in_flight else None
     host_whys = host_whys_from(hosts_raw) if hosts_raw is not None else None
     # Read only when a newer tip could take the Mac parts (supersede_for_unread): a running batch's done parts.
@@ -6280,6 +6503,73 @@ def stale_parts(state, now):
     return [n for _, n in sorted(old)]
 
 
+TREND_SCHEMA = "perf-trend/v1"
+TREND_FILE = "perf-trend.json"
+CHANGES_DAYS = 30
+WINS_SHOWN = 10
+
+
+def row_trends(state):
+    """Each row's trend (perf_changepoint.trend over its row_history, nothing else; pure): {name: {unit, better, n,
+    sigma, floor, latest, first, changes, points}}. Every cron row is lower-is-better."""
+    cp = load_changepoint_module()
+    hist = state.get("row_history") if isinstance(state.get("row_history"), dict) else {}
+    units = {n: (r or {}).get("unit") for n, r in ((state.get("last_good") or {}).get("rows") or {}).items()}
+    out = {}
+    for name in sorted(hist):
+        points = [{k: e[k] for k in ("sha", "at", "p95") if k in e} for e in hist[name] or []
+                  if isinstance(e, dict) and isinstance(e.get("p95"), (int, float)) and not isinstance(e.get("p95"), bool)]
+        if not points:
+            continue
+        tr = cp.trend(points)
+        out[name] = {"unit": units.get(name) or "ms", "better": "lower", **tr}
+    return out
+
+
+def remember_changes(state, trends, t):
+    """Keep every change point of the rows' trends in state['changes'] (both kinds, keyed row and sha, CHANGES_DAYS
+    days by when the change landed, else when it was first seen; pure but for t). A change found again replaces its
+    record (more points move its before and after); one the history window has passed stays until it ages out."""
+    since = t - datetime.timedelta(days=CHANGES_DAYS)
+    keep = {}
+    for c in state.get("changes") or []:
+        if isinstance(c, dict) and isinstance(c.get("row"), str):
+            keep[(c["row"], c.get("sha"))] = c
+    for name, tr in trends.items():
+        for c in tr.get("changes") or []:
+            key = (name, c.get("sha"))
+            seen = (keep.get(key) or {}).get("seen_at") or iso(t)
+            keep[key] = {"row": name, "unit": tr.get("unit"), **{k: v for k, v in c.items() if k != "index"},
+                         "seen_at": seen}
+
+    def when(c):
+        return _history_time({"at": c.get("at") or c.get("seen_at")}) or t
+    state["changes"] = sorted((c for c in keep.values() if when(c) >= since), key=lambda c: (str(c.get("at") or ""), c["row"]))
+    return state["changes"]
+
+
+def trend_doc(trends, t):
+    """The perf-trend/v1 document of the rows' trends (pure)."""
+    return {"schema": TREND_SCHEMA, "generated_at": iso(t), "source": "perf-cron", "rows": trends}
+
+
+def wins_lines(state, repo):
+    """The issue's Wins section (pure): the WINS_SHOWN largest wins of state['changes'] by their relative change."""
+    # A value that crosses zero (a fitted slope) has no relative speedup: it is in the trend file, not listed here.
+    wins = [c for c in state.get("changes") or [] if isinstance(c, dict) and c.get("kind") == "win"
+            and isinstance(c.get("rel"), (int, float)) and isinstance(c.get("before"), (int, float))
+            and isinstance(c.get("after"), (int, float)) and c["before"] > 0 and c["after"] >= 0]
+    if not wins:
+        return []
+    wins.sort(key=lambda c: c["rel"])
+    lines = ["", f"**Wins** ({len(wins)} change point(s) faster over the last {CHANGES_DAYS} days, by each row's "
+                 "noise band; the largest):"]
+    for c in wins[:WINS_SHOWN]:
+        lines.append(f"- {c['row']}: {fmt(c.get('before'))} → {fmt(c.get('after'))} {c.get('unit') or ''} "
+                     f"({round(100 * c['rel'])} %) at {link(repo, c['sha']) if is_sha(c.get('sha')) else '?'}")
+    return lines
+
+
 def report(o, t=None):
     t = t or now_utc()
     state = load_state(o.dir, t)
@@ -6299,6 +6589,14 @@ def report(o, t=None):
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
+        if cur and part in PART_BY_NAME and late_no_host(cur, part):
+            try:
+                with open(path) as f:
+                    late_done = json.load(f).get("state") == "done"
+            except (OSError, ValueError, AttributeError):
+                late_done = False
+            if late_done and reopen_late_no_host(cur, part):  # it ran after all (late_no_host)
+                changed = True
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
             continue
@@ -6439,6 +6737,17 @@ def report(o, t=None):
                    "partial": f"{sha[:12]}: no measured row regressed ({len(rows)} rows); {note}",
                    "narrowed": f"bisect {sha[:12]}: {note}",
                    "skipped": f"bisect {sha[:12]}: {note}"}[event]
+    # Each row's change points (wins too) and the trend file, from the row histories as they are now.
+    try:
+        trends = row_trends(state)
+        before_changes = json.dumps(state.get("changes"), sort_keys=True)
+        remember_changes(state, trends, t)
+        changed = changed or json.dumps(state.get("changes"), sort_keys=True) != before_changes
+        trend_path = getattr(o, "trend", None) or os.path.join(o.dir, TREND_FILE)
+        with open(trend_path, "w") as f:
+            json.dump(trend_doc(trends, t), f)
+    except Exception as error:  # the trend never fails the tick
+        print(f"perf-cron report: no trend this tick ({error!r})", file=sys.stderr)
     if event == "empty":
         event = None  # neither a baseline nor a verdict: the issue is left as it is (staleness still counts)
     line = summary or "no measurement finished this tick"
@@ -6980,10 +7289,30 @@ def result_refusal(state, value):
                 f"{iso(ended)}, before the measurement in flight started ({iso(started)}); dropped")
     if value.get("step_id") and value["step_id"] in {(e or {}).get("step_id") for e in (cur.get("parts") or {}).values()}:
         return f"the controller's result of step {value['step_id']} was stored already; dropped"
-    if value["sha"] != cur.get("sha") or value["part"] not in (cur.get("parts_todo") or []):
+    if value["sha"] != cur.get("sha") or (value["part"] not in (cur.get("parts_todo") or [])
+                                          and not late_no_host(cur, value["part"])):
         return (f"the controller's {value['part']} result for {value['sha'][:12]} is not for the measurement in "
                 f"flight ({str(cur.get('sha') or 'none')[:12]}); dropped")
     return None
+
+
+def late_no_host(cur, part):
+    """Whether PART is a Mac part the measurement in flight ended as no_host (no_host_for_tip) (pure). The controller
+    keeps a batch it was asked for after the cron gives up on its host, and may run it elsewhere: 2026-12-13, tip
+    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on another bench host that afternoon, and
+    every result was dropped as not to do, so tabs-keep-speed read no row since 12-08 while its part ran green. Such
+    a result measured the part after all; result_refusal keeps it and the report stores it (reopen_late_no_host).
+    Detector: LateNoHostResultTests in tests/test_perf_cron.py."""
+    e = ((cur or {}).get("parts") or {}).get(part)
+    return not is_linux_part(part) and isinstance(e, dict) and e.get("state") == "no_host"
+
+
+def reopen_late_no_host(cur, part):
+    """Put a late no_host PART back into the measurement's parts_todo so its result is stored; whether it did."""
+    if not late_no_host(cur, part) or part in cur.get("parts_todo", []):
+        return False
+    cur.setdefault("parts_todo", []).append(part)
+    return True
 
 
 def result_plan(o, state, t):
@@ -7231,6 +7560,7 @@ def main(argv=None):
                    help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
+    s.add_argument("--trend", default="", help=f"where to write {TREND_FILE} (perf-trend/v1); default: beside state.json")
     s.add_argument("--output")
     s = sub.add_parser("fetch-result", help="write a controller result's result.json and report.json (report job)")
     s.add_argument("--result", required=True, help="the perf_result JSON")

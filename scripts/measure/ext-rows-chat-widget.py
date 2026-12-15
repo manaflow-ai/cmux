@@ -132,6 +132,15 @@ def _remove_harness(ctx) -> dict:
         return {"error": f"{type(error).__name__}: {error}"}
 
 
+def _head_and_tail(text: str, keep: int = 1000) -> str:
+    """TEXT's first and last KEEP/2 characters. An acpmux refusal opens with its reason and ends with a list of every
+    known id: capmatrix step 2b96f3887bc726157c477ed7 kept only the last 1000 characters, 29 `optchat-*` ids, and lost
+    the reason the composer row was red for."""
+    if len(text) <= keep:
+        return text
+    return text[:keep // 2] + " ... " + text[-(keep // 2):]
+
+
 def _start_transcript(ctx) -> dict:
     if not ctx.app:
         return {"ok": False, "error": "chat-widget drawing needs the running NIGHTLY app copy"}
@@ -160,7 +169,7 @@ def _start_transcript(ctx) -> dict:
                           capture_output=True, text=True, timeout=180, env=env)
     if made.returncode:
         return {"ok": False, "harness": added, "socket": sock, "exit": made.returncode,
-                "error": "acpmux session creation failed", "detail": (made.stdout + made.stderr)[-1000:]}
+                "error": "acpmux session creation failed", "detail": _head_and_tail(made.stdout + made.stderr)}
     try:
         session = json.loads(made.stdout)["sessionId"]
     except (ValueError, KeyError):

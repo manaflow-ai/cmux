@@ -1,0 +1,20 @@
+{
+  "id": "chief-composer-second-line",
+  "title": "Chief's composer shows the line a draft wraps onto as soon as the field grows, with a video card (ready or still preparing), a pasted image or no card, after selecting and deleting, light and dark; the agent chat's composer too",
+  "source": [
+    "regression:chief-composer-second-line"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerSecondLineTests"
+  ],
+  "ui": [
+    "ChiefComposerSecondLineUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ComposerAttachmentShelf.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoImport.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerSecondLineTests.swift",
+    "cmux-next-ios/UITests/ChiefComposerSecondLineUITests.swift"
+  ]
+}

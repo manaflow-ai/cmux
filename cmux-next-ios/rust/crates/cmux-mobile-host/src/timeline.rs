@@ -338,6 +338,12 @@ impl Timeline {
         }
     }
 
+    /// Records `event` on this timeline (tests of other modules' events).
+    #[cfg(test)]
+    pub(crate) fn record_for_test(&self, event: Event) {
+        self.record(event);
+    }
+
     fn take_batch(&self) -> Vec<Value> {
         let mut state = self.lock();
         let count = state.pending.len().min(BATCH);

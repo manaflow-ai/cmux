@@ -23,7 +23,7 @@
 use crate::fault_support;
 
 #[path = "../../../bindings/examples/rust-agent-screen-detection/src/first_scan.rs"]
-mod detector_first_scan;
+mod first_scan;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -33,8 +33,8 @@ use cmux::{
     Selector, Session, SessionEvent, SessionEventStream, SessionId, StreamPoll, TerminalId,
     TerminalLifecycle, TerminalSnapshot,
 };
-use detector_first_scan::{ListedTerminal, first_scan_ids};
 use fault_support::{FaultDir, NO_MAINTENANCE, Owner};
+use first_scan::{ListedTerminal, first_scan_ids};
 use serde_json::json;
 
 const READY_BOUND: Duration = Duration::from_secs(60);

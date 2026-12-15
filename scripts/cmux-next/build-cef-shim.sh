@@ -72,17 +72,20 @@ common=(
   -Wno-deprecated-declarations -Wno-undefined-var-template -Werror=unguarded-availability-new
 )
 export CXX CEF_DIR OUT_DIR
-export COMMON_FLAGS="${common[*]}"
 
 # Wrapper: every translation unit under libcef_dll, as its CMake target does.
+# The flags reach each compile as one argument per array element, never as one
+# string split again by the shell: the fleet's CEF_DIR is under
+# "/Library/Application Support", and a split -I path broke every compile
+# (tests/build-cef-shim-paths.test.sh).
 jobs="$(sysctl -n hw.ncpu)"
 (cd "$CEF_DIR/libcef_dll" && find . -type f \( -name '*.cc' -o -name '*.mm' \) -print0) |
   xargs -0 -P "$jobs" -I{} sh -c '
     src="$1"
+    shift
     obj="$OUT_DIR/obj/wrapper/$(printf "%s" "$src" | sed "s#^\./##; s#/#_#g").o"
-    # shellcheck disable=SC2086
-    "$CXX" $COMMON_FLAGS -DWRAPPING_CEF_SHARED -c "$CEF_DIR/libcef_dll/$src" -o "$obj"
-  ' _ {} || { echo "error: CEF wrapper compile failed" >&2; exit 1; }
+    "$CXX" "$@" -DWRAPPING_CEF_SHARED -c "$CEF_DIR/libcef_dll/$src" -o "$obj"
+  ' _ {} "${common[@]}" || { echo "error: CEF wrapper compile failed" >&2; exit 1; }
 libtool -static -no_warning_for_no_symbols -o "$OUT_DIR/libcef_dll_wrapper.a" "$OUT_DIR"/obj/wrapper/*.o
 
 for src in "$SHIM_DIR"/src/*.mm; do

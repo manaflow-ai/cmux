@@ -118,20 +118,18 @@ where
     }
 }
 
+/// Dial the next daemon for a prompt whose daemon went away (`original`, a `daemon_closed` error
+/// naming the prompt id). A reconnect that fails, at the prompt's deadline too, answers with
+/// `original`: the prompt may have started, and its id is the only way the caller gets its
+/// outcome without running it twice (`send --prompt-id`). The reconnect stays retried until the
+/// deadline (`until_daemon_answers`), so a deadline is the usual way it fails.
 async fn reconnect_prompt(
     deadline: Option<tokio::time::Instant>,
     id: &str,
     original: anyhow::Error,
 ) -> Result<Arc<Client>> {
     before_deadline(deadline, id, reconnect_after_update()).await.map_err(|reconnect| {
-        if reconnect
-            .downcast_ref::<crate::errors::AppError>()
-            .is_some_and(|a| a.code == crate::errors::Code::Timeout)
-        {
-            reconnect
-        } else {
-            original.context(format!("reconnecting after daemon update: {reconnect}"))
-        }
+        original.context(format!("reconnecting after daemon update: {reconnect:#}"))
     })
 }
 
@@ -788,6 +786,12 @@ async fn run_prompt(
     // Inbox prompts wait for the notice's answer only for callers that read a reply.
     if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
         mux.set(READS_REPLY_META, json!(true));
+        // A chat on a machine whose link is down waits for the link as long as this run waits
+        // for the reply, not the daemon's 8 s for a sender that keeps a refused prompt.
+        if let Some(deadline) = deadline {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            mux.set(crate::rpc::LINK_WAIT_MS_META, json!(left.as_millis() as u64));
+        }
     }
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
     let mut steered = crate::steer_reply::SteerReply::new(&prompt.id, opts.steer);
@@ -937,9 +941,9 @@ async fn stream_prompt_once(
                             progress.printed_assistant.clear();
                             progress.assistant_item = Some(item);
                         }
-                        if text.len() > progress.printed_assistant.len() {
-                            let _ = write!(out, "{}", &text[progress.printed_assistant.len()..]);
-                            let _ = out.flush();
+                        use crate::cli::utf8_slice::assistant_stream_delta as stream_delta;
+                        if let Some(d) = stream_delta(&progress.printed_assistant, text) {
+                            let _ = (write!(out, "{d}"), out.flush());
                             progress.printed_assistant = text.clone();
                         }
                     }
