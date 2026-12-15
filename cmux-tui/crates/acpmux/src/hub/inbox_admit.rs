@@ -206,6 +206,7 @@ impl Hub {
         let mut from_log = false;
         // The sender's messages this one replaces under its supersede key (`Item::supersede`).
         let mut replaced: Vec<Item> = Vec::new();
+        let mut cleared_ack = None;
         let fresh = {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
@@ -232,7 +233,9 @@ impl Hub {
                 let same_causes = ack.causes == page_rule::causes(message);
                 let same_or_lower_severity = page_rule::severity_rank(message) <= ack.severity;
                 if same_causes && same_or_lower_severity && !message.fire {
-                    inbox.acks.remove(&ack.condition);
+                    if inbox.acks.remove(&ack.condition).is_some() {
+                        cleared_ack = Some(ack.condition.clone());
+                    }
                 } else if same_causes && same_or_lower_severity {
                     verdict = Some(page_rule::Verdict::Fold);
                 }
@@ -327,6 +330,9 @@ impl Hub {
                 }
             }
         };
+        if let Some(condition) = cleared_ack {
+            self.append(session, "mux", "inbox_ack_cleared", json!({"condition": condition}));
+        }
         if refused {
             return Err(not_woken(&meta_now.name, sender, class));
         }
