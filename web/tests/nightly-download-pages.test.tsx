@@ -61,8 +61,8 @@ describe("nightly and NEXT landing pages", () => {
     const downloads = [...html.matchAll(/<a href="([^"]+)"[^>]* aria-label="Download for Mac"/g)];
     // The confirmation page starts the NEXT DMG for the visitor's Mac (31a9d927: direct DMG downloads).
     expect(downloads.map((match) => match[1])).toEqual([
-      "/download/confirmation?dl=1&amp;edition=next",
-      "/download/confirmation?dl=1&amp;edition=next",
+      "/next/download/confirmation?dl=1",
+      "/next/download/confirmation?dl=1",
     ]);
     expect(html).not.toContain("releases/download/nightly-next/");
     // The page never shows the NIGHTLY icon.
@@ -100,7 +100,7 @@ describe("nightly and NEXT landing pages", () => {
       const page = messagesByLocale[locale].next;
       expect(page).toBeDefined();
       const html = render(NextNightlyPage, locale);
-      expect(html).toContain('href="/download/confirmation?dl=1&amp;edition=next"');
+      expect(html).toContain('href="/next/download/confirmation?dl=1"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
         expect(html).toContain(`>${page.landing.faqTitle}<`);

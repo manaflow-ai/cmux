@@ -3566,7 +3566,6 @@
       "classicCallout": "Poprzednia wersja: <link>cmux classic</link>",
       "tagline": "Multiplekser open source do pracy z agentami.",
       "subtitle": "Terminale Ghostty, czaty z agentami i przeglądarki Chromium w jednej aplikacji, a Chief koordynuje wszystko. Pionowe karty, pierścienie powiadomień gdy agenci potrzebują uwagi, dzielone panele oraz CLI do programowania.",
-      "requirements": "Apple silicon · macOS 14 lub nowszy",
       "heroAlt": "cmux: Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym",
       "docsLink": "Przeczytaj dokumentację",
       "showcases": {
@@ -5685,6 +5684,17 @@
     "successBody": "Wyślemy Ci e-mail, gdy wersja na {platform} będzie gotowa.",
     "successBodyAny": "Wyślemy Ci e-mail, gdy cmux będzie gotowy na Twoją platformę.",
     "done": "Gotowe"
+  },
+  "ios": {
+    "ctaAppStore": "Pobierz w App Store",
+    "chiefAlt": "Rozmowa z Chiefem o projektach na Macu",
+    "workspacesAlt": "Lista obszarów roboczych z Maca w cmux na iPhonie",
+    "galleryTitle": "Zobacz cmux na iPhonie",
+    "terminalLabel": "{name} w terminalu",
+    "chatLabel": "Czat z agentem {name}",
+    "browserLabel": "Przeglądarka",
+    "tabsLabel": "Przegląd kart",
+    "galleryItemAlt": "{name} w cmux na iPhonie"
   },
   "browserDownloads": {
     "eyebrow": "Przeglądarka cmux",

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { usePathname } from "../../../i18n/navigation";
+import { isNextEditionPath } from "../../lib/next-edition";
 import {
   DEFAULT_MAC_DOWNLOAD_ARCH,
   DOWNLOAD_ARCH_PARAM,
@@ -33,13 +35,17 @@ function triggerDownload(url: string) {
 export function DownloadConfirmation() {
   const t = useTranslations("download");
   const tc = useTranslations("common");
+  const pathname = usePathname();
+  const pathEdition: MacDownloadEdition = isNextEditionPath(pathname)
+    ? "next"
+    : "classic";
   // Guard against React StrictMode's double-invoke (and any re-render) so the
   // download fires at most once per mount.
   const hasTriggered = useRef(false);
   const [target, setTarget] = useState<{
     arch: MacDownloadArch;
     edition: MacDownloadEdition;
-  }>({ arch: DEFAULT_MAC_DOWNLOAD_ARCH, edition: "classic" });
+  }>({ arch: DEFAULT_MAC_DOWNLOAD_ARCH, edition: pathEdition });
 
   useEffect(() => {
     if (hasTriggered.current) return;
@@ -52,7 +58,9 @@ export function DownloadConfirmation() {
     // without re-triggering the download.
     const params = new URLSearchParams(window.location.search);
     const arch = parseMacDownloadArch(params.get(DOWNLOAD_ARCH_PARAM));
-    const edition = parseMacDownloadEdition(params.get(DOWNLOAD_EDITION_PARAM));
+    const edition = params.has(DOWNLOAD_EDITION_PARAM)
+      ? parseMacDownloadEdition(params.get(DOWNLOAD_EDITION_PARAM))
+      : pathEdition;
     setTarget({ arch, edition });
 
     if (params.get(DOWNLOAD_INTENT_PARAM) === "1") {
@@ -65,7 +73,7 @@ export function DownloadConfirmation() {
         window.location.hash;
       window.history.replaceState(window.history.state, "", cleanUrl);
     }
-  }, []);
+  }, [pathEdition]);
 
   const downloadUrl = macDownloadUrl(target.arch, target.edition);
   const otherArches = otherMacDownloadArches(target.arch);
