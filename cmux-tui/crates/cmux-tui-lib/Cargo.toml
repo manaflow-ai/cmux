@@ -67,6 +67,9 @@ path = "../cmux-tui/src/main.rs"
 required-features = ["hotpatch"]
 
 [dependencies]
+# cmux app-pane list resolves windows with the protocol types (cli/app_pane.rs);
+# carrier/rd_link.rs tests read what the dial sends with its parser.
+cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 tempfile = "3"
 # The daemon handshake's protocol window (session/remote.rs validate_remote_identity).
 cmux-daemon-conn-core.workspace = true
@@ -326,8 +329,6 @@ cmux-build-space = { workspace = true, features = ["testing"] }
 cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
-# carrier/rd_link.rs tests: the rd host's own parser reads what the dial sends.
-cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
 axum.workspace = true
 cmux-pty.workspace = true

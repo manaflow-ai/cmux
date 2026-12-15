@@ -138,7 +138,7 @@ pub fn resolve<'w>(
             let tiers: [&dyn Fn(&OfferedWindow) -> bool; 4] = [&exact, &tail, &title, &holds];
             tiers
                 .iter()
-                .find_map(|matches| windows.iter().find(|w| matches(*w)))
+                .find_map(|matches| windows.iter().find(|w| matches(w)))
                 .ok_or_else(|| ResolveError::NoMatch(text.to_string()))
         }
     }
