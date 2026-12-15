@@ -41,6 +41,10 @@ pub struct LinkProfile {
     /// Drop every datagram (UDP payload) longer than this, silently, like a
     /// path whose MTU is below the sender's that sends no ICMP; 0 is no limit.
     pub max_datagram: usize,
+    /// Datagrams (UDP payload) shorter than this pass the bottleneck without queueing: a
+    /// link limited in bits a second carries an acknowledgement in a fraction of a full
+    /// datagram's time, where [`Self::rate_pps`] alone would charge it a whole one. 0: none.
+    pub free_under: usize,
 }
 
 /// A socket's send buffer, drained toward the network at a rate.
@@ -210,7 +214,8 @@ impl SimNet {
             return;
         }
         let mut at = release;
-        if let Some(fresh) = Pacer::new(profile.rate_pps, profile.queue) {
+        let queues = datagram.len() >= profile.free_under;
+        if queues && let Some(fresh) = Pacer::new(profile.rate_pps, profile.queue) {
             let (rate, queue) = (profile.rate_pps, profile.queue);
             let pipe = inner.pipes.entry((from, to)).or_insert((rate, queue, fresh));
             if (pipe.0, pipe.1) != (rate, queue) {
