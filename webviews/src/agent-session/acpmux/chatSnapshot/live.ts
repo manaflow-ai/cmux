@@ -18,6 +18,7 @@ import {
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
   setChatLoadPhase,
+  removeSnapshotLoadCue,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -190,17 +191,21 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
-  const holdMs = snapshotLoadHoldMs(doc);
   const view = doc.defaultView;
+  const holdMs = snapshotLoadHoldMs(doc);
   if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
     host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
     view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
     return true;
   }
   if (root) root.style.removeProperty("opacity");
-  if (!host) return false;
-  if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
+  if (!host) {
+    removeSnapshotLoadCue(doc);
+    return false;
+  }
+  if (host.shadowRoot && root && view) noteSwap(host.shadowRoot, root, view, held);
   host.remove();
+  removeSnapshotLoadCue(doc);
   setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
