@@ -22,6 +22,92 @@ struct PageWebViewChromiumTests {
         try #require(PageWebView(descriptor: descriptor, root: root, routes: [], route: "#/start", chromium: hosting))
     }
 
+    @Test func onlyOwnTopLevelPageCanOpenLinks() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let session = try #require(view.chromiumSession)
+        let bridge = session.bridge
+        let dispatch = try #require(bridge.onMessage)
+        let target = try #require(URL(string: "https://example.com/linked"))
+        let body = ["url": target.absoluteString]
+        var opened: [URL] = []
+        view.onOpenExternal = { opened.append($0) }
+        #expect(session.deadline.isScheduled)
+
+        page.senderURL = "https://other.example/"
+        let foreignProcessed: Bool? = await PageTestWait.value("foreign page message") { done in
+            bridge.onMessage = { message, name, body in
+                dispatch(message, name, body)
+                done(true)
+            }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler, "body": body,
+            ], context: 91)))
+        }
+        bridge.onMessage = dispatch
+        #expect(foreignProcessed == true)
+        #expect(opened.isEmpty)
+        #expect(session.deadline.isScheduled)
+
+        page.senderURL = descriptor.url().absoluteString
+        let ownPageOpened: URL? = await PageTestWait.value("own page message") { done in
+            view.onOpenExternal = { url in
+                opened.append(url)
+                done(url)
+            }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler, "body": body,
+            ], context: 92)))
+        }
+        #expect(ownPageOpened == target)
+        #expect(opened == [target])
+        #expect(!session.deadline.isScheduled)
+        view.close()
+    }
+
+    @Test func onlyOwnTopLevelPageCallCancelsChromiumDeadline() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let session = try #require(view.chromiumSession)
+        let body: [String: Any] = ["t": "call", "id": 1, "op": "unknown", "params": [String: String]()]
+        #expect(session.deadline.isScheduled)
+
+        page.senderURL = "https://other.example/"
+        let refusedReply = ChromiumPageHostWire.resolveExpression(seq: 51, reply: nil)
+        let foreignReplied: Bool? = await PageTestWait.value("foreign page call") { done in
+            page.onCall = {
+                if page.calls.contains(where: { $0.params["expression"] as? String == refusedReply }) { done(true) }
+            }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageHostTrust.handlerName, "seq": 51, "body": body,
+            ], context: 93)))
+        }
+        #expect(foreignReplied == true)
+        #expect(session.deadline.isScheduled)
+
+        page.senderURL = descriptor.url().absoluteString
+        let ownReplied: Bool? = await PageTestWait.value("own page call") { done in
+            page.onCall = {
+                if page.calls.contains(where: { ($0.params["expression"] as? String)?.hasPrefix(
+                    "globalThis.\(ChromiumPageHostBridge.resolveName)?.(52, ") == true }) { done(true) }
+            }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageHostTrust.handlerName, "seq": 52, "body": body,
+            ], context: 94)))
+        }
+        #expect(ownReplied == true)
+        #expect(!session.deadline.isScheduled)
+        view.close()
+    }
+
     @Test func thePageShowsInChromiumAfterItsSetup() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()

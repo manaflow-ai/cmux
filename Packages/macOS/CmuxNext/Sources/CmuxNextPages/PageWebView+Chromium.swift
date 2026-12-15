@@ -266,9 +266,16 @@ extension PageWebView {
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
-        bridge.install { [weak self] message in await self?.receive(message) }
-        bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
-        bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
+        bridge.install { [weak self, weak session] message in
+            guard let self, PageHostTrust.isTrusted(message, page: self.descriptor) else { return nil }
+            session?.deadline.cancel()
+            return await self.receive(message)
+        }
+        bridge.onMessage = { [weak self, weak session] message, name, body in
+            guard let self, PageHostTrust.isTrusted(message, page: self.descriptor) else { return }
+            session?.deadline.cancel()
+            self.chromiumMessage(name, body: body)
+        }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in
             guard let page else { return false }
             return await Self.apply(edit, token: self?.inputReadiness.editToken, expectedEpoch: expectedEpoch, in: page)
@@ -295,7 +302,7 @@ extension PageWebView {
         // The setup left the Runtime domain on: the first document gets the binding when it is made.
         page.load(descriptor.url(route: route))
         let wait = chromiumDeadline
-        // The page's first message cancels the deadline (onFirstMessage); ending the session too.
+        // Only a message from this page's own top-level document cancels the deadline.
         session.deadline.schedule(after: wait) { @MainActor [weak self, weak session] in
             guard let self, let session, self.chromiumSession === session else { return }
             self.fallBackToWebKit(.chromiumFailed, detail: "no message from the page within \(wait)")
