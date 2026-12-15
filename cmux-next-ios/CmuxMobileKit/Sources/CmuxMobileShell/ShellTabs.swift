@@ -132,11 +132,7 @@ private struct ShellTabBar: UIViewControllerRepresentable {
     let page: @MainActor (RootTab) -> AnyView
 
     func makeUIViewController(context: Context) -> ShellTabBarController {
-        ShellTabBarController(page: { tab in
-            let host = UIHostingController(rootView: page(tab))
-            host.view.backgroundColor = .clear
-            return host
-        })
+        ShellTabBarController(page: { tab in UIHostingController(rootView: page(tab)) })
     }
 
     func updateUIViewController(_ controller: ShellTabBarController, context: Context) {
@@ -155,15 +151,15 @@ private struct ShellTabBar: UIViewControllerRepresentable {
 /// (``searchTapped``), in one update, with Workspaces' own item selected if it was not already.
 final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate {
     /// The person picked another tab.
-    var picked: (RootTab) -> Void = { _ in }
+    var picked: @MainActor (RootTab) -> Void = { _ in }
     /// The person tapped the selected tab again: its stack goes back to its root, as a tab bar's
     /// navigation stack does.
-    var reselected: (RootTab) -> Void = { _ in }
-    var searchTapped: () -> Void = {}
-    private let page: (RootTab) -> UIViewController
+    var reselected: @MainActor (RootTab) -> Void = { _ in }
+    var searchTapped: @MainActor () -> Void = {}
+    private let page: @MainActor (RootTab) -> UIViewController
     private var made: [RootTab: UITab] = [:]
 
-    init(page: @escaping (RootTab) -> UIViewController) {
+    init(page: @escaping @MainActor (RootTab) -> UIViewController) {
         self.page = page
         super.init(nibName: nil, bundle: nil)
         delegate = self
@@ -189,7 +185,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
             // Never selected, so its page is never shown.
             UISearchTab { _ in UIViewController() }
         } else {
-            UITab(title: root.title, image: UIImage(systemName: root.symbol), identifier: root.rawValue) { [page] _ in page(root) }
+            UITab(title: root.title, image: UIImage(systemName: root.symbol), identifier: root.rawValue) { [page] _ in MainActor.assumeIsolated { page(root) } }
         }
         made[root] = tab
         return tab
