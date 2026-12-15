@@ -174,7 +174,16 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     /// The bar's tabs in order, the selected one and the badges, as the shell has them now.
     func update(tabs shown: [RootTab], selected: RootTab, badges: [RootTab: Int]) {
         let wanted = shown.map(tab(for:))
-        if tabs.map(\.identifier) != wanted.map(\.identifier) { setTabs(wanted, animated: false) }
+        if tabs.map(\.identifier) != wanted.map(\.identifier) {
+            setTabs(wanted, animated: false)
+            // iOS 27 draws a search tab apart, at the bar's trailing end, only as the bar's prominent
+            // tab: without this it lays Search out inline, as one more tab (iOS 26 always draws it
+            // apart). `automaticallyActivatesSearch` would make it prominent too, but it also makes
+            // the tab select and show its own page, which Search never does here.
+            if #available(iOS 27.0, *), let search = made[.search], prominentTabIdentifier != search.identifier {
+                prominentTabIdentifier = search.identifier
+            }
+        }
         for (root, count) in badges { made[root]?.badgeValue = count > 0 ? String(count) : nil }
         if selected != .search, let tab = made[selected], selectedTab !== tab { selectedTab = tab }
     }
