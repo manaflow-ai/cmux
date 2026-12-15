@@ -61,6 +61,13 @@ def _now_ms() -> int:
     return int(time.monotonic() * 1000)
 
 
+class ToolInfraError(Exception):
+    """A check's tool could not run to an answer (timed out, could not start).
+
+    That says nothing about the PR, so it must end as an INFRA verdict, never as a parity finding.
+    """
+
+
 def _run(
     argv: list[str],
     cwd: Path,
@@ -84,11 +91,19 @@ def _run(
         )
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout.decode("utf-8", "replace") if exc.stdout else "")
-        err = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr.decode("utf-8", "replace") if exc.stderr else "")
-        return 124, out, (err + f"\ntimed out after {timeout:.0f}s").strip()
+        raise ToolInfraError(f"{_tool_name(argv)} timed out after {timeout:.0f}s") from exc
     except OSError as exc:
-        return 127, "", str(exc)
+        raise ToolInfraError(f"{_tool_name(argv)} could not start: {exc}") from exc
+
+
+def _tool_name(argv: list[str]) -> str:
+    for a in argv[1:]:
+        if a.endswith((".py", ".sh")):
+            return Path(a).name
+    if argv and Path(argv[0]).name == "git":
+        verb = next((a for a in argv[1:] if not a.startswith("-") and "=" not in a), "")
+        return f"git {verb}".strip()
+    return Path(argv[0]).name if argv else "tool"
 
 
 def git_changed_files(repo: Path, base: str, head: str) -> list[str]:
@@ -1150,29 +1165,50 @@ def run_preflight(
     check_runs: list[dict[str, Any]] | None = None,
     statuses: list[dict[str, Any]] | None = None,
     comments_text: list[str] | None = None,
+    infra_errors: list[str] | None = None,
 ) -> dict[str, Any]:
     t0 = _now_ms()
     trusted = (scripts_root or repo).resolve()
-    changed = git_changed_files(repo, base, head)
+    infra: list[str] = list(infra_errors or [])
+    try:
+        changed = git_changed_files(repo, base, head)
+    except ToolInfraError as exc:
+        # Without the diff no check can judge this PR; an empty list would read as "nothing to check".
+        infra.append(f"changed files: {exc}")
+        changed = []
 
     check_fns = [
-        lambda: check_rustfmt(repo, base, head, changed, pr_number),
-        lambda: check_webviews_format(repo, base, head, changed, pr_number),
-        lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body),
-        lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft),
-        lambda: check_workflow_yaml(repo, changed),
-        lambda: check_cargo_toml(repo, changed),
-        lambda: check_no_godfiles(repo, trusted, base, changed),
-        lambda: check_arch_ratchet(repo, trusted, base, head, changed),
-        lambda: check_acpmux_protocol(repo, trusted, changed),
-        lambda: check_xcstrings(repo, trusted, changed),
-        lambda: check_pbxproj(repo, trusted, changed),
-        lambda: check_test_registry(repo, trusted, changed, base),
+        ("rustfmt", lambda: check_rustfmt(repo, base, head, changed, pr_number)),
+        ("webviews-format", lambda: check_webviews_format(repo, base, head, changed, pr_number)),
+        ("profanity", lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body)),
+        ("pr-metadata", lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft)),
+        ("workflow-yaml", lambda: check_workflow_yaml(repo, changed)),
+        ("cargo-toml", lambda: check_cargo_toml(repo, changed)),
+        ("no-godfiles", lambda: check_no_godfiles(repo, trusted, base, changed)),
+        ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),
+        ("acpmux-protocol", lambda: check_acpmux_protocol(repo, trusted, changed)),
+        ("xcstrings", lambda: check_xcstrings(repo, trusted, changed)),
+        ("pbxproj", lambda: check_pbxproj(repo, trusted, changed)),
+        ("test-registry", lambda: check_test_registry(repo, trusted, changed, base)),
     ]
+
+    def _guarded(name: str, fn: Any) -> dict[str, Any]:
+        start = _now_ms()
+        try:
+            return fn()
+        except ToolInfraError as exc:
+            return {
+                "name": name,
+                "status": "error",
+                "reason": f"infra: {exc}",
+                "duration_ms": _now_ms() - start,
+                "diagnostics": [],
+                "autofixable_files": [],
+            }
 
     results: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futs = [pool.submit(fn) for fn in check_fns]
+        futs = [pool.submit(_guarded, name, fn) for name, fn in check_fns]
         for fut in as_completed(futs):
             results.append(fut.result())
 
@@ -1207,14 +1243,23 @@ def run_preflight(
         comments_text=comments_text,
     )
     verdict = merge_state["verdict"]
-    next_action = choose_next_action(
-        verdict=verdict,
-        pr_number=pr_number,
-        head_sha=head,
-        diagnostics=diagnostics,
-        autofix_files=autofix_files,
-        merge_readiness=merge_state,
-    )
+    infra.extend(f"{r['name']}: {r['reason'][len('infra: '):]}" for r in results if r["status"] == "error")
+    if infra and verdict != "MERGED":
+        verdict = "INFRA"
+        next_action = (
+            "Re-run agent-preflight: it could not judge this PR ("
+            + "; ".join(infra[:4])
+            + "). This is not a finding of the PR."
+        )
+    else:
+        next_action = choose_next_action(
+            verdict=verdict,
+            pr_number=pr_number,
+            head_sha=head,
+            diagnostics=diagnostics,
+            autofix_files=autofix_files,
+            merge_readiness=merge_state,
+        )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1235,6 +1280,7 @@ def run_preflight(
         },
         "merge_readiness": {k: v for k, v in merge_state.items() if k != "verdict"},
         "next_action": next_action,
+        "infra_errors": infra,
     }
 
 
@@ -1267,6 +1313,16 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
         if autofix_files:
             parts.append(f"{len(autofix_files)} autofixable")
         title = "NEEDS_FIX — " + ("; ".join(parts) or "action required")
+    elif verdict == "INFRA":
+        # Red, so it is never read as a pass; titled INFRA, so it is never read as the PR's fault.
+        conclusion = "failure"
+        errored = [c["name"] for c in (result.get("checks") or []) if c["status"] == "error"]
+        parts = [f"could not run {', '.join(errored[:4])}"] if errored else []
+        if len(result.get("infra_errors") or []) > len(errored):
+            parts.append("PR context or diff unreadable")
+        if error_diags:
+            parts.append(f"{len(error_diags)} parity issue(s) found meanwhile")
+        title = "INFRA — " + ("; ".join(parts) or "preflight could not run") + "; re-run"
     else:
         conclusion = "neutral"
         blockers = list(mr.get("holds") or [])
@@ -1283,7 +1339,7 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
     for c in result.get("checks") or []:
         if c["status"] == "skip":
             continue
-        icon = "PASS" if c["status"] == "pass" else "FAIL"
+        icon = {"pass": "PASS", "error": "ERROR"}.get(c["status"], "FAIL")
         md.append(f"| `{c['name']}` | **{icon}** | {c['duration_ms']} ms |")
     if not any(c["status"] != "skip" for c in (result.get("checks") or [])):
         md.append("| *(no parity checks needed for changed paths)* | **PASS** | 0 ms |")
@@ -1449,6 +1505,9 @@ def main(argv: list[str] | None = None) -> int:
         pr_body = args.pr_body
         is_draft = args.draft
 
+        infra_errors: list[str] = []
+        if args.fetch_github and not (args.pr and args.repo_slug and token):
+            infra_errors.append("PR context: --fetch-github without a PR number, repo slug and token")
         if args.fetch_github and args.pr and args.repo_slug and token:
             try:
                 pr_meta, check_runs, statuses, comments_text = fetch_github_pr_context(
@@ -1458,7 +1517,9 @@ def main(argv: list[str] | None = None) -> int:
                 pr_body = pr_body or str(pr_meta.get("body") or "")
                 is_draft = is_draft or bool(pr_meta.get("draft", False))
             except Exception as exc:  # noqa: BLE001
-                print(f"::warning::agent-preflight: could not fetch GitHub PR context: {exc}", file=sys.stderr)
+                # Without the PR's title, body and checks the verdict would be judged on blanks.
+                infra_errors.append(f"PR context: {exc}")
+                print(f"::error::agent-preflight: could not fetch GitHub PR context: {exc}", file=sys.stderr)
 
         result = run_preflight(
             repo=args.repo.resolve(),
@@ -1474,6 +1535,7 @@ def main(argv: list[str] | None = None) -> int:
             check_runs=check_runs,
             statuses=statuses,
             comments_text=comments_text,
+            infra_errors=infra_errors,
         )
         payload = render_check_run(result)
 
@@ -1492,7 +1554,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"::notice::agent-preflight: check run publish skipped ({detail}); summary written to step summary")
 
         print(json.dumps({"verdict": result["verdict"], "title": payload["output"]["title"], "next_action": result["next_action"]}))
-        # Exit non-zero only on NEEDS_FIX parity errors so Actions UI reflects red clearly without false reds on BLOCKED.
+        # Exit non-zero on NEEDS_FIX parity errors (1) and on INFRA (2), never on BLOCKED.
+        if result["verdict"] == "INFRA":
+            return 2
         parity_failed = any(c["status"] == "fail" for c in result["checks"])
         return 1 if parity_failed else 0
     return 2
