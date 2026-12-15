@@ -58,6 +58,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.sidebar-chats",
         "cmux.setup-card",
         "cmux.stash",
+        "cmux.review",
         "cmux.stats",
         "cmux.task-manager",
         "cmux.tasks",

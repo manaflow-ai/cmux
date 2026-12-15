@@ -51,6 +51,7 @@ passwords
 server-cards
 settings
 setup-card
+review
 stash
 stats
 glass-parity

@@ -842,6 +842,17 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "review.show",
+        group: GROUP,
+        title: t("ActionCatalog", "action.review.show", "Show Review Inbox"),
+        keywords: &["review", "inbox", "pull requests", "prs", "ship", "approve", "decide"],
+        category: "pane",
+        symbol: "tray.full",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "action review-show",
+        ..Action::DEFAULT
+    },
+    Action {
         id: "file.open",
         group: GROUP,
         title: t("ActionCatalog", "action.file.open", "Open File…"),
