@@ -29,7 +29,7 @@ enum AgentPaneTransportReply {
             guard let connection = model.pendingConnection else { return AgentPaneModel.transportFailure(.noConnection) }
             model.pendingConnection = nil
             do {
-                return AgentPaneReply.success(["connection": try await model.transport.open(connection)])
+                return AgentPaneReply.success(["connection": try await model.transport.open(connection, scanCache: (model.host as? any TCPSocketScanCacheProviding)?.tcpSocketScanCache)])
             } catch {
                 return AgentPaneModel.transportFailure(error)
             }
