@@ -993,6 +993,10 @@ path = "tests/test_ci_overflow_holds_no_secret.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_overflow_jobs_bring_their_tools.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
 lane = "linux-guard"
 
