@@ -75,8 +75,10 @@ import Testing
             return (rows, icon.frame.height)
         }
         let compact = try ink(.compact), cozy = try ink(.cozy)
-        #expect(compact.side == 15, "Compact's search glyph has a tab icon's 15 pt box: \(compact.side)")
-        #expect(cozy.side == 16.5, "Default's search glyph has a tab icon's 16.5 pt box: \(cozy.side)")
+        // The density's chip box of the 45%-ink icon table (#76546, `ToolbarIconTable.chip`): Compact 17, Default 18.5. It
+        // was a tab icon's box (15, 16.5) before that table.
+        #expect(compact.side == 17, "Compact's search glyph has its chip's 17 pt box: \(compact.side)")
+        #expect(cozy.side == 18.5, "Default's search glyph has its chip's 18.5 pt box: \(cozy.side)")
         let want = compact.rows * cozy.side / compact.side
         #expect(cozy.rows > compact.rows && abs(cozy.rows - want) <= 0.5,
                 "Default's search glyph is \(cozy.rows) rows at 2x, Compact's \(compact.rows): want \(want), in proportion to its box")
@@ -120,7 +122,9 @@ import Testing
         // icon is an odd count of pixels (`OmnibarStyle.chipCenterShift`, Default's 30 less 16.5).
         let snap = OmnibarStyle.chipCenterShift
         #expect(abs(snap) <= 0.25, "\(preset): the glyph's box is \(snap) pt off the bar's middle, over half a pixel")
-        #expect(abs(capsCenter - glyphCenter) <= 0.25 + abs(snap),
+        // Within a pixel of the 2x window (0.5 pt): the 45%-ink glyphs (#76546) put Comfortable's 20 pt glyph's ink one
+        // pixel under the capitals' center.
+        #expect(abs(capsCenter - glyphCenter) <= 0.5 + abs(snap),
                 "\(preset): the H spans \(capitals) and centers at \(capsCenter); the search glyph spans \(glyph) and centers at \(glyphCenter)")
         #expect(abs(glyphCenter - (bar.bounds.height / 2 + snap)) <= 0.25, "\(preset): the search glyph centers on the bar's middle, on its pixel row")
     }
