@@ -1836,7 +1836,7 @@ impl Hub {
     /// Acknowledge the condition represented by a thread or prompt id for this session.
     pub fn inbox_ack(
         self: &Arc<Self>,
-        session: &Session,
+        session: &Arc<Session>,
         target: &str,
         why: Option<&str>,
     ) -> Result<Value, RpcError> {
