@@ -64,13 +64,13 @@ struct DockLastTabCloseTests {
 
     @Test func theEmptyDockPageExplainsTheDockOffersAChatOrATerminalAndShowsTheHideShortcut() throws {
         var chats = 0, terminals = 0
-        let page = DockEmptyView { terminal in if terminal { terminals += 1 } else { chats += 1 } }
+        let page = DockEmptyView { choice in if choice == .terminal { terminals += 1 } else if choice == .chat { chats += 1 } }
         page.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
         page.hideShortcut = "⌥⌘B"
         page.layoutSubtreeIfNeeded()
 
-        let buttons = Self.all(NSButton.self, in: page)
-        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices only: no docs or dock.json button")
+        let buttons = Self.all(NSButton.self, in: page).filter { !$0.isHiddenOrHasHiddenAncestor }
+        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices without a Chief: no docs or dock.json button")
         #expect(buttons.allSatisfy { $0.keyEquivalent.isEmpty }, "no default button: nothing is drawn in the accent color")
         let chat = try #require(buttons.first), terminal = try #require(buttons.last)
         chat.performClick(nil)
@@ -89,6 +89,25 @@ struct DockLastTabCloseTests {
         #expect(labels.contains("⌥⌘B hides the Dock"), "the page says how to hide the dock: Cmd-W never does")
         page.hideShortcut = nil
         #expect(!Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue).contains { $0.contains("hides") })
+    }
+
+    /// Open Chief (Austin 2026-12-15): with a Chief set up, a third choice opens it in the dock as an ordinary tab;
+    /// without one the page keeps its two choices.
+    @Test func theEmptyDockPageOffersOpenChiefOnlyWithAChief() throws {
+        var picks: [DockEmptyView.Choice] = []
+        let page = DockEmptyView { picks.append($0) }
+        page.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
+        page.layoutSubtreeIfNeeded()
+        func shown() -> [NSButton] { Self.all(NSButton.self, in: page).filter { !$0.isHiddenOrHasHiddenAncestor } }
+        #expect(shown().map(\.title) == ["New Chat", "New Terminal"], "no Chief: two choices")
+
+        page.opensChief = true
+        page.layoutSubtreeIfNeeded()
+        #expect(shown().map(\.title) == ["New Chat", "New Terminal", "Open Chief"])
+        try #require(shown().last).performClick(nil)
+        #expect(picks == [.chief])
+        page.opensChief = false
+        #expect(shown().map(\.title) == ["New Chat", "New Terminal"])
     }
 
     private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {

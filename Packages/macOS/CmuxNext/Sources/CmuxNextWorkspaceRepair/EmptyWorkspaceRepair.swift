@@ -333,13 +333,12 @@ public final class EmptyWorkspaceRepair {
         createTab(key, create: everPopulated.contains(key) ? create : createFirst ?? create, created: created)
     }
 
-    /// Creates the first tab after an explicit New action.
-    /// The state claim makes repeated key presses idempotent while the daemon
-    /// delta is still in flight.
-    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
+    /// Creates the first tab after an explicit New action (`using`: the caller's own tab, the empty Dock page's Open
+    /// Chief). The state claim makes repeated key presses idempotent while the daemon delta is still in flight.
+    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, using custom: (@MainActor (WorkspaceKey) async throws -> SurfaceID?)? = nil, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
-        createTab(key, create: terminal ? create : createFirst ?? create, created: created)
+        createTab(key, create: custom ?? (terminal ? create : createFirst ?? create), created: created)
     }
 
     private func createTab(_ key: WorkspaceKey, create: @escaping @MainActor (WorkspaceKey) async throws -> SurfaceID?,

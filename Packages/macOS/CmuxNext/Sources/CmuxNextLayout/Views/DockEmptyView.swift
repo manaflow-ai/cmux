@@ -3,13 +3,25 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// The empty Dock page (Austin 2026-12-10): what a dock with no tab shows, a fresh ⌥⌘B dock with nothing to restore
-/// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
-/// or New Terminal. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
+/// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return),
+/// New Terminal, or, with a Chief set up, Open Chief (the Chief as an ordinary tab, Austin 2026-12-15). One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
 /// never closes by itself; the line under the buttons says which keys hide it.
 @MainActor
 public final class DockEmptyView: NSView {
-    /// A first tab: New Chat (false; also Return) opens the composer, New Terminal (true) a terminal.
-    public var onNew: ((_ terminal: Bool) -> Void)?
+    /// The page's choices of a first tab.
+    public enum Choice: Sendable, Equatable {
+        /// New Chat (also Return): the composer.
+        case chat
+        /// New Terminal: a terminal.
+        case terminal
+        /// Open Chief: the Chief's conversation as a tab (``opensChief``).
+        case chief
+    }
+
+    /// A first tab, the choice the person made.
+    public var onNew: ((Choice) -> Void)?
+    /// Whether the page offers Open Chief: a Chief is set up and the dock's daemon can show it.
+    public var opensChief = false { didSet { chiefButton.isHidden = !opensChief; needsLayout = true } }
     /// The Toggle Right Dock shortcut as the menu shows it (⌥⌘B by default); nil hides the line.
     public var hideShortcut: String? {
         didSet {
@@ -23,11 +35,12 @@ public final class DockEmptyView: NSView {
     private let titleLabel = NSTextField(labelWithString: LayoutStrings.dockEmptyTitle)
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
-    private lazy var starts = NSStackView(views: [chatButton, terminalButton])
+    private lazy var starts = NSStackView(views: [chatButton, terminalButton, chiefButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
+    private lazy var chiefButton = Self.button(LayoutStrings.dockEmptyOpenChief, icon: .agentChief, action: #selector(openChief), target: self)
 
-    public init(onNew: ((_ terminal: Bool) -> Void)? = nil) {
+    public init(onNew: ((Choice) -> Void)? = nil) {
         self.onNew = onNew
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -51,6 +64,7 @@ public final class DockEmptyView: NSView {
         hintLabel.font = Typography.caption
         hintLabel.alignment = .center
         hintLabel.isHidden = true
+        chiefButton.isHidden = true // until ``opensChief``
 
         starts.orientation = .horizontal // side by side; stacked in a dock too narrow for both (`layout`)
         starts.spacing = Metrics.space5
@@ -71,6 +85,7 @@ public final class DockEmptyView: NSView {
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Metrics.space6),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.space6),
             chatButton.widthAnchor.constraint(equalTo: terminalButton.widthAnchor),
+            chiefButton.widthAnchor.constraint(equalTo: terminalButton.widthAnchor),
             chatButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 128),
         ])
         applyColors()
@@ -91,7 +106,8 @@ public final class DockEmptyView: NSView {
     override public func layout() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let side: NSUserInterfaceLayoutOrientation = bounds.width < 2 * 128 + Metrics.space5 + 2 * Metrics.space6 ? .vertical : .horizontal
+        let count = CGFloat(starts.arrangedSubviews.filter { !$0.isHidden }.count)
+        let side: NSUserInterfaceLayoutOrientation = bounds.width < count * 128 + (count - 1) * Metrics.space5 + 2 * Metrics.space6 ? .vertical : .horizontal
         if starts.orientation != side { starts.orientation = side }
         super.layout()
     }
@@ -118,7 +134,7 @@ public final class DockEmptyView: NSView {
             let tone = Palette.textSecondary
             for label in [titleLabel, subtitleLabel, hintLabel] { label.textColor = tone }
             iconView.contentTintColor = tone
-            for case let button as DockEmptyButton in [chatButton, terminalButton] {
+            for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton] {
                 (button.fill, button.hover) = (Palette.groupFill, Palette.hoverFill)
                 button.contentTintColor = tone
                 button.attributedTitle = NSAttributedString(string: button.title, attributes: [.foregroundColor: tone, .font: Typography.body])
@@ -126,8 +142,9 @@ public final class DockEmptyView: NSView {
         }
     }
 
-    @objc private func newChat() { onNew?(false) }
-    @objc private func newTerminal() { onNew?(true) }
+    @objc private func newChat() { onNew?(.chat) }
+    @objc private func newTerminal() { onNew?(.terminal) }
+    @objc private func openChief() { onNew?(.chief) }
 
     /// Return opens New Chat also when no button has the keys (the page itself is first responder).
     override public func keyDown(with event: NSEvent) {
@@ -137,7 +154,7 @@ public final class DockEmptyView: NSView {
     }
 }
 
-/// One of the empty Dock page's two choices: a flat rounded pill on the page's quiet fill, a shade lighter under the
+/// One of the empty Dock page's choices: a flat rounded pill on the page's quiet fill, a shade lighter under the
 /// pointer; no bezel and no accent.
 @MainActor
 final class DockEmptyButton: NSButton {

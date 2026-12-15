@@ -21,6 +21,9 @@ extension LayoutStrings {
     static var dockEmptyNewTerminal: String {
         String(localized: "layout.dockEmpty.newTerminal", defaultValue: "New Terminal", bundle: .localizedModule)
     }
+    static var dockEmptyOpenChief: String {
+        String(localized: "layout.dockEmpty.openChief", defaultValue: "Open Chief", bundle: .localizedModule)
+    }
     /// `shortcut`: the Toggle Right Dock shortcut as the menu shows it (⌥⌘B).
     static func dockEmptyHideHint(_ shortcut: String) -> String {
         String(format: String(localized: "layout.dockEmpty.hideHint", defaultValue: "%@ hides the Dock", bundle: .localizedModule), shortcut)

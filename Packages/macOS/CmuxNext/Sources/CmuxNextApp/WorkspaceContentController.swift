@@ -29,7 +29,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// Layout plus the bottom screen bar; what the window shows.
     private(set) lazy var contentView = WorkspaceContentView(layoutView: layoutView, bar: screenBar.view)
     private(set) var emptyView: EmptyWorkspaceView?
-    private lazy var dockEmptyView = DockEmptyView { [weak self] in self?.newFromEmptyState(terminal: $0) } // a dock's empty page
+    private lazy var dockEmptyView = DockEmptyView { [weak self] in self?.newFromEmptyState($0) } // a dock's empty page
     /// The next stand-in pane's views (New Column, New Row, Cmd-D), made while this workspace shows and its layout is still, parked hidden in its layout.
     private(set) lazy var paneSpare = IdleSpare(owner: "PaneSpare", on: services.mainWork) { [weak self] in self.map { $0.layoutView.parkingSpare(PaneController.Spare(services: $0.services), view: \.view) } }
     private var paneSpareMotion: LayoutOverlaySyncObservation?
@@ -352,7 +352,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
         if shows, services.windows.controller(for: state.id)?.holdsDock(workspace.id) == true {
-            dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
+            (dockEmptyView.hideShortcut, dockEmptyView.opensChief) = (services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString, DockChiefTab.opens(conversation: TopHomePageView.chief(services.home), on: daemon))
             return contentView.showEmpty(dockEmptyView)
         }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
@@ -360,12 +360,11 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         contentView.showEmpty(shows ? emptyView : nil)
     }
 
-    private func newFromEmptyState(terminal: Bool = false) {
-        guard let key = workspace.key else {
-            services.windows.newWorkspace(in: state)
-            return
-        }
-        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal) { [weak self] surface in
+    private func newFromEmptyState(_ choice: DockEmptyView.Choice = .chat) {
+        guard let key = workspace.key else { return services.windows.newWorkspace(in: state) }
+        let chief = choice == .chief ? TopHomePageView.chief(services.home) : nil, daemon = self.daemon
+        if choice == .chief, chief == nil { return services.registry.refuse(RefusalStrings.homeNotReady) } // the Chief went since the page drew: say so, never New Chat
+        emptyWorkspaceRepair.createFirstTab(key, terminal: choice == .terminal, using: chief.map { DockChiefTab.opener(conversation: $0, on: daemon) }) { [weak self] surface in
             guard let self else { return }
             expectFocus(on: surface)
             applyCurrent()

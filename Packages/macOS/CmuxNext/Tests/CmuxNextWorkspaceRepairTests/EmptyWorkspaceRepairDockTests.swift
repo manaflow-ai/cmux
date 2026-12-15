@@ -53,4 +53,23 @@ import Testing
         await Fixture.settle { pages.value == 1 }
         #expect(pages.value == 1)
     }
+
+    /// Open Chief: the page's own first tab (the Chief's conversation tab), with New Chat's once-only claim: a second
+    /// press while the first is on its way makes nothing, and neither a terminal nor the chat page is made.
+    @Test func openChiefFillsTheEmptyDockOnceWithItsOwnTab() async throws {
+        let store = DaemonStore()
+        store.apply(snapshot: DaemonTree(workspaceRevision: 10, workspaces: [Fixture.workspace(1, panes: false)]))
+        let terminals = Count(), pages = Count(), chiefs = Count()
+        let repair = EmptyWorkspaceRepair(store: store, create: { _ in terminals.value += 1; return nil }, close: { _ in },
+                                          cause: { _ in .tabClosed }, canCreate: { true }, epoch: { 1 }, isLive: { true })
+        repair.createFirst = { _ in pages.value += 1; return nil }
+        repair.keepsEmpty = { _ in true }
+        let key = WorkspaceKey(rawValue: "ws-1")
+
+        repair.createFirstTab(key, using: { _ in chiefs.value += 1; return nil })
+        repair.createFirstTab(key, using: { _ in chiefs.value += 1; return nil })
+        await Fixture.settle { chiefs.value >= 1 }
+        #expect(chiefs.value == 1, "one press, one Chief tab")
+        #expect(terminals.value == 0 && pages.value == 0, "Open Chief made a terminal or the chat page")
+    }
 }
