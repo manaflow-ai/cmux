@@ -22,3 +22,19 @@ fn only_a_tool_approval_is_a_plain_tool_ask() {
         assert!(!plain_tool_ask(&ask(not_plain.clone())), "{not_plain}");
     }
 }
+
+/// Cursor asks its questions through `session/request_permission` when `cursor/ask_question` fails
+/// (cursor-agent 2026.12.10): one request per question, its answers as `allow_once` options and a
+/// `__ask_question_skip__` reject. Full access must not pick an answer for the person.
+#[test]
+fn cursors_fallback_question_is_not_a_plain_tool_ask() {
+    let question = json!({
+        "toolCall": {"toolCallId": "tool_1_q0", "title": "Which database?", "kind": "other"},
+        "options": [
+            {"optionId": "pg", "name": "Postgres", "kind": "allow_once"},
+            {"optionId": "sqlite", "name": "SQLite", "kind": "allow_once"},
+            {"optionId": "__ask_question_skip__", "name": "Skip", "kind": "reject_once"},
+        ],
+    });
+    assert!(!plain_tool_ask(&question));
+}
