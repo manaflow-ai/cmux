@@ -38,6 +38,12 @@ python3 cmux-next-ios/scripts/chief-bench.py before=artifacts/ios-live-test/BASE
 
 `TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY=100000` changes the history's length (default 20,000).
 
+`bodies=long` in `CMUX_MOBILE_CHIEF_BENCH` makes the history a working conversation's: each of Chief's
+messages is a report of 120 to 350 words (a bold opening, a list with bold labels, a link, a line of
+inline code, one in seven with a table), styled by the steps the Mac's messages take (links, bold,
+tables), and one in three of mine is a paragraph with a list. A report is a screen or more tall on an
+iPhone, so a page of 50 is about 40,000 pt. The default history is mostly one-liners.
+
 To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=20000`,
 `CMUX_MOBILE_CHIEF_BENCH_CHANNEL=/tmp/NAME` and `-cmux-mobile-demo chief-bench`, append JSON commands to
 `/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
@@ -88,6 +94,26 @@ tab and `close` goes back to Workspaces. Before the tab became the conversation,
 the Home list and `close` popped it: the open phases of runs from before that change measured a push,
 and `open-again` a screen built anew.
 
+### On a phone: the real conversation
+
+The bench Chief is not the person's conversation: theirs has photos, videos, a history synced to the
+phone and a link to a Mac. To see what holds the main thread there, use the app's own monitor, in a
+DEBUG build (a dev build, not TestFlight): Settings > Developer > Performance > **Performance
+Monitor** on, use Chief, come back and tap **Share Recording**. The file
+(`cmux-performance-DATE-TIME.json`) is what the monitor's dashboard reads: one sample a second for
+the last ten minutes (`fps`, `hitchMs`, `worstFrameMs`, `lateFrames`, `stalls`, `stallMs`), an event
+with its stack for every hold of the main thread of 25 ms or more (`events`, kind `stack`), and
+every hold from 12 ms up added by what did the work and by what began it (`causes`, `roots`: count,
+total and longest ms, the longest one's stack). A display that held with no hold of the main thread
+in the same second was not the app's main thread (the render server, or the system).
+
+2026-12-14: Aziz's recording of his own Chief on a 120 Hz iPhone held the display 50 to 67 ms every
+0.3 s while he flung into older messages. `ChiefBenchLongHistoryUITests` did not reproduce it on a
+simulator: with pages of 50 long messages landing 250 ms apart, no frame of `long-walk-older` used
+more than 5.6 ms of main thread (a landing's own update: 2.2 ms at most), and of the phases with
+landings only one frame passed 8.3 ms, at the phase's start. The cause is not known; the recording
+above from his phone is what says.
+
 ## Scenarios
 
 | Test | Phases |
@@ -113,6 +139,14 @@ the tab left from far up and shown again (the reader is where they were).
 `ChiefBenchPressureUITests` launches with `pressure=3` and sends no stream or burst command: the Chief
 drives itself, as it does by hand on a phone (above). Its phases are `pressure-follow` (a reader on the
 newest message) and `pressure-reading` (a reader holding still in history, judged like `burst-reading`).
+
+`ChiefBenchLongHistoryUITests` reads up a long working conversation (`bodies=long`, pages 250 ms away
+as over a link): `long-fling-older` (real flings: long bubbles shown for the first time),
+`long-walk-older` (a reader faster than the pages, two screens a display frame: 15 pages land one after
+the other under a moving transcript), `long-walk-newer` (back down over rows in memory), `long-rest`, and
+after a relaunch `long-walk-kept` (up again: the first pages come from the phone's history, a display
+frame apart, the rest from the server). Read its page landings with the trace: a frame whose `msgs`
+grew is a landing.
 
 `ChiefBenchTopTapUITests` taps the status bar, twice a launch: from the newest message, and from where
 the first tap's pages left the reader. The tap goes to the top of what is loaded and no further; the page
