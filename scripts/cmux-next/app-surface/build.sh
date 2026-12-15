@@ -21,7 +21,7 @@ FD_URL=https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0
 FD_SHA256=3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59
 
 crate="$repo/cmux-tui/crates/cmux-app-surface"
-recipe="$(cat "$0" "$here"/*.m "$crate"/Cargo.toml "$crate"/sdk/*.h $(find "$crate/src" -name '*.rs' | sort) | shasum -a 256 | cut -c1-16)"
+recipe="$({ cat "$0" "$here"/*.m "$crate"/Cargo.toml "$crate"/sdk/*.h; find "$crate/src" -name '*.rs' -print0 | sort -z | xargs -0 cat; } | shasum -a 256 | cut -c1-16)"
 dest="$out/$recipe"
 mkdir -p "$out"
 if [[ -f "$dest/.done" ]]; then
