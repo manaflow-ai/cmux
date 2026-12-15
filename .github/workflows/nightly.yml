@@ -7499,12 +7499,10 @@ jobs:
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
-      - &nd-xcode
-        name: Select Xcode for nightly-next deltas
+      - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      - &nd-sdk
-        name: Select the SDK of the selected Xcode
+      - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
       - name: Isolate the downloaded artifact
@@ -7549,8 +7547,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - &nd-remove
-        name: Remove this job's checkout, DMG and deltas
+      - name: Remove this job's checkout, DMG and deltas
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
   nightly-next-deltas:
