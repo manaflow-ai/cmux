@@ -23,7 +23,14 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     scheduled = false;
     const growth = pending;
     pending = undefined;
-    if (!growth || stopped) return;
+    if (stopped) return;
+    // The growth started its rise in its own task (`drop`): only a resize held meanwhile is left.
+    if (!growth) {
+      if (!dirty) return;
+      dirty = false;
+      resized();
+      return;
+    }
     running = true;
     try {
       run(growth);
@@ -62,7 +69,12 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     },
     /// Transcript work waits for the next frame or runs: a new growth joins it, in order.
     busy() {
-      return !stopped && (scheduled || running);
+      return !stopped && ((scheduled && pending !== undefined) || running);
+    },
+    /// The growth that waits is done without the frame: its rise started in the key's own task.
+    /// The frame still comes, so a resize held meanwhile replays there.
+    drop(growth: Growth) {
+      if (pending === growth) pending = undefined;
     },
     holdResize() {
       if (!scheduled && !releaseScheduled && !running) return false;
