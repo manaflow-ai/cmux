@@ -210,7 +210,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Section {
                         DiagnosticsSharingRow()
                     } footer: {
-                        DiagnosticsSharingNotice()
+                        DiagnosticsSharingPolicyLink()
                     }
                 }
                 Section {
@@ -263,7 +263,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
-            .navigationTitle("Settings")
+            .navigationTitle(MobileNavigationText.settings)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { leading() }
             .navigationDestination(for: SettingsRoute.self) { route in

@@ -737,6 +737,7 @@ import {
   boundFamilyRoutes,
   harnessAuthStates,
   isHarnessUnsigned,
+  listedHarnessesKey,
   shortUnsignedBrand,
   signedOutHarnesses,
 } from "./signIn";
@@ -2264,6 +2265,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [followLogin],
   );
   const signedOutRechecked = useRef(0);
+  // A sign-in in any terminal re-probes its harness, which then lists models: read the rows again.
+  const listedKey = listedHarnessesKey(pickerState.catalog);
   useEffect(() => {
     const client = directClient.current;
     // A read matching what the pane holds keeps its objects: each new copy redrew the whole pane,
@@ -2289,7 +2292,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, listedKey]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(

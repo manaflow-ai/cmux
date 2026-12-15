@@ -219,7 +219,7 @@ jobs:
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || inputs.rc_dry == 'intel' || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
-    runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 10 }}
     steps:
       - name: Validate Xcode 27.2 verification inputs
@@ -351,7 +351,7 @@ jobs:
       checks: read # Read authenticated controller receipts; no App or secret expansion.
       contents: read
     if: *nightly-decision
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
       should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
@@ -2760,6 +2760,17 @@ jobs:
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: *advisory-webview-checks-command
+      - name: Check whether the clean tip result can be reused
+        id: verify-clean
+        if: steps.checks.outcome == 'success' && github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          CHECK_SHA: ${{ needs.decide.outputs.head_sha }}
+        run: python3 -I .github/scripts/nightly/early-webview-proof.py verify
+      - name: Confirm clean tip webview checks
+        id: clean-proof
+        if: steps.verify-clean.outcome == 'success' && steps.verify-clean.outputs.clean == 'true'
+        run: echo "Clean webview report for $GITHUB_SHA"
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
@@ -3032,7 +3043,7 @@ jobs:
     if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.continue_only != 'true'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || inputs.rc_dry == 'intel') && 'mac-std' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && 'mac-std' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 20
     steps:
       - *github-token-for-git
@@ -5617,7 +5628,9 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
-          path: nightly-delta/prebuilt/*.delta
+          path: |
+            nightly-delta/prebuilt/*.delta
+            nightly-delta/prebuilt/oversized-bases.txt
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
       - name: Upload the prebuilt deltas (retry)
@@ -5625,7 +5638,9 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
-          path: nightly-delta/prebuilt/*.delta
+          path: |
+            nightly-delta/prebuilt/*.delta
+            nightly-delta/prebuilt/oversized-bases.txt
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
@@ -6141,7 +6156,14 @@ jobs:
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: *advisory-webview-checks-command
+        env:
+          CHECK_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+        run: |
+          if python3 -I .github/scripts/nightly/early-webview-proof.py reuse; then
+            echo "Reused clean webview checks for $GITHUB_SHA from this push"
+          else
+            python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+          fi
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
