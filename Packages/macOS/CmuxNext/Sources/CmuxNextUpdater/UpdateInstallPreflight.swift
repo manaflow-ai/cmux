@@ -107,9 +107,8 @@ nonisolated public struct UpdateInstallPreflight: Sendable {
         return nil
     }
 
-    /// The volume's free bytes, or nil when unknown. Some volumes report 0 for important use (an EC2 Mac
-    /// runner's data volume did, every time), and a 0 from both readings is unknown, not a full disk: only
-    /// positive evidence refuses the install.
+    /// The volume's free bytes, or nil when unknown. Some volumes report 0 for important use, and a 0
+    /// from both readings is unknown, not a full disk: only positive evidence refuses the install.
     static func freeBytes(on url: URL) -> Int64? {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         return [values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity.map(Int64.init)]
