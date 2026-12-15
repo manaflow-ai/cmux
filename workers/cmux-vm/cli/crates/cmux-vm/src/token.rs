@@ -246,9 +246,7 @@ mod platform {
         // Security framework's interaction for this read so an item that needs
         // approval fails closed instead of blocking on UI.
         let _no_prompt = SecKeychain::disable_user_interaction().map_err(|error| {
-            format!(
-                "cannot read the VM token from the login Keychain without UI: {error}"
-            )
+            format!("cannot read the VM token from the login Keychain without UI: {error}")
         })?;
         match get_generic_password(SERVICE, ACCOUNT) {
             Ok(bytes) => Ok(Some(bytes)),
