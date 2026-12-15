@@ -8,11 +8,10 @@ import XCTest
 /// The test runner fills the pasteboard, as Mail would. Each test then pastes the way a person
 /// does and reads the field's value (the code the boxes show):
 /// - a hold on the boxes shows the system edit menu, and its Paste fills them;
-/// - the Paste button under the empty boxes fills them;
 /// - the Mac pairing layout (4 + 4 boxes, `-cmux-mobile-code-boxes pairing`) takes "ABCD-EFGH";
-/// - at the largest accessibility text size the button still shows and pastes.
-/// No paste asks "Allow Paste" (the edit menu's Paste and the system Paste button are the
-/// person's own), and nothing reads the pasteboard when the step opens. The email step runs
+/// - at the largest accessibility text size a hold still pastes.
+/// There is no Paste button (Aziz, 2026-12-15: removed; "Resend" takes its place). No paste
+/// asks "Allow Paste" (the edit menu's Paste is the person's own), and nothing reads the pasteboard when the step opens. The email step runs
 /// on the mock account, opened on its code step by `-cmux-mobile-email`; its check takes 10 s
 /// (`CMUX_MOBILE_MOCK_AUTH_DELAY`) so the pasted code stays on screen to be read, and the mock
 /// refuses every code but 424242, so a pasted `FWT88N` verifies, fails and clears.
@@ -39,18 +38,22 @@ final class CodePasteUITests: XCTestCase {
     }
 
     @MainActor
-    func testPasteButtonPastesTheEmailedCodeLight() throws {
-        try buttonPastesEmailCode(look: .light, name: "light", extra: [])
+    func testHoldPastesAtTheLargestTextSize() throws {
+        try holdPastesAndSignsIn(copied: "Your code is 424242", look: .light, name: "ax-xxxl", extra: Self.largestText)
     }
 
+    /// The step shows no Paste button; "Resend in 0:30" sits right under the boxes.
     @MainActor
-    func testPasteButtonPastesTheEmailedCodeDark() throws {
-        try buttonPastesEmailCode(look: .dark, name: "dark", extra: [])
-    }
-
-    @MainActor
-    func testPasteButtonAtTheLargestTextSize() throws {
-        try buttonPastesEmailCode(look: .light, name: "ax-xxxl", extra: Self.largestText)
+    func testNoPasteButtonAndResendUnderTheBoxes() throws {
+        let app = launchEmailStep(look: .light, extra: [])
+        let field = try codeField(app)
+        XCTAssertFalse(app.buttons["codeBoxes.paste"].exists, "no Paste button\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Paste'")).firstMatch.exists, "no Paste button")
+        let resend = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resend'")).firstMatch
+        XCTAssertTrue(resend.waitForExistence(timeout: 5), "the resend control\n\(app.debugDescription)")
+        let gap = resend.frame.minY - field.frame.maxY
+        XCTAssertLessThan(gap, 40, "Resend sits right under the boxes; field \(field.frame), resend \(resend.frame)")
+        shoot(app, "layout-01-no-paste-button")
     }
 
     /// A code the message writes in groups, inside the rest of the message, pasted from a hold:
@@ -65,21 +68,11 @@ final class CodePasteUITests: XCTestCase {
         try holdPastesAndSignsIn(copied: "Your cmux code: 424 242", look: .dark, name: "grouped-dark")
     }
 
-    /// An Arabic-region SMS writes the code in Arabic-Indic digits: the Paste button fills
-    /// the boxes with 424242 and signs in.
+    /// An Arabic-region SMS writes the code in Arabic-Indic digits: a hold pastes 424242 and
+    /// signs in.
     @MainActor
-    func testPasteButtonTakesArabicIndicDigits() throws {
-        UIPasteboard.general.string = "رمز cmux: ٤٢٤٢٤٢"
-        let app = launchEmailStep(look: .light, extra: [])
-        let field = try codeField(app)
-        let button = pasteButton(app)
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
-        shoot(app, "arabic-01-empty")
-        button.tap()
-        XCTAssertTrue(waitForValue(field, "424242"), "Arabic-Indic digits paste as 424242; value \(String(describing: field.value))")
-        shoot(app, "arabic-02-pasted")
-        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
-        shoot(app, "arabic-03-signed-in")
+    func testHoldPastesArabicIndicDigits() throws {
+        try holdPastesAndSignsIn(copied: "رمز cmux: ٤٢٤٢٤٢", look: .light, name: "arabic")
     }
 
     /// Part of a code goes in and waits: no check, no error; typing the rest signs in.
@@ -123,23 +116,17 @@ final class CodePasteUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["codeBoxesLab.code"].label, "ABCDEFGH")
         try assertNoPastePrompt(app)
         shoot(app, "pairing-03-pasted")
-        // The Paste button goes once a character is in.
-        let button = pasteButton(app)
-        XCTAssertFalse(button.exists && button.isHittable, "the Paste button hides once the boxes hold a code")
     }
 
-    /// The pairing layout's Paste button, dark.
+    /// The pairing layout, dark, with the code inside a message.
     @MainActor
-    func testPasteButtonPastesThePairingCodeDark() throws {
+    func testHoldPastesThePairingCodeDark() throws {
         UIPasteboard.general.string = "Pairing code: abcd-efgh"
         let app = launchLab(look: .dark)
         let field = try codeField(app)
-        let button = pasteButton(app)
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty pairing boxes show a Paste button\n\(app.debugDescription)")
-        assertDrawn(button, app)
         shoot(app, "pairing-dark-01-empty")
-        button.tap()
-        XCTAssertTrue(waitForValue(field, "ABCDEFGH"), "the Paste button fills the pairing boxes; value \(String(describing: field.value))")
+        try holdAndPaste(app, field, shot: "pairing-dark-02-hold-menu")
+        XCTAssertTrue(waitForValue(field, "ABCDEFGH"), "a hold fills the pairing boxes; value \(String(describing: field.value))")
         shoot(app, "pairing-dark-02-pasted")
         try assertNoPastePrompt(app)
     }
@@ -168,37 +155,9 @@ final class CodePasteUITests: XCTestCase {
     }
 
     @MainActor
-    private func buttonPastesEmailCode(look: XCUIDevice.Appearance, name: String, extra: [String]) throws {
-        UIPasteboard.general.string = "Your code is 424242"
-        let app = launchEmailStep(look: look, extra: extra)
-        let field = try codeField(app)
-        let button = pasteButton(app)
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
-        if !button.isHittable {
-            // A held drag in the margin above the keyboard, no fling: a tap while the step still
-            // scrolls only stops the scroll, and a drag on the keyboard does not scroll it.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)),
-                        withVelocity: .slow, thenHoldForDuration: 0.3)
-            _ = RowFrames.settled(app) { $0.identifier == "codeBoxes.paste" ? $0.identifier : nil }
-        }
-        assertDrawn(button, app)
-        try assertNoPastePrompt(app)
-        shoot(app, "button-\(name)-01-empty")
-
-        button.tap()
-        XCTAssertTrue(waitForValue(field, "424242"), "the Paste button fills the boxes; value \(String(describing: field.value))")
-        shoot(app, "button-\(name)-02-pasted")
-        try assertNoPastePrompt(app)
-        // The mock's good code: the step verifies at once and signs in, closing the sheet.
-        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
-        shoot(app, "button-\(name)-03-signed-in")
-    }
-
-    @MainActor
-    private func holdPastesAndSignsIn(copied: String, look: XCUIDevice.Appearance, name: String) throws {
+    private func holdPastesAndSignsIn(copied: String, look: XCUIDevice.Appearance, name: String, extra: [String] = []) throws {
         UIPasteboard.general.string = copied
-        let app = launchEmailStep(look: look, extra: [])
+        let app = launchEmailStep(look: look, extra: extra)
         let field = try codeField(app)
         shoot(app, "\(name)-01-empty")
         try holdAndPaste(app, field, shot: "\(name)-02-hold-menu")
@@ -241,20 +200,6 @@ final class CodePasteUITests: XCTestCase {
         let field = app.textFields["Code"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), "code field\n\(app.debugDescription)")
         return field
-    }
-
-    @MainActor
-    private func pasteButton(_ app: XCUIApplication) -> XCUIElement {
-        let byID = app.buttons["codeBoxes.paste"]
-        return byID.exists ? byID : app.buttons.matching(NSPredicate(format: "label == 'Paste'")).firstMatch
-    }
-
-    /// The paste control draws nothing, and pastes nothing, below its smallest size (41 x 34 pt).
-    @MainActor
-    private func assertDrawn(_ button: XCUIElement, _ app: XCUIApplication) {
-        XCTAssertTrue(button.isHittable, "the Paste button can be reached\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(button.frame.width, 41, "the Paste button is at least its smallest width; \(button.frame)")
-        XCTAssertGreaterThanOrEqual(button.frame.height, 34, "the Paste button is at least its smallest height; \(button.frame)")
     }
 
     /// A fresh simulator covers its first letter keyboard with the "slide to type" tip.

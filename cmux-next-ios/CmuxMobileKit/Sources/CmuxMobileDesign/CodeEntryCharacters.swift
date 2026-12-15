@@ -78,8 +78,7 @@ public enum CodeEntryCharacters: Sendable, Equatable {
         return nil
     }
 
-    /// The code after a paste (the edit menu's Paste, the Paste button,
-    /// Command-V) into boxes that hold `current`.
+    /// The code after a paste (the edit menu's Paste, Command-V) into boxes that hold `current`.
     ///
     /// A paste that holds a whole code (a copied "Your code is FWT88N")
     /// replaces what is in the boxes: it is the code from the email, not more
