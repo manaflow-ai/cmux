@@ -5718,6 +5718,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
       - name: Upload the prebuilt deltas (retry)
@@ -5728,6 +5729,7 @@ jobs:
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
+            nightly-delta/prebuilt/bases/
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
@@ -5778,9 +5780,6 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *gh-app-token-read
-      - *gh-app-install-tooling
-      - *wait-through-github-api-rate-l
       - name: Download published variant
         uses: *a-download
         with:
@@ -5796,8 +5795,8 @@ jobs:
           path: nightly-delta/prebuilt
       - name: Generate deltas and revised appcast
         env:
-          GH_TOKEN: ${{ github.token }}
           SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/prebuilt
+          SPARKLE_PREBUILT_BASES_DIR: nightly-delta/prebuilt/bases  # Why: 2026-12-15-signer-deltas-no-github-calls.md
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
