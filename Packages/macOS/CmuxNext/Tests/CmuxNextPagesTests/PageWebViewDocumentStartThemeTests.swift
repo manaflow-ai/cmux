@@ -41,7 +41,9 @@ import WebKit
         }
         #expect(afterAttach.count == 1)
         #expect(afterAttach.first?.source == expectedWorkspace)
-        #expect(page.currentChromiumDocumentScripts().sources.contains(expectedWorkspace))
+        // Chromium gets each WebKit user script as a new-document script, wrapped to return in subframes.
+        let chromiumWorkspace = PageChromiumDocumentScripts.chromiumSource((expectedWorkspace, false, true))
+        #expect(page.currentChromiumDocumentScripts().sources.contains(chromiumWorkspace))
 
         page.themeSurface = .agentPane
         let expectedAgentSurface = PageWebView.documentStartThemeMarker + page.currentTheme().applyScript

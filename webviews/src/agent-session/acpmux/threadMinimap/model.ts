@@ -319,8 +319,10 @@ export function zipStep(
   motions: Map<number, ZipMotion>,
   hovered: number | undefined,
   now: number,
+  out?: Map<number, number>,
 ): Map<number, number> {
-  const values = new Map<number, number>();
+  const values = out ?? new Map<number, number>();
+  values.clear();
   for (const [index, motion] of motions) values.set(index, zipValue(motion, now));
   if (hovered !== undefined && motions.has(hovered)) {
     let others = 0;
@@ -333,8 +335,10 @@ export function zipStep(
   return values;
 }
 /// Whether every motion has reached its target by `now`.
-export const zipSettled = (motions: Map<number, ZipMotion>, now: number) =>
-  [...motions.values()].every((motion) => now - motion.start >= motion.ms);
+export function zipSettled(motions: Map<number, ZipMotion>, now: number): boolean {
+  for (const motion of motions.values()) if (now - motion.start < motion.ms) return false;
+  return true;
+}
 
 /// The transcript's soft edges (conversation.css `.acpmux-scroll[data-fade-*]`): its mask fades rows
 /// over this many px under the top once scrolled, and above the view's foot (the bottom stack's top)
