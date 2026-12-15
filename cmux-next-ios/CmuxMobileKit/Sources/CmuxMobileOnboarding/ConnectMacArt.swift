@@ -154,8 +154,16 @@ private struct MirrorArt: View {
     /// The waiting loop: the lines type in, hold, fade, and type again.
     private static let loop: Double = 5.2
 
+    /// Room past the box on every side, so the window's and phone's shadows fade out instead of
+    /// stopping at the box's edge.
+    private static let bleed: CGFloat = 32
+
     var body: some View {
-        Canvas { context, _ in draw(&context) }
+        Canvas { context, _ in
+            context.translateBy(x: Self.bleed, y: Self.bleed)
+            draw(&context)
+        }
+        .padding(-Self.bleed)
     }
 
     private func draw(_ context: inout GraphicsContext) {
@@ -251,7 +259,7 @@ private struct MirrorArt: View {
         let h: CGFloat = 6 * s
         context.drawLayer { layer in
             layer.opacity = opacity
-            let text = ghost ? ink.opacity(0.07) : ink.opacity(colorScheme == .dark ? 0.26 : 0.17)
+            let text = ghost ? ink.opacity(colorScheme == .dark ? 0.13 : 0.09) : ink.opacity(colorScheme == .dark ? 0.26 : 0.17)
             switch line.0 {
             case .command, .cursor:
                 var chevron = Path()
@@ -444,8 +452,8 @@ private struct BeaconArt: View {
 
 // MARK: - D · Cells
 
-/// A field of terminal cells. Waiting: a soft wave crosses it, the cmux prompt `>_` is a faint
-/// outline and its cursor blinks in the icon's blue. Ready: the prompt's cells light in the
+/// A field of terminal cells. Waiting: a soft wave crosses it and a cursor blinks in the icon's
+/// blue. Ready: the prompt's cells light in the
 /// icon's gradient, one after another along the stroke, and the wave settles.
 private struct CellsArt: View {
     let clock: ArtClock
@@ -492,31 +500,33 @@ private struct CellsArt: View {
         }
         let promptSet = Set((Self.prompt + Self.cursor).map { $0.col * 100 + $0.row })
 
-        // The field, with the wave crossing it while waiting.
+        // A cell of the field: the wave crossing it while waiting, fading toward the edges so the
+        // field has no hard border.
+        func field(_ c: Int, _ r: Int) -> Double {
+            var a = base
+            if !clock.still, wave > 0 {
+                let phase = Double(c) * 0.32 + Double(r) * 0.16 - clock.t * 2.4
+                let crest = pow(max(0, sin(phase)), 8)
+                a += crest * (dark ? 0.16 : 0.10) * wave
+            }
+            let ex = abs(Double(c) - Double(Self.cols - 1) / 2) / (Double(Self.cols - 1) / 2)
+            let ey = abs(Double(r) - Double(Self.rows - 1) / 2) / (Double(Self.rows - 1) / 2)
+            return a * (1 - 0.75 * pow(max(ex, ey), 2.2))
+        }
         for c in 0..<Self.cols {
             for r in 0..<Self.rows where !promptSet.contains(c * 100 + r) {
-                var a = base
-                if !clock.still, wave > 0 {
-                    let phase = Double(c) * 0.32 + Double(r) * 0.16 - clock.t * 2.4
-                    let crest = pow(max(0, sin(phase)), 8)
-                    a += crest * (dark ? 0.16 : 0.10) * wave
-                }
-                // Fades toward the edges, so the field has no hard border.
-                let ex = abs(Double(c) - Double(Self.cols - 1) / 2) / (Double(Self.cols - 1) / 2)
-                let ey = abs(Double(r) - Double(Self.rows - 1) / 2) / (Double(Self.rows - 1) / 2)
-                a *= 1 - 0.75 * pow(max(ex, ey), 2.2)
-                context.fill(Path(roundedRect: rect(c, r), cornerRadius: 2), with: .color(ink.opacity(a)))
+                context.fill(Path(roundedRect: rect(c, r), cornerRadius: 2), with: .color(ink.opacity(field(c, r))))
             }
         }
 
-        // The prompt: an outline while waiting, lighting cell by cell when the Mac allows the phone.
+        // The prompt: hidden in the field while waiting, lighting cell by cell when the Mac allows the phone.
         let n = Self.prompt.count
         for (i, p) in Self.prompt.enumerated() {
             let f = Double(p.col - 6) / 6 // across the chevron, for the gradient
             let start = 0.1 + Double(i) / Double(n) * 0.8
             let on = clock.ready(start, start + 0.25)
             let pop = clock.r.map { $0.isInfinite ? 1 : E.spring($0 - start, duration: 0.45, bounce: 0.35) } ?? 0
-            context.fill(Path(roundedRect: rect(p.col, p.row), cornerRadius: 2), with: .color(ink.opacity(base * 2.2 * (1 - on))))
+            if on < 1 { context.fill(Path(roundedRect: rect(p.col, p.row), cornerRadius: 2), with: .color(ink.opacity(field(p.col, p.row) * (1 - on)))) }
             if on > 0 {
                 context.drawLayer { layer in
                     layer.opacity = on
@@ -531,7 +541,7 @@ private struct CellsArt: View {
         let cursorLit = clock.ready(1.0, 1.3)
         for (i, p) in Self.cursor.enumerated() {
             let f = 0.5 + Double(i) / Double(Self.cursor.count) * 0.5
-            let a = blinkOn ? (clock.isReady ? 0.45 + 0.55 * cursorLit : 0.7) : base * 2.2
+            let a = blinkOn ? (clock.isReady ? 0.45 + 0.55 * cursorLit : 0.7) : field(p.col, p.row)
             context.fill(Path(roundedRect: rect(p.col, p.row), cornerRadius: 2),
                          with: .color(blinkOn ? ArtInk.color(at: f).opacity(a) : ink.opacity(a)))
         }

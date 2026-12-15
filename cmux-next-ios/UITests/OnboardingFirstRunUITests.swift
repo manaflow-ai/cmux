@@ -483,8 +483,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             scenes.append(Scene(group: g, id: "art-\(style)-motion",
                                 args: ["-cmux-mobile-setup-pair", "-devswitch.onboarding.mac-art", style] + Self.firstRun,
                                 env: Self.mock, signedIn: false, settle: 0,
-                                frames: [("art-\(style)-wait-a", 2.6), ("art-\(style)-wait-b", 3.4), ("art-\(style)-moment-a", 8.4),
-                                         ("art-\(style)-moment-b", 8.9), ("art-\(style)-settled", 11)]))
+                                frames: [("art-\(style)-wait-a", 2.6), ("art-\(style)-wait-b", 3.4), ("art-\(style)-moment-a", 6.2),
+                                         ("art-\(style)-moment-b", 6.8), ("art-\(style)-moment-c", 7.4), ("art-\(style)-settled", 11)]))
         }
         scenes.append(Scene(group: g, id: "art-mirror-asking-ax-text",
                             args: Self.at("pairMac", Self.approval("asking") + ["-devswitch.onboarding.mac-art", "mirror"] + Self.axText),
