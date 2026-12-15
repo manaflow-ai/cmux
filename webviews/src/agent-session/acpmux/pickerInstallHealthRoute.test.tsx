@@ -60,6 +60,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
+// timeout: a test's wait for the picker to settle; past it the test's own assertion fails.
 async function waitForCondition(check: () => void, timeoutMs = 1500): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
