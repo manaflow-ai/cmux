@@ -101,7 +101,11 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
         Some("CODEX_HOME=~/.codex-sr sr login".into())
     );
     assert_eq!(login(subject("copilot", "copilot", &[], None)), Some("copilot login".into()));
-    assert_eq!(login(subject("github-copilot", "github-copilot", &[], None)), None);
+    // GitHub Copilot (OpenCode) signs in in OpenCode, never with the native CLI's `copilot login`.
+    assert_eq!(
+        login(subject("github-copilot", "github-copilot", &[], None)),
+        Some("opencode auth login --provider github-copilot".into())
+    );
     // No account home: unchanged.
     assert_eq!(login(subject("codex", "codex", &[], None)), Some("codex login".into()));
     assert_eq!(
