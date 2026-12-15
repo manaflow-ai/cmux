@@ -865,3 +865,64 @@ fn a_parked_tab_lists_the_title_and_directory_its_shell_had() {
     wait_for_respawn(&harness, &terminal_id, &incarnation);
     assert_eq!(tab_named(&harness, "kept")["dead"], false);
 }
+
+/// A parked shell that never told its directory lists home, where it starts. Its new shell
+/// then set a title, and the row lost its directory with the kept title: the tab's folder line
+/// went from "~" to nothing and stayed so until the shell reported a directory, which a shell
+/// with no integration never does (3 of 69 started parked shells; 2 still blank after 100 s,
+/// pair 2026-12-15). The directory stays listed until the terminal reports one of its own.
+#[test]
+fn a_started_parked_shell_that_reports_no_directory_keeps_its_listed_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _exclusive = exclusive_process_test();
+    let mut harness = RecoveryHarness::start_unstarted("parked-row-no-directory");
+    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), "1".into()));
+    // A shell that sets a title naming its process and never reports a directory.
+    let shell = harness.dir.join("title-only-shell");
+    fs::write(&shell, "#!/bin/sh\nprintf '\\033]0;shell-%s\\007' $$\nexec /bin/cat\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    harness.extra_env.push(("SHELL".into(), shell.to_string_lossy().into_owned()));
+    harness.restart();
+    let (terminal_id, incarnation, _) = new_shell(&harness, "kept");
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    let before = loop {
+        let (title, _) = title_and_directory(&harness, "kept");
+        if title.starts_with("shell-") {
+            break title;
+        }
+        assert!(Instant::now() < deadline, "{}", tab_named(&harness, "kept"));
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    new_shell(&harness, "front");
+    select(&harness, "front");
+    checkpoint(&harness);
+    reboot(&mut harness, 2);
+
+    let parked = wait_for_parked(&harness, "kept");
+    let (title, directory) = title_and_directory(&harness, "kept");
+    assert_eq!(title, before, "parked: {parked}");
+    assert!(!directory.is_empty(), "the parked tab lists no directory: {parked}");
+
+    let surface = parked["surface"].as_u64().expect("the parked tab has a surface id");
+    let read = request(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":surface}));
+    assert!(read["text"].is_string(), "{read}");
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    // The new shell sets its own title; the directory is listed at every read before and after.
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    let mut settled: Option<Instant> = None;
+    loop {
+        let tab = tab_named(&harness, "kept");
+        let (title, listed) = title_and_directory(&harness, "kept");
+        assert_eq!(listed, directory, "the row lost its directory (title {title}): {tab}");
+        if title.starts_with("shell-") && title != before && settled.is_none() {
+            settled = Some(Instant::now());
+        }
+        match settled {
+            Some(at) if at.elapsed() > Duration::from_secs(2) => break,
+            Some(_) => {}
+            None => assert!(Instant::now() < deadline, "the new shell set no title: {tab}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

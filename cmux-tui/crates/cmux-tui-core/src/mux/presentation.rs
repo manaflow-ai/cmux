@@ -46,7 +46,7 @@ pub struct TreeDecorations {
     /// terminal id (tab JSON `end.cause` for a `host_lost` end).
     pub terminal_loss_causes: HashMap<String, Value>,
     /// What the tab of a terminal on its way lists (terminal_respawn/shown.rs), by public id.
-    pub pending_shown: HashMap<String, crate::mux::terminal_respawn::shown::PendingShown>,
+    pub pending_shown: HashMap<String, terminal_respawn::shown::PendingShown>,
 }
 
 /// Why a terminal has no runtime surface while its host may still run its
