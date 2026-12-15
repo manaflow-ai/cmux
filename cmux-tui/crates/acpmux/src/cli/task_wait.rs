@@ -4,9 +4,11 @@
 //! subcommands exist: 'a', 's', 'task'"), and in a background task
 //! `acpmux task-wait bg-A bg-B --timeout 1500 2>&1 | tail -5` ended exit 0 at the `tail` while the
 //! wait never happened (2026-12-15). The wait's logic stays in the one tool; this only forwards.
+//! `main` forwards before clap parses (`forwarded_args`), so the arguments reach the tool exactly
+//! as written, `--help` included, and the CLI's command list is unchanged.
 
 use anyhow::{Result, anyhow};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// The standalone tool's name on PATH.
@@ -33,7 +35,13 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// Runs `task-wait ARGS` in place of this process: its exit is the command's.
-pub fn run(args: Vec<String>) -> Result<()> {
+/// The tool's arguments when `argv` is `acpmux task-wait ARGS`, else None (clap parses it).
+pub fn forwarded_args(argv: impl IntoIterator<Item = OsString>) -> Option<Vec<OsString>> {
+    let mut argv = argv.into_iter().skip(1);
+    (argv.next()? == TOOL).then(|| argv.collect())
+}
+
+pub fn run(args: Vec<OsString>) -> Result<()> {
     let me = std::env::current_exe().ok();
     let tool = find(std::env::var_os("PATH").as_deref(), me.as_deref()).ok_or_else(|| {
         anyhow!(

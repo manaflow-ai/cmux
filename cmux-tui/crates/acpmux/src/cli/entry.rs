@@ -558,7 +558,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
-        Some(Command::TaskWait { args }) => crate::cli::task_wait::run(args),
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
         Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
         Some(Command::GhContent(args)) => crate::cli::gh_content::run(args),

@@ -1,23 +1,24 @@
-use super::{TOOL, find};
-use crate::cli::command::{Cli, Command};
-use clap::Parser;
+use super::{TOOL, find, forwarded_args};
 use std::ffi::OsString;
 
-/// The 2026-12-15 command parses as the forward, every argument kept in order, flags included.
+fn os(argv: &[&str]) -> Vec<OsString> {
+    argv.iter().map(OsString::from).collect()
+}
+
+/// The 2026-12-15 command forwards every argument in order, flags and `--help` included; any
+/// other command is left to clap.
 #[test]
-fn acpmux_task_wait_parses_with_every_argument() {
-    let argv = ["acpmux", "task-wait", "bg-A", "bg-B", "bg-C", "--timeout", "1500", "--any"];
-    match Cli::try_parse_from(argv).expect("acpmux task-wait parses").command {
-        Some(Command::TaskWait { args }) => {
-            assert_eq!(args, ["bg-A", "bg-B", "bg-C", "--timeout", "1500", "--any"]);
-        }
-        _ => panic!("expected task-wait"),
-    }
-    // `--help` goes to the tool, which prints its own usage.
-    match Cli::try_parse_from(["acpmux", "task-wait", "--help"]).expect("parses").command {
-        Some(Command::TaskWait { args }) => assert_eq!(args, ["--help"]),
-        _ => panic!("expected task-wait"),
-    }
+fn acpmux_task_wait_forwards_every_argument() {
+    let argv = os(&["acpmux", "task-wait", "bg-A", "bg-B", "bg-C", "--timeout", "1500", "--any"]);
+    assert_eq!(
+        forwarded_args(argv),
+        Some(os(&["bg-A", "bg-B", "bg-C", "--timeout", "1500", "--any"]))
+    );
+    assert_eq!(forwarded_args(os(&["acpmux", "task-wait", "--help"])), Some(os(&["--help"])));
+    assert_eq!(forwarded_args(os(&["acpmux", "task-wait"])), Some(vec![]));
+    assert_eq!(forwarded_args(os(&["acpmux", "task", "wait"])), None);
+    assert_eq!(forwarded_args(os(&["acpmux", "ls", "task-wait"])), None);
+    assert_eq!(forwarded_args(os(&["acpmux"])), None);
 }
 
 #[cfg(unix)]
