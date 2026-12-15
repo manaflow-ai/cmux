@@ -75,6 +75,13 @@ impl Drop for EndGroupOnDrop {
     }
 }
 
+pub(super) fn apply_openrouter_route_env(
+    _dir: Option<&std::path::Path>,
+    _state: &std::path::Path,
+    _env: &mut std::collections::BTreeMap<String, String>,
+) {
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +115,27 @@ mod tests {
     fn no_update_leaves_the_answer_as_it_came() {
         let answer = json!({"sessionId": "s1", "configOptions": null});
         assert_eq!(EarlyOptions::default().into_answer(answer.clone()), answer);
+    }
+
+    #[test]
+    fn openrouter_probe_reads_key_from_cmux_models_connection_route() {
+        let root = tempfile::tempdir().unwrap();
+        let routes_dir = root.path().join("routes");
+        std::fs::create_dir_all(&routes_dir).unwrap();
+        let secret = root.path().join("or-key");
+        std::fs::write(&secret, "sk-or-v1-test").unwrap();
+        crate::private_file::owner_only(&secret);
+        let toml = format!(
+            "kind = \"direct-api-key\"\nprovider = \"openrouter\"\nfamilies = [\"openrouter\"]\nopenai_base_url = \"https://openrouter.ai/api/v1\"\nsecret = \"file:{}\"\n",
+            secret.display()
+        );
+        std::fs::write(routes_dir.join("openrouter-models.toml"), toml).unwrap();
+        let mut env = std::collections::BTreeMap::new();
+        apply_openrouter_route_env(Some(&routes_dir), root.path(), &mut env);
+        assert_eq!(
+            env.get("OPENROUTER_API_KEY").map(String::as_str),
+            Some("sk-or-v1-test"),
+            "probe must inject OPENROUTER_API_KEY from the saved Models connection route"
+        );
     }
 }
