@@ -29,7 +29,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-WORKSPACE = "cmux-tui"
+WORKSPACES = ("cmux-tui", "cmux-next-ios/rust")
 ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml", "cmux-next-ios/rust/rust-toolchain.toml")
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # A file a reached crate compiles in from outside itself (cmux-region-pick reads cmux-next-ios/backend/src/placement.ts,
@@ -102,7 +102,10 @@ def reach(root: Path) -> list[str]:
     """Directories (with a trailing /) and files whose change can change what the joined workspace compiles."""
     cache: dict[str, dict] = {}
     seen: set[str] = set()
-    todo = [WORKSPACE]
+    # Keep the pre-RFD phone anchor in the walk until feat-cmux-next has joined it. Once it is a
+    # member of cmux-tui this is the same closure, while older merge refs still compile the phone
+    # workspace independently.
+    todo = list(WORKSPACES)
     while todo:
         crate = todo.pop()
         if crate in seen or not (root / crate / "Cargo.toml").is_file():
@@ -172,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     hits = reached(paths, done.stdout.split())
     for hit in hits[:20]:
-        print(f"reaches {WORKSPACE}: {hit}", file=sys.stderr)
+        print(f"reaches {','.join(WORKSPACES)}: {hit}", file=sys.stderr)
     print("true" if hits else "false")
     return 0
 
