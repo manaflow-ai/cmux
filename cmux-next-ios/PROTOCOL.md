@@ -3586,7 +3586,7 @@ The widget extension gets `aps-environment` (development) only with `CMUX_MOBILE
 team wildcard profile, which cannot carry push, so only an Xcode build with automatic signing (an explicit
 App ID with Push Notifications for `<app>.widgets`) can turn it on. Without it WidgetKit gives no token and
 the phone registers nothing. TestFlight, App Store and Beta configurations keep stripping the extension and
-gain no entitlement (`WidgetPushBuildConfigTests`).
+gain no entitlement (`tests/test_ios_widget_push_build_config.py`).
 
 ## Terminal sizing policy (`host-size-policy-v1`; added 2026-10-23)
 
