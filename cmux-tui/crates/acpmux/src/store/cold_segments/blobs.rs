@@ -4,7 +4,7 @@
 //! its place (`\x01` + the SHA-256 in hex + `\x01`). A raw `\x01` byte is never in a log line
 //! (JSON escapes every control character), so a reference never reads as the chat's own text.
 //!
-//! Why (measured on cosmic-gray 2026-12-15, the 3.35 GB chat Leo saw warned, 10.76 GB raw log):
+//! Why (measured 2026-12-15 on the 3.35 GB chat Leo saw warned, a 10.76 GB raw log):
 //! strings of 4 KiB and more were 2.15 GB of it (base64 screenshots in prompts and in tool results,
 //! long tool outputs), and 695 MB of that were exact repeats of an earlier one (the same screenshot
 //! in `session/prompt` and again in `claude.stdin`, the same file read twice). A repeat is now one
