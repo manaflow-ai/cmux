@@ -93,7 +93,9 @@ class RunnerSetTests(unittest.TestCase):
         runs_on = runs_on_text(job, "ci.yml#changes")
         # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
         # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        # 2026-12-15: a same-repo pull request's first attempt runs GitHub-hosted (the one-job cmux-need-secret VMs
+        # queued it p95 1,561 s while hosted started jobs in 3 s); its re-run keeps that Namespace spill.
+        self.assertIn("(github.run_attempt == 1 && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-2x4')", runs_on)
         # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
         # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
         # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
@@ -162,13 +164,20 @@ class RunnerSetTests(unittest.TestCase):
         # `changes` router sat there and its required checks never started. #45861 first added a release valve
         # (hosted_saturated in RUNNER_POOLS); the hosted attempt-1 branch is now gone from every non-nightly
         # workflow (Blacksmith for all CI, cmux#45898) and the valve is gone. Nightlies keep their own routes.
+        # 2026-12-15: a short PR job whose runs-on line says `# github-hosted-required: <why>` may take hosted on
+        # attempt 1, and only there. Hosted ubuntu-24.04 started jobs in 3 s (p95 6 s) while the one-job
+        # cmux-need-secret VMs queued the 53 s `changes` router p95 1,561 s and the 17 s superseded cancel p95 1,545 s.
+        # A re-run, which is what the hosted backlog rescue makes of a hosted stall, leaves hosted, so the 11-18
+        # failure (hosted the only route) cannot recur. Leo, 2026-12-15: "faster and faster checks for everything".
         hosted = re.compile(r"github\.run_attempt == 1 && [^|]*'ubuntu-24\.04'")
+        marked = re.compile(r"#.*\bgithub-hosted-required:")
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if path.name == "nightly.yml":  # nightlies never run on Blacksmith; their hosted routes stay
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 with self.subTest(site=f"{path.name}:{number}"):
-                    self.assertIsNone(hosted.search(line), line)
+                    if not marked.search(line):
+                        self.assertIsNone(hosted.search(line), line)
                     self.assertNotIn("hosted_saturated", line)
 
     def test_stalled_paths_use_the_live_linux_pool(self) -> None:
