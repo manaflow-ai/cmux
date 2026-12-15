@@ -10,6 +10,13 @@
 # Usage: cmux-next-ios/scripts/test-stable-assets-car.sh
 set -euo pipefail
 
+# actool is Xcode's: on Linux (the changed-test job runs every edited test there) there is nothing to
+# compile. The ios-stable-assets-car fleet step (ci/steps.d/ios-stable-assets-car.toml) runs it on a Mac.
+if [[ "$(uname -s)" != Darwin ]] || ! command -v xcrun >/dev/null 2>&1; then
+  echo "SKIP: needs Xcode's actool on a Mac; the ios-stable-assets-car fleet step runs it"
+  exit 0
+fi
+
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$script_dir" rev-parse --show-toplevel)
 ios="$repo/cmux-next-ios"
