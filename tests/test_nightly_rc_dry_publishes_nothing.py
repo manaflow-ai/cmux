@@ -301,7 +301,7 @@ def analyse(ref: str = REF, rc_dry: str = "", variants: str = "auto"):
                "github.event.inputs.force": "false", **{f"inputs.{k}": v for k, v in inputs.items()}}
     env = next(s["env"] for s in job["steps"] if s.get("id") == "decide")
     evaluate = Evaluator(context.__getitem__).evaluate
-    decide = decide_outputs(ref, **{k: evaluate(strip_expr(env[k])) for k in ("RC_DRY", "FORCE_BUILD", "RC_VARIANTS")})
+    decide = decide_outputs(ref, **{k: evaluate(strip_expr(env[k])) for k in ("RC_DRY", "FORCE_BUILD", "RC_VARIANTS", "RC_PREPARE_SHA")})
     context.update({f"steps.decide.outputs.{k}": v for k, v in decide.items()})
     context.update({"steps.app-input-digest.outputs.skip_unchanged": "false", "steps.saved-data.outcome": "skipped"})
     for key in ("should_publish", "no_publish", "should_build", "optional_variants", "rc_prepare"):
@@ -511,6 +511,7 @@ class RcPreparation(unittest.TestCase):
     def test_pinned_rc_signs_and_verifies_without_publication(self):
         jobs, off, decision, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
         self.assertEqual(decision["rc_prepare"], self.PIN)
+        self.assertEqual(strip_expr(decide_step_env()["RC_PREPARE_SHA"]).strip(), "steps.prepare.outputs.pin")
         self.assertEqual(decision["should_build"], "true")
         self.assertEqual(decision["should_publish"], "false")
         self.assertEqual(decision["no_publish"], "true")
@@ -525,7 +526,7 @@ class RcPreparation(unittest.TestCase):
         allowed = {
             "runner-preflight", "nightly-handoff-gate", "decide", "pick-nightly-build-runner",
             "resolve-nightly-ghostty-cli-helper", "build-nightly-ghostty-cli-helper", "build-nightly-inputs",
-            "build-nightly-app", "build-nightly-remote-daemon", "attest-nightly-remote-daemon",
+            "build-nightly-app", "build-nightly-remote-daemon",
             "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
             "pack-nightly-dmg-kit", signer, "verify-signed-nightly", verifier, "await-nightly-tree-marker",
             "nightly-shipping-summary",
@@ -536,7 +537,7 @@ class RcPreparation(unittest.TestCase):
                 continue
             for step in job.get("steps", []):
                 title = step.get("name", "")
-                if PUBLISH_STEP.search(title) and not NOT_A_PUBLISH_STEP.search(title):
+                if "Sentry" in title or (PUBLISH_STEP.search(title) and not NOT_A_PUBLISH_STEP.search(title)):
                     self.assertIs(truthy(Evaluator(lookup(name)).evaluate(strip_expr(step.get("if", "true")))),
                                   False, (name, title))
         for name, step_id in ((signer, "notarize-nightly"), (signer, "upload-nightly-variant-artifacts"),
@@ -547,18 +548,60 @@ class RcPreparation(unittest.TestCase):
                 self.assertIn("github.sha", step["with"]["name"])
                 self.assertIn("github.run_attempt", step["with"]["name"])
 
+    def test_verifier_retry_downloads_each_signers_original_attempt(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        signer = jobs["build-sign-notarize-nightly"]
+        verify = jobs["verify-final-dmg-nightly"]["steps"]
+        upload = next(s["with"]["name"] for s in signer["steps"] if s.get("id") == "upload-nightly-variant-artifacts")
+        ranged = next(s["env"]["ARTIFACT"] for s in verify if s.get("id") == "fetch-final-dmg")
+        download = next(s["with"]["name"] for s in verify if s.get("name") == "Download final DMG")
+        alias = next(s for s in signer["steps"] if s.get("id") == "rc-dmg-alias")
+        for variant, attempt in (("arm64", "1"), ("x86_64", "2"), ("universal", "1")):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                controls = root / ".nightly-signing-control/scripts"
+                controls.mkdir(parents=True)
+                (controls / "nightly").symlink_to(ROOT / "scripts/nightly")
+                for suffix in ("", "-123"):
+                    (root / f"cmux-rc-macos-{variant}{suffix}.dmg").write_bytes(b"fixture")
+                output = root / "output"
+                subprocess.run(["bash", "-e", "-c", alias["run"]], cwd=tmp, check=True, timeout=5,
+                               env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_RUN_ATTEMPT": attempt,
+                                    "CHANNEL_DMG_PREFIX": "cmux-rc-macos", "NIGHTLY_VARIANT": variant, "NIGHTLY_BUILD": "123"})
+                context = {f"steps.rc-dmg-alias.outputs.{k}": v for k, v in
+                           (line.split("=", 1) for line in output.read_text().splitlines())}
+                producer = Evaluator(context.__getitem__).evaluate(strip_expr(signer["outputs"][variant]))
+                context.update({"github.sha": self.PIN, "matrix.variant": variant, "github.run_attempt": attempt,
+                                "needs.decide.outputs.rc_prepare": self.PIN,
+                                f"needs.build-sign-notarize-nightly.outputs.{variant}": producer})
+
+                def render(template):
+                    def replace(match):
+                        expression = match[1].replace("[matrix.variant]", "." + variant)
+                        return Evaluator(context.__getitem__).evaluate(expression)
+                    return re.sub(r"\$\{\{(.*?)\}\}", replace, template)
+
+                original = render(upload)
+                self.assertEqual(original, f"cmux-nightly-variant-{variant}-{self.PIN}-{attempt}")
+                context["github.run_attempt"] = "3"
+                self.assertEqual(render(ranged), original)
+                self.assertEqual(render(download), original)
+                context["needs.decide.outputs.rc_prepare"] = ""
+                self.assertEqual(render(download), f"cmux-nightly-variant-{variant}")
+
     def test_resolver_must_build_the_pinned_commit(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         step = next(s for s in jobs["resolve-nightly-cmux-tui-client"]["steps"] if s.get("id") == "build")
         pin = Evaluator({"needs.decide.outputs.rc_prepare": self.PIN}.get).evaluate(strip_expr(step["env"]["RC_PIN"]))
         with tempfile.TemporaryDirectory() as tmp:
-            for source in ("", self.PIN, "b" * 40):
-                output = Path(tmp) / ("output-" + source)
+            for source, choice in (("", "arm64"), (self.PIN, "arm64"), ("b" * 40, "arm64"), ("", "all")):
+                output = Path(tmp) / ("output-" + source + choice)
                 result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, timeout=5, capture_output=True,
                                         env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": os.devnull,
                                              "TIP_SHA": self.PIN, "SOURCE_COMMIT": source, "RC_PIN": pin,
+                                             "RC_SELECTION": choice, "RC_MATRIX": '["arm64"]',
                                              "SHOULD_PUBLISH": "false", "FORCE_BUILD": "true"})
-                if source and source != self.PIN:
+                if (source and source != self.PIN) or choice == "all":
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(output.exists())
                 else:
@@ -569,9 +612,10 @@ class RcPreparation(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         for ref, options in ((self.REF, {"rc_dry": "prepare:" + "b" * 40}), (self.REF, {"rc_dry": "prepare:"}),
                              (REF, {}), ("refs/heads/main", {}), (self.REF, {"build_only": True}),
-                             (self.REF, {"fast": True}), (self.REF, {"probe_mode": "github-token"})):
+                             (self.REF, {"fast": True}), (self.REF, {"probe_mode": "github-token"}),
+                             (self.REF, {"variants": "auto"}), (self.REF, {"variants": "split"})):
             with self.subTest(ref=ref, options=options), self.assertRaises(subprocess.CalledProcessError):
-                prepare_pin(jobs, ref, {"rc_dry": "prepare:" + self.PIN, **options})
+                prepare_pin(jobs, ref, {"rc_dry": "prepare:" + self.PIN, "variants": "all", **options})
 
     def test_normal_rc_can_still_publish_all_variants(self):
         _, off, decision, _ = analyse(self.REF, variants="all")
