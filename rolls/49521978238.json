@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49521978238",
+  "recorded_at": "2026-12-15T10:56:40Z",
+  "reason": "cmux-tui 4cd39853b368 changes the image's cmux-tui (pinned 42fb655f0d88)",
+  "dry_run": false,
+  "cmux_tui": "4cd39853b3688f225080ec0ec63e0a83562d2120",
+  "fixes": [
+    {
+      "sha": "a9566a2a0e3ce8e8ae4b5821b14350c0b45f9c9a",
+      "mergedAt": "2026-12-15T10:30:50Z",
+      "subject": "fix(acpmux): replace indexing and slicing with checked get() in agent_host (panic ratchet base red) (#84420)"
+    },
+    {
+      "sha": "9984ae2903674b1c01a7b9864a691aac9bf07fd5",
+      "mergedAt": "2026-12-15T10:14:12Z",
+      "subject": "Isolate cancellation tracing on each stand-in test runtime (#84350)"
+    },
+    {
+      "sha": "38dbf36a5273b19886c2ddb63e8cede3fbeb3829",
+      "mergedAt": "2026-12-15T10:06:00Z",
+      "subject": "acpmux: run self-update timer every 5 minutes (#84342)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T10:56:40Z",
+    "snapshot_id": "sh-74ccd0c8c0b7497a8b151781184e1f78",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49521978238): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d46ddb428055f15c97824459f641fed8af7a76b5",
+    "image": "cloud-native-auto-4cd39853-49521978238-1",
+    "revision": "ci-49521978238-1",
+    "at": "2026-12-15T10:56:40Z"
+  },
+  "rolled_back": false
+}
