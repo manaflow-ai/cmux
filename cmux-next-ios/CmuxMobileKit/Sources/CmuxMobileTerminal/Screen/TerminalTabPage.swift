@@ -162,11 +162,11 @@ public struct TerminalTabCard: View {
     let prefersFrame: Bool
     /// The grid card's height over its width (TabsKit's `tabsKitCardAspect`): how much of the page it shows.
     let cardAspect: CGFloat
-    /// TabsKit moves the card to its anchor (`tabsKitCardAnchored`, by `anchorOffset`): the frame is
-    /// drawn from the page's top, as the page shows it, and the kit brings the newest rows to the
-    /// card's bottom edge, moving with the zoom. Drawn at the anchor by the card itself, the page
-    /// shrank onto its card showing its top rows and cut to the newest ones when the zoom landed
-    /// (2026-12-14), and cut back as it left.
+    /// The card stands in for its page in TabsKit's zoom (`tabsKitCardAnchored`): the frame is drawn
+    /// from the page's top, as the page shows it, and the kit moves it to the card's crop
+    /// (`anchorOffset`) with the zoom's scale, as it moves the live page. Before, the page shrank
+    /// onto its card showing its top rows and cut to the newest ones when the zoom landed
+    /// (2026-12-14), and cut back as it left. On the grid the card places the frame itself.
     let kitAnchored: Bool
 
     public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false,
@@ -196,7 +196,7 @@ public struct TerminalTabCard: View {
                                 bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: aspect)
     }
 
-    /// TabsKit's `cardContentOffset` for this terminal: how far (page points) the page, and its
+    /// TabsKit's `zoomContentOffset` for this terminal: how far (page points) the page, and its
     /// card drawn `kitAnchored`, move up so a card that shows the top `visibleHeight` points ends
     /// just under the newest rows. 0 when the card shows no frame of the page (the Mac's screen
     /// as text, connecting, the placeholder), which is laid out from the card's top. Read in view

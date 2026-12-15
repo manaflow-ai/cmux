@@ -1787,9 +1787,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         terminal.overviewScrollingChanged(scrolling)
     }
 
-    /// A terminal's card ends just under its newest rows, and its page moves there as it zooms
-    /// onto the card (`TerminalTabContent.cardContentOffset`); every other card shows its page's top.
-    public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat {
+    /// A terminal's card ends just under its newest rows (the card places its still there itself),
+    /// and its page moves there as it zooms onto the card (`TerminalTabContent.cardContentOffset`);
+    /// every other card shows its page's top. Read for the zooming tab only: asked for every card
+    /// of the grid, each terminal's frame arriving re-ran the whole grid in mid-zoom.
+    public func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat {
         guard let tab = entry(id)?.tab, tab.kind == .terminal else { return 0 }
         return terminal.cardContentOffset(for: tab, pageWidth: pageWidth, visibleHeight: visibleHeight, insets: lastInsets)
     }

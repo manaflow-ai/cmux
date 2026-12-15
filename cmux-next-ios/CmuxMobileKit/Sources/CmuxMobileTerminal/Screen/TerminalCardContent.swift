@@ -264,7 +264,7 @@ public struct TerminalCardCrop: Equatable, Sendable {
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
 
     /// What TabsKit moves the page, and a card drawn from the page's top, up by so the card shows
-    /// this crop (`TabsDataSource.cardContentOffset`): the same place `imageTop` puts the frame,
+    /// this crop (`TabsDataSource.zoomContentOffset`): the same place `imageTop` puts the frame,
     /// reached by the kit, which moves there with the zoom's scale instead of in one frame.
     public var anchorOffset: CGFloat { -imageTop }
 

@@ -74,7 +74,7 @@ public protocol TerminalTabContent: AnyObject {
     /// place of its live page, so the active card shows the page's bottom
     /// like the others (VERIFY-round5 V5-6). True only with a snapshot.
     func showsStaticCard(for tab: WorkspaceTab) -> Bool
-    /// TabsKit's `cardContentOffset` for `tab`: how far its page moves up on a card that shows
+    /// TabsKit's `zoomContentOffset` for `tab`: how far its page moves up on a card that shows
     /// the page's top `visibleHeight` points, so the card ends just under the newest rows; the
     /// zoom moves the page there as it shrinks. 0 for a tab with no host or no frame. Read
     /// during view updates: must not create a tab's host.

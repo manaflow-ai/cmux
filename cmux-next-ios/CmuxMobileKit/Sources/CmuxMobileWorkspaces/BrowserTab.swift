@@ -665,6 +665,7 @@ struct HeldBrowserFrame: View {
             BrowserCard(model: model, insets: insets)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                // motion: allow a 0.07 s fade of the held frame in place over the live page (nothing moves).
                 .transition(.opacity.animation(.easeOut(duration: 0.07)))
         }
     }

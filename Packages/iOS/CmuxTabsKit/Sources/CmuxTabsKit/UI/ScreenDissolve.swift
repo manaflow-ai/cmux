@@ -18,6 +18,7 @@ enum ScreenDissolve {
         still.isUserInteractionEnabled = false
         still.accessibilityElementsHidden = true
         window.addSubview(still)
+        // motion: allow this is the Reduce Motion path itself: a 0.1 s cross-dissolve in place (nothing moves).
         UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
             still.alpha = 0
         } completion: { _ in

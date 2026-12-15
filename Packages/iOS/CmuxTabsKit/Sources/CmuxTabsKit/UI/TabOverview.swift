@@ -474,7 +474,6 @@ struct TabOverview<Source: TabsDataSource>: View {
                 contentHidden: tab.id == hiddenTabId, onOpen: { onSelect(tab.id) },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
             source.card(for: tab)
-                .environment(\.tabsKitCardAnchored, true)
                 .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
         }
         // Under its lifted long-press preview, and while it is dragged to
@@ -495,7 +494,6 @@ struct TabOverview<Source: TabsDataSource>: View {
                                             page: layout.wholePageCards ? layout.size : nil,
                                             shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
                         source.card(for: tab)
-                            .environment(\.tabsKitCardAnchored, true)
                             .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
                     }
                         .environment(\.tabsKitTheme, theme))

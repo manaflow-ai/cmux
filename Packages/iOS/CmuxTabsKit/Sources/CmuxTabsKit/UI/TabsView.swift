@@ -796,7 +796,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
-        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.cardContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
+        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.zoomContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
         let close = phase == .overview ? zoomDriver.chrome.closeOpacity
             : CardChrome.zoomCloseOpacity(progress: zoomState.progress, headingToOverview: phase == .interactive || zoomState.headingToOverview)
         ZStack(alignment: .topLeading) {

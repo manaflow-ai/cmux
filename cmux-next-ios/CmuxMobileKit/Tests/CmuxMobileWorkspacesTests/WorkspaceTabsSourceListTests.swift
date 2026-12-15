@@ -360,5 +360,33 @@ import SwiftUI
         #expect(notified.count == 1)
         #expect(source.listedWorkspace?.screenLabel(ofTab: ids[0]) == "logs")
     }
+
+    /// A terminal whose card ends under its newest rows answers how far its page moves.
+    @MainActor final class AnchoredTerminal: TerminalTabContent {
+        var asked: [String] = []
+        func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView { AnyView(EmptyView()) }
+        func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView { AnyView(EmptyView()) }
+        func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat {
+            asked.append(tab.id)
+            return 120
+        }
+    }
+
+    /// The grid asks every card for `cardContentOffset` each time it draws; a terminal's answer
+    /// reads its frame, so a frame arriving in mid-zoom re-ran the whole grid and the zoom
+    /// dropped frames (2026-12-15, 27 of 1809 motion frames late against 6 of 1832). Only the
+    /// zooming tab is asked for the terminal's anchor; the grid's question reads no terminal.
+    @Test func onlyTheZoomingTabIsAskedForATerminalsAnchor() throws {
+        let terminal = AnchoredTerminal()
+        let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory()), workspaceID: "ws-cmux",
+                                         terminal: terminal, sessions: AgentSessionDirectory())
+        let tab = try #require(source.tabs.first { $0.kind == .terminal })
+        let other = try #require(source.tabs.first { $0.kind != .terminal })
+        for each in source.tabs { #expect(source.cardContentOffset(for: each.id, visibleHeight: 566) == 0) }
+        #expect(terminal.asked.isEmpty)
+        #expect(source.zoomContentOffset(for: tab.id, visibleHeight: 566) == 120)
+        #expect(source.zoomContentOffset(for: other.id, visibleHeight: 566) == 0)
+        #expect(terminal.asked == [tab.id])
+    }
 }
 #endif

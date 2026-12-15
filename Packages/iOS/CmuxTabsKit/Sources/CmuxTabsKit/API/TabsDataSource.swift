@@ -57,6 +57,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// into view, so its card shows the screen you left, not its top rows.
     /// The zoom moves it with the scale (none full screen). Default 0.
     func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
+    /// How far (page points) the live page moves up as it zooms onto its card, and back as it
+    /// leaves, at the card's size; the zoom moves it with its scale (none full screen). For a
+    /// card that places its own content (a terminal's still ends just under its newest rows, and
+    /// answers 0 to `cardContentOffset`): the page reaches the card's crop with the zoom instead
+    /// of cutting to it in the frame the zoom lands. Asked for the zooming tab only, never for
+    /// every card of the grid. The default is `cardContentOffset`, for a card the kit moves.
+    func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
     /// A snapshot of the tab's page at full screen size for the default card.
     func thumbnail(for id: TabsKitTab.ID) -> UIImage?
     /// The tab grid is about to appear: refresh thumbnails now (once per
@@ -216,6 +223,9 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
+    public func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat {
+        cardContentOffset(for: id, visibleHeight: visibleHeight)
+    }
     public func overviewWillAppear() {}
     public func overviewLeavingChanged(_ leaving: Bool) {}
     public func overviewVisibilityChanged(_ visible: Bool) {}
@@ -291,10 +301,10 @@ extension EnvironmentValues {
     /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
     /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
     @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
-    /// The kit is moving this card by `TabsDataSource.cardContentOffset(for:visibleHeight:)` (the
-    /// grid's cards, a card's long-press preview, the card that stands in for a page in the
-    /// zoom): the card draws its page from the page's top and leaves the anchoring to the kit,
-    /// which moves it with the zoom's scale. False everywhere else a card is drawn.
+    /// The card stands in for its page in the zoom (a card opened from the grid, until its live
+    /// page lands): the kit moves it by `TabsDataSource.zoomContentOffset(for:visibleHeight:)`
+    /// with the zoom's scale, so a card that places its own content on the grid draws its page
+    /// from the page's top here and leaves the anchoring to the kit. False everywhere else.
     @Entry public var tabsKitCardAnchored: Bool = false
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
