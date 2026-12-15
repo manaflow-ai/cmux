@@ -2397,7 +2397,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "59c9b25dfcd03f6db47743c6f0b62429292ce1adace84c19e035beca4073ced4",
+      "sha256": "33f5d4a707eac34964b8027d87160a4f62a56e689bee1897c5e784b2b41ffebd",
       "size": 8753
     },
     {
@@ -4007,7 +4007,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "1073061399e31ed94e3d208bc859917a723fe50363c04a6639803d64421fd2a8",
+  "ir_sha256": "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

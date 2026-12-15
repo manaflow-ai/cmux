@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "1073061399e31ed94e3d208bc859917a723fe50363c04a6639803d64421fd2a8";
+inline constexpr std::string_view kProtocolIrSha256 = "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;

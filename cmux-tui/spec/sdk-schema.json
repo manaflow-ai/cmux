@@ -2812,7 +2812,7 @@
      "since": 12,
      "capability": "list-workspaces-have-v1",
      "constraints": [
-      "With held: for each row the client holds that differs only in its slot numbers, the workspace id and then those numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
+      "With held: for each row the client named whose digest has the same first 12 characters (always, whether or not its numbers changed: a client addresses terminals and panes by them), the workspace id and then its slot numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
      ]
     },
     "renumbered_h": {

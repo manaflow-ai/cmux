@@ -7,8 +7,8 @@
     },
     {
       "path": "_schema.py",
-      "sha256": "8b181519143c61bb2c2c1379641b167c2e0f44bc5c7f914f7cf2c859cb30849c",
-      "size": 550306
+      "sha256": "b8ba9d670ea868cacb63aaf096cb376f8f3dac5d87bee47d100242eadc39d949",
+      "size": 550410
     },
     {
       "path": "client.py",
@@ -22,7 +22,7 @@
     },
     {
       "path": "metadata.py",
-      "sha256": "ed04ec5ff5265091f674871797b5aafa99b1e11cd1dc14702c34f68a8027c183",
+      "sha256": "b2522de164401abe4df9358ccc3e2a53900eeca9e56bf053594bfc50b7fc01b5",
       "size": 150870
     },
     {
@@ -32,7 +32,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "1073061399e31ed94e3d208bc859917a723fe50363c04a6639803d64421fd2a8",
+  "ir_sha256": "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1",
   "language": "python",
   "mux_protocol": 12,
   "schema_version": 2

@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "1073061399e31ed94e3d208bc859917a723fe50363c04a6639803d64421fd2a8" as const;
+export const SDK_IR_SHA256 = "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -17487,7 +17487,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       "renumbered": {
         "capability": "list-workspaces-have-v1",
         "constraints": [
-          "With held: for each row the client holds that differs only in its slot numbers, the workspace id and then those numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
+          "With held: for each row the client named whose digest has the same first 12 characters (always, whether or not its numbers changed: a client addresses terminals and panes by them), the workspace id and then its slot numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
         ],
         "nullable": false,
         "presence": "optional",

@@ -678,7 +678,7 @@ final class CatchUpMac: @unchecked Sendable {
                 changed.append(row(id))
                 continue
             }
-            if was == now { continue }
+            // Its numbers, always: the daemon never takes them on the digest's word.
             let slot: Int = id + slotBase
             renumbered.append([id, slot, slot, slot])
             ends += now.suffix(8)

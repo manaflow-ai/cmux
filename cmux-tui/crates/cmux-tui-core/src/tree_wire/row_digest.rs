@@ -161,23 +161,20 @@ pub(crate) fn stamp(row: &mut Value) {
 /// How a row a client holds (its digest `held`) compares with the row now (its digest `now`).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Held {
-    /// The same row.
-    Same,
-    /// The same row but for its slot numbers.
+    /// The same row, whatever its slot numbers: the client is sent the numbers.
     Renumbered,
     /// Another row.
     Changed,
 }
 
+/// Never "the same row, numbers and all": the phone addresses a terminal and a pane by their
+/// slot numbers (`attach-surface`, `send`, `close-pane`), so a row told "as you hold it" on the
+/// strength of a digest of the numbers could leave it a number that is another terminal's now.
+/// The numbers are sent for every row held, about 40 bytes a row; the digest's last characters
+/// are carried and no longer decide anything.
 pub(crate) fn compare(held: &str, now: &str) -> Held {
     if held.len() != ROW_DIGEST_CHARS || now.len() != ROW_DIGEST_CHARS || !held.is_ascii() {
         return Held::Changed;
     }
-    if held == now {
-        Held::Same
-    } else if held[..STABLE_CHARS] == now[..STABLE_CHARS] {
-        Held::Renumbered
-    } else {
-        Held::Changed
-    }
+    if held[..STABLE_CHARS] == now[..STABLE_CHARS] { Held::Renumbered } else { Held::Changed }
 }

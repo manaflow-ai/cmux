@@ -230,9 +230,18 @@ import Testing
         let have = try #require(await projection.have())
         #expect(!have.ids.contains(7))
         mac.restart(renumbering: false)
-        // The Mac answers as if row 7 had been named with the digest it has: nothing sent for it.
-        let reply: Data = try answer(mac, whole)
-        #expect(mac.lastHave.changed == 0 && mac.lastHave.renumbered == 0)
+        // The answer to a `have` that named every row but 7, from a Mac that lists 7 and sends
+        // nothing for it: no row, no numbers.
+        var data: [String: Any] = mac.list(["have": whole.params, "limit": 80])
+        #expect(mac.lastHave.changed == 0)
+        var numbers: [[Int]] = try #require(data["renumbered"] as? [[Int]])
+        var ends: [Character] = Array(try #require(data["renumbered_h"] as? String))
+        let at: Int = try #require(numbers.firstIndex { $0.first == 7 })
+        numbers.remove(at: at)
+        ends.removeSubrange(at * 8..<(at + 1) * 8)
+        data["renumbered"] = numbers
+        data["renumbered_h"] = String(ends)
+        let reply: Data = try JSONSerialization.data(withJSONObject: ["ok": true, "data": data])
         let caught: WorkspaceProjection.CaughtUp = await projection.caughtUp(holding: reply, asked: have)
         guard case .stale = caught else {
             Issue.record("a row this phone changed stayed as it made it")

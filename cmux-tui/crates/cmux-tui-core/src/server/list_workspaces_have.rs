@@ -81,7 +81,6 @@ pub(crate) fn held_reply(
         shape.apply(&mut row);
         let now = row.get(ROW_DIGEST_FIELD).and_then(Value::as_str).unwrap_or_default();
         match held.get(&id).map_or(Held::Changed, |held| row_digest::compare(held, now)) {
-            Held::Same => {}
             Held::Renumbered => {
                 let mut numbers = vec![id];
                 numbers.extend(row_digest::slots(&row));

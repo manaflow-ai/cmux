@@ -167,9 +167,10 @@ fn a_have_is_answered_with_the_rows_that_differ_and_the_ids_that_are_gone() {
     };
     assert_eq!(ids("changed"), vec![4, 7], "{reply}");
     assert_eq!(ids("removed"), vec![2]);
-    assert_eq!(ids("renumbered"), vec![5]);
+    // Every row held whose content is the same is sent its numbers, numbered again or not.
+    assert_eq!(ids("renumbered"), vec![1, 3, 5, 6]);
     assert_eq!(
-        reply["renumbered"][0],
+        reply["renumbered"][2],
         json!([5, 9_000, 9_003, 9_001, 9_002, 9_003, 9_002, 9_004, 9_003, 9_005]),
         "the screen, its active pane, the split and its leaves, then each pane and its tab"
     );
@@ -182,10 +183,27 @@ fn a_have_is_answered_with_the_rows_that_differ_and_the_ids_that_are_gone() {
     // The same rows again: nothing.
     let (_, have_now) = held(&after);
     let reply = held_reply(&after, &have_now, RowShape::Slim2Stamped, "e", 3).unwrap();
-    assert_eq!(
-        (&reply["changed"], &reply["removed"], &reply["renumbered"]),
-        (&json!([]), &json!([]), &json!([]))
-    );
+    assert_eq!((&reply["changed"], &reply["removed"]), (&json!([]), &json!([])));
+    assert_eq!(reply["renumbered"].as_array().map(Vec::len), Some(6), "numbers, no rows: {reply}");
+}
+
+/// A client that holds a row's digest with other slot numbers than the daemon's (two numberings
+/// that share the digest's last characters, or a client that kept old numbers) is still sent
+/// the numbers: what it holds after the catch-up is the row a fresh read gives. The phone
+/// attaches and sends by these numbers, so they are never taken on a digest's word.
+#[test]
+fn a_row_held_with_the_same_digest_and_other_numbers_is_sent_its_numbers() {
+    let (old_rows, _) = held(&tree(vec![row(1, 100, "vim"), row(2, 200, "vim")]));
+    let after = tree(vec![row(1, 7_000, "vim"), row(2, 8_000, "vim")]);
+    let (rows_now, said_now) = held(&after);
+    // The digests of the rows now, held with the numbers from before.
+    let reply = held_reply(&after, &said_now, RowShape::Slim2Stamped, "e", 1).unwrap();
+    assert_eq!(reply["changed"], json!([]), "{reply}");
+    assert_eq!(reply["renumbered"].as_array().map(Vec::len), Some(2), "{reply}");
+    let now = merged(&old_rows, &reply);
+    for row in &rows_now {
+        assert_eq!(&now[&row["id"].as_u64().unwrap()], row);
+    }
 }
 
 /// The slot numbers are the ones at the places the capability names, and no other number. A
@@ -315,11 +333,8 @@ fn a_connection_that_reads_digests_catches_up_by_what_it_holds() {
     let reply = phone(&mux, json!({"cmd": "list-workspaces", "limit": 80, "have": have})).unwrap();
     assert_eq!(reply["delta"], json!(true), "{reply}");
     assert_eq!(reply["held"], json!(true));
-    assert_eq!(
-        (&reply["changed"], &reply["removed"], &reply["renumbered"]),
-        (&json!([]), &json!([]), &json!([])),
-        "{reply}"
-    );
+    assert_eq!((&reply["changed"], &reply["removed"]), (&json!([]), &json!([])), "{reply}");
+    assert_eq!(reply["renumbered"].as_array().map(Vec::len), Some(rows.len()), "{reply}");
     assert_eq!(reply["order"].as_array().map(Vec::len), Some(rows.len()), "the sidebar order");
     assert!(reply["tree_revision"].is_string() && reply["groups"].is_array());
     // Its cursor is this run's: the next catch-up is asked from it.
