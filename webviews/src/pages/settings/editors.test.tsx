@@ -384,6 +384,22 @@ describe("editors", () => {
     }
   });
 
+  test("General offers Warm at Login without enabling it by default", async () => {
+    const key = "app.backgroundReady";
+    page = await renderPage({ path: "/settings/general" });
+    const row = rowElement(page.container, key);
+    const select = row.querySelector("select")!;
+    expect(select.value).toBe("off");
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual([
+      "Off",
+      "Warm at Login",
+      "After Quit",
+      "After Quit and at Login",
+    ]);
+    await changeValue(select, "warmAtLogin");
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: "warmAtLogin" }]);
+  });
+
   test("the hidden native select behind each menu is not a Tab stop", async () => {
     page = await renderPage({ path: "/settings/general" });
     const mirrors = [...page.container.querySelectorAll<HTMLSelectElement>("select.ui-select-native")];
