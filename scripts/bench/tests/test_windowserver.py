@@ -278,14 +278,12 @@ case "$*" in
         if [ "$1" = -- ]; then shift; fi
         for sub in "$@"; do
             echo "$sub" >> attempts
-            if [ "$sub" = ghostty ]; then mkdir -p "$sub"; continue; fi
-            test "$sub" = ghostty-next || exit 2
-            case "$FAILURE" in
-                refused) echo "fatal: not our ref" >&2; exit 128 ;;
-                dropped) echo "fatal: early EOF" >&2; exit 128 ;;
+            case "$sub:$FAILURE" in
+                ghostty-next:refused) echo "fatal: not our ref" >&2; exit 128 ;;
+                ghostty-next:dropped) echo "fatal: early EOF" >&2; exit 128 ;;
             esac
-            if [ ! -e interrupted ]; then
-                touch interrupted
+            if [ -z "$FAILURE" ] && [ ! -e "$sub.interrupted" ]; then
+                touch "$sub.interrupted"
                 echo "fatal: early EOF" >&2
                 exit 128
             fi
@@ -337,7 +335,7 @@ printf "{}" > "$FAKE_ROOT/output/report.json"
                     attempts.write_text("")
             built = subprocess.run(build, env=env, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
-            self.assertEqual(attempts.read_text().splitlines(), ["ghostty", "ghostty-next", "ghostty-next"])
+            self.assertEqual(attempts.read_text().splitlines(), ["ghostty", "ghostty", "ghostty-next", "ghostty-next"])
             args = (root / "args").read_text().splitlines()
             self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
             self.assertEqual(args[args.index("--vdisplay") + 1], "0")
