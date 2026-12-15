@@ -22,10 +22,10 @@ import Testing
             }
             return (200, #"{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}"#)
         }
-        let (_, used) = try await model(teams: [nil, "team_a"]).send(["max_tokens": .number(10)], preferred: .init())
-        #expect(used.team == .some("team_a"))
+        let (_, used) = try await model(teams: [nil, "team_aaaaaaaaaaaaaaaaaaaa"]).send(["max_tokens": .number(10)], preferred: .init())
+        #expect(used.team == .some("team_aaaaaaaaaaaaaaaaaaaa"))
         #expect(used.model == "m1")
-        #expect(RouterStub.seen.map(\.team) == [nil, "team_a"])
+        #expect(RouterStub.seen.map(\.team) == [nil, "team_aaaaaaaaaaaaaaaaaaaa"])
     }
 
     @Test func aModelTheRouterDoesNotServeMovesToTheNextModel() async throws {
@@ -55,6 +55,26 @@ import Testing
     @Test func noCloudAddressSaysSo() async {
         let bare = LinuxAgentModel(baseURL: nil, accessToken: { _ in "t" })
         await #expect(throws: LinuxAgentModel.Failure.self) { _ = try await bare.send([:], preferred: .init()) }
+    }
+
+    @Test func onlyRealTeamIDsAreSent() {
+        #expect(LinuxAgentModel.isTeamID("team_0123456789abcdef0123"))
+        #expect(LinuxAgentModel.isTeamID("6A6635A7-EF50-4D0C-B5AF-D2292155264C"))
+        #expect(!LinuxAgentModel.isTeamID("personal"))
+        #expect(!LinuxAgentModel.isTeamID("team_short"))
+        let model = LinuxAgentModel(baseURL: nil, accessToken: { _ in "" }, teams: [nil, "personal", "team_0123456789abcdef0123"])
+        #expect(model.teams == [nil, "team_0123456789abcdef0123"])
+    }
+
+    @Test func theFirstRefusalIsTheOneSaid() async {
+        RouterStub.answer = { request, _ in
+            request.value(forHTTPHeaderField: "x-cmux-team") == nil
+                ? (403, #"{"error":{"code":"auth.forbidden","message":"this team cannot use the model router on this deployment yet"}}"#)
+                : (403, #"{"error":{"code":"team.not_member","message":"not a member of this team"}}"#)
+        }
+        await #expect(throws: LinuxAgentModel.Failure("This account can't use cmux's models here yet (this team cannot use the model router on this deployment yet).")) {
+            _ = try await model(teams: [nil, "team_0123456789abcdef0123"]).send([:], preferred: .init())
+        }
     }
 
     @Test func theLastWorkingTeamAndModelGoFirst() {

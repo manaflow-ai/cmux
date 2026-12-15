@@ -272,9 +272,11 @@ public final class LinuxMachine {
         for listener in listeners.values { listener(data) }
     }
 
+    /// The welcome, in lines that fit a phone's terminal (about 40 columns) without wrapping.
     static let motd = """
-    \u{1B}[1mLinux on this iPhone\u{1B}[0m: Buildroot, busybox, offline. Try ls, vi, lua, awk.
-    It runs here, in WebKit's sandbox. Your agent works in the same files.
+    \u{1B}[1mLinux on this iPhone\u{1B}[0m (Buildroot, busybox)
+    Runs offline, in WebKit. Try ls, vi, lua.
+    Your agent works in these same files.
 
     """
 

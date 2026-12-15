@@ -17,6 +17,12 @@ public struct LinuxAgentModel: Sendable {
     public var models: [String]
     public var session: URLSession
 
+    /// What `x-cmux-team` takes: a cmux team id (`team_` and 20 hex digits) or a Stack team's UUID. Other
+    /// ids the app holds (its own placeholders) are never sent.
+    public static func isTeamID(_ id: String) -> Bool {
+        id.wholeMatch(of: /team_[0-9a-f]{20}/) != nil || UUID(uuidString: id) != nil
+    }
+
     public static let defaultModels = ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4.1-flash", "google/gemini-4-neon"]
 
     public init(baseURL: URL?, accessToken: @escaping @Sendable (Bool) async throws -> String, teams: [String?] = [nil],
@@ -24,7 +30,8 @@ public struct LinuxAgentModel: Sendable {
                 models: [String] = Self.defaultModels, session: URLSession = .shared) {
         self.baseURL = baseURL
         self.accessToken = accessToken
-        self.teams = teams.isEmpty ? [nil] : teams
+        let usable = teams.filter { $0.map(Self.isTeamID) ?? true }
+        self.teams = usable.isEmpty ? [nil] : usable
         self.prepare = prepare
         self.models = models.isEmpty ? Self.defaultModels : models
         self.session = session
@@ -42,6 +49,8 @@ public struct LinuxAgentModel: Sendable {
         guard let baseURL else { throw Failure(String(localized: "This build has no cmux Cloud address, so the agent can't reach a model.")) }
         let url = baseURL.appendingPathComponent("v1/inference/v1/messages")
         var last = Failure(String(localized: "The model router refused every model."))
+        // The first refusal says the most (the personal team's own answer): later teams' refusals don't replace it.
+        var firstRefusal: Failure?
         let teams = Self.ordered(teams, first: preferred.team)
         let models = Self.ordered(models, first: preferred.model)
         for team in teams {
@@ -53,13 +62,14 @@ public struct LinuxAgentModel: Sendable {
                 if (200..<300).contains(status) { return (reply, Preferred(team: team, model: model)) }
                 let error = Self.routerError(reply)
                 last = Self.failure(status: status, code: error.code, message: error.message)
+                if status == 402 || status == 403, firstRefusal == nil { firstRefusal = last }
                 // A model this deployment does not serve: the next model. A refused team: the next team.
                 if status == 400 || status == 404, error.code?.contains("model") == true || error.message.lowercased().contains("model") { continue }
                 if status == 402 || status == 403 { break }
                 throw last
             }
         }
-        throw last
+        throw firstRefusal ?? last
     }
 
     /// The team and model that answered last: tried first next time.
