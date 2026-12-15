@@ -1,0 +1,230 @@
+// One Vite dev server per config and one Chromium per run, shared by every browser test file of a
+// run-webviews-tests.sh run (scripts/ci/run-webviews-tests.sh starts sharedServers.serve.ts and names it in
+// CMUX_WEB_TEST_SHARED_SERVERS).
+//
+// Each test file runs in its own `bun test` process (state leaks from file to file otherwise), and about
+// 950 of them launched their own Chromium and about 750 started their own Vite dev server, which then
+// transformed the page's whole module graph again (warmDevServer.ts) before the first test. Under the
+// runner, test/preload.ts routes those to the run's shared ones instead:
+//
+// - `chromium.launch()` with nothing but `headless` and `timeout` connects to the run's browser server.
+//   Each file still gets fresh browser contexts of its own: a connected client's contexts are its own, and
+//   they close when it disconnects (`browser.close()`, or the file's process ending). A launch with any
+//   other option (BeginFrame flags in frames120.ts, `ignoreDefaultArgs`, `args`, a channel) launches as
+//   before, as does a file whose source uses what a remote browser lacks (`page.video().path()`, CDP
+//   sessions, local upload paths) or declares `// cmux-web-test-own-browser`.
+// - Vite's `createServer` with only `configFile`, `root`, `mode`, `logLevel` and the usual `server`
+//   options (port 0, a loopback host) returns a stand-in for the run's server of that config: `listen()`
+//   and `close()` do nothing, `httpServer.address()` is the shared server's. A config with its own
+//   `define`, `plugins`, `cacheDir` or anything else starts its own server, as before, as does a file that
+//   declares `// cmux-web-test-own-vite`.
+//
+// Without CMUX_WEB_TEST_SHARED_SERVERS (a single file run by hand, `bun test FILE`) nothing changes, and
+// CMUX_WEB_TEST_SHARED_SERVERS=0 for the runner turns the sharing off. test/shared-servers.test.ts covers it.
+
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+export const SHARED_SERVERS_ENV = "CMUX_WEB_TEST_SHARED_SERVERS";
+
+/** Source a file whose browser must stay its own: features a connected (remote) browser does not have. */
+const OWN_BROWSER_SOURCE =
+  /cmux-web-test-own-browser|recordVideo|\.video\(\)|setInputFiles|newBrowserCDPSession|connectOverCDP|launchServer|feel\/report|support\/frames120/;
+const OWN_VITE_SOURCE = /cmux-web-test-own-vite/;
+
+const LAUNCH_KEYS = new Set(["headless", "timeout"]);
+const VITE_KEYS = new Set(["configFile", "root", "mode", "logLevel", "server"]);
+const VITE_SERVER_KEYS = new Set(["port", "host", "strictPort", "watch"]);
+const LOOPBACK = new Set([undefined, "127.0.0.1", "localhost"]);
+
+type Env = Record<string, string | undefined>;
+
+/** The shared broker's URL, or null when this run shares nothing. */
+export function sharedServersUrl(env: Env = process.env): string | null {
+  const url = env[SHARED_SERVERS_ENV]?.trim();
+  return url && url !== "0" && /^https?:\/\//.test(url) ? url.replace(/\/+$/, "") : null;
+}
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/** Whether a `chromium.launch(options)` may connect to the shared browser instead. */
+export function shareableLaunch(options: unknown): boolean {
+  if (options === undefined) return true;
+  if (!plainObject(options)) return false;
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined) continue;
+    if (!LAUNCH_KEYS.has(key)) return false;
+    if (key === "headless" && value !== true) return false;
+  }
+  return true;
+}
+
+/** What names a shared Vite server: the options `createServer(options)` may share, or null when it may not. */
+export type ViteKey = { configFile: string; root?: string; mode?: string; host?: string };
+
+export function shareableVite(options: unknown): ViteKey | null {
+  if (!plainObject(options)) return null;
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined) continue;
+    if (!VITE_KEYS.has(key)) return null;
+  }
+  const { configFile, root, mode, server } = options;
+  if (typeof configFile !== "string" || configFile.length === 0) return null;
+  if (root !== undefined && typeof root !== "string") return null;
+  if (mode !== undefined && typeof mode !== "string") return null;
+  if (server !== undefined) {
+    if (!plainObject(server)) return null;
+    for (const [key, value] of Object.entries(server)) {
+      if (value === undefined) continue;
+      if (!VITE_SERVER_KEYS.has(key)) return null;
+    }
+    if (server.port !== undefined && server.port !== 0) return null;
+    if (!LOOPBACK.has(server.host as string | undefined)) return null;
+  }
+  const host = (server as { host?: string } | undefined)?.host;
+  return {
+    configFile,
+    ...(root === undefined ? {} : { root }),
+    ...(mode === undefined ? {} : { mode }),
+    ...(host === undefined ? {} : { host }),
+  };
+}
+
+/** Whether the file `source` may use the shared browser and the shared Vite servers. */
+export function sharesFromSource(source: string): { browser: boolean; vite: boolean } {
+  return { browser: !OWN_BROWSER_SOURCE.test(source), vite: !OWN_VITE_SOURCE.test(source) };
+}
+
+async function ask<T>(url: string, route: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${url}${route}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    // The first ask for a config waits for its server to start; a browser ask for its launch.
+    signal: AbortSignal.timeout(180_000),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`shared servers ${route}: ${response.status} ${text.slice(0, 600)}`);
+  return JSON.parse(text) as T;
+}
+
+/** The ws endpoint of the run's shared Chromium (launched on the first ask). */
+export function sharedBrowserEndpoint(url: string): Promise<string> {
+  return ask<{ wsEndpoint: string }>(url, "/chromium").then((reply) => reply.wsEndpoint);
+}
+
+export type SharedAddress = { address: string; family: string; port: number };
+
+/** The address of the run's shared Vite server for `key` (started on the first ask). */
+export function sharedViteAddress(url: string, key: ViteKey): Promise<SharedAddress> {
+  return ask<SharedAddress>(url, "/vite", key);
+}
+
+/** What files read of a dev server they started; anything else throws, naming the way out. */
+export function viteStandIn(address: SharedAddress, key: ViteKey) {
+  const { port } = address;
+  const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
+  const local = `http://${key.host === "localhost" || key.host === undefined ? "localhost" : host}:${port}/`;
+  const known: Record<string | symbol, unknown> = {
+    shared: true,
+    listen: async () => proxy,
+    close: async () => {},
+    printUrls: () => {},
+    httpServer: { address: () => address, listening: true, on: () => {}, once: () => {}, off: () => {} },
+    resolvedUrls: { local: [local], network: [] },
+    config: { root: key.root, mode: key.mode, configFile: key.configFile, base: "/", server: { port, host: key.host } },
+  };
+  const proxy: Record<string, unknown> = new Proxy(known, {
+    get(target, property) {
+      if (property in target) return target[property];
+      // Awaiting the server reads `then`; inspecting it reads symbols.
+      if (property === "then" || typeof property === "symbol") return undefined;
+      throw new Error(
+        `shared Vite server (${SHARED_SERVERS_ENV}) for ${key.configFile} has no \`${String(property)}\`: ` +
+          "add `// cmux-web-test-own-vite` to the test file to start its own server",
+      );
+    },
+  });
+  return proxy;
+}
+
+type LaunchingType = {
+  launch: (options?: unknown) => Promise<unknown>;
+  connect: (wsEndpoint: string, options?: { timeout?: number }) => Promise<unknown>;
+};
+
+/**
+ * Under the runner: `browserType.launch` connects to the run's shared Chromium when it may (shareableLaunch,
+ * sharesFromSource). Falls back to its own launch when the broker cannot be reached.
+ */
+export function shareBrowserLaunches(browserType: LaunchingType, url: string, log = console.warn) {
+  const launch = browserType.launch.bind(browserType);
+  browserType.launch = async (options?: unknown) => {
+    if (!shareableLaunch(options)) return launch(options);
+    let endpoint: string;
+    try {
+      endpoint = await sharedBrowserEndpoint(url);
+    } catch (error) {
+      log(`shared browser unavailable, launching this file's own: ${String(error)}`);
+      return launch(options);
+    }
+    const timeout = (options as { timeout?: number } | undefined)?.timeout;
+    return browserType.connect(endpoint, timeout === undefined ? {} : { timeout });
+  };
+}
+
+/** `createServer` that hands out the run's shared server when `options` may share one (shareableVite). */
+export function sharedCreateServer<F extends (options?: never) => Promise<unknown>>(createServer: F, url: string): F {
+  return (async (options?: unknown) => {
+    const key = shareableVite(options);
+    if (!key) return createServer(options as never);
+    return viteStandIn(await sharedViteAddress(url, key), key);
+  }) as F;
+}
+
+/** The test file this `bun test` process runs: its one file argument (/proc/self/cmdline), else Bun.main. */
+function testFile(): string | null {
+  try {
+    const cmdline = readFileSync("/proc/self/cmdline", "utf8").split("\0").filter(Boolean);
+    const files = cmdline.slice(cmdline.indexOf("test") + 1).filter((arg) => {
+      try {
+        return statSync(path.resolve(arg)).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (files.length === 1) return path.resolve(files[0]!);
+    if (files.length > 1) return null;
+  } catch {
+    // No /proc (a Mac): Bun.main below.
+  }
+  return /\.test\.[cm]?[jt]sx?$/.test(Bun.main) ? Bun.main : null;
+}
+
+/**
+ * Called once from test/preload.ts. Under the runner (CMUX_WEB_TEST_SHARED_SERVERS), routes this file's plain
+ * Chromium launches and Vite servers to the run's shared ones; otherwise does nothing.
+ */
+export async function installSharedServers(chromium: LaunchingType, env: Env = process.env) {
+  const url = sharedServersUrl(env);
+  if (!url) return;
+  // One file per process, as the runner runs them: with several, one file's needs would decide for all.
+  const file = testFile();
+  if (!file) return;
+  let source: string;
+  try {
+    source = readFileSync(file, "utf8");
+  } catch {
+    return;
+  }
+  const shares = sharesFromSource(source);
+  if (shares.browser) shareBrowserLaunches(chromium, url);
+  // Only files that drive a browser import Vite for a dev server; a jsdom file never pays for loading it here.
+  if (shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(source)) {
+    const { mock } = await import("bun:test");
+    const vite = await import("vite");
+    const createServer = sharedCreateServer(vite.createServer, url);
+    mock.module("vite", () => ({ ...vite, createServer }));
+  }
+}
