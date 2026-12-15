@@ -8,7 +8,7 @@ import XCTest
 /// Each test walks one case in the agent chat's composer or the terminal's, over the demo's
 /// in-process link at a set rate (`ThrottledUploadLink`: the app's own `LinkUpload`, real byte
 /// progress, no Mac). Frames are attachments named `upload~~<case>~~<step>`; each case's start and
-/// end go to the console as `UPLOADCLIP` lines, so the run's video can be cut per case.
+/// end are text attachments `uploadclip~~<case>~~start|end`, whose timestamps cut the run's video.
 final class UploadProgressUITests: XCTestCase {
     enum Surface: String { case gui, terminal }
     enum Look: String {
@@ -26,12 +26,13 @@ final class UploadProgressUITests: XCTestCase {
         var cancelRetry = false
     }
 
-    static let image = Case(name: "image", attach: "image")
-    static let video = Case(name: "video", attach: "video")
-    static let file = Case(name: "file", attach: "file")
-    static let cancelRetry = Case(name: "cancel-retry", attach: "file", rate: String(256 << 10), cancelRetry: true)
+    // Rates leave each upload on screen 6 s or more, so every phase is seen however long the launch takes.
+    static let image = Case(name: "image", attach: "image", rate: String(192 << 10))
+    static let video = Case(name: "video", attach: "video", rate: String(384 << 10))
+    static let file = Case(name: "file", attach: "file", rate: String(384 << 10))
+    static let cancelRetry = Case(name: "cancel-retry", attach: "file", rate: String(192 << 10), cancelRetry: true)
     static let failedRetry = Case(name: "failed-retry", attach: "file", rate: String(384 << 10), fail: "build-1")
-    static let many = Case(name: "many", attach: "many", bytes: 3 << 19, rate: String(256 << 10))
+    static let many = Case(name: "many", attach: "many", bytes: 3 << 19, rate: String(160 << 10))
     static let slow = Case(name: "slow-network", attach: "video", bytes: 1 << 20, rate: "slow")
 
     override func setUp() {
@@ -90,16 +91,18 @@ final class UploadProgressUITests: XCTestCase {
         if let fail = item.fail { app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_FAIL"] = fail }
         if surface == .terminal { app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "uploads" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
-                                "-cmux-mobile-demo", surface == .gui ? "kbd-chat" : "ws-terminal-composer"]
+                                "-cmux-mobile-demo", surface == .gui ? "disclosure-chat" : "ws-terminal-composer"]
         app.launch()
         defer { app.terminate() }
-        print("UPLOADCLIP \(id) start \(Date().timeIntervalSince1970)")
-        defer { print("UPLOADCLIP \(id) end \(Date().timeIntervalSince1970)") }
+        mark(id, "start")
+        defer { mark(id, "end") }
 
         let send = app.buttons[surface == .gui ? "agentChat.composer.send" : "terminal.composer.send"]
         let thumbs = app.descendants(matching: .any).matching(identifier: surface == .gui ? "attachment.thumb" : "terminal.attachment")
-        let cancel = app.buttons["attachment.upload.cancel"]
-        let retry = app.buttons["attachment.upload.retry"]
+        // SwiftUI reports these as a pop-up button to the modern automation type and a button to the
+        // legacy one: matched by identifier whatever their type.
+        let cancel = app.descendants(matching: .any).matching(identifier: "attachment.upload.cancel")
+        let retry = app.descendants(matching: .any).matching(identifier: "attachment.upload.retry")
         XCTAssertTrue(thumbs.firstMatch.waitForExistence(timeout: 40), "\(id): the attachments\n\(app.debugDescription)")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "\(id): the send button")
 
@@ -151,12 +154,20 @@ final class UploadProgressUITests: XCTestCase {
         XCTAssertFalse(thumbs.firstMatch.exists, "\(id): the attachments went with the message")
     }
 
+    /// A text attachment whose timestamp marks where the case starts or ends in the run's video.
+    @MainActor
+    private func mark(_ id: String, _ edge: String) {
+        let attachment = XCTAttachment(string: "\(id) \(edge) \(Date().timeIntervalSince1970)")
+        attachment.name = "uploadclip~~\(id)~~\(edge)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     @MainActor
     private func shot(_ app: XCUIApplication, _ id: String, _ step: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "upload~~\(id)~~\(step)"
         attachment.lifetime = .keepAlways
         add(attachment)
-        print("UPLOADCLIP \(id) shot \(step) \(Date().timeIntervalSince1970)")
     }
 }

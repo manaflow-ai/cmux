@@ -46,7 +46,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
-        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] = "6144"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] = "1536"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
         app.launch()
         defer { app.terminate() }
@@ -58,7 +58,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         let idle = send.frame
         var frames: [String] = []
         var sawUploading = false
-        for index in 1...20 {
+        for index in 1...40 {
             // One read of the element per frame: label and frame from the same snapshot.
             guard send.waitForExistence(timeout: 2) else {
                 frames.append("\(index) (no send button)")
