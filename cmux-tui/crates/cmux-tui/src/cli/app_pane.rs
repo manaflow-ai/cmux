@@ -105,46 +105,15 @@ pub(super) fn table(windows: &[OfferedWindow]) -> String {
     out
 }
 
+/// This Mac's offered windows, as the Screen Sharing picker lists them (cmux-rd-host).
 #[cfg(target_os = "macos")]
 fn offered_windows() -> Result<Vec<OfferedWindow>, String> {
-    use cmux_computer_use::Desktop as _;
-    let desktop = cmux_computer_use::platform::open()?;
-    let apps = desktop.list_apps().map_err(|e| e.to_string())?;
-    let windows = desktop.list_windows().map_err(|e| e.to_string())?;
-    let own = own_pids();
-    Ok(windows
-        .into_iter()
-        .filter_map(|w| {
-            let id = w.id.parse::<u32>().ok()?;
-            let pid = i32::try_from(w.pid).ok()?;
-            let bundle = (!w.app_id.is_empty()).then(|| w.app_id.clone());
-            if !app_pane::offered(w.on_screen, 0, Some(&w.title), pid, bundle.as_deref(), &own) {
-                return None;
-            }
-            let app = apps.iter().find(|a| a.pid == w.pid).map(|a| a.name.clone());
-            Some(OfferedWindow {
-                id,
-                app,
-                bundle,
-                title: w.title,
-                width: w.frame.width.round().max(0.0) as u32,
-                height: w.frame.height.round().max(0.0) as u32,
-            })
-        })
-        .collect())
+    cmux_rd_host::app_pane_windows()
 }
 
 #[cfg(not(target_os = "macos"))]
 fn offered_windows() -> Result<Vec<OfferedWindow>, String> {
     Err("an app pane shows a Mac's windows; this machine is not a Mac".into())
-}
-
-/// This process and the one that ran it (a cmux terminal's shell, or the app).
-#[cfg(target_os = "macos")]
-fn own_pids() -> Vec<i32> {
-    // SAFETY: getppid takes no arguments and cannot fail.
-    let parent = unsafe { libc::getppid() };
-    vec![std::process::id() as i32, parent]
 }
 
 #[cfg(test)]
