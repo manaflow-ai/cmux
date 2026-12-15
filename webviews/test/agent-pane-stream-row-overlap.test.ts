@@ -274,7 +274,8 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
       logLevel: "error",
     });
     await vite.listen();
-    await warmViteServer(vite, "/");
+    // Match realPaneLane. A cold pane can take over 100 s to compile before either browser starts.
+    await warmViteServer(vite, "/", { timeoutMs: 180_000 });
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
   });
   afterAll(async () => {
