@@ -363,6 +363,20 @@
   color: var(--agent-text);
 }
 
+/* The sentence's subagent words and the subagents' badge are their own click targets (SubagentTray.tsx
+   `onCrownHead`; Leo, 2026-12-14: "still cant see subagent transcripts"): above the bar's stretched
+   button face, so a click lands on them, and the words underline on hover. */
+.acpmux-crown__words,
+.acpmux-crown__icon-badge[data-crown-part="agents"] {
+  position: relative;
+  z-index: var(--layer-raised, 1);
+}
+
+.acpmux-running-tray[data-crown]:not([data-hover-quiet]) .acpmux-crown__words:hover {
+  text-decoration-line: underline;
+  text-decoration-color: var(--agent-muted);
+}
+
 .acpmux-crown__bar[data-done] .acpmux-crown__name {
   color: color-mix(in srgb, var(--agent-text) 82%, transparent);
 }
