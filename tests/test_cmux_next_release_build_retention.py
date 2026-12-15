@@ -44,6 +44,9 @@ touch "$1/compiled.o"
         for name in ("check-release-compile.sh", "check-cmux-scheme-compile.sh"):
             self.write_executable(scripts / name, build)
         self.write_executable(scripts / "check-app-personalities.sh", "#!/bin/bash\n")
+        # The DEV app's NIGHTLY parts (#80238) fetch and build engines; these tests pin the compile's
+        # placement, so a stub stands in for them.
+        self.write_executable(scripts / "dev-product-components.sh", "#!/bin/bash\n")
         # The DEV step builds through compile-dev-release.sh; without the compilation cache (unset
         # here) it builds per runner instance, the path these tests pin.
         for name in ("release-derived-data-path.sh", "compile-dev-release.sh", "host_build_lock.py",
