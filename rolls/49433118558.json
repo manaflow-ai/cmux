@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49433118558",
+  "recorded_at": "2026-12-15T01:15:42Z",
+  "reason": "cmux-tui 10346ef90a90 changes the image's cmux-tui (pinned 62450000a667)",
+  "dry_run": false,
+  "cmux_tui": "10346ef90a9014ee0241f1abbdfddada0e18b0c2",
+  "fixes": [
+    {
+      "sha": "10346ef90a9014ee0241f1abbdfddada0e18b0c2",
+      "mergedAt": "2026-12-15T00:12:29+00:00",
+      "subject": "fix(hot-verify): route webviews/src/pages/settings PRs to Settings and matching section variants (#83848)"
+    },
+    {
+      "sha": "73b347a5b54a1b3d65dc4432486afddd08a3e8f7",
+      "mergedAt": "2026-12-14T16:05:55-08:00",
+      "subject": "Install DeepSeek from the picker, list only a model's own reasoning levels, one logo on the chip (#83873)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T01:15:42Z",
+    "snapshot_id": "sh-0de06f25215c4c3eb7a84c186977dd73",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49433118558): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ec35b7ca56e72392e3faa9701463eab35efddb61",
+    "image": "cloud-native-auto-10346ef9-49433118558-1",
+    "revision": "ci-49433118558-1",
+    "at": "2026-12-15T01:15:42Z"
+  },
+  "rolled_back": false
+}
