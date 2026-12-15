@@ -1,8 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 
-/// Post-paint bound on a launch image once its page painted (`launchImageMayClear` keeps it past this
-/// while unpainted; `AgentPaneLoadingView` bounds pages that never report; `LaunchImageHold` bounds waiters).
+/// Post-paint bound once painted (`launchImageMayClear` holds unpainted frames; `AgentPaneLoadingView`/`LaunchImageHold` bound waiters).
 let paneLaunchImageLimit: Duration = .seconds(3)
 
 extension PaneContentView {
@@ -45,6 +44,7 @@ extension PaneContentView {
 
     private func scheduleLaunchImageDeadline(after limit: Duration) {
         launchImageDeadline.schedule(after: limit) { @MainActor [weak self] in
+            // Keep unpainted frames past the limit so a chat never draws, goes dark for seconds, then comes back (Leo 2026-10-22).
             guard let self, launchImageMayClear?() ?? true else { return }
             clearLaunchImage()
         }
