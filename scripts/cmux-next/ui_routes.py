@@ -199,12 +199,12 @@ NAME_NOISE = frozenset({"editor", "editors", "picker", "keys", "key", "preview",
 SURFACE_NEXT = "next step: add click-through steps (state64) or `Visual: none (WHY)`"
 
 
-def settings_registry(path: Path = SCHEMA) -> dict:
+def settings_registry(path: Path = SCHEMA, text: str | None = None) -> dict:
     """{"order": [category ids], "titles": {id: text}, "homes": {row key: category id}, "rows": {row key: title}}
     from the schema export's `page` (the categories the Settings page draws, webviews/src/pages/settings/categories.ts
-    reads the same)."""
+    reads the same). TEXT is the schema itself (a commit's copy, read with git show), else PATH is read."""
     try:
-        schema = json.loads(Path(path).read_text())
+        schema = json.loads(text if text is not None else Path(path).read_text())
         page = schema["page"]["categories"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RouteError(f"{path}: no Settings page registry ({error})") from error
@@ -245,7 +245,7 @@ def settings_surface(changed: list[str], read, registry: dict | None = None) -> 
     """The Settings page CHANGED shows: {"category", "title", "setting", "row", "how", "votes"}, or
     {"category": None, "why"} when no page can be named. READ(path) is the change's own lines of PATH (a new file's
     whole text), None when unread."""
-    registry = registry or settings_registry()
+    registry = registry or settings_registry(SCHEMA)  # SCHEMA read now: a test or caller may point it elsewhere
     homes, titles = registry["homes"], registry["titles"]
     mine = [p for p in changed if p.startswith(SETTINGS_WEB) and not re.search(r"\.(test|gallery)\.", p)]
     if not mine:

@@ -44,6 +44,7 @@ mod events;
 mod fallback_socket;
 mod group_create;
 mod health;
+mod inner;
 mod join;
 mod keybinding;
 mod launch_times;
@@ -241,6 +242,8 @@ pub(super) enum AppCommand {
     Nightly(nightly::Command),
     /// Edit the web UI live (app/live.rs).
     Live(live::Command),
+    /// `cmux app inner` / `cmux app cmuxception` (app/inner.rs): the agent's own offscreen DEV app.
+    Inner(inner::Command),
     Try(try_cmd::Command), // `cmux app try <PR|branch|sha>|undo|status` (app/try_cmd.rs)
     /// Build as a try line (try_cmd/share.rs).
     Share(try_cmd::ShareCommand),
@@ -368,6 +371,10 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("open", _) => parse_open(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
+        ("app", Some("inner" | "cmuxception")) => AppCommand::Inner(inner::parse(
+            rest.get(1..).unwrap_or_default(),
+            std::env::var("CMUX_TAG").ok().as_deref(),
+        )?),
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
         // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
         // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
@@ -1015,6 +1022,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
                 live::routed(command, global.socket.as_deref(), global.session.as_deref());
             return Ran::Done(live::run(global, &command));
         }
+        AppCommand::Inner(command) => return Ran::Done(inner::run(global, command)),
         AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, command)),
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, parsed)),
@@ -1192,6 +1200,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 live::routed(&command, global.socket.as_deref(), global.session.as_deref());
             return Ran::Done(live::run(global, &command));
         }
+        AppCommand::Inner(command) => return Ran::Done(inner::run(global, &command)),
         AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, &command)),
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, &command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
