@@ -444,7 +444,7 @@ impl Hub {
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                     && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                 {
-                    self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    self.record_start_refusal(&meta.harness, e.message.clone()).await;
                 }
                 return Err(e);
             }
@@ -458,7 +458,7 @@ impl Hub {
         {
             let mut e = Self::explain_start_failure(session, e).await;
             if Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await {
-                self.record_probe_error(&meta.harness, e.message.clone()).await;
+                self.record_start_refusal(&meta.harness, e.message.clone()).await;
             }
             return Err(e);
         }
@@ -743,7 +743,7 @@ impl Hub {
                         })
                         && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                     {
-                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        self.record_start_refusal(&meta.harness, e.message.clone()).await;
                     }
                     return Err(e);
                 }
@@ -855,7 +855,9 @@ impl Hub {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter(|o| !super::muse_effort::synthetic(o))
+                    .filter(|o| {
+                        !super::muse_effort::synthetic(o) && !super::meta_effort::synthetic(o)
+                    })
                     .filter_map(|o| {
                         Some((o.get("id")?.as_str()?.to_owned(), o.get("currentValue")?.clone()))
                     })
@@ -874,7 +876,14 @@ impl Hub {
         let mut model_refused = false;
         if let Some(model) = legacy_model.as_deref() {
             match child
-                .request(method::SESSION_SET_MODEL, json!({"sessionId": sid, "modelId": model}))
+                .request(method::SESSION_SET_MODEL, {
+                    // A level the model lists on itself goes with it (`meta_effort.rs`).
+                    let mut params = json!({"sessionId": sid, "modelId": model});
+                    if let Some(tier) = super::meta_effort::current(&saved) {
+                        params["_meta"] = json!({"reasoningEffort": tier});
+                    }
+                    params
+                })
                 .await
             {
                 Ok(res) => {

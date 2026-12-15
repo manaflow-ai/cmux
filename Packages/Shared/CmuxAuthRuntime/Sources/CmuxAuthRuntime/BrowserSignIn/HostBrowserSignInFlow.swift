@@ -107,7 +107,7 @@ public final class HostBrowserSignInFlow {
         makeSignInURL: @escaping @MainActor (_ callbackState: String) -> URL,
         callbackScheme: @escaping @MainActor () -> String,
         openExternalURL: @escaping @MainActor (URL) -> Bool,
-        approveUnsolicitedCallback: @escaping @MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool = { _ in false },
+        approveUnsolicitedCallback: @escaping @MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool = HostBrowserSignInFlow.defaultApproveUnsolicitedCallback,
         codeRedeemer: (any AuthCallbackCodeRedeeming)? = nil,
         codeExchangeMemory: HostBrowserCodeExchangeMemory? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
@@ -116,11 +116,11 @@ public final class HostBrowserSignInFlow {
         slowSignInThreshold: TimeInterval = 30,
         instantCancelWindow: TimeInterval = 1.5,
         beginSignOut: @escaping @MainActor @Sendable () -> Void = {},
-        localSignOut: @escaping @MainActor @Sendable () async -> Void = {},
+        localSignOut: @escaping @MainActor @Sendable () async -> Void = HostBrowserSignInFlow.defaultLocalSignOut,
         onSignedOut: @escaping @Sendable (
             _ accessToken: String?,
             _ refreshToken: String?
-        ) async -> Void = { _, _ in }
+        ) async -> Void = HostBrowserSignInFlow.defaultOnSignedOut
     ) {
         self.coordinator = coordinator
         self.tokenStore = tokenStore
@@ -147,6 +147,12 @@ public final class HostBrowserSignInFlow {
             signOut: { await coordinator.signOut(onSignedOut: onSignedOut) }
         )
     }
+
+    /// Named default async hooks (avoid inline async closure default arguments across modules;
+    /// crash_ratchet.py `async_closure_default_arg`, cx-bsue).
+    public static func defaultApproveUnsolicitedCallback(_ request: UnsolicitedAuthCallbackApprovalRequest) async -> Bool { false }
+    public static func defaultLocalSignOut() async {}
+    public nonisolated static func defaultOnSignedOut(_ accessToken: String?, _ refreshToken: String?) async {}
 
     /// Start a browser sign-in without awaiting the result (Settings button).
     /// Reuses a handed-off attempt; otherwise cancels the previous popup.
@@ -760,9 +766,12 @@ public final class HostBrowserSignInFlow {
             // Browser launched: keep the attempt parked so the
             // eventual cmux://auth-callback resumes it. A parked handoff that
             // never gets its callback ends after the handoff wait, not the
-            // popup's longer one.
+            // popup's longer one. A page in the app's own tab keeps the attempt's
+            // full deadline: the person is on it (a passkey, a phone, a second
+            // factor), and ending it at the handoff wait showed "did not finish"
+            // beside the page they were still signing in on.
             handedOffAttemptID = attemptID
-            scheduleAttemptTimeout(attemptID, after: browserHandoffTimeout)
+            if !opened { scheduleAttemptTimeout(attemptID, after: browserHandoffTimeout) }
         } else {
             // No browser launched, so nothing will call back.
             // End the attempt with a failure instead of parking
@@ -859,7 +868,12 @@ public final class HostBrowserSignInFlow {
             // A retryable browser failure: the UI names the browser step, and the
             // detail reads `browser_timeout` for a bug report.
             self.lastFailure = .browserSignInFailed("browser_timeout")
+            // The wait ends, not the sign-in: its page may still be open, so its state stays
+            // issued (a fresh lifetime, single use) and finishing there late still signs in
+            // and clears this failure. Cancel, sign-out and a newer attempt still revoke it.
+            let lateState = self.activeCallbackState
             self.cancelActiveAttempt()
+            if let lateState { self.issueCallbackState(lateState) }
         }
     }
 

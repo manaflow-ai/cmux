@@ -35,14 +35,14 @@ public final class SettingsAutomationsCloud: PageProvider {
     /// Whether AutoCloud is available for this settings page. Callers can still disable the provider when
     /// the required Cloud integration is unavailable.
     @ObservationIgnored private let enabled: @MainActor () -> Bool
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
     /// The largest spec or preview the card sends, in bytes.
     nonisolated static let maxInput = 64 * 1024
 
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run,
+                runCLI: @escaping @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run,
                 enabled: @escaping @MainActor () -> Bool = { true }) {
         self.cli = cli
         self.enabled = enabled

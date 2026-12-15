@@ -1511,6 +1511,37 @@ class WebCache(unittest.TestCase):
         os.environ.pop("CMUX_HOT_APPLY_STATE_DIR", None)
         subprocess.run(["rm", "-rf", str(self.tmp)])
 
+    def test_web_key_matches_full_tree_without_fetching_unrelated_blobs(self):
+        source = git_fixture_env.init_repo(self.tmp / "source")
+        key_script = "scripts/cmux-next/web-bundle-key.py"
+        files = {
+            key_script: (ROOT / key_script).read_bytes(),
+            "scripts/webviews_bun_version.py": (ROOT / "scripts/webviews_bun_version.py").read_bytes(),
+            "webviews/package.json": (ROOT / "webviews/package.json").read_bytes(),
+            ".node-version": b"24.22.1\n",
+            "webviews/app.ts": b'import "../web/data"; import.meta.glob("../other files/*.json");',
+            "web/data.ts": b'import "../cmux-tui/crates/bridge/value";',
+            "cmux-tui/crates/bridge/value.ts": b"export const value = 42;",
+            "other files/example.json": b"[42]",
+            "release-notes/next/highlights/example.md": b"highlight",
+            "Packages/macOS/CmuxNext/Sources/App/Localizable.xcstrings": b"{}",
+            "Packages/macOS/CmuxNext/Sources/App/Unrelated.swift": b"struct Unrelated {}",
+            "docs/unrelated.bin": b"unrelated asset",
+        }
+        for name, data in files.items():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_bytes(data)
+        git = self.hot.git
+        git(source, "config", "uploadpack.allowFilter", "true")
+        git(source, "add", "-A")
+        git(source, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "web inputs")
+        expected = subprocess.check_output([sys.executable, source / key_script, source, "--source"], text=True).strip()
+        clone = git_fixture_env.clone_repo(source.as_uri(), self.tmp / "clone", "--filter=blob:none", "--no-checkout")
+        self.assertEqual(self.hot._web_key(clone, git(source, "rev-parse", "HEAD")), expected)
+        missing = git(clone, "rev-list", "--objects", "--missing=print", "HEAD").splitlines()
+        for name in ("docs/unrelated.bin", "Packages/macOS/CmuxNext/Sources/App/Unrelated.swift"):
+            self.assertIn("?" + git(source, "rev-parse", f"HEAD:{name}"), missing)
+
     def test_a_key_is_fetched_once_and_again_when_its_files_change(self):
         key = "a" * 64
         state = self.tmp / "state"

@@ -67,7 +67,6 @@ def offenders(counts: dict[str, int]) -> list[str]:
 class ReusableFanoutOffOneJobLabels(unittest.TestCase):
     def test_no_widely_called_job_waits_on_a_one_job_label_for_a_pull_request(self):
         counts = callers()
-        self.assertGreaterEqual(counts.get("ci-infra-overlay.yml", 0), 0)
         self.assertEqual(offenders(counts), [])
 
     def test_the_detector_finds_the_2026_12_10_shape(self):

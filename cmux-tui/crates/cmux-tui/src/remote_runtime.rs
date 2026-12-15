@@ -190,7 +190,7 @@ impl DaemonCleanupPauseHandle {
     }
 
     fn assert_not_reached_before(&self, other_shutdown: &thread::JoinHandle<anyhow::Result<()>>) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match self.reached.try_recv() {
                 Ok(()) => panic!("an unrelated daemon entered the lifecycle cleanup pause"),
@@ -202,10 +202,7 @@ impl DaemonCleanupPauseHandle {
             if other_shutdown.is_finished() {
                 return;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "unrelated daemon shutdown did not finish"
-            );
+            assert!(Instant::now() < deadline, "unrelated daemon shutdown did not finish");
             thread::sleep(Duration::from_millis(1));
         }
     }
@@ -794,10 +791,10 @@ fn start_client_runtime_with(
             result
         })
         .context("could not start remote client thread")?;
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let deadline = keep_waiting.is_none().then(|| started + startup_timeout);
     let ready = loop {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let excluded = auth_clock.as_ref().map_or(Duration::ZERO, |clock| clock.excluded(now));
         let left = deadline.map_or(STARTUP_SIGNAL_POLL, |deadline| {
             (deadline + excluded).saturating_duration_since(now)
@@ -1501,7 +1498,7 @@ async fn bootstrap_initial_ssh_route(
 async fn open_shared_ssh_connection(endpoint: &Url, ssh: &SshProviderConfig) -> anyhow::Result<()> {
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     ssh.connection_share
-        .client_arguments(&cmux_remote::ssh_control::SshTarget {
+        .client_arguments(&SshTarget {
             ssh_binary: ssh.ssh_binary.clone(),
             destination,
             port,
@@ -1823,11 +1820,13 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         let (group, stale) = next_warm_route(
             &self.standby,
             &self.next,
-            &self.options.routes,
+            warm_standby::RouteDial {
+                routes: &self.options.routes,
+                session: self.options.session,
+                lane_policy: self.options.lane_policy,
+                auth: followup_auth_kind(&self.options.auth),
+            },
             self.race,
-            self.options.session,
-            self.options.lane_policy,
-            followup_auth_kind(&self.options.auth),
             &attempt,
             group_alive,
         )
@@ -1884,10 +1883,12 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
         let armed = arm_standby(
             &inner.standby,
             &inner.next,
-            &inner.options.routes,
-            inner.options.session,
-            inner.options.lane_policy,
-            followup_auth_kind(&inner.options.auth),
+            warm_standby::RouteDial {
+                routes: &inner.options.routes,
+                session: inner.options.session,
+                lane_policy: inner.options.lane_policy,
+                auth: followup_auth_kind(&inner.options.auth),
+            },
             &attempt,
             group_alive,
             |group: Arc<dyn LinkGroup>| async move { group.hold().await },

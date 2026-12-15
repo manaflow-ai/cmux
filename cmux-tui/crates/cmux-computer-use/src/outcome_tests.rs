@@ -63,6 +63,46 @@ fn a_change_without_a_read_back_is_uncertain() {
     }
 }
 
+/// A renumbered node has changed identity even if its displayed fields
+/// are identical. A replacement must not be treated as proof of no effect.
+#[test]
+fn replaced_element_identity_is_uncertain() {
+    let mut f = quiet();
+    f.changes.as_mut().unwrap()["renumbered"] = json!(1);
+    let v = decide(&f);
+    assert_eq!(v.outcome, Outcome::Uncertain, "{}", v.reason);
+    assert!(v.reason.contains("identity"), "{}", v.reason);
+}
+
+/// An incomplete or ill-typed comparison is unknown, never a zero count.
+#[test]
+fn no_effect_requires_complete_typed_comparison() {
+    for key in [
+        "added",
+        "changed",
+        "removed",
+        "renumbered",
+        "windows_opened",
+        "windows_closed",
+        "focus_moved",
+    ] {
+        for invalid in [None, Some(json!(null)), Some(json!("0")), Some(json!(-1))] {
+            let mut f = quiet();
+            let changes = f.changes.as_mut().unwrap().as_object_mut().unwrap();
+            match invalid {
+                Some(value) => {
+                    changes.insert(key.into(), value);
+                }
+                None => {
+                    changes.remove(key);
+                }
+            }
+            let verdict = decide(&f);
+            assert_eq!(verdict.outcome, Outcome::Uncertain, "{key}: {verdict:?}");
+        }
+    }
+}
+
 /// The FNs of the truth matrix: a popover's button and a submenu's item
 /// act where the window shows nothing; never no_effect.
 #[test]
@@ -126,4 +166,27 @@ fn attach_writes_the_outcome_and_keeps_the_older_marker_for_no_effect() {
     assert_eq!(body["outcome"], "uncertain");
     assert_eq!(body["evidence"], "delivered");
     assert_eq!(body["signals"]["in_window"], 2);
+}
+
+/// Keep the missing evidence and the retry warning, while bounding repeated prose.
+#[test]
+fn compact_uncertain_reason_retains_missing_evidence() {
+    let f = Facts::default();
+    let v = decide(&f);
+    assert_eq!(v.outcome, Outcome::Uncertain);
+    for evidence in [
+        "may not show",
+        "no settle wait",
+        "elements and pixels not compared",
+        "accessibility signals unwatched",
+        "other-process windows and pasteboard unread",
+        "did not answer",
+        "check before relying",
+    ] {
+        assert!(v.reason.contains(evidence), "missing {evidence}: {}", v.reason);
+    }
+    assert!(v.reason.len() <= 320, "{}", v.reason);
+    let no_effect = decide(&quiet());
+    assert_eq!(no_effect.outcome, Outcome::NoEffect);
+    assert!(no_effect.reason.len() <= 120, "{}", no_effect.reason);
 }
