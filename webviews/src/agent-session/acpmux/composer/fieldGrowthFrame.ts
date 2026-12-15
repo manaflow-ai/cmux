@@ -60,6 +60,10 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
         flush();
       });
     },
+    /// Transcript work waits for the next frame or runs: a new growth joins it, in order.
+    busy() {
+      return !stopped && (scheduled || running);
+    },
     holdResize() {
       if (!scheduled && !releaseScheduled && !running) return false;
       dirty = true;

@@ -351,9 +351,10 @@ export function watchDockMotion(
     const box = view.getBoundingClientRect();
     return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
   };
-  const growthFrames = deferFieldGrowth(({ target, detail }) => {
-    const rows = thread();
-    if (!rows || growth?.field !== target) return;
+  /// The rise renders nothing (a compositor animation on `translate`), so it starts from the key's own
+  /// task, before the frame, and the rows move in the frame the field grows. Only the fallback that
+  /// takes the room now (a render) waits past paint in `growthFrames`.
+  const riseNow = (rows: HTMLElement, detail: FieldGrowthDetail) => {
     // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
     release(false);
     const top = drawnAt(rows);
@@ -367,13 +368,19 @@ export function watchDockMotion(
     const start = deferred?.from ?? detail.from;
     const whole = detail.to - start;
     // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-    if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
-      const drawn = rise ? before - (rise.cancel(), top()) : 0;
-      rise = undefined;
-      deferred = { detail, from: start };
-      playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
-      return;
-    }
+    if (typeof rows.animate !== "function" || (rise && !deferred) || !riseFirst(whole)) return false;
+    const drawn = rise ? before - (rise.cancel(), top()) : 0;
+    rise = undefined;
+    deferred = { detail, from: start };
+    playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+    return true;
+  };
+  const growthFrames = deferFieldGrowth(({ target, detail }) => {
+    const rows = thread();
+    if (!rows || growth?.field !== target) return;
+    if (riseNow(rows, detail)) return;
+    const top = drawnAt(rows);
+    const start = deferred?.from ?? detail.from;
     // Else as it always played: the room takes the end height now and the rows go home from where
     // they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same
     // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
@@ -401,7 +408,13 @@ export function watchDockMotion(
     if (detail.outside) return;
     growths++;
     growth = { field: target, to: detail.to };
-    growthFrames.schedule({ target, detail });
+    // After the edit's own task (the editor's update, the composer's render), before the frame.
+    queueMicrotask(() => {
+      const rows = thread();
+      if (!rows || growth?.field !== target) return;
+      if (!growthFrames.busy() && riseNow(rows, detail)) return;
+      growthFrames.schedule({ target, detail });
+    });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
   return {
