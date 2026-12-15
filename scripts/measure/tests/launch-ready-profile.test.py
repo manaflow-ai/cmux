@@ -133,7 +133,7 @@ class ProcessIdentityTests(unittest.TestCase):
         self.assertEqual(exit_code.exception.code, 0)
         self.assertEqual(buf.getvalue().strip(), "LR-PROFILE head no main-thread samples for pid 42 "
                          "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0 "
-                         "columns=thread:1,sample-time:1,backtrace:1,unknown-stack:1")
+                         "columns=thread:1,sample-time:1,backtrace:1,unknown-stack:1 stack_shapes=backtrace/empty:1")
 
 
 class SavedSamplesTests(unittest.TestCase):
@@ -161,6 +161,16 @@ class SavedSamplesTests(unittest.TestCase):
         self.assertIn("LR-PROFILE head busy 10.0..12.0 ms, 2 ms wall, 3.0 ms sampled, ends 0.5 ms before the frame; "
                       "spans (ms): main_start..window_on_screen 2, window_on_screen..first_window_frame_committed 0", lines)
         self.assertIn("LR-PROFILE head self     2.0 ms CGFontGetDescriptor", lines)
+
+    def test_stackless_samples_round_trip_beside_resolved_frames(self):
+        run = {"marks": {"main_start": 2.5, "first_window_frame_committed": 3.0}, "window_on_screen": 2.0}
+        samples = [(1_000_000, 800_000, []), (2_000_000, 500_000, [("work", "cmux", "0x1")])]
+        module.save(self.path, samples, 0, 3, {}, run, "head")
+        lines = self.output()
+        self.assertIn("LR-PROFILE head total 1.3 ms sampled on the main thread, 0..3 ms", lines)
+        self.assertIn("LR-PROFILE head unattributed 0.8 ms sampled without a stack", lines)
+        self.assertIn("LR-PROFILE head self     0.5 ms work", lines)
+        self.assertIn("LR-PROFILE head premain     0.5 ms work (cmux)", lines)
 
     def test_first_frame_phases(self):
         marks = {
