@@ -11,6 +11,7 @@
 // heading; with more, each row's Update shows on the row's hover or focus (data-reveal) beside Update
 // all; a failed row is one red line, its mark's space left empty, its Try Again on hover.
 import type { ComponentProps, KeyboardEvent, Ref } from "react";
+import { Button } from "../../ui/Button";
 import { AgentMark } from "../shared/AgentMark";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT } from "./i18n";
@@ -39,7 +40,7 @@ export function HarnessUpdateButton({
       aria-label={showAgent ? `${t("harness.update")} ${row.agent}` : undefined}
       onClick={() => {
         row.update();
-        if (row.skip) onOwnUpdate?.();
+        if (row.own) onOwnUpdate?.();
       }}
     >
       {row.phase === "updating" ? (
@@ -53,6 +54,33 @@ export function HarnessUpdateButton({
         t("harness.update")
       )}
     </button>
+  );
+}
+
+export function HarnessUpdateDismissButton({
+  harness,
+  disabled = false,
+  onDismiss,
+}: {
+  harness?: string;
+  disabled?: boolean;
+  onDismiss: () => void;
+}) {
+  const t = useT();
+  return (
+    <Button
+      bare
+      type="button"
+      className="acpmux-harness-update-dismiss"
+      data-harness-update-dismiss={harness ?? ""}
+      aria-label={t("harness.skipVersion")}
+      disabled={disabled}
+      onClick={onDismiss}
+    >
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+      </svg>
+    </Button>
   );
 }
 
@@ -91,7 +119,7 @@ export function HarnessUpdatesSection({
             disabled={updates.rows.every((row) => row.phase === "updating")}
             onClick={() => {
               updates.updateAll();
-              if (updates.rows.some((row) => row.skip)) onOwnUpdate?.();
+              if (updates.rows.some((row) => row.own)) onOwnUpdate?.();
             }}
           >
             {t("harness.updateAll")}
@@ -120,9 +148,21 @@ export function HarnessUpdatesSection({
               )}
             </span>
             {detailed && row.skip && (
-              <button type="button" className="acpmux-harness-update-skip" onClick={row.skip}>
+              <button
+                type="button"
+                className="acpmux-harness-update-skip"
+                disabled={row.phase === "updating"}
+                onClick={row.skip}
+              >
                 {t("harness.skipVersion")}
               </button>
+            )}
+            {!detailed && row.skip && (
+              <HarnessUpdateDismissButton
+                harness={row.harness}
+                disabled={row.phase === "updating"}
+                onDismiss={row.skip}
+              />
             )}
             <HarnessUpdateButton
               {...(!all && index === 0 ? { ref: firstAction, onKeyDown: onFirstKeyDown } : {})}

@@ -409,7 +409,7 @@ extension LiveCoordinator {
         // A failed chat channel is shown, not only logged.
         session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
         phaseChanged(session)
-        if session === focused { await startChief(link) }
+        if session.macID == chiefHome() { await startChief(link, on: session) }
     }
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
@@ -1251,14 +1251,15 @@ extension LiveCoordinator {
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
-        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: { [weak self] in
+        let open: @Sendable () async throws -> DaemonClient = { [weak self] in
             guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             // The terminal's output as one deflate stream, from a Mac that sends it (`DeflateStream`).
             let asks = DevSwitch.terminalDeflateStream.current() != "off"
             let args = DeflateStream.args(macCapabilities: asks ? await self?.store.macCapabilities[macID] : nil)
             let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        }, openInput: { [weak self] in
+        }
+        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: open, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
             // can overtake `auth`: it opens only once pairing passed (review m6).
             guard let self, let owner = await self.session(macID: macID) else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
@@ -1269,12 +1270,9 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
-        // A ping its channel did not answer: the link's own ping says whether the channel is
-        // stuck or the link is silent or full (TerminalLinkCheck).
-        terminal.linkCheck = TerminalLinkCheck { [weak self] in
-            guard let link = await MainActor.run(body: { self?.sessions[macID]?.link.link }) else { return false }
-            return (try? await link.ping()) != nil
-        }
+        // A ping its channel did not answer: a ping on a second channel opened the same way says
+        // whether the channel is stuck or the link is silent or full (TerminalLinkCheck).
+        terminal.linkCheck = .secondChannel(open: open)
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
@@ -1401,33 +1399,49 @@ extension LiveCoordinator {
 
     // MARK: Chief
 
-    /// Chief runs on the focused Mac's link: when the focus moves to a Mac
-    /// whose link is served, Chief moves with it.
+    /// Chief runs on its own Mac's link (``chiefHome()``): the Mac the person picked, else the one
+    /// Chief is on, else the focused one. Called when the focus or the pick may have changed: when
+    /// Chief's Mac is another one now and its link is served, Chief moves to it. A focus that fell
+    /// to another Mac because Chief's Mac dropped off moves nothing: Chief stays on its Mac, offline,
+    /// with the conversation this phone keeps for it.
     func chiefFollowsFocus() {
-        guard chiefMacID != focusedMacID else { return }
-        let owner = focused
-        guard let link = owner.servedLink else {
-            if chiefMacID != nil {
-                chiefOffline()
-            } else {
-                // Name the Mac first: what is written to its cloud copy is for this Mac
-                // (the session's Chief target), not for whichever Mac connects next.
-                ChiefSession.shared.macID = owner.macID
-                useChiefCloudCopy(macName: owner.name)
+        let home = chiefHome()
+        guard chiefMacID != home else { return }
+        guard let home else {
+            // No Mac at all (none listed, none focused): Chief has none.
+            chiefOffline()
+            return
+        }
+        guard let owner = sessions[home], let link = owner.servedLink else {
+            // Chief on a Mac whose link is not up: offline on it. Name the Mac: the conversation
+            // this phone keeps for it shows, and what is written meanwhile (the outbox, its cloud
+            // copy) is for this Mac, not for whichever Mac connects next.
+            let wasLive = chiefMacID != nil
+            if wasLive { chiefOffline(cloudCopy: false) }
+            let session = ChiefSession.shared
+            let moved = session.macID != home
+            if moved {
+                // The name shows in "Waiting for <Mac>…": this Mac's, or none when the phone
+                // knows no name for it.
+                let name = sessions[home]?.name ?? listedMacName(home)
+                session.macName = name?.isEmpty == false ? name : nil
+                session.macID = home
             }
+            if moved || wasLive { useChiefCloudCopy(macName: session.macName) }
             return
         }
         Task { [weak self] in
             // Its pairing passes first (a refused link serves nothing).
             if let gate = owner.pairingGate, gate.link === link, !(await gate.passed.value) { return }
-            guard let self, self.focused === owner, owner.servedLink === link else { return }
-            await self.startChief(link)
+            guard let self, self.chiefHome() == owner.macID, owner.servedLink === link else { return }
+            await self.startChief(link, on: owner)
         }
     }
 
-    /// `waitsForLink`: the focused Mac's link dropped and is coming back (sends wait in Chief's
-    /// outbox); otherwise Chief has no Mac now (sign-out, another team).
-    func chiefOffline(waitsForLink: Bool = false) {
+    /// `waitsForLink`: the link of Chief's Mac dropped and is coming back (sends wait in Chief's
+    /// outbox); otherwise Chief has no Mac now (sign-out, another team) or moves to another.
+    /// `cloudCopy`: false when the caller names another Mac next and asks for that Mac's copy.
+    func chiefOffline(waitsForLink: Bool = false, cloudCopy: Bool = true) {
         chiefMacID = nil
         chiefLink = nil
         guard chiefLive else { return }
@@ -1435,7 +1449,7 @@ extension LiveCoordinator {
         ChiefSession.shared.use(ChiefOfflineBackend(waitsForLink: waitsForLink))
         ChiefSession.shared.status = nil
         chiefLive = false
-        useChiefCloudCopy(macName: ChiefSession.shared.macName)
+        if cloudCopy { useChiefCloudCopy(macName: ChiefSession.shared.macName) }
     }
 
     /// With no link to the Mac, Chief reads the Mac's cloud copy and its
@@ -1458,12 +1472,11 @@ extension LiveCoordinator {
     /// Chief on the Mac: its Chief owner over the link's scoped `chief`
     /// channel (cmux-mobile-host). Every failure leaves Chief offline with the
     /// reason; there is no stand-in Chief.
-    private func startChief(_ link: any MacLink) async {
+    private func startChief(_ link: any MacLink, on owner: MacSession) async {
         // One Chief per link: focus and serving can both ask for it.
         guard chiefLink != ObjectIdentifier(link as AnyObject) else { return }
         chiefLink = ObjectIdentifier(link as AnyObject)
         let session = ChiefSession.shared
-        let owner = focused
         chiefMacID = owner.macID
         chiefStarting = true
         // Every way out ends a Try Again in flight, even one for a link replaced meanwhile.
@@ -1482,8 +1495,8 @@ extension LiveCoordinator {
         }
         // Chief's settings show this Mac's last known model until it answers.
         session.macID = owner.macID
-        // A newer link (or another focused Mac) took over while this one was opening: leave it be.
-        func current() -> Bool { focused === owner && (owner.currentLink as AnyObject?) === (link as AnyObject) }
+        // A newer link (or Chief on another Mac) took over while this one was opening: leave it be.
+        func current() -> Bool { chiefHomeID == owner.macID && (owner.currentLink as AnyObject?) === (link as AnyObject) }
         func offline(_ reason: String) {
             guard current() else { return }
             // Try Again may open it on this link again.
@@ -1541,8 +1554,10 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation, bytesChannel: bytesChannel,
-                                           shown: .on(link)))
+            // Its pictures are kept on disk for this account and Mac: the next launch reads none again.
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation,
+                                           keptScope: ChiefAttachmentBytes.scope(accountID: userID, macID: owner.macID),
+                                           bytesChannel: bytesChannel, shown: .on(link)))
             chiefLive = true
             chiefStatus = nil
         } catch {
@@ -1553,18 +1568,18 @@ extension LiveCoordinator {
         }
     }
 
-    /// Try Again on Chief's unavailable bar: the Chief channel again, on the
-    /// focused Mac's link that is up now. Without one, the bar says so.
+    /// Try Again on Chief's unavailable bar: the Chief channel again, on the link of
+    /// Chief's Mac that is up now. Without one, the bar says so.
     func retryChief() {
         // One open at a time: the one running now ends the try.
         guard !chiefStarting else { return }
-        guard let link = focused.servedLink else {
+        guard let owner = chiefHome().flatMap({ sessions[$0] }), let link = owner.servedLink else {
             ChiefSession.shared.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
             return
         }
         // Try Again opens it again, on the same link too.
         chiefLink = nil
-        Task { [weak self] in await self?.startChief(link) }
+        Task { [weak self] in await self?.startChief(link, on: owner) }
     }
 
     /// The bar's sentence for a refused `chief` channel. hostd's own text

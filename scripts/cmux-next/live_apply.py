@@ -423,6 +423,10 @@ def classify_paths(files):
     return result
 
 
+# The caller grep's bound: hot-verify's plan step has 120 s, and a full clone's grep takes a few seconds.
+GREP_SECONDS = 90
+
+
 def _file_input(text):
     """`text` as a child's stdin from an unlinked temp file, not a pipe. With `input=`, Python feeds a pipe while it
     drains the child's stdout; under load on macOS (2026-12-08: load 35, review.sh's build_select.py) its stdin write
@@ -538,12 +542,19 @@ def classify_range(repo, base, head):
     grep_complete = True
     if users:
         prefetch_swift_blobs(repo, head)
+        # Bounded, and never a lazy fetch per blob: when the prefetch above gave up (a congested line), the grep fetched
+        # every Swift blob it lacked one round trip at a time, 50 minutes at a core on an agent host (2026-12-14). A
+        # blob it cannot read, or a search past GREP_SECONDS, is an incomplete search: no confinement, a rebuild.
         with _file_input("\n".join(users)) as patterns:
-            result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
-                                    stdin=patterns, capture_output=True, text=True, errors="replace")
+            try:
+                result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--",
+                                         "*.swift"], stdin=patterns, capture_output=True, text=True, errors="replace",
+                                        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=GREP_SECONDS)
+            except subprocess.TimeoutExpired:
+                result = None
         # Git exits 1 for a complete search with no matches. A failed search
         # (e.g. an unavailable blob in a partial clone) proves no confinement.
-        grep_complete = result.returncode in (0, 1)
+        grep_complete = result is not None and result.returncode in (0, 1)
         if grep_complete:
             for hit in result.stdout.splitlines():
                 where, _, word = hit.partition("\0")

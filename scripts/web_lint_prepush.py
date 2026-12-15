@@ -164,6 +164,10 @@ HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
 # One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
 HEAVY_PEAK_GIB = 9.0
+# macOS's free figure counts inactive pages and does not see swap or compressor pressure: a Mac deep in swap still
+# shows room. The free-memory gate also refuses at this much swap in use, or when the kernel's memory pressure level
+# (what memory_pressure prints) is not normal.
+HEAVY_SWAP_MAX_GIB = 2.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -1254,12 +1258,18 @@ def light_pieces(repo: Path, package: ScriptPackage, script: str, mode: str, rea
 def local_heavy_checks(mode: str = "web lint") -> bool:
     """False when the host said it runs no heavy piece (CMUX_LOCAL_HEAVY_CHECKS=0), unless it also set
     CMUX_LOCAL_HEAVY_WHEN_FREE_GB and free_memory_heavy() lets it. CI always runs every piece: a runner that inherits
-    the host setting still runs the full type-aware check."""
+    the host setting still runs the full type-aware check. "1" (true/yes/on) runs them whatever the memory. Unset:
+    only with free memory for the type-aware lint's peak (HEAVY_PEAK_GIB) and one such push per host (HEAVY_LOCK):
+    a push whose shell never set the variable ran tsgolint at 5.8 GB on a 16 GB Mac already deep in swap, and the
+    Mac reset (2026-12-13). Where free memory cannot be read it runs, as before."""
     if in_ci():
         return True
-    if os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower() not in ("0", "false", "no", "off", "skip"):
+    value = os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower()
+    if value in ("0", "false", "no", "off", "skip"):
+        return free_memory_heavy(mode)
+    if value:
         return True
-    return free_memory_heavy(mode)
+    return free_memory_heavy(mode, default_floor=HEAVY_PEAK_GIB)
 
 
 def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
@@ -1290,9 +1300,65 @@ def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sy
     return None if best is None else max(0.0, best)
 
 
+def vm_stat_text() -> str:
+    """vm_stat's output on macOS, or "" (no vm_stat, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def vm_stat_available_gib(text: str) -> float | None:
+    """Free memory on macOS in GiB from vm_stat's output: free, inactive and speculative pages (what the kernel hands
+    out before it compresses or swaps), times its page size; None when the text is not vm_stat's."""
+    size = re.search(r"page size of (\d+) bytes", text)
+    if not size:
+        return None
+    pages = 0
+    for name in ("free", "inactive", "speculative"):
+        found = re.search(rf"^Pages {name}:\s+(\d+)\.", text, re.M)
+        if not found:
+            return None
+        pages += int(found.group(1))
+    return pages * int(size.group(1)) / (1024 ** 3)
+
+
+def sysctl_text(name: str) -> str:
+    """`sysctl -n NAME` on macOS, or "" (not macOS, no sysctl, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def swap_used_gib(text: str) -> float | None:
+    """Swap in use in GiB from `sysctl vm.swapusage` ("total = ...M  used = 6144.00M  free = ...M"), or None."""
+    found = re.search(r"used = ([0-9.]+)([KMG])", text)
+    if not found:
+        return None
+    return float(found.group(1)) / {"K": 1024 ** 2, "M": 1024, "G": 1}[found.group(2)]
+
+
+def mac_memory_pressure() -> str:
+    """Why this Mac has no room for the type-aware lint even when vm_stat shows free pages ("" when it has, or
+    nothing can be read): swap in use at HEAVY_SWAP_MAX_GIB or more, or a kernel memory pressure level other than
+    normal (1; 2 is warn, 4 critical)."""
+    swap = swap_used_gib(sysctl_text("vm.swapusage"))
+    if swap is not None and swap >= HEAVY_SWAP_MAX_GIB:
+        return f"swap in use {swap:.1f} GiB is at or over {HEAVY_SWAP_MAX_GIB:g} GiB"
+    level = sysctl_text("kern.memorystatus_vm_pressure_level")
+    if level.isdigit() and int(level) != 1:
+        return f"memory pressure is {({2: 'warn', 4: 'critical'}).get(int(level), level)}, not normal"
+    return ""
+
+
 def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
-    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); None where neither
-    can be read (macOS, no /proc)."""
+    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); where there is no
+    /proc/meminfo, macOS's vm_stat (vm_stat_available_gib()); None where none can be read."""
     free = None
     try:
         with open(meminfo) as handle:
@@ -1302,6 +1368,8 @@ def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float 
                     break
     except (OSError, ValueError, IndexError):
         free = None
+    if free is None:
+        free = vm_stat_available_gib(vm_stat_text())
     room = cgroup_headroom_gib() if cgroup else None
     if room is None:
         return free
@@ -1472,23 +1540,31 @@ def crash_note(what: str) -> str:
             "memory, not a finding of this change; free memory or rerun the gate")
 
 
-def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
-    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB names a floor this host's free memory meets and no other push on the
-    host holds HEAVY_LOCK; this process then holds it until it exits. Says which way it went, either way."""
+def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo", default_floor: float | None = None) -> bool:
+    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB (else DEFAULT_FLOOR, the unset default's) names a floor this host's
+    free memory meets and no other push on the host holds HEAVY_LOCK; this process then holds it until it exits.
+    With DEFAULT_FLOOR, memory that cannot be read does not stop it. Says which way it went, either way."""
     global _heavy_lock
+    if _heavy_lock is not None:
+        return True
     raw = os.environ.get(LOCAL_HEAVY_FREE_ENV, "").strip()
-    if not raw:
+    if not raw and default_floor is None:
         return False
     try:
-        floor = float(raw)
+        floor = float(raw) if raw else default_floor
     except ValueError:
         print(f"{mode}: {LOCAL_HEAVY_FREE_ENV}={raw!r} is not a number of GiB; type check left to CI.", file=sys.stderr)
         return False
     free = available_gib(meminfo)
-    if free is None or free < floor:
+    # Unread memory stops only a floor the host named; the unset default (not raw) runs, as before.
+    if (free is None and raw) or (free is not None and free < floor):
         shown = "unknown" if free is None else f"{free:.1f} GiB"
         print(f"{mode}: free memory {shown} is under {floor:g} GiB; the type check and Oxlint are left to CI.",
               file=sys.stderr)
+        return False
+    pressure = mac_memory_pressure()
+    if pressure:
+        print(f"{mode}: {pressure}; the type check and Oxlint are left to CI.", file=sys.stderr)
         return False
     path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / HEAVY_LOCK
     try:
@@ -1499,7 +1575,8 @@ def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
               file=sys.stderr)
         return False
     _heavy_lock = handle
-    print(f"{mode}: {free:.1f} GiB free (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
+    shown = "free memory unknown" if free is None else f"{free:.1f} GiB free"
+    print(f"{mode}: {shown} (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
     return True
 
 

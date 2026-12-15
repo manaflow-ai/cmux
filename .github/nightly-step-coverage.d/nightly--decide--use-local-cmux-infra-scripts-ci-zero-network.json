@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Use local cmux-infra scripts/ci (zero network)",
+  "plumbing": true,
+  "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
+}

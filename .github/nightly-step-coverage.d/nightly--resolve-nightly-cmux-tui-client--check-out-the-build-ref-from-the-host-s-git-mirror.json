@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Check out the build ref from the host's git mirror",
+  "plumbing": true
+}

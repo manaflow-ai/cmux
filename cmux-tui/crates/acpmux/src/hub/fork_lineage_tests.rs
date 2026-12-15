@@ -216,3 +216,24 @@ async fn a_forked_chat_scrolls_back_through_its_whole_lineage_once() {
     );
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[tokio::test]
+async fn a_forked_chat_with_a_recorded_parent_still_shows_earlier_forks() {
+    let home = home("recorded-parent");
+    fixture(&home);
+    let hub = hub(&home);
+    let session = hub.resolve("chat").unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.set_agent_session_id(Some("kq".into()), "claude");
+        meta.set_agent_session_id(Some("fc".into()), "claude");
+    }
+    assert!(hub.replay_adopted(&session, "claude", file(&home, "fc")).await);
+    assert_eq!(logged_prompts(&hub), ["fc 0", "fc 1", "fc 2"]);
+
+    let history = rows(&page_all(&hub, seeded(&hub)).await);
+    let prompts: Vec<&str> =
+        history.iter().map(String::as_str).filter(|row| !row.starts_with("--- ")).collect();
+    assert_eq!(prompts, ["kq 0", "kq 1", "kq 2", "kq 3", "kq 4", "fa 0", "fa 1", "fa 2"]);
+    let _ = std::fs::remove_dir_all(home);
+}

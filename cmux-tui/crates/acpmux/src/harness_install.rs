@@ -30,6 +30,8 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     ("muse", "Muse Code", "https://dev.meta.ai/docs/muse-code"),
     ("opencode", "OpenCode", "https://opencode.ai/docs"),
     ("pi", "Pi", "https://github.com/earendil-works/pi"),
+    ("deepseek", "DeepSeek", "https://github.com/deepseek-ai/deepseek-harness"),
+    ("openclaw", "OpenClaw", "https://github.com/openclaw/openclaw"),
     ("kiro", "Kiro", "https://kiro.dev/docs/cli/acp/"),
 ];
 
@@ -39,7 +41,10 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
     match id {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
-        "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        "pi" => &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        // Every dsh release is a prerelease: only its dist-tag names one (npm's `*` matches none).
+        "deepseek" => &[("dsh", "@deepseek-ai/dsh@latest")],
+        "openclaw" => &[("openclaw", "openclaw")],
         _ => &[],
     }
 }
@@ -62,8 +67,10 @@ const MUSE_INSTALLER: &str = "https://dev.meta.ai/install.sh";
 /// Kiro CLI's official installer: verifies checksums and puts `kiro-cli` in `~/.local/bin`
 /// (downloads from `prod.download.cli.kiro.dev`). Answers 200 itself, no redirect.
 const KIRO_INSTALLER: &str = "https://cli.kiro.dev/install";
-/// Claude's installer downloads a native build: bounded so a stalled download fails with a reason.
-const CLAUDE_INSTALL_LIMIT: Duration = Duration::from_secs(600);
+/// An installer downloads a native build (and Hermes a Python runtime and its tools): bounded so a
+/// stalled download fails with a reason. A full Hermes install took 570 s (install sweep,
+/// 2026-12-13), so the bound leaves room past that: 20 minutes.
+const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// `ID`'s display name and install page, or the error that names the ids this command installs.
 pub fn agent(id: &str) -> Result<(&'static str, &'static str)> {
@@ -81,7 +88,7 @@ pub fn agent(id: &str) -> Result<(&'static str, &'static str)> {
 pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result<Value> {
     let (name, page) = agent(id)?;
     let fail = |what: String| anyhow!("{name} did not install: {what}. Install it from {page}");
-    let result = match id {
+    match id {
         "claude" => {
             if let Some(path) = claude_path() {
                 step(
@@ -89,7 +96,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", CLAUDE_INSTALLER);
             let script = fetch(CLAUDE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -108,7 +115,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", ANTIGRAVITY_INSTALLER);
             let script = fetch(ANTIGRAVITY_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -127,7 +134,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", MUSE_INSTALLER);
             let script = fetch(MUSE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -146,7 +153,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", KIRO_INSTALLER);
             let script = fetch(KIRO_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -160,7 +167,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
-        "opencode" | "pi" => {
+        "opencode" | "pi" | "deepseek" | "openclaw" => {
             let packages = npm_packages(id);
             let (program, _) = packages[packages.len() - 1];
             if packages.iter().all(|(bin, _)| local_bin_path(bin).is_some())
@@ -171,7 +178,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             if let Some(npm) = local_bin_path("npm") {
                 let names: Vec<&str> = packages.iter().map(|(_, pkg)| *pkg).collect();
@@ -205,13 +212,28 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
         }
         // agent() admits only AGENTS, so no other id gets here.
         other => bail!("acpmux harness install has no installer for `{other}`"),
-    };
-    Ok(result)
+    }
 }
 
-fn result_line(id: &str, path: &Path) -> Value {
-    let version = crate::harness_health::probe::installed_version(&path.display().to_string()).ok();
-    json!({"id": id, "installed": true, "path": path, "version": version})
+fn result_line(id: &str, path: &Path) -> Result<Value> {
+    use crate::harness_health::probe;
+    // pi-acp speaks ACP on stdin. Its companion CLI owns the version.
+    let cli = if id == "pi" {
+        let sibling = path.with_file_name("pi");
+        if is_executable(&sibling) {
+            sibling
+        } else {
+            local_bin_path("pi").ok_or_else(|| anyhow!("pi-acp needs the pi CLI"))?
+        }
+    } else {
+        path.to_owned()
+    };
+    let program = cli.to_string_lossy();
+    let version = match id {
+        "claude" | "codex" => probe::installed_version(&program).ok(),
+        _ => Some(probe::verified_install_version(&program).map_err(anyhow::Error::msg)?),
+    };
+    Ok(json!({"id": id, "installed": true, "path": path, "version": version}))
 }
 
 /// `claude` on PATH, else the native installer's `~/.local/bin/claude` (`machine-join.sh`'s `find_claude`).
@@ -362,14 +384,14 @@ async fn run_bounded(
         }
         anyhow::Ok(child.wait_with_output().await?)
     };
-    let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, run).await {
+    let out = match tokio::time::timeout(INSTALL_LIMIT, run).await {
         Ok(out) => out?,
         Err(_) => {
             if let Some(group) = group {
                 // SAFETY: killpg signals only the group this function started (process_group(0)).
                 unsafe { libc::killpg(group as i32, libc::SIGKILL) };
             }
-            bail!("{label} did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
+            bail!("{label} did not finish in {} s", INSTALL_LIMIT.as_secs())
         }
     };
     if !out.status.success() {

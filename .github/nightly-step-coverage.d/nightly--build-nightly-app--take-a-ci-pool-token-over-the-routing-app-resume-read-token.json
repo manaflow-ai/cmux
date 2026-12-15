@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Take a CI pool token over the routing App (resume-read-token)",
+  "plumbing": true
+}

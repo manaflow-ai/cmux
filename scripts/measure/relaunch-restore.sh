@@ -76,8 +76,12 @@ root = pathlib.Path(folder)
 try:
     got = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=120, text=True))
     # `cmux-ci dev-build --ref SHA` sends SHA as a patch on the nearest landed commit: its job names that commit as
-    # ref and carries the patch (source.patch); any other build names SHA itself.
+    # ref and carries the patch (source.patch in its receipt). `cmux-ci status` shows no source.patch: there the job is
+    # an uploaded tree (source-working-tree-v1, a source_digest that is not its ref). Any other build names SHA itself.
     patch = (got.get("source") or {}).get("patch") if isinstance(got, dict) else None
+    if isinstance(got, dict) and not patch and "source-working-tree-v1" in (got.get("labels") or []) \
+            and got.get("source_digest") and got.get("source_digest") != got.get("ref"):
+        patch = f"uploaded tree {got['source_digest'][:12]}"
     if not isinstance(got, dict) or got.get("kind") != "cmux" or got.get("state") != "done" or (got.get("ref") != sha and not patch):
         raise ValueError(f"job {job} is not a done cmux build at {sha}")
     if got.get("ref") != sha:
@@ -128,6 +132,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
     [[ $? -eq 0 && -d "$base_app" ]] || { echo "L5 fleet app failed: base job $base_job" >&2; tail -n 20 "$out/reload-base.log" >&2; exit 3; }
     head_app="$(l5_fleet_app "$head_job" "$head_sha" "$at_dir/head" 2>"$out/reload-head.log")"
     [[ $? -eq 0 && -d "$head_app" ]] || { echo "L5 fleet app failed: head job $head_job" >&2; tail -n 20 "$out/reload-head.log" >&2; exit 3; }
+    cat "$out/reload-base.log" "$out/reload-head.log"  # which commit each app is: the step log names it
   else
   base_app="$(measure_app_at_commit "$base_sha" l5b "$at_dir/base" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload-base.log")"
   if [[ $? -ne 0 || ! -d "$base_app" ]]; then
