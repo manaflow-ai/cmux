@@ -220,6 +220,7 @@ async function stop() {
   stopping = true;
   for (const child of children) child.kill("SIGTERM");
   const closing = browsers.map((member) => member.value.then((browser) => browser.close()).catch(() => {}));
+  // fixed-wait: a deadline for browsers that do not close, not a wait; closed ones end it at once.
   await Promise.race([Promise.all(closing), Bun.sleep(5_000)]);
   await server.stop(true);
   process.exit(0);

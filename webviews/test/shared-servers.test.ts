@@ -11,12 +11,11 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
-/** run-webviews-tests.sh exports CMUX_WEB_TEST_TIMEOUT_MS to every file it runs. */
-const underRunner = process.env.CMUX_WEB_TEST_TIMEOUT_MS !== undefined;
-
 type Stats = { chromium: { asks: number; started: number }; lent: number };
 
 await requireBrowserLane("shared-servers.test.ts", async () => {
+  /** run-webviews-tests.sh exports CMUX_WEB_TEST_TIMEOUT_MS to every file it runs. */
+  const underRunner = process.env.CMUX_WEB_TEST_TIMEOUT_MS !== undefined;
   const webviews = path.resolve(import.meta.dir, "..");
   const options = {
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
@@ -37,6 +36,7 @@ await requireBrowserLane("shared-servers.test.ts", async () => {
         const stats = async () => (await (await fetch(`${url}/stats`)).json()) as Stats;
         const returned = async () => {
           // The broker takes a lease back once the file's close or disconnect reaches it.
+          // fixed-wait: a poll of the broker's count, ending as soon as it reads 0, at most 5 s.
           for (let tries = 0; (await stats()).lent > 0 && tries < 50; tries++) await Bun.sleep(100);
           return stats();
         };

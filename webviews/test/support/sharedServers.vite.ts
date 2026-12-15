@@ -70,6 +70,7 @@ let closing = false;
 const stop = async () => {
   if (closing) return;
   closing = true;
+  // fixed-wait: a deadline for a server that does not close, not a wait; a closed one ends it at once.
   await Promise.race([server.close(), Bun.sleep(5_000)]);
   process.exit(0);
 };
