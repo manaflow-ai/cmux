@@ -41,7 +41,7 @@ pull_request run at a tip without an open pull request, so that check would only
 Every cancel is one row in the step summary.
 
 The tips must be the whole of GitHub's branch list. On 2026-12-15 the sweep's `git ls-remote` on an owned runner VM
-was answered by the runner's git mirror (http://10.254.77.1:7076), which named 3 heads instead of about 54,500, and
+was answered by the runner's git mirror (a url.insteadOf rewrite), which named 3 heads instead of about 54,500, and
 every lane branch read as gone: sweeps 49452027935 (03:04Z), 49462369415 (04:21Z), 49464639693 and 49465969057
 cancelled 223, 288, 138 and 125 runs as branch-gone, most at their open pull request's head (cmux#77345's three runs
 at 04:25:44Z, cmux#77297's private-names). So ls-remote now runs with no system, global or repository git config
