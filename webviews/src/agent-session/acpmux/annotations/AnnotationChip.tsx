@@ -1,5 +1,8 @@
-// One chip for all of a draft's annotations ("3 annotations"), in the composer's attachment strip
-// and, read-only, over a sent message. Hovering it lists them (a click or keyboard press shows the list
+// One chip for all of a draft's annotations, in the composer's attachment strip and, read-only, over
+// a sent message. It names their running numbers, the ones a reply cites ("Annotation 3",
+// "Annotations 2–4"), so single annotations sent one by one read 1, 2, 3 until a reply cites them
+// (Leo, 2026-12-12: "eventually being enumerated and then having that enumeration reset when you
+// respond citing them"). Hovering it lists them (a click or keyboard press shows the list
 // too, never opening an annotation). The composer's × drops them all.
 // The list is Codex's (Lucas, 2026-12-06: "match codex more, we should be able to select text inside
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
@@ -12,17 +15,21 @@ import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
 import { RemoveGlyph } from "../composer/RemoveGlyph";
-import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotation } from "./annotationModel";
+import {
+  removeAnnotation,
+  clearAnnotations,
+  annotationTag,
+  numberedAnnotations,
+  useAnnotationNumberVersion,
+  type ResponseAnnotation,
+} from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
+import { annotationChipLabel, annotationListPlacement, POPOVER_WIDTH } from "./annotationChipLayout";
 import { useKeptHover } from "./useKeptHover";
 
-const POPOVER_WIDTH = 384;
-const SIDE_OFFSET = 6;
-const EDGE = 8;
-
 export function AnnotationChip({
-  annotations,
+  annotations: items,
   sessionId,
   readOnly = false,
 }: {
@@ -32,11 +39,13 @@ export function AnnotationChip({
   readOnly?: boolean;
 }) {
   const t = useT();
+  useAnnotationNumberVersion();
   const [chip, setChip] = useState<HTMLDivElement | null>(null);
   const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
+  const annotations = editable ? numberedAnnotations(items, sessionId) : items;
   const count = annotations.length;
-  const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+  const label = annotationChipLabel(t, annotations);
 
   useEffect(() => {
     if (!count) close();
@@ -143,17 +152,13 @@ export function AnnotationList({
   // Pinned by the edge that faces the anchor (its bottom over the chip, its top under a reply's
   // marker), so its own height never moves it onto the anchor, whatever its rows wrap to.
   useLayoutEffect(() => {
-    const box = anchor.getBoundingClientRect();
-    const innerWidth = view?.innerWidth ?? POPOVER_WIDTH;
-    const innerHeight = view?.innerHeight ?? 0;
-    const width = Math.min(POPOVER_WIDTH, innerWidth - 2 * EDGE);
-    const left = Math.max(EDGE, Math.min(box.left, innerWidth - EDGE - width));
-    const room = below ? innerHeight - box.bottom - SIDE_OFFSET - EDGE : box.top - SIDE_OFFSET - EDGE;
-    const maxHeight = Math.min(320, Math.max(room, 0), innerHeight - 16);
     setStyle(
-      below
-        ? { left, top: box.bottom + SIDE_OFFSET, width, maxHeight }
-        : { left, bottom: innerHeight - box.top + SIDE_OFFSET, width, maxHeight },
+      annotationListPlacement(
+        anchor.getBoundingClientRect(),
+        view?.innerWidth ?? POPOVER_WIDTH,
+        view?.innerHeight ?? 0,
+        below,
+      ),
     );
   }, [anchor, view, annotations, below]);
 
@@ -177,24 +182,30 @@ export function AnnotationList({
     >
       <ol className="cv-annotation-list__items">
         {annotations.map((annotation, index) => {
-          const number = index + start;
+          const number = annotation.number ?? index + start;
           const tag = annotationTag(annotation);
           // With no crop or tag, the quote takes the number's line (Lucas, 2026-12-06: "align our (1) with the quote").
           const inline = !tag && !annotation.image;
           const quote = <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>;
+          const showNumber = annotations.length > 1;
           return (
-            <li key={annotation.id} className="cv-annotation-list__row">
+            <li
+              key={annotation.id}
+              className={`cv-annotation-list__row${showNumber ? "" : " cv-annotation-list__row--single"}`}
+            >
               <div className="cv-annotation-list__head" data-inline={inline ? "" : undefined}>
-                <span className="cv-annotation-list__lead">
-                  <Button
-                    bare
-                    className="cv-annotation-list__number"
-                    aria-label={t("annotation.markerLabel", { number })}
-                    onClick={() => onGo(annotation)}
-                  >
-                    {number}
-                  </Button>
-                </span>
+                {showNumber ? (
+                  <span className="cv-annotation-list__lead">
+                    <Button
+                      bare
+                      className="cv-annotation-list__number"
+                      aria-label={t("annotation.markerLabel", { number })}
+                      onClick={() => onGo(annotation)}
+                    >
+                      {number}
+                    </Button>
+                  </span>
+                ) : null}
                 {inline ? quote : null}
                 {annotation.image ? (
                   <img

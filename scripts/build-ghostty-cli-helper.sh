@@ -174,12 +174,14 @@ select_zig_for_target() {
       echo "error: CMUX_ZIG is not executable: $CMUX_ZIG" >&2
       return 1
     fi
-    if ! zig_has_required_version "$CMUX_ZIG"; then
-      echo "error: CMUX_ZIG must be zig ${ZIG_REQUIRED}: $CMUX_ZIG" >&2
-      return 1
+    if zig_has_required_version "$CMUX_ZIG"; then
+      echo "$CMUX_ZIG"
+      return 0
     fi
-    echo "$CMUX_ZIG"
-    return 0
+    # CMUX_ZIG also names ghostty-next's pin for ghostty-vt-sys (media_pinned_zig.sh; the live code seed
+    # exports 0.17 for its cmux-tui client build), while this helper builds ghostty/ with its own series.
+    # Look for that series instead of failing the whole reload (seed job 150954081744).
+    echo "warning: CMUX_ZIG is zig $("$CMUX_ZIG" version 2>/dev/null || echo '?'), not ${ZIG_REQUIRED}: looking for zig ${ZIG_REQUIRED} on PATH" >&2
   fi
 
   local -a candidates=()

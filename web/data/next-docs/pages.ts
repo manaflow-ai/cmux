@@ -63,7 +63,7 @@ export const nextDocPages: NextDocPage[] = [
       { ul: [
         "Press Cmd+Shift+P for the command palette. Every action in the app is there, with its shortcut.",
         "Open Home and ask Chief for what you want in plain words.",
-        "Press Cmd+, for Settings. Every setting is also a key in ~/.config/cmux/cmux-next.json.",
+        "Press Cmd+, for Settings. On macOS the default NEXT settings file is ~/.config/cmux-next/cmux-next.json; tagged builds can use a separate file.",
         "Run cmux --help in a cmux terminal. The CLI can do everything the palette can.",
       ] },
       { h2: "Next" },
@@ -671,8 +671,10 @@ export const nextDocPages: NextDocPage[] = [
     description: "Default keyboard shortcuts in cmux-next.",
     body: [
       { p: "These are the default shortcuts. The list is generated from the action catalog, so it matches the app. Your own bindings are in Settings > Keyboard Shortcuts." },
-      { p: "Rebind any action by id in ~/.config/cmux/cmux-next.json under shortcuts.bindings:" },
-      { code: "{\n  \"shortcuts\": { \"bindings\": { \"commandPalette\": \"cmd+shift+p\" } }\n}", lang: "json" },
+      { p: "For a file edit, use keybindings.json beside the target build's settings file: ~/.config/cmux-next/keybindings.json on macOS and ~/.config/cmux/keybindings.json on Linux by default. CMUX_NEXT_CONFIG_FILE also changes this directory." },
+      { p: "Add an entry to the existing JSONC array, preserving unrelated entries. This example adds a chord for Focus Pane Left:" },
+      { code: "[\n  {\n    \"key\": \"ctrl+k h\",\n    \"command\": \"focusLeft\"\n  }\n]", lang: "json" },
+      { p: "Before assigning a key, run cmux keybinding resolve \"ctrl+k h\" to check its current use. After saving, run cmux keybinding list --command focusLeft and resolve the keys again. Use --window ID with resolve to inspect another window." },
     ],
     generated: "shortcuts",
     links: ["command-palette"],

@@ -23,7 +23,7 @@ const OPEN_CHIP =
 /** What a press may still reach: the open menu itself, any menu button (it switches menus), and a
  *  queued prompt's controls (ComposerQueue.tsx). */
 const PASSES =
-  ".ui-positioner, .ui-popup, [aria-haspopup], .acpmux-composer-queue button, .acpmux-queue-foldbar button";
+  ".ui-positioner, .ui-popup, [aria-haspopup], :is(.acpmux-composer-queue, .acpmux-transcript-queue, .acpmux-queue-foldbar) button";
 const SWALLOWED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
 
 /**

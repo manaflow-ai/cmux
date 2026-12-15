@@ -252,13 +252,14 @@ export const BENCHES: readonly Bench[] = [
   },
   // The sim's stress ladder (goal sim-fidelity-flat-ladder): chats and browser tabs at 1, 10 and 100 in one shared
   // renderer listing 3,000 chats; the cost per added item at 100 over at 10 (sim_ladder.ratio_max). perf-cron.py's
-  // web-ui-ladder part runs it, under that part's 45-minute run cap (its chats rungs up to 16 min, its tabs rungs up to
-  // 3 x 180 s of windows while their error is over rungSeTarget, and the loads).
+  // web-ui-ladder part runs it, under that part's 45-minute run cap (its chats rungs up to 25 min of whole GC cycles,
+  // sim-ladder.bench.ts CYCLE_BUDGET_MS, its tabs rungs up to 3 x 180 s of windows while their error is over
+  // rungSeTarget, and the loads): 2,640 s, under the part's 2,700.
   {
     name: "sim-ladder",
     file: "sim-ladder.bench.ts",
     args: ["--sessions", "3000"],
-    timeoutMs: 2_400_000,
+    timeoutMs: 2_640_000,
     ownPart: true,
   },
   // The ladder at the scale of goal sim-fidelity-flat-ladder-500-tabs: browser tabs at 50, 200 and 500 beside the
@@ -281,7 +282,8 @@ export const BENCHES: readonly Bench[] = [
       "--row-prefix",
       "sim_ladder_500",
     ],
-    timeoutMs: 2_400_000,
+    // Its workspaces rungs read whole GC cycles as the chats rungs do (CYCLE_BUDGET_MS); under the part's 2,700 s.
+    timeoutMs: 2_640_000,
     ownPart: true,
   },
   // The same sim at a profile of Leo's running NIGHTLY (goal sim-fidelity-flat-ladder): its pages, tabs, listed chats,

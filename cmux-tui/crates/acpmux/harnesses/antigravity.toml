@@ -3,7 +3,7 @@
 schema = 1
 id = "antigravity"
 name = "Antigravity"
-icon = "gemini"
+icon = "antigravity"
 protocol = "acp"
 command = "agy"
 args = ["acp"]

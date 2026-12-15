@@ -122,6 +122,8 @@ const WIRE_CODES: &[(&str, &str)] = &[
     ("idempotency.conflict", codes::IDEMPOTENCY_CONFLICT),
     ("revision.conflict", codes::CONFLICT),
     ("mutation.indeterminate", codes::INDETERMINATE),
+    // The relay gave up waiting; the create may still have acted: retry with the same key.
+    ("owner.timed_out", codes::INDETERMINATE),
     ("owner.unreachable", codes::UPSTREAM),
     ("cloud.plan.required", codes::PLAN_REQUIRED),
     ("cloud.quota.exceeded", codes::QUOTA_EXCEEDED),
@@ -221,6 +223,7 @@ impl CloudError {
                 code,
                 codes::INDETERMINATE | codes::PROVIDER_UNAVAILABLE | codes::MACHINE_BUSY
             )
+            || error.code == "owner.timed_out"
             || error.code == "owner.unreachable";
         Self {
             code,
@@ -339,6 +342,24 @@ mod tests {
             },
         );
         assert_eq!(error.code, codes::NOT_FOUND);
+        assert!(!error.message.contains("does not declare"), "{}", error.message);
+    }
+
+    /// Launch canary lw#15194: the credential relay's own 25 s bound answers `owner.timed_out` on a
+    /// create the server was still finishing (67 s on the spare path). It is declared and retryable.
+    #[test]
+    fn a_relay_timeout_on_create_is_declared_and_retryable() {
+        let error = CloudError::from_wire_for(
+            "cloud.machine.create",
+            &serde_json::from_value(serde_json::json!({
+                "code": "owner.timed_out",
+                "message": "the credential relay gave up on cloud.machine.create after 25.0 seconds",
+                "retryable": true,
+            }))
+            .expect("a wire error"),
+        );
+        assert_eq!(error.code, codes::INDETERMINATE);
+        assert!(error.retryable);
         assert!(!error.message.contains("does not declare"), "{}", error.message);
     }
 }

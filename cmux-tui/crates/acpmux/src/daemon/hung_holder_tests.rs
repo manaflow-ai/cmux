@@ -36,23 +36,23 @@ fn bounds_are_the_stated_ones() {
     assert!(STARTING_STALL >= S(60));
 }
 
-// A starved daemon is not a hung one: on a loaded host the stall bounds stretch with the runnable
-// threads per core, so a runtime stall of 18-45 s at load 290 on 15 cores (a 15-core Mac,
-// 2026-12-06) is waited out, not replaced by the next CLI that dials.
+// A starved daemon is not a hung one: on a busy host the stall bounds stretch with the CPU busy
+// percent, so a runtime stall of 18-45 s on a saturated 15-core Mac (2026-12-06) is waited out,
+// not replaced by the next CLI that dials.
 #[test]
-fn stall_bounds_stretch_with_load_per_core() {
-    // Idle or unreadable: the stated bounds.
-    assert_eq!(Bounds::for_load(None, 15), Bounds::DEFAULT);
-    assert_eq!(Bounds::for_load(Some(3.0), 15), Bounds::DEFAULT);
-    assert_eq!(Bounds::for_load(Some(f64::NAN), 15), Bounds::DEFAULT);
-    assert_eq!(Bounds::for_load(Some(50.0), 0).serving, SERVING_STALL.mul_f64(MAX_STRETCH));
-    // Two runnable threads per core: twice the bounds, the probe unchanged.
-    let b = Bounds::for_load(Some(30.0), 15);
-    assert_eq!(b.serving, S(30));
-    assert_eq!(b.starting, S(240));
+fn stall_bounds_stretch_with_cpu_busy_percent() {
+    // Idle, under the overload line or unread: the stated bounds.
+    assert_eq!(Bounds::for_cpu(None), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_cpu(Some(20.0)), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_cpu(Some(90.0)), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_cpu(Some(f64::NAN)), Bounds::DEFAULT);
+    // Halfway between the line and 100%: 4.5 times the bounds, the probe unchanged.
+    let b = Bounds::for_cpu(Some(95.0));
+    assert_eq!(b.serving, SERVING_STALL.mul_f64(4.5));
+    assert_eq!(b.starting, STARTING_STALL.mul_f64(4.5).min(MAX_STARTING_STALL));
     assert_eq!(b.probe, PROBE_BOUND);
-    // Load 290 on 15 cores: stretched to the cap.
-    let b = Bounds::for_load(Some(290.0), 15);
+    // Saturated: stretched to the cap.
+    let b = Bounds::for_cpu(Some(100.0));
     assert_eq!(b.serving, S(120));
     assert_eq!(b.starting, MAX_STARTING_STALL);
     // Its measured stalls (p50 18 s, max 45 s) no longer read as hung; a 29-minute one still does.
@@ -253,18 +253,14 @@ fn a_bundle_daemon_run_through_the_acpmux_symlink_is_acpmux() {
     assert!(!is_acpmux_exe_of(Path::new("/bin/sleep"), [started_as, resolved]));
 }
 
-// The idle census's 3 s budget stretches with the load: a 15-core Mac at load ~195
+// The idle census's 3 s budget stretches with the CPU busy percent: a saturated 15-core Mac
 // (2026-12-07) took 1.8-2.6 s for `ps -axo` alone, so every idle pass missed a fixed 3 s and 532
 // of 2,000 idle refusals were "not known".
 #[test]
 fn the_census_budget_stretches_with_the_load_and_stops_at_the_cap() {
-    assert_eq!(stretched(S(3), None, 15), S(3), "an unreadable load: the base");
-    assert_eq!(
-        stretched(S(3), Some(4.0), 15),
-        S(3),
-        "under one runnable thread per core: the base"
-    );
-    assert_eq!(stretched(S(3), Some(45.0), 15), S(9));
-    assert_eq!(stretched(S(3), Some(195.0), 15), S(24), "at most 8x");
-    assert_eq!(stretched(S(3), Some(f64::NAN), 15), S(3));
+    assert_eq!(stretched(S(3), None), S(3), "an unread CPU: the base");
+    assert_eq!(stretched(S(3), Some(40.0)), S(3), "under the overload line: the base");
+    assert_eq!(stretched(S(3), Some(95.0)).as_millis(), 13_500);
+    assert_eq!(stretched(S(3), Some(100.0)), S(24), "at most 8x");
+    assert_eq!(stretched(S(3), Some(f64::NAN)), S(3));
 }

@@ -359,13 +359,16 @@ final class PollCardView: UIView {
 extension MessageCell {
     func configurePoll(model: MessageRowModel, layout: MessageCellLayout) {
         guard let pollModel = model.poll, let pollLayout = layout.poll else {
+            // A cell that never showed a poll has no poll views to hide.
+            guard hasPollViews else { return }
             pollCard.isHidden = true
             addChoiceButton.isHidden = true
             pollFailedLabel.isHidden = true
             return
         }
-        if pollCard.superview == nil {
-            shiftable.insertSubview(pollCard, belowSubview: reactionBadge)
+        if !hasPollViews {
+            hasPollViews = true
+            insertBehindBadge(pollCard)
             addChoiceButton.titleLabel?.font = PollStyle.stampFont
             addChoiceButton.setTitleColor(PollStyle.accent, for: .normal)
             addChoiceButton.setImage(UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)), for: .normal)
@@ -422,7 +425,14 @@ extension ConversationViewController {
     func presentPollComposer() {
         let composer = PollComposerViewController { [weak self] question, choices in
             guard let self else { return }
-            let send = { [weak self] in _ = self?.store.sendPoll(question: question, choices: choices) }
+            let send = { [weak self] in
+                guard let self else { return }
+                if let refusal = self.store.sendRefusal(mediaBytes: 0) {
+                    self.onSendRefused?(refusal)
+                } else {
+                    _ = self.store.sendPoll(question: question, choices: choices)
+                }
+            }
             if self.sendGateAllows(retry: send) { send() }
         }
         let nav = UINavigationController(rootViewController: composer)

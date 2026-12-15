@@ -197,6 +197,23 @@ fn a_refusal_names_whose_credential_it_is() {
     assert_eq!(credential_of("Invalid API key · Fix external API key"), Credential::ApiKey);
     // Claude Code's own sign-in, though its words name a key: /login renews it.
     assert_eq!(credential_of("Invalid API key · Please run /login"), Credential::Login);
+    // Kiro's refusal names its key variable as one way, its own login as the other: Sign In
+    // (`kiro-cli login`), never Replace key (Kiro CLI 3.9.0, 2026-12-14).
+    assert_eq!(
+        credential_of(
+            "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or \
+             run `kiro-cli login` first. Then reconnect to start the Kiro agent."
+        ),
+        Credential::Login
+    );
+    // Cursor's: "Please run 'agent login' first".
+    assert_eq!(
+        credential_of(
+            "Authentication required. Please run 'agent login' first, then call authenticate() \
+             with methodId 'cursor_login'."
+        ),
+        Credential::Login
+    );
 
     let out = facts(
         None,
@@ -311,6 +328,23 @@ fn a_chat_in_its_own_account_home_signs_in_there() {
         route_account::login_command(Some("codex login".into()), None),
         Some("codex login".into())
     );
+}
+
+#[test]
+fn copilot_login_clears_only_a_prior_sign_out_in_its_own_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([("COPILOT_HOME".into(), tmp.path().display().to_string())]);
+    let config = tmp.path().join("config.json");
+    for family in ["copilot", "github-copilot-cli"] {
+        let changed =
+            |after, state| credential_file_changed(family, &env, None, after, state, None);
+        std::fs::write(&config, r#"{"lastLoggedInUser":{}}"#).unwrap();
+        assert_eq!(changed(1, State::SignedOut), None);
+        std::fs::write(&config, r#"{"loggedInUsers":[{"login":"alice"}]}"#).unwrap();
+        let at = changed(1, State::SignedOut).unwrap();
+        assert_eq!(changed(at, State::SignedOut), None);
+        assert_eq!(changed(1, State::Expired), None);
+    }
 }
 
 #[test]

@@ -257,6 +257,48 @@ impl Store {
         out.sort_unstable();
         Ok(out)
     }
+
+    /// Removes every chunk no manifest in the store names whose file is older than `before`,
+    /// and returns what went. A seal names the open tail's chunks and the next names new ones
+    /// in their place, so without this the store keeps every tail it ever sealed. Nothing goes
+    /// when a manifest cannot be read (its chunks cannot be told apart). The grace `before`
+    /// leaves keeps a chunk a reader that loaded an older manifest may still ask for, and one a
+    /// receive wrote before its manifest.
+    pub fn sweep_unnamed(&self, before: std::time::SystemTime) -> Result<Swept> {
+        let mut named = std::collections::HashSet::new();
+        if let Ok(manifests) = fs::read_dir(self.root.join("sessions")) {
+            for entry in manifests {
+                let path = entry?.path();
+                if path.extension().is_none_or(|e| e != "json") {
+                    continue;
+                }
+                let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let manifest = crate::Manifest::parse(&bytes)
+                    .map_err(|e| format!("{}: {e}; nothing swept", path.display()))?;
+                named.extend(manifest.chunk_ids()?);
+            }
+        }
+        let mut swept = Swept::default();
+        for id in self.ids()? {
+            if named.contains(&id) {
+                continue;
+            }
+            let path = self.chunk_path(&id);
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            if meta.modified().is_ok_and(|m| m < before) && fs::remove_file(&path).is_ok() {
+                swept.chunks += 1;
+                swept.bytes += meta.len();
+            }
+        }
+        Ok(swept)
+    }
+}
+
+/// What [`Store::sweep_unnamed`] removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub chunks: u64,
+    pub bytes: u64,
 }
 
 /// Writes `bytes` beside `path` and renames the file into place, so a reader sees the old file or

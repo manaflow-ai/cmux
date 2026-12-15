@@ -823,6 +823,9 @@ fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTr
         | WorkspaceRequest::ListProcesses
         | WorkspaceRequest::SnapshotProcessTerminal { .. } => RpcTrafficClass::Bulk,
         WorkspaceRequest::Capabilities
+        | WorkspaceRequest::ApiList {}
+        | WorkspaceRequest::ApiDescribe { .. }
+        | WorkspaceRequest::ApiLlms {}
         | WorkspaceRequest::OpenWorkspace { .. }
         | WorkspaceRequest::ListWorkspaces
         | WorkspaceRequest::Stat { .. }

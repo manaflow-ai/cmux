@@ -164,6 +164,146 @@
             }
           ]
         },
+        "appearance": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "appearance.mode"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "sidebar": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "sidebar.side"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "tabs": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "tabs.barPosition"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "chat": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "agentPane.display.layout.composer"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "terminal": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "terminal.fontFamily"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "editor": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "editor.fontFamily"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "browser": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "browser.toolbarButtons"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "notifications": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "notifications.delivery.permissionRequest"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "agents": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "agentPane.newChatsIn"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "keyboard": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "app.keyStyle"
+              ],
+              "wait": 3
+            }
+          ]
+        },
         "extensions": {
           "steps": [
             {
@@ -191,7 +331,9 @@
       "paths": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings"
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings",
+        "webviews/src/pages/settings",
+        "schemas/settings"
       ],
       "gallery": [
         "density-overlay",
@@ -525,6 +667,75 @@
       ]
     },
     {
+      "id": "browser-toolbar-buttons",
+      "title": "A browser tab with every Toolbar Buttons switch on (Settings > Browser > Toolbar Buttons)",
+      "steps": [
+        {
+          "cmux": [
+            "settings",
+            "set",
+            "browser.toolbarButtons",
+            "[\"media\",\"favorites\",\"downloads\",\"devTools\",\"profile\"]"
+          ],
+          "wait": 1
+        },
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-browser",
+            "--url",
+            "https://example.com"
+          ],
+          "wait": 4
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButton.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButtonsView.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserToolbarButtonsSetting.swift"
+      ]
+    },
+    {
+      "id": "browser-right-no-url",
+      "title": "A workspace where `cmux browser right snapshot` (a verb with no URL) ran: before cmux#79007 it opened a blank tab, after it opens nothing",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "browser",
+            "right",
+            "snapshot"
+          ],
+          "wait": 3
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserPageRequests.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserTabService.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Browser/BrowserPageService+Right.swift",
+        "cmux-tui/crates/cmux-tui/src/cli/app/right.rs"
+      ]
+    },
+    {
       "id": "palette",
       "title": "Command palette over a terminal workspace",
       "steps": [
@@ -726,49 +937,27 @@
     {
       "id": "split",
       "title": "A workspace split into panes",
-      "steps": [
-        {
-          "cmux": [
-            "workspace",
-            "new",
-            "--focus",
-            "--name",
-            "Split"
-          ],
-          "wait": 1.5
-        }
-      ],
       "default_variant": "right",
       "variants": {
         "right": {
           "steps": [
             {
-              "cmux": [
-                "action",
-                "run",
-                "splitRight"
-              ],
-              "wait": 1.5
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right"]
+              },
+              "wait": 0
             }
           ]
         },
         "grid": {
           "steps": [
             {
-              "cmux": [
-                "action",
-                "run",
-                "splitRight"
-              ],
-              "wait": 1
-            },
-            {
-              "cmux": [
-                "action",
-                "run",
-                "splitDown"
-              ],
-              "wait": 1.5
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right", "down"]
+              },
+              "wait": 0
             }
           ]
         }
@@ -787,14 +976,10 @@
       "title": "A terminal workspace",
       "steps": [
         {
-          "cmux": [
-            "workspace",
-            "new",
-            "--focus",
-            "--name",
-            "Shell"
-          ],
-          "wait": 2
+          "terminal_workspace": {
+            "name": "Shell"
+          },
+          "wait": 0
         }
       ],
       "paths": [
