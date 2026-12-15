@@ -35,6 +35,11 @@ public final class RemoteLayerPaneView: NSView {
     /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
     /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
+    /// With prediction on (`debug.remote_layer`), in a live resize the helper gets the size the pane will have at the
+    /// vsync, a step early.
+    let sizePredictor = RemoteLayerLiveSizePredictor()
+    /// Each resize step and picture, when on (`debug.remote_layer {op: "resize_log"}`).
+    let resizeLog = RemoteLayerResizeLog()
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
     /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
@@ -143,7 +148,9 @@ public final class RemoteLayerPaneView: NSView {
     var pictureOpacity: Float? { remote?.opacity }
 
     /// The helper drew a picture of this size (for fenced resize `fence`, if any), on a canvas of this height, if any.
-    func pictureResized(width: Double, height: Double, fence: UInt64?, canvasHeight: Double?) {
+    func pictureResized(width: Double, height: Double, fence: UInt64?, canvasHeight: Double?, committed: UInt64? = nil) {
+        resizeLog.add(["k": "resized", "t": DispatchTime.now().uptimeNanoseconds, "committed": committed ?? 0, "w": width, "h": height,
+                       "fence": fence ?? 0])
         if canvasHeight != self.canvasHeight {
             self.canvasHeight = canvasHeight
             CATransaction.begin()
@@ -242,18 +249,46 @@ public final class RemoteLayerPaneView: NSView {
         sizePacer.offer(geometry)
     }
 
-    /// Sends `geometry` to the helper (now, or at a refresh of a live resize: ``RemoteLayerLiveSizePacer``).
-    private func sendGeometry(_ geometry: RemoteLayerMessage.Geometry) {
-        guard geometry != lastGeometry else { return }
+    /// Sends `geometry` to the helper (now, or at a refresh of a live resize: ``RemoteLayerLiveSizePacer``). In a live
+    /// resize with prediction on, the size the pane will have at the vsync instead (``RemoteLayerLiveSizePredictor``).
+    private func sendGeometry(_ actual: RemoteLayerMessage.Geometry, predicting: Bool = true) {
+        let screen = window?.screen
+        let now = DispatchTime.now().uptimeNanoseconds
+        let period = screen?.displayUpdateGranularity ?? 0
+        // The helper draws a new size in step by the vsync this frame of cmux's makes.
+        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: now, last: screen?.lastDisplayUpdateTimestamp ?? 0, period: period)
+        let live = inLiveResize
+        var geometry = actual
+        var fenced = !live
+        var ahead = 0
+        if predicting, live, sizePredictor.predicts {
+            let nanos = UInt64(max(period > 0.002 ? period : 1.0 / 60, 0) * 1e9)
+            guard let plan = sizePredictor.plan(actual, sent: lastGeometry, now: now, deadline: deadline, period: nanos) else {
+                logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
+                return
+            }
+            geometry = plan.geometry
+            ahead = plan.ahead
+            if plan.correction, sizePredictor.fencesCorrections { fenced = true }
+        }
+        guard geometry != lastGeometry else {
+            logStep(actual, sent: nil, now: now, deadline: deadline, live: live, ahead: 0)
+            return
+        }
+        logStep(actual, sent: geometry, now: now, deadline: deadline, live: live, ahead: ahead)
         let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
         let root = root
-        // The helper draws a new size in step by the vsync this frame of cmux's makes.
-        let screen = window?.screen
-        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: DispatchTime.now().uptimeNanoseconds, last: screen?.lastDisplayUpdateTimestamp ?? 0,
-                                                           period: screen?.displayUpdateGranularity ?? 0)
-        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: !fenced,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+    }
+
+    private func logStep(_ actual: RemoteLayerMessage.Geometry, sent: RemoteLayerMessage.Geometry?, now: UInt64, deadline: UInt64, live: Bool,
+                         ahead: Int) {
+        resizeLog.add(["k": "step", "t": now, "deadline": deadline, "live": live, "w": actual.width, "h": actual.height,
+                       "x": actual.screenX, "top": actual.screenY + actual.height, "win_w": window?.frame.width ?? 0,
+                       "win_h": window?.frame.height ?? 0, "sent_w": sent?.width ?? 0, "sent_h": sent?.height ?? 0, "ahead": ahead,
+                       "vsync_last": window?.screen?.lastDisplayUpdateTimestamp ?? 0])
     }
 
     func reportActivation() {
@@ -279,6 +314,10 @@ public final class RemoteLayerPaneView: NSView {
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         sizePacer.flush()
+        // A predicted size the drag never reached: the pane's own goes now.
+        sizePredictor.ended()
+        resizeLog.add(["k": "end", "t": DispatchTime.now().uptimeNanoseconds])
+        if let seenGeometry, seenGeometry != lastGeometry, sizePacer.held == nil { sendGeometry(seenGeometry, predicting: false) }
     }
 
     public override func viewDidMoveToWindow() {

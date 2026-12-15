@@ -307,7 +307,8 @@ public final class RemoteLayerPaneSession {
             if phase == .notResponding { set(contextID == 0 ? .starting : .running) }
         case .resized(let resized):
             resizing.resized(resized)
-            view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence, canvasHeight: resized.canvasHeight)
+            view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence, canvasHeight: resized.canvasHeight,
+                               committed: resized.committed)
         case .fenceReleased(let released): view.fenceReleased(released.fence)
         case .cursor(let cursor): view.applyCursor(cursor)
         case .textState(let state): view.textState = state

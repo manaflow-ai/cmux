@@ -134,8 +134,9 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing}`. The
-    /// reply is the tab's state with the pane's `screen_rect`.
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing,
+    /// live_predict, predict_fence, predict_lead_ms, predict_margin_ms, predict_max_ahead}`, `resize_log {on}`. The reply
+    /// is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -168,6 +169,19 @@ public final class RemoteLayerPanes {
             if let paces = params["live_pacing"] as? Bool { session.view.sizePacer.pacesLiveResize = paces }
             // The helper's time to draw each size in step; 0: a frame of the pane's screen.
             if let budget = (params["budget_ms"] as? NSNumber)?.doubleValue { session.resizing.budget = budget > 0 ? .milliseconds(budget) : nil }
+            // true: in a live resize the helper gets the size the pane will have at the vsync (RemoteLayerLiveSizePredictor).
+            let predictor = session.view.sizePredictor
+            if let predicts = params["live_predict"] as? Bool { predictor.predicts = predicts }
+            if let fences = params["predict_fence"] as? Bool { predictor.fencesCorrections = fences }
+            if let lead = (params["predict_lead_ms"] as? NSNumber)?.doubleValue { predictor.lead = UInt64(max(lead, 0) * 1e6) }
+            if let margin = (params["predict_margin_ms"] as? NSNumber)?.doubleValue { predictor.commitMargin = UInt64(max(margin, 0) * 1e6) }
+            if let ahead = (params["predict_max_ahead"] as? NSNumber)?.intValue { predictor.maxAhead = max(ahead, 0) }
+        case "resize_log":
+            // Each resize step and picture since the last call (and recording on or off with `on`).
+            let log = session.view.resizeLog
+            let entries = log.take()
+            if let on = params["on"] as? Bool { log.records = on }
+            return ["entries": entries, "recording": log.records]
         case "sweep":
             let seconds = (params["seconds"] as? NSNumber)?.doubleValue ?? 6, period = (params["period"] as? NSNumber)?.doubleValue ?? 2
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }
