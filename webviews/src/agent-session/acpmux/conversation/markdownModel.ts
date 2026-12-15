@@ -40,10 +40,10 @@ function interruptsParagraph(line: string): boolean {
 }
 
 /// A table's delimiter row (`|---|---|`, `| :-- | --: |`, `---|---`).
-const TABLE_DELIMITER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+export const TABLE_DELIMITER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 /// A table row's cells. An escaped pipe (`\|`) is a literal one inside its cell, not a column break.
-function tableCells(line: string): string[] {
+export function tableCells(line: string): string[] {
   return line
     .trim()
     .replace(/^\|/, "")
