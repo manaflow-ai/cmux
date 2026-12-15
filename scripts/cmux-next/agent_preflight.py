@@ -877,7 +877,10 @@ def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[
 
     linter = scripts_root / "scripts" / "lint-xcstrings.py"
     if not diagnostics and linter.is_file():
-        code, out, err = _run([sys.executable, "-I", str(linter), *files], cwd=repo, timeout=10.0)
+        args = [sys.executable, "-I", str(linter)]
+        for path in files:
+            args.extend(("--catalog", path))
+        code, out, err = _run(args, cwd=repo, timeout=10.0)
         if code != 0:
             msg = next((ln.strip() for ln in (out + "\n" + err).splitlines() if ln.strip()), "lint-xcstrings.py failed")
             diagnostics.append({
