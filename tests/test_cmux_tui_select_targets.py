@@ -112,7 +112,7 @@ class SelectTargets(unittest.TestCase):
         # LIVE_POOL_RUNNER: a repo variable naming a label with no runner held the channel 61 min (2026-12-11).
         given = re.search(r"\n      linux_fat_runner: (.*)\n", CHANNEL.read_text()).group(1)
         self.assertIn("fromJSON(vars.RUNNER_POOLS)._dead", given)
-        self.assertIn("|| fromJSON(vars.RUNNER_POOLS).linux_16", given)
+        self.assertNotIn("fromJSON(vars.RUNNER_POOLS).linux_16", given)
         self.assertIn("cmux-need-build-l'", given)
 
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
