@@ -10,7 +10,8 @@ import Testing
 /// Delete Space… on the only space (Leo, 2026-11-02: "what happens if you delete your one and only space???"). The
 /// daemon keeps the Default space, so the last space is never deleted, but the space menu offered Delete Space…
 /// enabled and only refused after the click. It is now dimmed with its reason ("This is your only space"), and the
-/// palette, CLI and MCP refuse with the same reason before the confirmation and without sending anything.
+/// CLI and MCP refuse with the same reason before the confirmation and without sending anything. The palette lists no
+/// row that cannot run here (#45571, Leo 2026-11-17: "just... stop showijg the toggle on gui"), so it shows none there.
 /// The handler no longer checks the Default space itself, so the second test also holds the Default refusal.
 @MainActor @Suite(.serialized) struct SpaceDeleteOnlySpaceTests {
     /// A local daemon whose spaces are `profiles`; the count of commands sent to it.
@@ -67,10 +68,8 @@ import Testing
         #expect((row.target as? any NSMenuItemValidation)?.validateMenuItem(row) == false,
                 "Delete Space… is enabled on the only space")
 
-        let paletteRow = try #require(RegistryPaletteProvider(registry: registry).makeItems().first { $0.actionID == "space.delete" },
-                                      "the palette has no Delete Space… row")
-        #expect(!paletteRow.isEnabled, "Delete Space… is enabled without a target on the only space")
-        #expect(paletteRow.subtitle == RefusalStrings.onlySpaceCannotBeDeleted)
+        #expect(!RegistryPaletteProvider(registry: registry).makeItems().contains { $0.actionID == "space.delete" },
+                "the palette lists Delete Space… on the only space, where it cannot run")
     }
 
     @Test func otherSpacesStayDeletableAndDefaultSaysWhy() throws {
@@ -98,10 +97,8 @@ import Testing
                 "Delete Space… is disabled on a deletable non-Default space")
 
         let palette = RegistryPaletteProvider(registry: registry)
-        let paletteRow = try #require(palette.makeItems().first { $0.actionID == "space.delete" },
-                                      "the palette has no Delete Space… row")
-        #expect(!paletteRow.isEnabled, "Delete Space… is enabled for the active Default space")
-        #expect(paletteRow.subtitle == RefusalStrings.defaultSpaceCannotBeDeleted)
+        #expect(!palette.makeItems().contains { $0.actionID == "space.delete" },
+                "the palette lists Delete Space… for the active Default space, where it cannot run")
 
         let state = services.windows.state(for: "work-window")
         let controller = WindowController(state: state, services: services, frame: nil)
