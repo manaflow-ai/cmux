@@ -39,16 +39,18 @@ struct SidebarLaunchDebugTunablesTests {
         """
         try Data(payload.utf8).write(to: file)
 
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        let environment = AppEnvironment.current([:])
         let read = try #require(await DebugSettingsService.startLaunchRead(
-            launch: services.environment.launch,
+            launch: environment.launch,
             environment: [DebugSettingsService.fileOverrideKey: file.path],
             devTools: true
         ).value)
 
         // Isolated store so this test never mutates `TunableStore.shared` or leaks a writer to a temp file.
         let store = TunableStore()
-        services.debugSettings.start(launch: read, store: store, applyProcessSideEffects: false)
+        let preparedURL = DebugSettingsService.prepareLaunch(read, store: store, applyProcessSideEffects: false)
+        #expect(preparedURL == file)
+        #expect(store.isActive)
 
         // Synchronous check in the launch turn, before any window paints:
         #expect(SidebarTunables.workspacesAsTabs.value(in: store) == true,
@@ -67,9 +69,20 @@ struct SidebarLaunchDebugTunablesTests {
         } onChange: {
             mutations.wrappingAdd(1, ordering: .relaxed)
         }
+        let services = AppServices(environment: environment)
+        services.debugSettings.start(preparedFileURL: preparedURL)
+        #expect(services.debugSettings.fileURL == file)
         for _ in 0..<20 { await Task.yield() }
         #expect(mutations.load(ordering: .relaxed) == 0,
                 "a late tunable load mutated observers after the first frame")
+    }
+
+    @Test func disabledDebugSettingsLeaveStoreInactive() async {
+        let store = TunableStore()
+        let read = await DebugSettingsService.startLaunchRead(launch: AppEnvironment.current([:]).launch, devTools: false).value
+        let preparedURL = DebugSettingsService.prepareLaunch(read, store: store, applyProcessSideEffects: false)
+        #expect(preparedURL == nil)
+        #expect(!store.isActive)
     }
 
     @Test func followTopItemsWritesNavItemsSynchronouslyBeforeFirstFrame() {

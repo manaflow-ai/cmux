@@ -7,13 +7,15 @@ init event), then per step model_s (the model's think before the call), screensh
 its settle wait), settle_s (the server's own state.waited_ms), encode_s (only when the
 server reports one; null otherwise), and final_s (the last tool result to the agent's
 final event, its answer complete, plus the check; the agent's exit when it reports none). The step sums are written next to the per-step list, so a
-summary adds the same fields across trials.
+summary adds the same fields across trials. Per-call sums can overlap; the
+observed tool_busy_s is the union of timed intervals, with explicit coverage.
 
 fail_cause() names one cause per failed trial, so a run's fails bucket by cause.
 """
 
 from __future__ import annotations
 
+import math
 import re
 
 from . import metrics
@@ -44,10 +46,46 @@ def _encode_ms(c: dict) -> float | None:
     return None
 
 
+def _tool_clock(calls: list[dict]) -> tuple[dict, float | None]:
+    """Union observed call intervals; concurrent durations are not additive.
+
+    Partial coverage measures only the observed intervals (a lower bound).
+    The overlap is extra call-seconds, not a duration of concurrent execution.
+    """
+    intervals = []
+    for call in calls:
+        start, duration = call.get("t_use"), call.get("latency_s")
+        if (type(start) not in (int, float) or type(duration) not in (int, float)
+                or not math.isfinite(start) or not math.isfinite(duration)
+                or start < 0 or duration < 0):
+            continue
+        end = start + duration
+        if math.isfinite(end):
+            intervals.append((start, end))
+
+    coverage = {"tool_timed_calls": len(intervals), "tool_call_count": len(calls)}
+    if not intervals:
+        value = None if calls else 0.0
+        return {**coverage, "tool_busy_s": value, "tool_overlap_s": value}, None
+
+    intervals.sort()
+    start, end = intervals[0]
+    busy = 0.0
+    for next_start, next_end in intervals[1:]:
+        if next_start <= end:
+            end = max(end, next_end)
+        else:
+            busy += end - start
+            start, end = next_start, next_end
+    busy += end - start
+    service = math.fsum(b - a for a, b in intervals)
+    return {**coverage, "tool_busy_s": _r(busy), "tool_overlap_s": _r(service - busy)}, end
+
+
 def waterfall(calls: list[dict], meta: dict, reset_s: float | None, check_s: float | None) -> dict:
     t_init = meta.get("t_init") or 0.0
     steps = []
-    last_result = None
+    clock, last_result = _tool_clock(calls)
     for c in calls:
         name = metrics.base_name(c.get("name", ""))
         lat = c.get("latency_s")
@@ -61,17 +99,15 @@ def waterfall(calls: list[dict], meta: dict, reset_s: float | None, check_s: flo
         steps.append({"tool": name, "model_s": _r(c.get("think_s")),
                       "screenshot_s": _r(rest) if look else 0.0, "encode_s": _r(enc_s),
                       "action_s": 0.0 if look else _r(rest), "settle_s": _r(settle if lat is not None else None)})
-        if c.get("t_use") is not None and lat is not None:
-            last_result = c["t_use"] + lat
     agent_wall = meta.get("t_result", meta.get("agent_wall_s"))
     end = last_result if last_result is not None else t_init
-    final = None if agent_wall is None else agent_wall - end + (check_s or 0.0)
+    final = None if agent_wall is None or clock["tool_timed_calls"] != len(calls) else agent_wall - end + (check_s or 0.0)
 
     def total(k):
         vals = [s[k] for s in steps if s[k] is not None]
         return round(sum(vals), 3) if vals else (0.0 if not steps else None)
 
-    return {"startup_s": _r((reset_s or 0.0) + t_init), "model_s": total("model_s"),
+    return {**clock, "startup_s": _r((reset_s or 0.0) + t_init), "model_s": total("model_s"),
             "screenshot_s": total("screenshot_s"), "encode_s": total("encode_s"),
             "action_s": total("action_s"), "settle_s": total("settle_s"), "final_s": _r(final),
             "check_s": _r(check_s), "step_waterfall": steps}

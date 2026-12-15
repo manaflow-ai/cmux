@@ -47,6 +47,7 @@ use crate::pairing::{DeviceTrust, MacIdentity};
 pub const DOMAIN: &str = "cmux-mobile-reply-v1";
 /// The longest a reply stays valid, in seconds.
 pub const MAX_LIFETIME: u64 = 600;
+const SEND_LIFETIME: u64 = 86_400;
 /// How far ahead of this Mac's clock a phone's clock may run (`expiresAt`).
 pub const CLOCK_SKEW: u64 = 60;
 /// The domain of an ack signature.
@@ -139,6 +140,7 @@ pub struct Reply {
     pub option_id: Option<String>,
     pub answers: Option<Value>,
     pub text: Option<String>,
+    pub steer: bool,
     /// The acpmux `_meta` the phone signed after Face ID (an Allow or answers).
     pub approval: Option<Value>,
     pub nonce: String,
@@ -351,9 +353,11 @@ pub fn check(
     // 4. Not expired, and never valid for long.
     let issued = object.get("issuedAt").and_then(Value::as_u64).ok_or(Rejection::Expired)?;
     let expires = object.get("expiresAt").and_then(Value::as_u64).ok_or(Rejection::Expired)?;
+    let lifetime =
+        if object.get("kind").and_then(Value::as_str) == Some("send") { SEND_LIFETIME } else { MAX_LIFETIME };
     if expires <= now
-        || expires > issued.saturating_add(MAX_LIFETIME)
-        || expires > now + MAX_LIFETIME + CLOCK_SKEW
+        || expires > issued.saturating_add(lifetime)
+        || expires > now.saturating_add(lifetime + CLOCK_SKEW)
     {
         return Err(Rejection::Expired);
     }
@@ -408,6 +412,15 @@ fn parse(object: &Map<String, Value>, item: &MailboxItem, expires: u64) -> Resul
     let option_id = action_object.get("optionId").and_then(Value::as_str).map(str::to_owned);
     let answers = action_object.get("answers").filter(|a| !a.is_null()).cloned();
     let text = action_object.get("text").and_then(Value::as_str).map(str::to_owned);
+    let steer = if kind == "send" {
+        match action_object.get("steer") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(value)) => *value,
+            _ => return Err("send needs a boolean steer".into()),
+        }
+    } else {
+        true
+    };
     let approval = object.get("approval").filter(|a| !a.is_null()).cloned();
     let needs = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("{kind} needs {what}")) };
     match kind.as_str() {
@@ -421,7 +434,7 @@ fn parse(object: &Map<String, Value>, item: &MailboxItem, expires: u64) -> Resul
             needs(option_id.is_some() || action == ActionKind::Deny, "an option id")?;
             needs(action != ActionKind::Answers || answers.is_some(), "answers")?;
         }
-        "completed" | "failed" => {
+        "completed" | "failed" | "send" => {
             needs(target.session_id.is_some(), "a session")?;
             needs(action == ActionKind::Text, "text")?;
         }
@@ -454,6 +467,7 @@ fn parse(object: &Map<String, Value>, item: &MailboxItem, expires: u64) -> Resul
         option_id,
         answers,
         text,
+        steer,
         approval,
         nonce: nonce.to_owned(),
         expires_at: expires,
@@ -764,9 +778,37 @@ mod tests {
     }
 
     #[test]
+    fn only_chat_sends_can_live_for_a_day_from_the_tap() {
+        let mut send = text_reply("chat-1");
+        send["expiresAt"] = json!(NOW - 10 + SEND_LIFETIME);
+        let check_send = |value| checked(&sealed(value, &phone_signer()), &SpentReplies::memory());
+        assert_eq!(check_send(send.clone()), Err(Rejection::Expired));
+        send["kind"] = json!("send");
+        assert!(check_send(send.clone()).unwrap().steer);
+        send["action"]["steer"] = Value::Null;
+        assert!(check_send(send.clone()).unwrap().steer);
+        send["action"]["steer"] = json!(false);
+        assert!(!check_send(send.clone()).unwrap().steer);
+        send["expiresAt"] = json!(NOW - 9 + SEND_LIFETIME);
+        assert_eq!(check_send(send), Err(Rejection::Expired));
+    }
+
+    #[test]
     fn a_reply_must_name_what_its_kind_needs() {
         let spent = SpentReplies::memory();
         let cases = [
+            (
+                json!({"kind": "send", "target": {"sessionId": "s1"}, "action": {"type": "text", "text": "hi", "steer": false}}),
+                true,
+            ),
+            (
+                json!({"kind": "send", "target": {"sessionId": "s1"}, "action": {"type": "text", "text": "hi", "steer": 1}}),
+                false,
+            ),
+            (
+                json!({"kind": "send", "target": {}, "action": {"type": "text", "text": "hi", "steer": true}}),
+                false,
+            ),
             (
                 json!({"kind": "permission", "target": {"sessionId": "s1"}, "action": {"type": "deny", "optionId": "no"}}),
                 false,

@@ -8,9 +8,6 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
-#if canImport(CmuxMobileLinkFFI)
-import CmuxMobileLinkFFI
-#endif
 import Foundation
 import Observation
 import OSLog
@@ -29,7 +26,6 @@ private let presenceLog = Logger(subsystem: "dev.cmux.mobile", category: "presen
 @MainActor
 @Observable
 public final class LiveCoordinator {
-    static let defaultHeldPromptWindow: Duration = .seconds(10)
     public internal(set) var banner: ConnectionBannerState?
     public private(set) var registeredTeamID: String?
     public private(set) var presenceConnected = false
@@ -275,6 +271,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var chiefLive = false
     /// The Mac whose link Chief runs on.
     @ObservationIgnored var chiefMacID: String?
+    /// The Mac Chief belongs to (``chiefHome()``): its link carries Chief while it is up, and its
+    /// conversation as this phone keeps it shows while it is not.
+    @ObservationIgnored public internal(set) var chiefHomeID: String?
     /// The link Chief runs (or is starting) on.
     @ObservationIgnored var chiefLink: ObjectIdentifier?
     /// A `startChief` is opening the channel (Try Again does not start a second one).
@@ -1055,8 +1054,32 @@ public final class LiveCoordinator {
                                       linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
+        let focus = focusedMacID, home = chiefHomeID
         setFocus(next?.id)
+        // A pick that left the focus where it was (the picked Mac already had it) still moves Chief.
+        // Nothing else here touches Chief: with the same Mac as before, its link's serving opens it.
+        if focusedMacID == focus, chiefHome() != home { chiefFollowsFocus() }
         applyLinks()
+    }
+
+    /// The Mac Chief belongs to now (``LinkMachine/chiefMac(current:picked:focused:listed:)``): the
+    /// one the person picked for this team, else the one it is on, else the focused one.
+    func chiefHome() -> String? {
+        guard let team = store.activeTeam, registeredTeamID == team.id else {
+            // The team's Macs are not read yet: Chief stays where it is, or takes the focus.
+            if chiefHomeID == nil { chiefHomeID = focusedMacID }
+            return chiefHomeID
+        }
+        chiefHomeID = LinkMachine.chiefMac(
+            current: chiefHomeID, picked: UserDefaults.standard.string(forKey: "cmuxMobile.live.mac.\(team.id)"),
+            focused: focusedMacID, listed: Set(listedMacs(team).map(\.id)))
+        return chiefHomeID
+    }
+
+    /// The name of a listed Mac, for a Mac this phone holds no session for.
+    func listedMacName(_ id: String) -> String? {
+        guard let team = store.activeTeam else { return nil }
+        return listedMacs(team).first { $0.id == id }?.name
     }
 
     /// The Macs the phone focuses and the screens list: the owner's own, each
@@ -1112,7 +1135,10 @@ public final class LiveCoordinator {
         let macs = dialable ?? dialableMacs(team)
         let now = instants.now()
         // nil (Workspaces, the Feed): every listed Mac.
-        let showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        var showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        // Chief's Mac is on screen in the Chief tab whatever the focus is: its link is kept (and
+        // dialed again when it is back), so Chief returns with it.
+        if let home = chiefHomeID { showing.insert(home) }
         for id in showing { lastShown[id] = now }
         // A live link that presence briefly calls offline (a signaling reset) ranks as online:
         // the cap never closes it for that.
@@ -1175,10 +1201,13 @@ public final class LiveCoordinator {
             self?.catalogCache?.save(catalog, account: account, mac: macID)
         }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
-        session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
-        #if canImport(CmuxMobileLinkFFI)
         session.acpmux.heldSendMailbox = self
-        #endif
+        session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
+        // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a
+        // tab the Mac closed does (the chat's page goes back and says so).
+        session.acpmux.onChatGone = { [weak self] sessionID, nothingShown in
+            if nothingShown { self?.closeTabs(ofGoneChat: sessionID, macID: macID) }
+        }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -1186,6 +1215,17 @@ public final class LiveCoordinator {
             session.terminals = parked.filter { $0.session != nil }
         }
         return session
+    }
+
+    /// Closes every tab of `macID` bound to a chat its Mac said is gone (``AcpmuxHub/onChatGone``).
+    /// The Mac's next list leaves them out, which is how a chat's page learns its tab closed.
+    func closeTabs(ofGoneChat sessionID: String, macID: String) {
+        guard let session = sessions[macID], let tree = session.tree else { return }
+        for workspace in tree.workspaces {
+            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
+                Task { try? await session.creation.closeTab(tab, in: workspace) }
+            }
+        }
     }
 
     /// Closes a Mac's link and forgets its session.
@@ -1233,6 +1273,8 @@ public final class LiveCoordinator {
         // The chrome keeps the last Mac's theme (a device look, cached), and no link changes it now.
         appearance.focus(macID: nil)
         pairingState = .idle
+        // Another team or signed out: Chief has no Mac.
+        chiefHomeID = nil
         chiefOffline()
         lastShown = [:]
         expiryTask?.cancel()
@@ -1366,7 +1408,9 @@ public final class LiveCoordinator {
     /// Signs Chief question answers for the linked Mac with this phone's
     /// approval key; nil without pairing keys or a paired Mac.
     public func chiefAnswerSigner() -> ChiefAnswerSigner? {
-        guard let pairing, let macID = link.target?.macID, focused.pairingState == .paired else { return nil }
+        // Chief's Mac, which is the focused one unless the focus fell to another (``chiefHome()``).
+        let owner = chiefHomeID.flatMap { sessions[$0] } ?? focused
+        guard let pairing, let macID = owner.link.target?.macID, owner.pairingState == .paired else { return nil }
         return ChiefAnswerSigner(keys: pairing.keys, macDevice: macID, phoneID: pairing.phoneID)
     }
 
@@ -1564,48 +1608,7 @@ final class PendingAgentSource: AgentSessionSource {
         return stream
     }
 
-    /// How long a prompt waits for the chat's real source before it comes back to the composer:
-    /// `AcpmuxSessionSource.heldPromptWindow`, so a send while the chat loads rides out a blip
-    /// the way a send on a loaded chat does (Leo, 2026-11-14: "i also want all our connectivity
-    /// stuff to shut the fuck up and load faster").
-    var holdWindow: Duration = LiveCoordinator.defaultHeldPromptWindow {
-        didSet {
-            #if canImport(CmuxMobileLinkFFI)
-            outbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(holdWindow))
-            #endif
-        }
-    }
-    /// Each held prompt's intent, by its `promptId`.
-    private var intents: [String: AgentClientIntent] = [:]
-
-    #if canImport(CmuxMobileLinkFFI)
-    /// The prompts sent before the chat loaded (Rust, `cmux_composer_send::chat`, its link never
-    /// up): their order, their hold, and the ones given back past it.
-    /// With "Keep Sends While Offline" on, a send made while the chat loads waits for its real
-    /// source however long that takes.
-    private let outbox: ChatPromptOutbox = {
-        let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
-        outbox.setWaitOffline(on: CmuxMobilePreferences.keepSendsOffline())
-        return outbox
-    }()
-    private var wake: Task<Void, Never>?
-
-    /// Prompts sent before the chat loaded, oldest first, with when each was sent.
-    var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] {
-        var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
-        for id in outbox.unwritten() {
-            guard let intent = intents[id] else { continue }
-            held.append((intent: intent, at: tapped[id] ?? ContinuousClock.now))
-        }
-        return held
-    }
-    private var tapped: [String: ContinuousClock.Instant] = [:]
-    #else
-    private(set) var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
-    #endif
-
-    /// A prompt is held for the chat's real source (``takeHeld()``); anything else has nothing
-    /// to act on yet and says why.
+    /// Nothing to send to yet: the draft comes back with why.
     func send(_ intent: AgentClientIntent) {
         let reason = "Connecting to \(summary.macName)… Send again once the chat loads."
         let event: AgentSessionEvent

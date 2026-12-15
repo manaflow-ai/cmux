@@ -335,9 +335,9 @@ impl Hub {
             );
         }
         loaded.done();
-        // Its inbox, read now in the background, apart from the log load: a god chat's inbox
-        // history is read once, and never ahead of its first prompt (`Session::inbox`).
+        // Warm live chats' inboxes in the background; closed chats stay lazy (`Session::inbox`).
         if session.hub_ref.get().is_some()
+            && session.status() != SessionStatus::Closed
             && !session.inbox_loaded.load(Ordering::Acquire)
             && tokio::runtime::Handle::try_current().is_ok()
         {

@@ -1,5 +1,4 @@
-#if os(iOS) && canImport(CmuxMobileLinkFFI)
-import CmuxMobileLinkFFI
+#if os(iOS)
 import CmuxMobileNotifications
 import Foundation
 import OSLog
@@ -7,7 +6,6 @@ import OSLog
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "held-send-mailbox")
 
 extension LiveCoordinator: HeldSendMailbox {
-    /// The hostd capability a Mac lists when its mailbox applies `send` and `compose` items.
     static let mailboxSendCapability = "mailbox-send-v1"
     /// The Macs that listed ``mailboxSendCapability`` on their last link, kept so a relaunch
     /// while the Mac is away still knows (its capabilities come only over the link).
@@ -36,15 +34,30 @@ extension LiveCoordinator: HeldSendMailbox {
         return (boxKey, pinned)
     }
 
-    func holdsSends(macID: String) -> Bool {
-        macListsMailboxSends(macID) && heldSendBox(macID: macID) != nil
+    func holdsSends(accountID: String, macID: String) -> Bool {
+        accountID == userID && macListsMailboxSends(macID) && heldSendBox(macID: macID) != nil
     }
 
     func holdSend(_ send: HeldSend) async -> Bool {
-        guard let id = UUID(uuidString: send.promptID) else { return false }
+        guard let id = UUID(uuidString: send.promptID), id.uuidString.lowercased() == send.promptID else { return false }
         let reply = PushReply(id: id, mac: send.macID, kind: .completed, sessionId: send.sessionID,
                               action: .text(send.text, attachments: []), createdAt: send.tappedAt)
-        while !Task.isCancelled {
+        var posted = false
+        var delay = 1
+        while !Task.isCancelled, Self.mailboxLifetime(reply, now: Date(), limit: MailboxReply.sendLifetime) != nil {
+            if !posted {
+                do {
+                    _ = try await deliverViaMailbox(reply, chatSteer: send.steer)
+                    posted = true
+                    delay = 1
+                } catch let failure as PushReplyFailure where failure.isRetryable {
+                    try? await Task.sleep(for: .seconds(delay))
+                    delay = min(delay * 2, 15)
+                    continue
+                } catch { return false }
+            }
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return false }
             if let state = await mailboxState(of: reply) {
                 if let outcome = signedMailboxOutcome(reply, state: state) {
                     let result = outcome.applied ? "applied" : "rejected"
@@ -53,13 +66,10 @@ extension LiveCoordinator: HeldSendMailbox {
                 }
                 if state.state == "expired" { return false }
             }
-            if !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
+            delay = delay >= 8 ? 30 : delay * 2
         }
         return false
     }
 
-    private static func wallMs() -> UInt64 {
-        UInt64(max(Date().timeIntervalSince1970 * 1000, 0))
-    }
 }
 #endif

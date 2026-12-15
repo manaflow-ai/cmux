@@ -289,9 +289,11 @@ public struct LiveAPI: Sendable {
     /// `POST /v1/devices/:mac/mailbox` (PROTOCOL.md "Reply mailbox"): a reply
     /// sealed to the Mac, held until its host connects. Returns whether the
     /// Mac's socket was open (it got it at once).
-    public func postMailbox(macID: String, id: String, from phone: String, sealed: String) async throws -> Bool {
+    public func postMailbox(macID: String, id: String, from phone: String, sealed: String, hold: Int? = nil) async throws -> Bool {
         struct Reply: Decodable { var queued: Bool?; var delivered: Bool? }
-        let data = try await call("POST", "v1/devices/\(macID)/mailbox", body: ["id": id, "from": phone, "sealed": sealed])
+        var body: [String: Any] = ["id": id, "from": phone, "sealed": sealed]
+        body["hold"] = hold
+        let data = try await call("POST", "v1/devices/\(macID)/mailbox", body: body)
         return (try? JSONDecoder().decode(Reply.self, from: data))?.delivered ?? false
     }
 
@@ -409,34 +411,6 @@ public struct LiveAPI: Sendable {
             return data
         }
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
-    }
-
-    /// `method` on `path` with a JSON `body` already encoded (a Rust client's request): the status
-    /// and body whatever the status, for that client to judge. A rejected token is refreshed once,
-    /// as ``call(_:_:body:)``. Nil when the request got no answer.
-    func rawCall(_ method: String, _ path: String, body: String?) async -> (status: UInt16, body: String)? {
-        var request = URLRequest(url: baseURL.appending(path: path.hasPrefix("/") ? String(path.dropFirst()) : path))
-        request.httpMethod = method
-        request.timeoutInterval = 15
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(body.utf8)
-        }
-        var result: (status: UInt16, body: String)?
-        do {
-            try buildSpace.apply(to: &request)
-            for forceRefresh in [false, true] {
-                request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-                let (data, response) = try await send(request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if status == 401, !forceRefresh { continue }
-                result = (UInt16(clamping: status), String(decoding: data, as: UTF8.self))
-                break
-            }
-        } catch {
-            return nil
-        }
-        return result
     }
 
     static func failure(status: Int, data: Data, requestID: String? = nil) -> Failure {
