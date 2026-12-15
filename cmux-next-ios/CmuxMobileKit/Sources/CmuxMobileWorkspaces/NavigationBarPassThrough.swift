@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxTabsKit
 import ObjectiveC
 import SwiftUI
 import UIKit
@@ -112,7 +113,7 @@ struct NavigationBarPassThroughMarker: UIViewControllerRepresentable {
         /// The pass-through counts as the element's value, read fresh on each query.
         final class DebugView: UIView {
             override var accessibilityValue: String? {
-                get { MainActor.assumeIsolated { NavigationBarPassThrough.debugLine } }
+                get { MainActor.assumeIsolated { NavigationBarPassThrough.debugLine + " " + HostBarAlphaReading.line } }
                 set {}
             }
         }

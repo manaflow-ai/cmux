@@ -75,7 +75,7 @@ final class DrawerOverHostBarUITests: XCTestCase {
         print("CMUX_DRAWER_OVER_BAR \(step) \(reading)")
         attach(app, "\(step) \(reading)")
         // The bar's alpha as the page holds it, and the last write it put back (DEBUG builds).
-        let probe = app.descendants(matching: .any)["tabs.hostBarAlpha"]
+        let probe = app.descendants(matching: .any)["workspace.navPassThrough"]
         let held = XCTAttachment(string: probe.exists ? (probe.value as? String ?? "?") : "no probe")
         held.name = "\(step) host bar alpha"
         held.lifetime = .keepAlways

@@ -2,12 +2,31 @@
 import SwiftUI
 import UIKit
 
+/// The host bar's alpha as the page holds it, and how many of UIKit's writes were put back: UI tests
+/// read it from the workspace's pass-through marker (`workspace.navPassThrough`).
+@MainActor
+public enum HostBarAlphaReading {
+    static var putBack = 0
+    static weak var probe: HostNavigationBarAlpha.Probe?
+    public static var line: String {
+        let now = probe.map { "target=\($0.target) alpha=\($0.navigationBar.map { "\($0.alpha)" } ?? "none")" } ?? "no-probe"
+        return "barAlpha \(now) putBack=\(putBack)"
+    }
+}
+
 /// With a host bar (`TabsKitTheme.Metrics.hostBar`) Back and Tabs are the host navigation bar's items,
 /// standing in for the kit's own side circles. Those faded with the kit's top row: out as the tab
 /// drawer opens over it, back as it closes, and away while the address field is up. The host's bar
 /// does the same on the very animation that moves the row: `context.animate` runs the alpha change
 /// on the SwiftUI transaction that set the value, so it matches the row frame for frame. A bar at 0
 /// takes no touch, so the drawer and the field under it get them.
+///
+/// The bar is the navigation controller's, and UIKit writes its alpha too: when the app comes back to
+/// the foreground (after a screenshot's editor, the app switcher) the controller lays its bars out
+/// again (`_updateBarsForCurrentInterfaceOrientationAndForceBarLayout:`, `_positionNavigationBarHidden:edge:`)
+/// and sets the shown bar's alpha to 1, so Back and Tabs sat over the open drawer, on its close
+/// button (Aziz, 2026-12-15). While this page is in a window and no push or pop runs, the probe
+/// watches the bar's alpha and puts any other write back to its own value.
 struct HostNavigationBarAlpha: UIViewRepresentable {
     var alpha: CGFloat
 
@@ -15,7 +34,11 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.target = alpha
-        guard let bar = probe.navigationBar, bar.alpha != alpha else { return }
+        guard let bar = probe.navigationBar else { return }
+        // The bar may be found only now (the page was not in its navigation controller yet when it
+        // joined the window): hold it from here on.
+        if probe.window != nil { probe.hold(bar) }
+        guard bar.alpha != alpha else { return }
         context.animate { bar.alpha = alpha }
     }
 
@@ -26,11 +49,20 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
     final class Probe: UIView {
         var target: CGFloat = 1
         private weak var bar: UINavigationBar?
+        /// The bar's alpha, watched while this page is in a window.
+        private var watch: NSKeyValueObservation?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             isAccessibilityElement = false
+        }
+
+        /// A push or pop runs in this page's navigation controller.
+        private var transitioning: Bool {
+            var responder: UIResponder? = self
+            while let current = responder, !(current is UINavigationController) { responder = current.next }
+            return (responder as? UINavigationController)?.transitionCoordinator != nil
         }
 
         @available(*, unavailable)
@@ -52,7 +84,9 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil, let bar = navigationBar, bar.alpha != target { bar.alpha = target }
+            guard window != nil, let bar = navigationBar else { return }
+            if bar.alpha != target { bar.alpha = target }
+            hold(bar)
         }
 
         override func willMove(toWindow newWindow: UIWindow?) {
@@ -60,8 +94,24 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             if newWindow == nil { restore() }
         }
 
+        /// Another write to the bar's alpha is put back to this page's value, unless a push or pop
+        /// runs: then the bar belongs to the transition (a page leaving gives its bar back whole).
+        func hold(_ bar: UINavigationBar) {
+            guard watch == nil else { return }
+            HostBarAlphaReading.probe = self
+            watch = bar.observe(\.alpha, options: [.new]) { [weak self] bar, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.window != nil, bar.alpha != self.target, !self.transitioning else { return }
+                    HostBarAlphaReading.putBack += 1
+                    bar.alpha = self.target
+                }
+            }
+        }
+
         /// The page left: the bar is the next page's (or the list's) again, fully shown.
         func restore() {
+            watch?.invalidate()
+            watch = nil
             bar?.alpha = 1
         }
     }
