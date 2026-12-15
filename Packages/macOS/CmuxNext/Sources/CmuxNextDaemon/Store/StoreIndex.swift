@@ -19,6 +19,7 @@ import Foundation
     /// The owning ``DaemonStore``'s identity, used to stamp tab models with their direct owner.
     /// It survives index rebuilds and never participates in Observation.
     var ownerStoreID: ObjectIdentifier?
+    init(ownerStoreID: ObjectIdentifier? = nil) { self.ownerStoreID = ownerStoreID }
     var tabsBySurface: [SurfaceID: TabModel] = [:]
     var tabsByID: [String: TabModel] = [:]
     var tabsByTerminal: [TerminalID: TabModel] = [:]
