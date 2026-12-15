@@ -9,7 +9,7 @@
 // click outside of it"). Return and a digit land the highlighted row and close it, as does a control
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
@@ -3055,6 +3055,7 @@ function Columns({
                     <hr className="acpmux-cols-sep" />
                     <div className="acpmux-cols-update">
                       <span>{menu.update.text}</span>
+                      {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                       <button
                         ref={updateAction}
                         type="button"
