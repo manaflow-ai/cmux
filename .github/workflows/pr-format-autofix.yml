@@ -55,7 +55,15 @@ on:
     paths:
       - "cmux-tui/**/*.rs"
       - "Native/OptChat/**/*.rs"
-      - "webviews/**"
+      # The formatter's own webviews extensions (WEBVIEWS_EXTS), so a docs-only change starts nothing.
+      - "webviews/**/*.ts"
+      - "webviews/**/*.tsx"
+      - "webviews/**/*.js"
+      - "webviews/**/*.jsx"
+      - "webviews/**/*.mjs"
+      - "webviews/**/*.cjs"
+      - "webviews/**/*.css"
+      - "webviews/**/*.json"
       - ".github/workflows/pr-format-autofix.yml"
 
 permissions: {}
