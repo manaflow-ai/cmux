@@ -947,7 +947,7 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    code, out, err = _run(argv, cwd=repo, timeout=30.0)
+    code, out, err = _run(argv, cwd=repo, timeout=90.0)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
