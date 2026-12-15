@@ -91,6 +91,7 @@ export function ToolRun({
   const pin = useFoldPin(disclosureKey);
   useFindReveal(items, () => setOpen(true));
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const { headerRef } = fold;
   const list = useId();
   // Read once per run: the row draws again only when its version moves (App.tsx ToolActivityRow),
   // and then only a new list of calls counts again.
@@ -118,7 +119,7 @@ export function ToolRun({
         data-tool-run={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? list : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={fold.toggle}
       >
         <span className="cv-tool__icon">{runIcon(pencil ? "edited" : main)}</span>
