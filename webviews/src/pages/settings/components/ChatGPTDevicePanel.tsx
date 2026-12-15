@@ -222,7 +222,7 @@ export function ChatGPTDeviceForm({
   );
 }
 
-function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDeviceState, { phase: "failed" }>) {
+export function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDeviceState, { phase: "failed" }>) {
   switch (state.error) {
     case "not_installed":
       return t("signIn.notInstalled", provider === "grok" ? "Grok" : providerNames[provider]);
@@ -256,6 +256,9 @@ function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDevi
       const name = provider === "grok" ? "Grok" : providerNames[provider];
       return t("settingsWindow.models.device.noLink", name, name);
     }
+    case "unsupported":
+      // The daemon does not start this sign-in (a GitHub Copilot device code), which is no network failure.
+      return t("settingsWindow.models.device.unsupported", providerNames[provider]);
     case "storage":
       return t("settingsWindow.models.device.storage");
     case "port_busy":
