@@ -504,12 +504,12 @@ impl AutoUltra {
             if onset {
                 self.onset_unconfirmed = true;
             }
-            if !self.on || (sample.gaps > 0 && !reorders) || sample.lost > 0 {
+            // A loss a resend cannot explain starts the hold here, whatever is taken back.
+            let unexplained = (sample.gaps > 0 && !reorders) || sample.lost > 0;
+            if !self.on || unexplained {
                 (self.before_resends, self.unproven) = (None, 0);
             }
-            if (sample.gaps > 0 && !reorders) || sample.lost > 0 {
-                // A loss a resend cannot explain: the hold starts here whatever is taken back.
-            } else {
+            if !unexplained {
                 if self.unproven == 0 {
                     self.before_resends = Some((self.last_loss, self.clean));
                 }
