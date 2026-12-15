@@ -266,8 +266,15 @@ import Testing
         // The screen's share of one page, as the system's indicator over the same content.
         let share = (Self.track - 6) * Self.screen / content
         #expect(abs(bar.length - share) < 0.0001)
-        #expect(bar.length > ConversationScrollKnobGeometry.shortest * 1.5)
         #expect(abs(bar.top + bar.length - (Self.track - 3)) < 0.0001)
+        // Longer than the bar of the same screen counted against all 5,000 messages (the
+        // shortest there is): 49.7 pt against 36.
+        var whole = Model()
+        whole.sync(Self.window(1...5000, newest: 5000))
+        let all = whole.window.contentHeight
+        let short = whole.geometry(top: all - Self.screen, bottom: all, track: Self.track).bar
+        #expect(short.length == ConversationScrollKnobGeometry.shortest)
+        #expect(bar.length > short.length + 10)
     }
 
     /// Each older page the reader reaches makes the bar shorter, and puts it lower for the same
