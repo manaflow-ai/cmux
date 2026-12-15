@@ -6,8 +6,10 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -20,6 +22,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "test-ios.yml"
 RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 OLD_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-2"
 IPHONE_17 = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+IPAD = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"
 
 
 def load():
@@ -33,9 +36,13 @@ def load():
 class FakeSimctl:
     """An in-memory CoreSimulator device set behind `xcrun simctl` and `xcrun --sdk`."""
 
-    def __init__(self, devices=None, sdk="26.5"):
+    def __init__(self, devices=None, sdk="26.5", runtimes=None, devicetypes=None):
         # runtime -> list of device dicts
         self.devices = {RUNTIME: [], OLD_RUNTIME: []}
+        self.runtimes = runtimes or [
+            {"identifier": RUNTIME, "version": "26.5", "platform": "iOS", "isAvailable": True,
+             "name": "iOS 26.5", "supportedDeviceTypes": [{"identifier": IPHONE_17}]}]
+        self.devicetypes = devicetypes or [{"name": "iPhone 17", "identifier": IPHONE_17}]
         for runtime, device in devices or []:
             self.devices.setdefault(runtime, []).append(device)
         self.sdk = sdk
@@ -68,13 +75,16 @@ class FakeSimctl:
                     runtime: [dict(d) for d in items if not available or d.get("isAvailable", True)]
                     for runtime, items in self.devices.items()}})
             if what == "runtimes":
-                return json.dumps({"runtimes": [
-                    {"identifier": RUNTIME, "version": "26.5", "platform": "iOS", "isAvailable": True,
-                     "name": "iOS 26.5", "supportedDeviceTypes": [{"identifier": IPHONE_17}]}]})
+                return json.dumps({"runtimes": self.runtimes})
             if what == "devicetypes":
-                return json.dumps({"devicetypes": [{"name": "iPhone 17", "identifier": IPHONE_17}]})
+                return json.dumps({"devicetypes": self.devicetypes})
         if verb == "create":
             name, type_id, runtime = rest
+            supported = {t["identifier"] for r in self.runtimes if r["identifier"] == runtime
+                         for t in r.get("supportedDeviceTypes", [])}
+            if type_id not in supported:
+                # CoreSimulator: "Incompatible device" (SimError 403), simctl exits 147.
+                raise subprocess.CalledProcessError(147, ["xcrun", "simctl", *args[2:]])
             udid = self.new_udid()
             self.devices.setdefault(runtime, []).append({"udid": udid, "name": name, "state": "Shutdown",
                                                          "deviceTypeIdentifier": type_id, "isAvailable": True})
@@ -126,7 +136,7 @@ class Harness:
         self.fake = fake
         self.env = {"DEVICE_FAMILY": "iphone", "GITHUB_RUN_ID": "42", **env}
 
-    def run(self):
+    def run(self, argv=("select_ios_simulator.py",)):
         fake = self.fake
 
         def check_output(args, text=False, **_):
@@ -153,6 +163,7 @@ class Harness:
                 unittest.mock.patch.object(self.module.subprocess, "run", run), \
                 unittest.mock.patch.object(self.module.subprocess, "check_call", check_call), \
                 unittest.mock.patch.dict(self.module.os.environ, self.env, clear=True), \
+                unittest.mock.patch.object(self.module.sys, "argv", list(argv)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.module.main()
         return dict(line.split("=", 1) for line in out.getvalue().splitlines())
@@ -240,6 +251,53 @@ class SelectIOSSimulator(unittest.TestCase):
         out = self.select(fake, GLAEDA_SIM_SLOT="1", IOS_VERSION="26.5")
         self.assertEqual(out["SIMULATOR_NAME"], "cmux CI 42 iPhone 17")
         self.assertNotIn("SIMULATOR_KEEP", out)
+
+    def test_a_device_runtime_variant_never_gets_a_device_it_cannot_run(self):
+        # 2026-12-13, glaeda-6 (run 49129010326, ipad): Xcode 27.2 lists iOS-27-2 and the new-hardware variant
+        # iOS-27-2-iPhone19-4, both version 27.2. The variant runs only its own iPhones, yet the job picked it and
+        # asked for an iPad on it: simctl create failed "Incompatible device" (exit 147).
+        general = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+        variant = "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+        ipad, iphone_19 = (f"com.apple.CoreSimulator.SimDeviceType.{t}" for t in ("iPad-Pro-13-inch-M4-8GB", "iPhone-19"))
+        runtimes = [
+            {"identifier": general, "version": "27.2", "platform": "iOS", "isAvailable": True, "name": "iOS 27.2",
+             "supportedDeviceTypes": [{"identifier": IPHONE_17}, {"identifier": ipad}]},
+            {"identifier": variant, "version": "27.2", "platform": "iOS", "isAvailable": True, "name": "iOS 27.2",
+             "supportedDeviceTypes": [{"identifier": iphone_19}]},
+        ]
+        devicetypes = [{"name": "iPhone 17", "identifier": IPHONE_17}, {"name": "iPhone 19", "identifier": iphone_19},
+                       {"name": "iPad Pro 13-inch (M4)", "identifier": ipad}]
+        # simctl's order is not a contract (max() keeps the first of a tie): both orders.
+        for order, env, (family, type_id) in itertools.product(
+                (runtimes, runtimes[::-1]), ({}, {"GLAEDA_SIM_SLOT": "0"}), (("ipad", ipad), ("iphone", IPHONE_17))):
+            with self.subTest(first=order[0]["identifier"], family=family, **env):
+                fake = FakeSimctl(sdk="27.2", runtimes=order, devicetypes=devicetypes)
+                out = self.select(fake, DEVICE_FAMILY=family, **env)
+                [(runtime, device)] = [(r, d) for r, items in fake.devices.items() for d in items
+                                       if d["udid"] == out["SIMULATOR_ID"]]
+                self.assertEqual((runtime, device["deviceTypeIdentifier"]), (general, type_id))
+
+    def test_the_runtime_check_wants_a_runtime_that_makes_the_family(self):
+        # glaeda-6 and glaeda-7 (one Mac) had an iOS runtime, so the workflow's check (any "iOS" in simctl's runtime
+        # list) passed and the iOS platform was never downloaded; if the iPhone-only variant is all there is, no iPad
+        # can be made. --check-runtime answers per family, and the workflow downloads the platform on a 1.
+        variant = {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4", "version": "27.2",
+                   "platform": "iOS", "isAvailable": True, "name": "iOS 27.2",
+                   "supportedDeviceTypes": [{"identifier": IPHONE_17}]}
+        general = {**variant, "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+                   "supportedDeviceTypes": [{"identifier": IPHONE_17}, {"identifier": IPAD}]}
+        devicetypes = [{"name": "iPhone 17", "identifier": IPHONE_17}, {"name": "iPad Pro 13-inch (M4)", "identifier": IPAD}]
+        check = ("select_ios_simulator.py", "--check-runtime")
+        for runtimes, family, code in (([variant], "ipad", 1), ([variant], "iphone", 0), ([variant, general], "ipad", 0)):
+            with self.subTest(runtimes=[r["identifier"] for r in runtimes], family=family):
+                fake = FakeSimctl(sdk="27.2", runtimes=runtimes, devicetypes=devicetypes)
+                with self.assertRaises(SystemExit) as done:
+                    Harness(fake, {"DEVICE_FAMILY": family}, self.tmp.name).run(check)
+                self.assertEqual(done.exception.code, code)
+                self.assertEqual(fake.verbs(), [], "the check never creates a device")
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(text.count("python3 scripts/ci/select_ios_simulator.py --check-runtime"), 4)
+        self.assertNotIn("grep -Eq '\\biOS\\b'", text)
 
     def test_a_malformed_slot_fails(self):
         with self.assertRaises(SystemExit):
