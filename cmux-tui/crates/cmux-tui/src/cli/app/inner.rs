@@ -567,7 +567,7 @@ fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
             instance.socket().display()
         ));
     }
-    let pid = pid_on_socket(&socket);
+    let pid = identify.get("pid").and_then(Value::as_i64).or_else(|| pid_on_socket(&socket));
     let app_name = app.file_stem().map(|s| s.to_string_lossy().into_owned());
     let state = json!({
         "tag": instance.tag,
@@ -596,14 +596,25 @@ fn pid_on_socket(socket: &Path) -> Option<i64> {
 
 /// Polls the composited window until its pixels differ from the first look: the time from an
 /// edit (or a click) to the change on screen, where no accessibility worker runs.
+/// How long `wait --changed` watches the window before the edit counts: a caret blinks every 0.5 s.
+const SETTLE: Duration = Duration::from_millis(1200);
+
 fn wait_changed(instance: &Instance, timeout: Duration) -> i32 {
     let started = Instant::now();
-    let Some(base) = window_png(instance).and_then(|p| digest(&p)) else {
+    let Some(first) = window_png(instance).and_then(|p| digest(&p)) else {
         return fail("no window snapshot (debug.window_snapshot needs a Debug or bench build)");
     };
+    // Every frame the window shows on its own (a caret's blink, a spinner) while it settles is the
+    // baseline: arm the wait, then make the edit.
+    let mut seen = std::collections::HashSet::from([first]);
+    while started.elapsed() < SETTLE {
+        if let Some(d) = window_png(instance).and_then(|p| digest(&p)) {
+            seen.insert(d);
+        }
+    }
     while started.elapsed() < timeout {
         if let Some(png) = window_png(instance) {
-            if digest(&png).is_some_and(|d| d != base) {
+            if digest(&png).is_some_and(|d| !seen.contains(&d)) {
                 emit(
                     &json!({ "changed": true, "ms": started.elapsed().as_millis() as u64, "png": png }),
                 );
@@ -625,10 +636,12 @@ fn swift(instance: &Instance, files: &[String], log: Option<&Path>) -> i32 {
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let log = match log {
-        Some(log) => log.to_path_buf(),
+    let app = state.get("app").and_then(Value::as_str).map(PathBuf::from);
+    let tag = state.get("app_tag").and_then(Value::as_str);
+    let log = match log.map(Path::to_path_buf).or_else(|| commands_log(app.as_deref(), tag)) {
+        Some(log) => log,
         None => {
-            let Some(tag) = state.get("app_tag").and_then(Value::as_str) else {
+            let Some(tag) = tag else {
                 return fail("swift needs --log XCODEBUILD_LOG (no app tag recorded)");
             };
             let out = Process::new("bash")
@@ -660,6 +673,24 @@ fn swift(instance: &Instance, files: &[String], log: Option<&Path>) -> i32 {
         .unwrap_or(1);
     eprintln!("cmux app inner: swift patch exit {code} in {} ms", started.elapsed().as_millis());
     code
+}
+
+/// The build's compile commands for every CmuxNext module, which `patch.py --log` needs: an incremental
+/// reload's own log has only the modules it recompiled ("no frontend compile of CmuxNextHome"). A live code
+/// build keeps them merged: `scripts/live-code/build.sh OUT` in `OUT/cmuxnext-commands.log` (a warm slot's
+/// OUT is `live-build` beside its DerivedData), `live-mode.py merge-log` in the tag's `dev/build/xcodebuild.log`.
+pub(super) fn commands_log(app: Option<&Path>, tag: Option<&str>) -> Option<PathBuf> {
+    let beside_build = app
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .skip(1)
+        .take(6)
+        .map(|dir| dir.join("live-build/cmuxnext-commands.log"));
+    let live_mode = tag.zip(std::env::var_os("HOME")).map(|(tag, home)| {
+        PathBuf::from(home)
+            .join(format!("Library/Caches/cmux-next/live-mode/{tag}/dev/build/xcodebuild.log"))
+    });
+    beside_build.chain(live_mode).find(|log| log.is_file())
 }
 
 fn wait_for(instance: &Instance, text: &str, timeout: Duration) -> i32 {
@@ -767,6 +798,21 @@ mod tests {
         assert_eq!(c.verb, Verb::Swift { files: vec!["A.swift".into()], log: Some("/l".into()) });
         assert_eq!(app_tag(Path::new("/x/cmux DEV warm-a.app")).as_deref(), Some("warm-a"));
         assert_eq!(app_tag(Path::new("/x/cmux NIGHTLY.app")), None);
+    }
+
+    #[test]
+    fn swift_finds_the_every_module_command_log_beside_a_slot_build() {
+        let root = std::env::temp_dir().join(format!("inner-log-{}", std::process::id()));
+        let app = root.join("dd-live/Build/Products/Debug/cmux DEV warm-a.app");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(commands_log(Some(&app), None), None);
+        std::fs::create_dir_all(root.join("live-build")).unwrap();
+        std::fs::write(root.join("live-build/cmuxnext-commands.log"), "").unwrap();
+        assert_eq!(
+            commands_log(Some(&app), None),
+            Some(root.join("live-build/cmuxnext-commands.log"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
