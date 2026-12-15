@@ -55,7 +55,7 @@ struct SessionTimelinePage: View {
         List {
             Section {
                 Toggle(isOn: Binding(get: { status.grant == .granted && status.switchOn }, set: { model.setSwitch(on: $0) })) {
-                    SettingsLabel(verbatim: "Record Session Timeline", symbol: "waveform.path.ecg")
+                    SettingsLabel(verbatim: "Record Session Timeline")
                 }
                 .disabled(status.grant != .granted)
                 .accessibilityIdentifier("settings.timeline.switch")
@@ -77,7 +77,7 @@ struct SessionTimelinePage: View {
                         UIPasteboard.general.string = String(decoding: SessionTimeline.shared.exportJSONLines(), as: UTF8.self)
                         copied = true
                     } label: {
-                        SettingsLabel(verbatim: copied ? "Copied" : "Copy Timeline", symbol: copied ? "checkmark" : "doc.on.doc")
+                        SettingsLabel(verbatim: copied ? "Copied" : "Copy Timeline", action: copied ? "checkmark" : "doc.on.doc")
                     }
                     .accessibilityIdentifier("settings.timeline.copy")
                 } header: {
@@ -130,7 +130,7 @@ struct SessionTimelineRow: View {
 
     var body: some View {
         NavigationLink(value: SettingsRoute.feature("sessionTimeline")) {
-            SettingsLabel(verbatim: "Session Timeline", symbol: "waveform.path.ecg", value: model.value)
+            SettingsLabel(verbatim: "Session Timeline", value: model.value)
         }
         .accessibilityIdentifier("settings.developer.sessionTimeline")
     }

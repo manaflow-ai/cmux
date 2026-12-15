@@ -286,7 +286,67 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertEqual(res["verdict"], "PASS")
 
 
+    def test_changed_files_are_the_pr_diff_not_base_commits_the_head_lacks(self) -> None:
+        # The base advanced after the head forked: BASE..HEAD would count base-only.txt as this change's.
+        repo, fork_sha, head_sha = _make_repo({"shared.txt": "a\n"}, {"mine.txt": "mine\n"})
+        self.addCleanup(shutil.rmtree, repo, True)
+        _git(repo, "checkout", "-q", "-b", "base-line", fork_sha)
+        (repo / "base-only.txt").write_text("base\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "base advances")
+        base_tip = _git(repo, "rev-parse", "HEAD")
+        self.assertEqual(ap.git_changed_files(repo, base_tip, head_sha), ["mine.txt"])
+
+    def test_test_registry_validates_the_head_not_the_trusted_scripts_checkout(self) -> None:
+        # The validator defaulted to its own checkout (the trusted base scripts): a sparse base had no
+        # registry ("no test execution registry"), and a full one judged the base, never the head.
+        repo, base_sha, head_sha = _make_repo(
+            {"README.md": "x\n"},
+            {"tests/test_unregistered_probe.py": "print('hi')\n"},
+        )
+        self.addCleanup(shutil.rmtree, repo, True)
+        res = ap.check_test_registry(repo, ROOT, ["tests/test_unregistered_probe.py"], base_sha)
+        self.assertEqual(res["status"], "fail")
+        text = "\n".join(d["message"] for d in res["diagnostics"])
+        self.assertIn(str(repo), text)
+        self.assertNotIn(str(ROOT / "tests" / "test-execution.d"), text)
+
+    def test_no_godfiles_measures_the_head_and_spares_base_debt(self) -> None:
+        big = "".join(f"// line {i}\n" for i in range(1105)) + "fn main() {}\n"
+        grown = big + "".join(f"// more {i}\n" for i in range(50))
+        # A new over-budget Rust file in the head fails (it measured the trusted base checkout before).
+        repo, base_sha, head_sha = _make_repo({"cmux-tui/src/lib.rs": "fn a() {}\n"}, {"cmux-tui/src/big_probe.rs": big})
+        self.addCleanup(shutil.rmtree, repo, True)
+        res = ap.check_no_godfiles(repo, ROOT, base_sha, ["cmux-tui/src/big_probe.rs"])
+        self.assertEqual(res["status"], "fail", res)
+        # The same file already that big on the base, touched but not grown, is the base's debt.
+        repo2, base2, _ = _make_repo({"cmux-tui/src/big_probe.rs": big}, {"cmux-tui/src/big_probe.rs": big.replace("line 0", "line zero")})
+        self.addCleanup(shutil.rmtree, repo2, True)
+        res2 = ap.check_no_godfiles(repo2, ROOT, base2, ["cmux-tui/src/big_probe.rs"])
+        self.assertEqual(res2["status"], "pass", res2)
+        repo3, base3, _ = _make_repo({"cmux-tui/src/big_probe.rs": big}, {"cmux-tui/src/big_probe.rs": grown})
+        self.addCleanup(shutil.rmtree, repo3, True)
+        res3 = ap.check_no_godfiles(repo3, ROOT, base3, ["cmux-tui/src/big_probe.rs"])
+        self.assertEqual(res3["status"], "fail", res3)
+
+
 class AgentPreflightWorkflowContractTests(unittest.TestCase):
+    def test_workflow_fetches_the_head_to_its_merge_base_and_judges_from_it(self) -> None:
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
+        head = steps["Checkout PR head read-only for diff and parity inspection"]
+        self.assertEqual(head.get("id"), "head")
+        run = head["run"]
+        self.assertIn("compare/${BASE_SHA}...${HEAD_SHA}", run)
+        self.assertIn('--depth="$((ahead + 1))"', run)
+        self.assertIn('echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"', run)
+        self.assertIn('diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA"', run)
+        # The registry check reads every workflow and test, so a change that triggers it checks them out.
+        self.assertIn("printf '%s/\\n' .github ci tests scripts", run)
+        check = steps["Run parity checks and publish agent-preflight Check Run"]
+        self.assertEqual(check["env"]["MERGE_BASE"], "${{ steps.head.outputs.merge_base }}")
+        self.assertIn('--base "$MERGE_BASE"', check["run"])
+
     def test_workflow_permissions_timeout_and_zero_comment_policy(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         doc = yaml.safe_load(text)
