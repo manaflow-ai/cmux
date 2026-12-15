@@ -238,13 +238,17 @@ extension WorkspaceTabsSource {
 
     /// A notice with nothing to keep goes after its lifetime, counted while it can be read: the
     /// clock stops in the background and when the screen goes, and starts over when it is back
-    /// (`sceneActiveChanged`, `opened`). One that holds unsent text has no clock.
+    /// (`sceneActiveChanged`, `opened`). One that holds unsent text has no clock. Counted on the
+    /// screen's clock (`clock`, continuous time in the app), as the hold's grace is: a test's own
+    /// clock says when it goes, so a main thread held up for a few seconds by another test no
+    /// longer takes the line away before the test reads it.
     func armCloseNoticeClock() {
         closeNoticeClock?.cancel()
         closeNoticeClock = nil
         guard sceneActive, !leavingClosed, !closeNoticeYields, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+        let clock = clock
         closeNoticeClock = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: lifetime) } catch { return }
+            do { try await clock.sleep(for: lifetime) } catch { return }
             guard let self, self.closeNotice?.id == notice.id else { return }
             withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self.closeNotice = nil }
         }
