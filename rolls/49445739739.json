@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49445739739",
+  "recorded_at": "2026-12-15T02:30:33Z",
+  "reason": "cmux-tui e604bac0fbfa changes the image's cmux-tui (pinned 9e7111eb622b)",
+  "dry_run": false,
+  "cmux_tui": "e604bac0fbfaf5ab2e69d32ff6df1dd65c8941a1",
+  "fixes": [
+    {
+      "sha": "fd688a1cc4db2ddd949336d49ba44fdae203f877",
+      "mergedAt": "2026-12-15T01:32:15Z",
+      "subject": "Preserve shell drafts when resuming a terminal from replay (#83807)"
+    },
+    {
+      "sha": "0540c503bed2e8b95afd9284326c77e445fb2210",
+      "mergedAt": "2026-12-15T01:31:50Z",
+      "subject": "health: a rested page shown with no beat rests again once it answers its probe (#83800)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T02:30:33Z",
+    "snapshot_id": "sh-d508072cbed2484ab1d6f2eb687bc546",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49445739739): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2c2ce52b44f1ee6be79c24498c42675ec42b4c65",
+    "image": "cloud-native-auto-e604bac0-49445739739-1",
+    "revision": "ci-49445739739-1",
+    "at": "2026-12-15T02:30:33Z"
+  },
+  "rolled_back": false
+}
