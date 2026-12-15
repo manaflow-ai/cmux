@@ -201,6 +201,8 @@ export type QuickFamily = {
   cloudReason?: string;
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
+  /// The terminal login command resolved from the full catalog (including ACP Registry agents).
+  loginCommand?: string;
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;

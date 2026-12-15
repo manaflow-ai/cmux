@@ -139,6 +139,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "https://chatgpt.com",
   ),
   muse: nativeAgent("https://dev.meta.ai/install.sh", "bash"),
+  "muse-code": nativeAgent("https://dev.meta.ai/install.sh", "bash"),
   opencode: openCodeInstall,
   "github-copilot": openCodeInstall,
   openrouter: openCodeInstall,
