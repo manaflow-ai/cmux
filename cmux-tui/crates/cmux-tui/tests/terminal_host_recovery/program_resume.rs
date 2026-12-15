@@ -720,11 +720,17 @@ fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
     let _exclusive = exclusive_process_test();
     let harness = resume_harness("osc7577-lifetime", None, None);
     let pane = new_pane(&harness, "lifetime");
-    send_line(&harness.socket, pane.surface, "RESUMABLE_EXIT=1 resumable done");
+    send_line(&harness.socket, pane.surface, "RESUMABLE_EXIT=2 resumable done");
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
-    std::thread::sleep(Duration::from_millis(3500));
-    send_line(&harness.socket, pane.surface, "true");
-    wait_records(&harness, &pane.terminal_id, "an exited owner kept its record", <[_]>::is_empty);
+    // The owner exits 2 s after its report; a prompt more than the 2 s exit
+    // grace after that drops its record. A prompt each half second until
+    // one does (a loaded runner reads a prompt late).
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    while !records(&harness, &pane.terminal_id).is_empty() {
+        assert!(Instant::now() < deadline, "an exited owner kept its record");
+        send_line(&harness.socket, pane.surface, "true");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 
     report(&harness, &pane, "ok", &now_body(&["nvim"]));
     wait_records(&harness, &pane.terminal_id, "not kept", |held| held.len() == 1);

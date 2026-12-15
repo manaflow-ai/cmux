@@ -828,12 +828,20 @@ impl Mux {
                 "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
                 plan.terminal_id
             );
-            // The agent's own resume (its hooks' relaunch record) supersedes
-            // the pane's OSC 7577 record, usually the same agent reporting
-            // through its hooks: marked as resuming too, so a later restart
-            // never runs it as a second resume (the agent's new process
-            // reports again; a resume that failed is not retried).
-            if matches!(kind, Some(Prefilled::Program | Prefilled::Harness)) {
+            // The agent's own resume (its hooks' relaunch record) and the
+            // pane's OSC 7577 record of the same session (the agent reporting
+            // through its hooks: its argv names the session id) are one
+            // resume: the record is marked as resuming too, so a later
+            // restart never runs that session a second time (the resumed
+            // agent reports again; a resume that failed is not retried).
+            // Another program's record (a Neovim started later) is left alone.
+            let same_session = record
+                .as_ref()
+                .and_then(|record| record.agent.as_ref())
+                .is_some_and(|(_, session)| program.argv.iter().skip(1).any(|arg| arg == session));
+            if kind == Some(Prefilled::Program)
+                || (kind == Some(Prefilled::Harness) && same_session)
+            {
                 self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
             }
         }

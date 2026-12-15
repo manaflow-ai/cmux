@@ -18,7 +18,8 @@ vim.env.OSC7577_TOKEN = nil
 if token == nil or not token:match("^[A-Za-z0-9_-]+$") or #token < 22 or #token > 64 then
   return
 end
-if vim.fn.exists("*sha256") == 0 then
+-- stdpath("state"), vim.fs and the autocommand API: Neovim 0.9 or later.
+if vim.fn.has("nvim-0.9") == 0 or vim.fn.exists("*sha256") == 0 then
   return
 end
 
@@ -73,6 +74,18 @@ local function prune()
   end
 end
 
+-- A terminal UI is attached: not `--headless`, not a GUI's `--embed`
+-- (those inherit the token but are not this terminal's program), and not
+-- a UI already gone because the terminal ended.
+local function on_terminal()
+  for _, ui in ipairs(vim.api.nvim_list_uis()) do
+    if ui.stdout_tty then
+      return true
+    end
+  end
+  return false
+end
+
 local function send(body)
   local mac = vim.fn.sha256(body .. ":" .. token)
   local report = "\027]7577;" .. body .. ":mac=" .. mac .. "\027\\"
@@ -116,7 +129,7 @@ local function save_session()
 end
 
 local function report()
-  if not enabled() or vim.v.exiting ~= vim.NIL and vim.v.exiting ~= nil then
+  if not enabled() or vim.v.exiting ~= vim.NIL and vim.v.exiting ~= nil or not on_terminal() then
     return
   end
   if not save_session() then
@@ -141,7 +154,7 @@ local function soon()
 end
 
 local group = vim.api.nvim_create_augroup("cmux_program_resume", { clear = true })
-vim.api.nvim_create_autocmd("VimEnter", {
+vim.api.nvim_create_autocmd({ "VimEnter", "UIEnter" }, {
   group = group,
   callback = function()
     pcall(prune)
@@ -161,15 +174,18 @@ vim.api.nvim_create_autocmd({
   "BufEnter",
 }, { group = group, callback = soon })
 -- Back in the foreground (after ^Z, or a child that had the terminal): a
--- last-write-wins terminal may hold another program's record now.
-vim.api.nvim_create_autocmd({ "VimResume", "FocusGained" }, { group = group, callback = report })
+-- last-write-wins terminal may hold another program's record now. After
+-- the redraw, not inside it.
+vim.api.nvim_create_autocmd({ "VimResume", "FocusGained" }, { group = group, callback = soon })
 vim.api.nvim_create_autocmd("VimLeavePre", {
   group = group,
   callback = function()
     timer:stop()
     -- SIGHUP, SIGTERM or a lost terminal set v:dying: the record is needed
     -- then (spec, "When to report"). Only a quit the person asked for clears.
-    if vim.v.dying ~= 0 or not enabled() then
+    -- With no terminal UI left the terminal ended (the UI exits with it and
+    -- Neovim follows with v:dying 0): keep the record and the file.
+    if vim.v.dying ~= 0 or not enabled() or not on_terminal() then
       return
     end
     send(("pid=%d:time=%d:clear=1"):format(vim.fn.getpid(), os.time()))

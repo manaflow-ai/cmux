@@ -218,8 +218,9 @@ tab: the L2 respawn keeps the terminal id, tab id, name, pane and position
 and it is the one in-place mechanism the lost-session recovery uses too.
 
 One resume per agent: when the agent's own resume (2. above) is typed, the
-pane's OSC 7577 record (usually the same agent, reporting through its hooks)
-becomes `resuming` too. The resumed agent's start hook reports again and
+pane's OSC 7577 record of the same session (the agent reporting through its
+hooks: its argv names the session id) becomes `resuming` too; another
+program's record (a Neovim started later) is left as it is. The resumed agent's start hook reports again and
 replaces it; if the agent's resume failed, the record is dropped at the next
 restore instead of running the same session a second time.
 
@@ -259,10 +260,14 @@ come first. It also works in any other terminal that sets the token.
   and reports `nvim -S <file>` for its own pid, with its global directory as
   `cwd`. `nvim` is the bare name when PATH finds the same Neovim, else
   `v:progpath`. A resumed Neovim keeps its file.
-- It reports at `VimEnter`, 300 ms after window, buffer, tab or directory
-  changes, and at once on `VimResume` and `FocusGained`.
-- `VimLeavePre` with `v:dying` 0 (a quit the person asked for) sends
-  `clear` and removes the file; SIGHUP, SIGTERM or a lost terminal do not.
+- It reports only while a terminal UI is attached (`nvim_list_uis()` with
+  `stdout_tty`): never from `--headless` or a GUI's `--embed`. It reports at
+  `VimEnter` and `UIEnter`, and 300 ms after window, buffer, tab or directory
+  changes, `VimResume` and `FocusGained`.
+- `VimLeavePre` with `v:dying` 0 and a terminal UI still attached (a quit the
+  person asked for) sends `clear` and removes the file; SIGHUP, SIGTERM or a
+  lost terminal (the UI is gone first) do not, so the session is there for
+  the resume.
 - Session files older than 30 days are removed at start.
 - `vim.g.cmux_program_resume = false` turns it off.
 
