@@ -196,11 +196,11 @@ fn an_exhausting_run_reads_checking_until_it_ends() {
     state.failed("codex", ProbeKind::Acp, "timed out");
     state.failed("codex", ProbeKind::Acp, "timed out");
     state.fire_pending("codex", ProbeKind::Acp);
-    let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
+    let token = state.pending_retry("codex", ProbeKind::Acp).unwrap();
     assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0);
     retry(&mut state);
     state.ended("codex", ProbeKind::Acp);
-    let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
+    let token = state.pending_retry("codex", ProbeKind::Acp).unwrap();
     assert!(state.fire("codex", ProbeKind::Acp, token));
     assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0);
     assert_eq!(
