@@ -104,11 +104,23 @@ public final class RemoteLayerHelper {
         view.frame = stage.bounds
         view.autoresizingMask = [.width, .height]
         stage.addSubview(view)
+        Self.fill(stage, with: view)
         canvas.addSubview(stage)
         window.contentView = canvas
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
+    }
+
+    /// A view that lays itself out with constraints (`translatesAutoresizingMaskIntoConstraints` off) ignores its
+    /// autoresizing mask, so nothing sized it to the pane: a browser's (the pane app campaign, 06-browser) collapsed to
+    /// its toolbar, at the pane's bottom, and its web view had no height. Such a view is pinned to the pane's edges.
+    static func fill(_ stage: NSView, with view: NSView) {
+        guard !view.translatesAutoresizingMaskIntoConstraints else { return }
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: stage.leadingAnchor), view.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            view.topAnchor.constraint(equalTo: stage.topAnchor), view.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+        ])
     }
 
     /// Runs the helper until cmux ends it (a launched helper) or forever (a listening one). Never returns.

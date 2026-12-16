@@ -419,6 +419,9 @@ MainActor.assumeIsolated {
 `run()` connects through `CMUX_REMOTE_LAYER_FD`, or listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. With
 neither, it prints a usage line and exits with status 64.
 
+The view always fills the pane: one sized by its autoresizing mask gets the pane's size, and one laid out with
+constraints (`translatesAutoresizingMaskIntoConstraints` false) is pinned to the pane's edges.
+
 The SDK does the protocol work: it sends `ready` and `context`, acks every input after the events it caused have been
 handled, and sends `textState`, `cursor` and `axTree` (at most once per run-loop turn, and during a live resize once
 it stops) when they change. The tree holds SwiftUI's controls too: the SDK asks AppKit for its accessibility elements
