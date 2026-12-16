@@ -33,5 +33,5 @@ test("context starts expanded in a fresh Session Info panel", () => {
 test("the expanded context default migrates saved version 5 state", () => {
   const storage = memoryStorage();
   storage.setItem("cmux.agentPane.inspector.sections", JSON.stringify({ context: false, v: 5 }));
-  expect(createSessionInfoStore(storage).current().sections.context).toBe(true);
+  expect(createSessionInfoStore(() => storage).current().sections.context).toBe(true);
 });
