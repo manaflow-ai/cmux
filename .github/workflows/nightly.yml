@@ -3567,7 +3567,8 @@ jobs:
       - name: Retain the encrypted Nightly checkpoint
         if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
         continue-on-error: true
-        timeout-minutes: 8
+        # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
+        timeout-minutes: 3
         uses: *a-upload
         with:
           name: *matrix-checkpoint-name
@@ -6963,7 +6964,8 @@ jobs:
       - name: Retain the encrypted Nightly checkpoint
         if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
         continue-on-error: true
-        timeout-minutes: 8
+        # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
+        timeout-minutes: 3
         uses: *a-upload
         with:
           name: *signed-checkpoint-name
