@@ -91,6 +91,7 @@ import {
   isLocalCmuxId,
   useCloudInference,
   useCloudInferenceKnown,
+  INCLUDED_MARK,
   INCLUDED_NAME,
   withCloudSwitchEntries,
   withLocalCmuxEntry,
@@ -1396,6 +1397,9 @@ export function ComposerPickers({
   // the Cloud send carries): this Mac's start and last-shown levels never go to the machine
   // (model-picker-local-cloud-state).
   const cloudStartChip = (snapshot.startsOnCloud === true || snapshot.cloudPicker === true) && !summary?.sessionId;
+  // The installed cmux endpoint can have an empty model catalog. The live offer supplies its
+  // start level until an explicit choice or a session value takes precedence.
+  const localOfferStart = onThisMac && !summary?.sessionId && isLocalCmuxId(chipHarness) && includedShown?.defaultEffort;
   const heldValue =
     (heldPick && heldPick.harness === chipHarness ? heldPick.value : undefined) ??
     (startLevel && startLevel.harness === chipHarness ? startLevel.value : undefined) ??
@@ -1404,7 +1408,7 @@ export function ComposerPickers({
       : (startEffort ??
         heldLevels.find((choice) => choice.name === lastChips?.effort)?.id ??
         (opensListed ? undefined : heldOption?.currentValue) ??
-        (snapshot.catalog.length === 0 && !opensListed
+        (!opensListed && (snapshot.catalog.length === 0 || localOfferStart)
           ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
           : undefined)));
   // The held chip steps down like the reported one: "Med" in a narrow row (composerRowFit.ts).
@@ -1919,10 +1923,12 @@ export function ComposerPickers({
     : undefined;
   // The chip's logo, name and effort, made once (chipFace.ts): a held other-harness model with its
   // level; else the model this chat runs or starts on, with this chat's level.
-  // A Cloud v2 chat's mark is its agent's, never the bridge profile's monogram.
-  const chipMark = isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
-    ? (v2Chip?.mark ?? cloudV2Agent(shown))
-    : chipHarness;
+  // An included chat uses the same cmux mark as its picker tab, even when Claude Code runs it.
+  const chipMark = includedShown
+    ? INCLUDED_MARK
+    : isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
+      ? (v2Chip?.mark ?? cloudV2Agent(shown))
+      : chipHarness;
   const chipFace = held
     ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {

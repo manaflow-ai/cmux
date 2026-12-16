@@ -779,6 +779,9 @@ const openIncluded =
   (sharedNote?: string, prepaid = false): Play =>
   async (ctx) => {
     await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
+    const chip = ctx.document.querySelector(".acpmux-chips");
+    if (!chip?.textContent?.includes("Medium") || chip.querySelector(".agent-mark")?.getAttribute("data-agent") !== "cmux")
+      throw new Error("expected the cmux mark and the offered Medium reasoning level on the new chat");
     await ctx.click(MODEL);
     const selector = '.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"]';
     await ctx.waitFor(() => !!ctx.document.querySelector(selector));

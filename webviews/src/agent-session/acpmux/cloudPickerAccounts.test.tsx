@@ -229,12 +229,39 @@ test("Cloud lists included models under Particle first, while local picks use th
   };
   // Particle leads, ahead of Claude Code; the bridge is never listed.
   expect(await render(onParticle(true))).toEqual(["particle", "claude", "codex"]);
-  // The chip names the model as the backend does, under Particle's mark, never Claude's with the raw id.
+  // The chip and its cmux tab agree even though Claude Code runs the Cloud agent.
   const chip = dom!.window.document.querySelector(".acpmux-chips")!;
   expect(chip.textContent).toContain("Particle-1");
   expect(chip.textContent).not.toContain("particle-ai/particle-1");
+  expect(chip.querySelector(".agent-mark")?.getAttribute("data-agent")).toBe("cmux");
   // This Mac uses a separate endpoint, never the synthetic Cloud provider entry.
   expect(await render(onParticle(false))).not.toContain("particle");
+});
+
+test("an installed Mac endpoint uses the live offer's reasoning default until the user chooses a level", async () => {
+  const snapshot: AcpmuxSnapshot = {
+    ...chat(false),
+    catalog: [...CATALOG, { id: "cmux", name: "cmux", endpoint: true, requiresInferenceMode: true, models: [] }],
+    summary: { sessionId: "", harness: "cmux", model: "particle-ai/particle-1", turnCount: 0 },
+  };
+  const levelled = {
+    ...INCLUDED,
+    offer: INCLUDED.offer.map((row) => ({
+      ...row,
+      tier: "retained",
+      inference_mode: "free",
+      efforts: ["none", "low", "medium", "high"],
+      default_effort: "medium",
+    })),
+  };
+  await pickerHarnesses(snapshot, undefined, levelled);
+  const chip = () => dom!.window.document.querySelector(".acpmux-chips")!;
+  expect(chip().textContent).toContain("Particle-1");
+  expect(chip().textContent).toContain("Medium");
+  expect(chip().querySelector(".agent-mark")?.getAttribute("data-agent")).toBe("cmux");
+  await pickerHarnesses({ ...snapshot, summary: { ...snapshot.summary!, pendingEffort: "high" } }, undefined, levelled);
+  expect(chip().textContent).toContain("High");
+  expect(chip().textContent).not.toContain("Medium");
 });
 
 test("a new Cloud chat on an included model offers that model's own reasoning levels before it starts", async () => {
