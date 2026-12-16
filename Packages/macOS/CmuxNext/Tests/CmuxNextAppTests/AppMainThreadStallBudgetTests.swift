@@ -132,7 +132,10 @@ struct AppMainThreadStallBudgetTests {
             flow("switch") {
                 for k in 0..<Self.switches {
                     let id = ids[(k * 37) % ids.count]
-                    Self.onRunLoop(settle: 0.05) { controller.showWorkspace(requested: id) }
+                    // Let each switch's sidebar, layout, theme, and display follow-up work finish before
+                    // starting the next cold workspace. A 50 ms window overlaps those turns and measures
+                    // accumulated work as one stall instead of the cost of a completed switch.
+                    Self.onRunLoop(settle: 0.25) { controller.showWorkspace(requested: id) }
                 }
             }
 
