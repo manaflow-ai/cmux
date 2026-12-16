@@ -167,13 +167,21 @@ function stripHandlers(root: ParentNode): void {
 /// The theme's own sheet (WebTheme's bootstrap), which `<html>` already carries under the copy.
 const THEME_STYLE_ID = "cmux-theme";
 
+/// A sheet the Vite dev server injected: under `bun run dev` (web-live) the page's own stylesheet comes as
+/// one `<style data-vite-dev-id>` per CSS file instead of the shipped page's one ``PAGE_STYLE_ID`` link.
+const VITE_DEV_STYLE_ATTRIBUTE = "data-vite-dev-id";
+
 /// The page's sheets beside its main one, in order: `<style>` elements (the person's theme.css,
 /// a chunk's rules) and the document's adopted sheets, each cut to the rules the copy can use
-/// (usedRules.ts).
+/// (usedRules.ts). The main sheet is never carried: the page that paints the copy links it. Under the
+/// dev server that sheet is Vite's tags, so they are left out as the link is: carried, they were about
+/// 306 KB of rules from 71 tags, over ``SNAPSHOT_MAX_CHARS``, and no copy of any dev chat was ever kept
+/// ("forgot: too large").
 function pageStyles(doc: Document, used: UsedNames, alsoNamed: string): string[] {
   const sheets: CSSStyleSheet[] = [];
   for (const style of Array.from(doc.querySelectorAll("style"))) {
     if (style.id === PAGE_STYLE_ID || style.id === THEME_STYLE_ID || style.closest("#root")) continue;
+    if (style.hasAttribute(VITE_DEV_STYLE_ATTRIBUTE)) continue;
     if (style.sheet) sheets.push(style.sheet);
   }
   sheets.push(...(doc.adoptedStyleSheets ?? []));

@@ -1,11 +1,17 @@
+import argparse
 import hashlib
+import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 # scripts/rc_resume_selector.py is a product-owned offline planner.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import rc_fetch_prepared as transfer
 from rc_resume_selector import STAGES, Candidate, Pin, Receipt, artifact_name, select
 
 
@@ -181,6 +187,124 @@ class Replay(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 select(C, stage, lanes)
+
+
+class PreparedTransfer(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.zip = self.root / "fixture.zip"
+        self.payload = b"unsigned slice"
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            archive.writestr(transfer.MEMBER, self.payload)
+        self.args = argparse.Namespace(run=77, attempt=1, job=78, artifact=79, source="a" * 40,
+                                       branch="rc/v2.0.0", arch="arm64", out=self.root / "app.tar.gz",
+                                       archive=None, zip_sha256=self.hash_zip(),
+                                       tar_sha256=hashlib.sha256(self.payload).hexdigest())
+        self.run_record = dict(id=77, run_attempt=1, workflow_id=234270400, path=".github/workflows/nightly.yml",
+                               head_sha=self.args.source, head_branch=self.args.branch, status="completed",
+                               conclusion="failure", event="push", repository=dict(id=1144115288),
+                               head_repository=dict(id=1144115288))
+        self.job = dict(id=78, run_id=77, run_attempt=1, head_sha=self.args.source, head_branch=self.args.branch,
+                        name="prepare-nightly-variant-primary (arm64)", conclusion="success", status="completed",
+                        started_at="2026-12-16T04:30:00Z", completed_at="2026-12-16T04:34:00Z")
+        name = "cmux-rc-prepared-app-arm64-aaaaaaa"
+        self.artifact = dict(id=79, name=name, expired=False, digest="sha256:" + self.args.zip_sha256,
+                             created_at="2026-12-16T04:32:00Z", size_in_bytes=self.zip.stat().st_size,
+                             workflow_run=dict(id=77, head_branch=self.args.branch, head_sha=self.args.source,
+                                               repository_id=1144115288, head_repository_id=1144115288))
+        self.notice = dict(title="nightly-prepared-app", annotation_level="notice",
+                           message=f"variant=arm64 artifact={name} sha256={self.args.tar_sha256} publish=true fast=false")
+        self.responses = {"actions/runs/77": self.run_record, "actions/jobs/78": self.job,
+                          "check-runs/78/annotations?per_page=100": [self.notice], "actions/artifacts/79": self.artifact}
+        self.fetches = []
+
+    def hash_zip(self):
+        return hashlib.sha256(self.zip.read_bytes()).hexdigest()
+
+    def download(self, path, destination):
+        self.fetches.append(path)
+        destination.write_bytes(self.zip.read_bytes())
+
+    def recover(self):
+        transfer.recover(self.args, self.responses.__getitem__, self.download)
+
+    def test_recovers_only_pinned_archive_from_successful_producer_of_failed_run(self):
+        self.recover()
+        self.assertEqual(self.fetches, ["actions/artifacts/79/zip"])
+        self.assertEqual(self.args.out.read_bytes(), self.payload)
+        with self.assertRaises(FileExistsError):
+            self.recover()
+        self.assertEqual(self.args.out.read_bytes(), self.payload)
+
+    def test_mixed_identity_or_expired_record_stops_before_download(self):
+        for obj, key, value in [(self.job, "run_attempt", 2), (self.run_record, "run_attempt", 2),
+                                (self.job, "conclusion", "failure"), (self.run_record, "head_sha", "b" * 40),
+                                (self.artifact["workflow_run"], "head_sha", "b" * 40),
+                                (self.artifact, "expired", True), (self.artifact, "id", 80),
+                                (self.artifact, "created_at", "2026-12-16T04:01:00Z"),
+                                (self.job, "name", "prepare-nightly-variant-primary (x86_64)"),
+                                (self.notice, "message", "invalid")]:
+            with self.subTest(key=key), mock.patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                self.recover()
+        self.assertFalse(self.fetches)
+
+    def test_corrupt_or_extra_bytes_never_produce_a_candidate(self):
+        self.args.archive = self.zip
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            archive.writestr(transfer.MEMBER, b"modified slice")
+        for mode in ("zip", "payload", "extra"):
+            if mode == "extra":
+                with zipfile.ZipFile(self.zip, "a") as archive:
+                    archive.writestr("extra", b"unexpected")
+            if mode != "zip":
+                self.args.zip_sha256 = self.hash_zip()
+                self.artifact.update(digest="sha256:" + self.args.zip_sha256, size_in_bytes=self.zip.stat().st_size)
+            message = {"zip": "archive: SHA-256", "payload": "payload: SHA-256", "extra": "archive: expected"}
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, message[mode]):
+                self.recover()
+            self.assertFalse(self.args.out.exists())
+        self.assertFalse(self.fetches)
+
+    def test_partial_transfer_leaves_no_output_and_no_temp_zip(self):
+        def interrupted(path, destination):
+            destination.write_bytes(b"partial")
+            raise ValueError("transfer timeout")
+        with self.assertRaisesRegex(ValueError, "transfer timeout"):
+            transfer.recover(self.args, self.responses.__getitem__, interrupted)
+        self.assertEqual(list(self.root.iterdir()), [self.zip])
+
+    def test_new_attempt_during_transfer_discards_bytes(self):
+        def fetch(path, destination):
+            self.download(path, destination)
+            self.run_record["run_attempt"] += 1
+        with self.assertRaises(ValueError):
+            transfer.recover(self.args, self.responses.__getitem__, fetch)
+        self.assertFalse(self.args.out.exists())
+
+    def test_denied_transfer_does_not_echo_provider_url_or_retry(self):
+        failure = subprocess.CompletedProcess([], 1, stderr=b'Get "provider-location": Forbidden')
+        with mock.patch.object(subprocess, "run", return_value=failure) as run:
+            with self.assertRaisesRegex(ValueError, "^transfer actions/artifacts/79/zip: access forbidden$"):
+                transfer.download("actions/artifacts/79/zip", self.root / "transfer")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.kwargs["timeout"], 180)
+
+    def test_lookup_quota_failure_stops_before_transfer(self):
+        failure = subprocess.CompletedProcess([], 1, stderr=b"rate limit exceeded (HTTP 403)")
+        with mock.patch.object(subprocess, "run", return_value=failure) as run:
+            with self.assertRaisesRegex(ValueError, "lookup actions/runs/77: HTTP 403"):
+                transfer.recover(self.args)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.kwargs["timeout"], 20)
+        self.assertFalse(self.args.out.exists())
+
+    def test_transfer_timeout_is_distinct_from_lookup_failure(self):
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 1)):
+            for phase, dest in [("lookup", None), ("transfer", self.root / "temp")]:
+                with self.assertRaisesRegex(ValueError, phase + ".*timeout"):
+                    transfer.request("actions/artifacts/79", dest)
 
 
 if __name__ == "__main__":

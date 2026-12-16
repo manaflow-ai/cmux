@@ -168,6 +168,15 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var client: DaemonClient?
     /// The input-lane channel for `send`, once open.
     private var inputClient: DaemonClient?
+    /// The attach channel was given up for being behind the terminal's output (the liveness
+    /// check, with the link just proven by a second channel) and the input lane was not: keys
+    /// keep going on the lane while the terminal attaches again. Under output faster than the
+    /// link that reattach comes every 8 to 10 s and takes 2.5 to 6 s, and each one held every
+    /// key typed meanwhile until it finished (pair, 2026-12-14: 7 to 10 of 20 keys 1 to 7 s
+    /// late). The lane is its own daemon connection with none of that output on it.
+    private var keepsInputLane = false
+    /// Whether a typed key can go to the Mac now.
+    private var takesKeys: Bool { attached || (keepsInputLane && inputClient != nil && !ended) }
     /// Keystrokes not yet sent, with when they were typed; sent as one
     /// `send` (``drainInput()``). Keys older than `inputHoldLimit` when the
     /// terminal can take them are dropped, never sent late (termfix-r13 D5:
@@ -537,12 +546,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             pasteWasNotSent(paste)
             return
         }
-        input.append((bytes, now(), !attached, true, nil, paste))
-        if !attached, input.reduce(0, { $0 + $1.bytes.count }) > Self.inputHoldBytes {
+        input.append((bytes, now(), !takesKeys, true, nil, paste))
+        if !takesKeys, input.reduce(0, { $0 + $1.bytes.count }) > Self.inputHoldBytes {
             dropDetachedInput(reason: "more than \(Self.inputHoldBytes) bytes waited for the terminal")
             return
         }
-        if attached {
+        if takesKeys {
             scheduleInputDrain()
             noteInteraction()
         } else {
@@ -927,10 +936,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// against a daemon without `attach-replay-history-rows-v1`.
     /// Returns whether the fetch was sent (its reset and replay follow).
     @discardableResult
-    public func loadOlderHistory() -> Bool {
+    public func loadOlderHistory() -> Bool { loadOlderHistory(holding: 0) }
+
+    /// `held`: the history rows the screen holds now. The allowance is counted from the
+    /// terminal's end, which moved on by every row written since this attach: the fetch asks
+    /// for the rows held and ``historyChunkRows`` more, so it always reaches above them.
+    @discardableResult
+    public func loadOlderHistory(holding held: Int) -> Bool {
         guard attached, !attaching, replacing == nil, tailReplay, historyRowsOmitted > 0,
               let allowance = historyAllowance, inputInFlight == 0, let client else { return false }
-        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : allowance + Self.historyChunkRows
+        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : max(allowance, held) + Self.historyChunkRows
         log.notice("surface \(self.surface, privacy: .public): older history asked (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, next allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public))")
         replacing = client
         Task { await attach() }
@@ -1277,6 +1292,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 outbox.insert(.size(columns: size.columns, rows: size.rows), at: 0)
             }
             if sizeClaimed { startLeaseRefresh() }
+            keepsInputLane = false
             if let old = replacing {
                 // The new attach holds the screen and the size now: the old
                 // one releases its size (the same size: no PTY resize) and
@@ -1371,13 +1387,23 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The channel ended. After `detached` that is the end; otherwise the
     /// session attaches again by itself (``scheduleAutoReattach(_:)``), or
     /// when a new link calls ``reconnect()``, whichever comes first.
-    private func channelEnded(_ client: DaemonClient) {
+    ///
+    /// `keepingInputLane`: the channel was given up while the link carries data (the liveness
+    /// check's verdict), so an open input lane stays and keys go on it meanwhile.
+    private func channelEnded(_ client: DaemonClient, keepingInputLane: Bool = false) {
         guard self.client === client else { return }
         self.client = nil
-        dropInputLane()
+        let keepLane = keepingInputLane && inputClient != nil
+        if !keepLane { dropInputLane() }
+        keepsInputLane = keepLane
         attached = false
         stopLeaseRefresh()
-        markInputDetached()
+        if keepLane {
+            // A terminal's own reply waiting to go is stale once the screen is replayed.
+            input.removeAll { !$0.typed }
+        } else {
+            markInputDetached()
+        }
         draining = false
         stopLiveness()
         guard handler != nil, !ended else { return }
@@ -1759,9 +1785,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     // MARK: Input lane
 
     /// Opens the input-lane channel for the attach `main` (a no-op without
-    /// `openInput`). It is dropped with the attach channel.
+    /// `openInput`). It is dropped with the attach channel, unless that one was only behind
+    /// the terminal's output (``keepsInputLane``).
     private func openInputLane(for main: DaemonClient) {
-        guard let openInput else { return }
+        // A lane kept through the reattach is still the lane.
+        guard let openInput, inputClient == nil else { return }
         Task { [weak self] in
             guard let lane = try? await openInput() else { return }
             await lane.start()
@@ -1775,6 +1803,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 for await _ in events {}
                 guard let self, self.inputClient === lane else { return }
                 self.inputClient = nil
+                self.inputLaneLost()
             }
         }
     }
@@ -1783,7 +1812,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func dropInputLane() {
         guard let lane = inputClient else { return }
         inputClient = nil
+        inputLaneLost()
         Task { await lane.close() }
+    }
+
+    /// The lane kept through a reattach is gone before the attach finished: keys wait for the
+    /// attach, as they do without a lane.
+    private func inputLaneLost() {
+        guard keepsInputLane else { return }
+        keepsInputLane = false
+        if !attached { markInputDetached() }
     }
 
     /// Sends queued keystrokes as one `send`, on the input lane when open,
@@ -1807,9 +1845,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// have been typed on the Mac, and a doubled Return runs a command
     /// twice: it is never sent again, and neither is anything after it.
     private func drainInput() {
-        guard attached, replacing == nil, !inputWriting else { return }
+        guard takesKeys, replacing == nil, !inputWriting else { return }
         expireInput()
-        guard !input.isEmpty, let target = inputClient ?? client else { return }
+        // While the terminal attaches again only the kept lane takes keys: `client` is then the
+        // new attach, not attached yet.
+        guard !input.isEmpty, let target = attached ? inputClient ?? client : inputClient else { return }
         if input[0].key != nil, !sendKeys {
             // A batch that may have arrived, held for a resend, and the Mac no
             // longer takes keys (its app rolled back): sent again it could
@@ -2271,7 +2311,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 }
                 log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
                 self.liveness = nil
-                self.channelEnded(client)
+                // With a link check, "stuck" means a second channel just answered: the link
+                // carries data, so the input lane (its own channel) is not given up with it.
+                self.channelEnded(client, keepingInputLane: self.linkCheck != nil)
                 Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "liveness") }
                 return
             }
