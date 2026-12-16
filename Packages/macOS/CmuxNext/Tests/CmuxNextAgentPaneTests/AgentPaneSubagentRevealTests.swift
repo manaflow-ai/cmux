@@ -43,8 +43,9 @@ struct AgentPaneSubagentRevealTests {
             }
         }
 
+        var reply: [String: Any] = [:]
         let readyTask = Task {
-            await model.respond(to: AgentPaneRequest(body: ["method": "ready", "params": [:]]))
+            reply = await model.respond(to: AgentPaneRequest(body: ["method": "ready", "params": [:]]))
         }
         await started.value
 
@@ -53,7 +54,7 @@ struct AgentPaneSubagentRevealTests {
         view.revealTurn("subagent:agent-inflight")
         releaseWake?.resume(returning: nil)
 
-        let reply = await readyTask.value
+        await readyTask.value
         let value = try #require(reply["value"] as? [String: Any], "\(reply)")
         #expect(model.hasHandshake)
         #expect(value["revealTurn"] as? String == "subagent:agent-inflight")
