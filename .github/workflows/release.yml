@@ -1195,7 +1195,9 @@ jobs:
             echo "Release provisioning profile is not a Developer ID all-devices profile" >&2
             exit 1
           fi
-          cp "$TMP_PROFILE" "$PROFILE_PATH"
+          # mktemp makes the decoded profile 0600 and cp keeps that mode, so the shipped app
+          # had a profile other users cannot read (run 49676786085). Every user must read it.
+          install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
 
       - name: Strip release binaries
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1323,14 +1325,24 @@ jobs:
             command -v "$tool" >/dev/null
           done
           phase="check create-dmg path"
-          [[ "$(command -v create-dmg)" == "$CMUX_RELEASE_DMG_BIN" ]]
+          # Not a bare [[ ]]: macOS /bin/bash 3.2, which runs this step, does not stop -e on its failure.
+          [ "$(command -v create-dmg)" = "$CMUX_RELEASE_DMG_BIN" ] || exit 1
+          APP_PATH="build-universal/Build/Products/Release/cmux.app"
+          # verify-dmg-artifact.sh refuses a shipped app with an entry other users cannot read.
+          # Check the source app now, before both Apple waits: run 49676786085 found a 0600
+          # embedded.provisionprofile only after Apple had accepted the app and the DMG.
+          phase="check the app is readable by every user"
+          unreadable="$(find "$APP_PATH" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print)"
+          if [ -n "$unreadable" ]; then
+            printf 'App has entries other users cannot read:\n%s\n' "$unreadable" >&2
+            exit 1
+          fi
           # Only an image created by this invocation can become the signed DMG.
           phase="prepare DMG directory"
           mkdir "$NOTARY_TMP/dmg"
           phase="notary authentication"
           source ./scripts/ci/lib/notary-auth.sh
           notary_auth_init "$NOTARY_TMP"
-          APP_PATH="build-universal/Build/Products/Release/cmux.app"
           ZIP_SUBMIT="cmux-notary.zip"
           DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
           phase="archive app"
