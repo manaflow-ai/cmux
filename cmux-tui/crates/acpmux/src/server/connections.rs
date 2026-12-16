@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::Origin;
-use super::accounts::{self, CLAUDE_LOGIN_ID};
+use super::accounts::{self, ANTIGRAVITY_LOGIN_ID, CLAUDE_LOGIN_ID};
 use crate::agent_credentials::AgentCredential;
 use crate::agent_login::{Agent, Cli};
 use crate::byo_endpoint::{self, Kind};
@@ -567,7 +567,7 @@ fn list(
                 let login = match family.as_str() {
                     "codex" => accounts::codex_login(folder),
                     "claude" => accounts::claude_login(Some(folder)),
-                    "antigravity" => accounts::antigravity_login(folder),
+                    "antigravity" => accounts::antigravity_login(Some(folder)),
                     _ => continue,
                 };
                 Facts {
@@ -1276,13 +1276,19 @@ fn muse_native_sign_in(cli: &Cli) -> Option<Connection> {
 }
 
 /// Every native sign-in on this Mac, in the order Models lists them.
-fn native_rows(config: &config::Config) -> Vec<Connection> {
+fn native_rows(config: &config::Config, bindings: Option<&routes::Bindings>) -> Vec<Connection> {
     let mut rows = superseded_gemini(
         NATIVE_SIGN_INS
             .into_iter()
             .filter_map(|(agent, id, label)| {
                 let cli = super::agent_login::cli_for(config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
+                let mut row = native_sign_in(agent, id, label, &cli)?;
+                if let Some(b) = bindings.filter(|_| id == ANTIGRAVITY_LOGIN_ID) {
+                    let (en, def) = accounts::antigravity_native_status(b);
+                    (row.enabled, row.default_for) =
+                        (en, def.then(|| vec!["antigravity".into()]).unwrap_or_default());
+                }
+                Some(row)
             })
             .collect(),
     );
@@ -1302,7 +1308,7 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
 /// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
 /// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
 pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
-    native_rows(config)
+    native_rows(config, None)
         .into_iter()
         .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
         .collect()
@@ -1314,31 +1320,25 @@ async fn include_native_sign_ins(hub: &Arc<Hub>, mut state: Value) -> Value {
     };
     let config = hub.config.read().await.clone();
     if let Ok((rows, claude_available, grok)) = blocking(move || {
+        let bindings = routes::bindings(&routes::places(&config).1);
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = native_rows(&config);
+        let rows = native_rows(&config, Some(&bindings));
         // A Grok sign-in with no email yet: look it up in the background (`cli_identity`).
         let grok = rows
             .iter()
             .any(|row| row.id == "grok-native-login" && row.email.is_none())
             .then(|| super::agent_login::cli_for(&config, Agent::Grok, None))
             .flatten()
-            .map(|cli| {
-                let store = cli.store(Agent::Grok);
-                let home = cli.home();
-                (cli, store, home)
-            });
+            .map(|cli| (cli.store(Agent::Grok), cli.home(), cli));
         (rows, claude_available, grok)
     })
     .await
     {
-        if let Some((cli, store, home)) = grok {
+        if let Some((store, home, cli)) = grok {
             cli_identity::refresh_grok_later(hub, cli, store, home);
         }
         for row in rows {
-            if !connections
-                .iter()
-                .any(|connection| connection["id"].as_str() == Some(row.id.as_str()))
-            {
+            if !connections.iter().any(|c| c["id"].as_str() == Some(row.id.as_str())) {
                 connections.push(json!(row));
             }
         }
@@ -1551,7 +1551,7 @@ pub(crate) async fn handle(
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
             let instance = text("instance").map(str::to_owned);
-            if id == routes::CODEX_LOGIN_ROUTE_ID || id == CLAUDE_LOGIN_ID {
+            if crate::route_account::is_builtin_login_route_id(id) {
                 return Err(RpcError::invalid_params(format!(
                     "{id} is the CLI's own login: sign out in the CLI, or turn it off"
                 )));

@@ -2274,7 +2274,7 @@ class MacFastTierFollowsTheRoute(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_seed_derived_data import evaluate
+        from gha_expr_eval import evaluate
         self.evaluate = evaluate
         self.jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 

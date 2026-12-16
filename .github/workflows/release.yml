@@ -1,6 +1,7 @@
 name: Release macOS app
 # A draft-bound preparation reserves this source and tag even if a lane later fails.
-run-name: ${{ inputs.prepare_tag && inputs.prepare_draft_id && format('Prepare public {0} draft {1} {2}', inputs.prepare_tag, inputs.prepare_draft_id, inputs.variants || 'all') || '' }}
+# Any workflow_dispatch (with or without prepare_draft_id) is unpublished and must never read as a live release.
+run-name: ${{ (inputs.prepare_tag && inputs.prepare_draft_id && format('Prepare ONLY (unpublished) {0} draft {1} ({2})', inputs.prepare_tag, inputs.prepare_draft_id, inputs.variants || 'all')) || (inputs.prepare_tag && format('Prepare ONLY (unpublished) {0} ({1})', inputs.prepare_tag, inputs.variants || 'all')) || (github.event_name == 'workflow_dispatch' && format('Prepare ONLY (unpublished) dry-run ({0})', inputs.variants || 'all')) || '' }}
 
 on:
   push:

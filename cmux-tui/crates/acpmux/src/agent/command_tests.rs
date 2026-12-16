@@ -775,3 +775,33 @@ fn local_sandbox_wrapper_preserves_the_final_environment() {
     );
     assert_eq!(command_env_cleared(&wrapped), expected);
 }
+
+#[test]
+fn antigravity_acp_passes_gemini_dir_for_isolated_account_home() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["agy", "acp"],
+        "family": "antigravity",
+        "env": {
+            "GEMINI_HOME": "/Users/x/.cmux/accounts/antigravity-2"
+        }
+    }))
+    .unwrap();
+    let cmd = harness_command("antigravity", &profile, &std::env::temp_dir(), None, None).unwrap();
+    let args: Vec<String> =
+        cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, vec!["acp", "--gemini-dir", "/Users/x/.cmux/accounts/antigravity-2"]);
+
+    // When `--gemini-dir` is already explicitly present, do not append a duplicate flag.
+    let explicit: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["agy", "acp", "--gemini-dir", "/custom"],
+        "family": "antigravity",
+        "env": {
+            "GEMINI_HOME": "/Users/x/.cmux/accounts/antigravity-2"
+        }
+    }))
+    .unwrap();
+    let cmd = harness_command("antigravity", &explicit, &std::env::temp_dir(), None, None).unwrap();
+    let args: Vec<String> =
+        cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, vec!["acp", "--gemini-dir", "/custom"]);
+}
