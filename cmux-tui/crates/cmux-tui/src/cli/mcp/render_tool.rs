@@ -50,7 +50,7 @@ pub(super) fn descriptor() -> Value {
                     "description": "Two self-contained HTML pages shown side-by-side in one card (for example Before and After 1:1 interactive previews). Each entry takes html or path (at most 1 MiB each) and an optional label. Omit top-level html and path when passing pair.",
                     "items": {
                         "type": "object",
-                        "additionalProperties": false,
+                        "additionalProperties": false, // skew: strict: an MCP tool input schema the model fills in, like the top level; no peer decodes it
                         "properties": {
                             "html": {"type": "string", "minLength": 1},
                             "path": {"type": "string", "minLength": 1},
