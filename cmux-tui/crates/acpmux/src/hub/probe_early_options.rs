@@ -316,7 +316,8 @@ mod tests {
         .unwrap();
         let cmd = crate::agent::harness_command("antigravity", &profile, root.path(), None, None)
             .unwrap();
-        let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let argv: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(argv, vec!["acp", "--gemini-dir", account_home.to_string_lossy().as_ref()]);
     }
 }
