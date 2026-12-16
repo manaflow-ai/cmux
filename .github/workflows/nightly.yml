@@ -3390,24 +3390,21 @@ jobs:
         name: Embed verified SSH daemon manifest
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/sign-embed-ssh-daemon-manifest.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash -e "$s"
-      - &x61
-        name: Import signing cert
+      - name: Import signing cert
         if: ${{ !env.LEFT_SLOT }}
         env: &nightly-env-dup-1
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
-      - &x62
-        name: Embed channel provisioning profile
+      - name: Embed channel provisioning profile
         if: needs.decide.outputs.profile_channel != '' && !env.LEFT_SLOT
-        env:
+        env: &next-profile-inputs
           APP_PROVISIONING_PROFILE_BASE64: ${{ (needs.decide.outputs.profile_channel == 'NIGHTLY' && secrets.APPLE_NIGHTLY_PROVISIONING_PROFILE_BASE64 || needs.decide.outputs.profile_channel == 'RC' && secrets.APPLE_RC_PROVISIONING_PROFILE_BASE64 || needs.decide.outputs.profile_channel == 'RELEASE' && secrets.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 || '') }}
           PROFILE_SECRET_NAME: APPLE_${{ needs.decide.outputs.profile_channel }}_PROVISIONING_PROFILE_BASE64
         run: bash -e scripts/ci/nightly-steps/embed-provisioning-profile.sh
-      - &x64
-        name: Codesign apps
+      - name: Codesign apps
         if: ${{ !env.LEFT_SLOT }}
-        env:
+        env: &next-sign-inputs
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           CMUX_NEXT_CEF_ON_DEMAND: ${{ needs.decide.outputs.track == 'nightly-next' && vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && '1' || '' }}
           CMUX_NEXT_CEF_RUNTIME_OUT: ${{ runner.temp }}/cef-runtime
@@ -3484,8 +3481,7 @@ jobs:
           echo "### nightly-next notarization paused (NIGHTLY_NEXT_NOTARY_PAUSED=1): no notary submission, nothing published" >> "$GITHUB_STEP_SUMMARY"
 
 
-      - &x67
-        name: Import signing cert for the DMG signature
+      - name: Import signing cert for the DMG signature
         if: ${{ !env.LEFT_SLOT }}
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
@@ -6832,9 +6828,48 @@ jobs:
           python3 scripts/ci/asc_developer_id_app.py check \
             --bundle-id com.cmuxterm.app.next --name "cmux NEXT" --profile-name "cmux NEXT Developer ID" \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      - *x61
-      - *x62
-      - *x64
+      # Only a failed-job retry retains the first attempt's resolved build.
+      - name: Download the encrypted Nightly checkpoint
+        id: checkpoint-download
+        if: >-
+          github.run_attempt > 1 && env.NIGHTLY_BUILD == format('{0}01', github.run_id) &&
+          github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' &&
+          steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: *a-download
+        with:
+          name: &signed-checkpoint-name nightly-sealed-arm64-${{ github.run_id }}-1
+          path: &signed-checkpoint-dir ${{ runner.temp }}/nightly-checkpoint-${{ github.run_attempt }}
+      - name: Authenticate the notarized Nightly checkpoint
+        id: checkpoint
+        if: steps.checkpoint-download.outcome == 'success' && !env.LEFT_SLOT
+        timeout-minutes: 10
+        env: &signed-checkpoint-env
+          CHECKPOINT_KEY: ${{ secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          BUILD_SHA: *build-sha
+          PREBUILD_SHA256: *builder-digest
+          CHECKPOINT_CEF: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' }}
+          CHECKPOINT_LANGUAGES: ${{ (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
+          CHECKPOINT_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS || 'default' }}
+        run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" restore
+      - name: Join the Chromium fetch on checkpoint recovery
+        if: steps.checkpoint.outputs.restored == 'true' && !env.LEFT_SLOT
+        run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh join "$RUNNER_TEMP/cef-reuse"
+      - name: Import signing cert
+        if: &sign-fresh steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
+        env: *nightly-env-dup-1
+        run: ./scripts/ci/signing-keychain.sh create
+      - name: Embed channel provisioning profile
+        if: needs.decide.outputs.profile_channel != '' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
+        env: *next-profile-inputs
+        run: bash -e scripts/ci/nightly-steps/embed-provisioning-profile.sh
+      - name: Codesign apps
+        if: *sign-fresh
+        env: *next-sign-inputs
+        run: bash scripts/ci/nightly-steps/sign-app-bundle-step.sh
       - *x66
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
@@ -6845,7 +6880,10 @@ jobs:
           PACKAGE_UNNOTARIZED_ZIP: "false"
           VARIANT: arm64
         run: bash scripts/ci/nightly-steps/sign-start-signed-app-checks.sh
-      - *x67
+      - name: Import signing cert for the DMG signature
+        if: *sign-fresh
+        env: *nightly-env-dup-1
+        run: ./scripts/ci/signing-keychain.sh create
       - name: Ask main's nightly-next tick at notarization
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -6859,7 +6897,7 @@ jobs:
           PUBLISHED_SHA: *same-published-sha-57
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" bases-start
       - name: Notarize app ticket through final DMG
-        if: ${{ !env.LEFT_SLOT }}
+        if: *sign-fresh
         id: notarize-nightly
         timeout-minutes: 130
         env:
@@ -6876,9 +6914,43 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
           CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
-        run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
+        run: |
+          set -eo pipefail
+          ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" |
+            while IFS= read -r line; do
+              printf '%s\n' "$line"
+              if [[ "$line" =~ ^Apple\ accepted\ the\ DMG\ around\ the\ stapled\ app\ \(submission\ ([a-fA-F0-9-]+)\)$ ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/accepted-dmg-$NIGHTLY_BUILD" || true
+              fi
+            done
       - *x68
       - *x69
+      - name: Seal the notarized Nightly checkpoint
+        id: checkpoint-seal
+        if: >-
+          github.run_attempt == 1 && steps.notarize-nightly.outcome == 'success' &&
+          steps.notarize-nightly.outputs.stapled_app_fallback != 'true' &&
+          steps.notarize-nightly.outputs.submission_pending != 'true' &&
+          steps.signed-app-checks.outcome == 'success' &&
+          github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' &&
+          steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *signed-checkpoint-env
+        run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" save
+      - name: Retain the encrypted Nightly checkpoint
+        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: *a-upload
+        with:
+          name: *signed-checkpoint-name
+          path: *signed-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
       - name: Start the nearest deltas and the notes fetch (no key, no token)
         if: *same-if-36
         env: *bases-start-env
