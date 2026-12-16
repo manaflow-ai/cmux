@@ -158,6 +158,22 @@ public final class StatusIndicatorAppearance {
     /// that never comes (a row out of the list when it was posted, a wake that posts none) used to
     /// leave every row's spinner still until its state changed (Leo 2026-10-20). Whenever the app
     /// comes back, every indicator checks itself again.
+    /// Listeners notified on system wake, display wake, and lock-screen/session unlock
+    /// (reuses the single set of workspace observers below).
+    private var workspaceWakeListeners: [UUID: @MainActor () -> Void] = [:]
+
+    /// Registers `handler` to run on `didWake`, `screensDidWake`, and `sessionDidBecomeActive`.
+    @discardableResult
+    public func addWorkspaceWakeListener(_ handler: @escaping @MainActor () -> Void) -> UUID {
+        let token = UUID()
+        workspaceWakeListeners[token] = handler
+        return token
+    }
+
+    public func removeWorkspaceWakeListener(_ token: UUID) {
+        workspaceWakeListeners.removeValue(forKey: token)
+    }
+
     private func observeResyncMoments(app: NotificationCenter, workspace: NotificationCenter) {
         let moments: [(NotificationCenter, Notification.Name)] = [
             (app, NSApplication.didBecomeActiveNotification), (app, NSApplication.didUnhideNotification),
@@ -165,7 +181,13 @@ public final class StatusIndicatorAppearance {
             (workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
         ]
         resyncObservers = moments.map { center, name in
-            MainActorObservation(name, center: center) { [weak self] in self?.resync() }
+            MainActorObservation(name, center: center) { [weak self] in
+                guard let self else { return }
+                self.resync()
+                if center === workspace {
+                    for listener in self.workspaceWakeListeners.values { listener() }
+                }
+            }
         }
     }
 

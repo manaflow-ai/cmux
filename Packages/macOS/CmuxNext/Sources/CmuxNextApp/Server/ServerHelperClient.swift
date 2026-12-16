@@ -54,13 +54,12 @@ enum ServerHelperClient {
         }
     }
 
+    @MainActor static func noWillCall() async throws {}
     /// Applies (or reverts) one allowlisted fix through the helper, after registering it.
-    /// `willCall` runs once the app is signed and the helper is registered and
-    /// allowed, just before the request goes out (the fix ledger records there,
-    /// so a build or helper that can never run writes nothing); if it throws,
-    /// nothing is sent.
+    /// `willCall` runs once signed, registered, and allowed, just before sending (so the fix
+    /// ledger records nothing if a build/helper cannot run); if it throws, nothing is sent.
     static func run(_ fix: ServerFix, revert: Bool = false,
-                    willCall: @MainActor () async throws -> Void = {}) async throws(Failure) {
+                    willCall: @MainActor () async throws -> Void = ServerHelperClient.noWillCall) async throws(Failure) {
         // Check our own signature first: an ad hoc app must not register a root
         // daemon that can never serve it.
         guard let bundleID = Bundle.main.bundleIdentifier,

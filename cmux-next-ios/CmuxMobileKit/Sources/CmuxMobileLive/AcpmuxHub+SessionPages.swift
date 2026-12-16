@@ -171,6 +171,8 @@ extension AcpmuxHub {
         let whole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
         if listWhole != whole { listWhole = whole }
         readingRest = false
+        // The list this connection's first page began is read: the next connection follows it.
+        listRead(from: readingCursor)
         log.info("acpmux list \(read, privacy: .public), \(self.sessions.count, privacy: .public) sessions held of \(listed.count, privacy: .public) read in \(pages + 1, privacy: .public) pages")
         ConnectivityTelemetry.shared.record(.hub, "list_whole", outcome: .success, fields: [
             "sessions": .number(Double(sessions.count)), "pages": .number(Double(pages + 1)),

@@ -24322,6 +24322,396 @@
         }
       }
     },
+    "onboarding.import.browserWithProfiles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profiles)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（プロファイル %2$@ 件）"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (عدد الملفات الشخصية %2$@)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (broj profila %2$@)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profiler)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ Profile)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ perfiles)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profils)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profili)"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (ចំនួនកម្រងព័ត៌មាន %2$@)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (프로필 %2$@개)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profiler)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (liczba profili %2$@)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ perfis)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (число профилей %2$@)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ โปรไฟล์)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ profil)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (кількість профілів %2$@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@ hồ sơ)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@ 个个人资料）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@ 個設定檔）"
+          }
+        }
+      }
+    },
+    "onboarding.import.cookiesNotRead": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some sign-ins couldn’t be read."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のログイン状態を読み取れませんでした。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّرت قراءة بعض بيانات تسجيل الدخول."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neke prijave nije bilo moguće pročitati."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nogle loginoplysninger kunne ikke læses."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einige Anmeldesitzungen konnten nicht gelesen werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron leer algunos datos de inicio de sesión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certaines sessions de connexion n’ont pas pu être lues."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è stato possibile leggere alcuni dati di accesso."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនអាចអានទិន្នន័យចូលមួយចំនួនបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 로그인 정보를 읽을 수 없었습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen innlogginger kunne ikke leses."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się odczytać niektórych sesji logowania."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler algumas sessões de login."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать данные некоторых сеансов входа."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่สามารถอ่านข้อมูลการลงชื่อเข้าใช้บางรายการได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bazı oturum açma bilgileri okunamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не вдалося прочитати дані деяких сеансів входу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể đọc một số phiên đăng nhập."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取部分登录状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取部分登入狀態。"
+          }
+        }
+      }
+    },
+    "onboarding.import.noDataImported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No browser data was imported."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザデータはインポートされませんでした。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تُستورد أي بيانات من المتصفح."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nisu uvezeni podaci iz preglednika."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der blev ikke importeret nogen browserdata."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es wurden keine Browserdaten importiert."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se importaron datos del navegador."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune donnée de navigation n’a été importée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è stato importato alcun dato del browser."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនមានទិន្នន័យកម្មវិធីរុករកត្រូវបាននាំចូលទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "가져온 브라우저 데이터가 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen nettleserdata ble importert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie zaimportowano żadnych danych przeglądarki."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum dado do navegador foi importado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные браузера не были импортированы."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มีการนำเข้าข้อมูลเบราว์เซอร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarayıcı verisi içe aktarılmadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дані браузера не імпортовано."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có dữ liệu trình duyệt nào được nhập."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未导入浏览器数据。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未匯入瀏覽器資料。"
+          }
+        }
+      }
+    },
     "onboarding.imm.agents.checking": {
       "extractionState": "manual",
       "localizations": {
@@ -34802,133 +35192,264 @@
         }
       }
     },
+    "onboarding.imm.mobile.copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم النسخ"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopirano"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopieret"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copié"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピーしました"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានចម្លង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사됨"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skopiowano"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировано"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คัดลอกแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalandı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопійовано"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã sao chép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製"
+          }
+        }
+      }
+    },
     "onboarding.imm.mobile.sub": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk."
+            "value": "Follow running agents and reply from anywhere."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "امسح الرمز بكاميرا iPhone للانضمام إلى نسخة TestFlight التجريبية ومتابعة الوكلاء أينما كنت."
+            "value": "تابع الوكلاء النشطين ورد من أي مكان."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skenirajte kamerom iPhonea da se pridružite cmux TestFlight beti i pratite agente dok ste u pokretu."
+            "value": "Pratite aktivne agente i odgovarajte s bilo kojeg mjesta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan med dit iPhone-kamera for at deltage i cmux TestFlight-betaen og følge agenter på farten."
+            "value": "Følg kørende agenter og svar overalt fra."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scanne mit deiner iPhone-Kamera für die cmux-TestFlight-Beta und verfolge Agenten von unterwegs."
+            "value": "Verfolge laufende Agenten und antworte von überall."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escanea con la cámara de tu iPhone para unirte a la beta en TestFlight y seguir a tus agentes."
+            "value": "Sigue a tus agentes en curso y responde desde cualquier lugar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scannez avec l’appareil photo de votre iPhone pour rejoindre la bêta TestFlight et suivre vos agents."
+            "value": "Suivez vos agents en cours et répondez de partout."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scansiona con la fotocamera dell’iPhone per accedere alla beta TestFlight e seguire gli agenti ovunque."
+            "value": "Segui gli agenti in esecuzione e rispondi ovunque ti trovi."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhoneのカメラでスキャンしてTestFlightベータに参加し、外出先からエージェントを確認できます。"
+            "value": "実行中のエージェントを確認し、どこからでも返信できます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ស្កេនដោយកាមេរ៉ា iPhone ដើម្បីចូលរួម cmux TestFlight beta និងតាមដានភ្នាក់ងារពីចម្ងាយ។"
+            "value": "តាមដានភ្នាក់ងារកំពុងដំណើរការ និងឆ្លើយតបពីគ្រប់ទីកន្លែង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 카메라로 스캔해 cmux TestFlight 베타에 참여하고 자리 밖에서도 에이전트를 확인하세요."
+            "value": "실행 중인 에이전트를 확인하고 어디서나 응답하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skann med iPhone-kameraet for å bli med i cmux TestFlight-betaen og følge agenter når du er borte."
+            "value": "Følg kjørende agenter og svar fra hvor som helst."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zeskanuj aparatem iPhone’a, aby dołączyć do bety cmux w TestFlight i śledzić agentów z dala od biurka."
+            "value": "Śledź działających agentów i odpowiadaj z dowolnego miejsca."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escaneie com a câmera do iPhone para entrar no beta do TestFlight e acompanhar agentes de longe."
+            "value": "Acompanhe agentes em execução e responda de qualquer lugar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отсканируйте камерой iPhone, чтобы присоединиться к бете TestFlight и следить за агентами в дороге."
+            "value": "Следите за работающими агентами и отвечайте откуда угодно."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "สแกนด้วยกล้อง iPhone เพื่อเข้าร่วมเบต้า TestFlight และติดตามเอเจนต์ได้ทุกที่"
+            "value": "ติดตามเอเจนต์ที่กำลังทำงานและตอบกลับได้จากทุกที่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux TestFlight betasına katılmak ve ajanları masanızdan uzaktayken izlemek için iPhone kamerasıyla tarayın."
+            "value": "Çalışan ajanları izleyin ve her yerden yanıtlayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Відскануйте камерою iPhone, щоб приєднатися до бети TestFlight і стежити за агентами будь-де."
+            "value": "Стежте за запущеними агентами та відповідайте звідусіль."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quét bằng camera iPhone để tham gia bản beta TestFlight và theo dõi tác nhân khi rời bàn làm việc."
+            "value": "Theo dõi các tác nhân đang chạy và trả lời từ mọi nơi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用 iPhone 相机扫描加入 cmux TestFlight 测试版，离开桌面也能随时跟进智能体。"
+            "value": "随时随地跟进运行中的智能体并回复。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用 iPhone 相機掃描加入 cmux TestFlight 測試版，離開桌面也能隨時追蹤代理。"
+            "value": "隨時隨地追蹤執行中的代理並回覆。"
           }
         }
       }
@@ -34939,127 +35460,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on iPhone"
+            "value": "Get cmux on your phone"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux على iPhone"
+            "value": "احصل على cmux على هاتفك"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na iPhoneu"
+            "value": "Preuzmite cmux na telefonu"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på iPhone"
+            "value": "Hent cmux på din telefon"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf dem iPhone"
+            "value": "Hol dir cmux aufs Smartphone"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en iPhone"
+            "value": "Obtén cmux en tu teléfono"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur iPhone"
+            "value": "Installez cmux sur votre téléphone"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su iPhone"
+            "value": "Scarica cmux sul tuo telefono"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone版 cmux"
+            "value": "スマホでcmuxを使う"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux លើ iPhone"
+            "value": "ទទួលយក cmux លើទូរស័ព្ទរបស់អ្នក"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone용 cmux"
+            "value": "휴대폰에서 cmux 받기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på iPhone"
+            "value": "Få cmux på telefonen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na iPhonie"
+            "value": "Pobierz cmux na telefon"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux no iPhone"
+            "value": "Tenha o cmux no seu celular"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на iPhone"
+            "value": "Установите cmux на телефон"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน iPhone"
+            "value": "รับ cmux บนโทรศัพท์ของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’da cmux"
+            "value": "cmux’u telefonunuza indirin"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на iPhone"
+            "value": "Завантажте cmux на телефон"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên iPhone"
+            "value": "Tải cmux trên điện thoại"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 版 cmux"
+            "value": "在手机上获取 cmux"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 版 cmux"
+            "value": "在手機上取得 cmux"
           }
         }
       }

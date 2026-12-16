@@ -37,10 +37,14 @@ FIXTURE_TOKEN = "${look:fixture}"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
 KEYS = {"name", "why", "paths", "steps", "engine", "cleanup"}
 ENGINES = ("webkit", "chromium")
-# A GIF a comment embeds: GitHub shows one of a few MB; the look keeps its bound under that.
-GIF_MAX_BYTES = 2_500_000
+# A GIF a comment embeds: GitHub shows an image of up to 10 MB inline; the look keeps its bound under that.
+GIF_MAX_BYTES = 9_000_000
 GIF_WIDTH = 720
-GIF_FPS = 12
+# 50 fps, the fastest a GIF plays everywhere: its frame delay is in hundredths of a second, and browsers clamp a
+# delay of 0 or 1 cs to 10 cs, so 2 cs is the floor (Leo, 2026-12-14: "id like to have 120hz vids/gifs"; the MP4
+# carries the 120 fps). A GIF over the bound is made narrower first and slower only last (GIF_STEPS).
+GIF_FPS = 50
+GIF_STEPS = ((GIF_FPS, GIF_WIDTH), (GIF_FPS, 560), (GIF_FPS, 440), (25, 440), (25, 320), (10, 320))
 
 
 class FlowError(ValueError):
@@ -66,11 +70,47 @@ def problems(manifest: object) -> list[str]:
         out.append("steps is a non-empty list")
     elif not any(isinstance(s, dict) and "shot" in s for s in steps):
         out.append("steps take at least one shot")
+    if isinstance(steps, list):
+        out += click_problems(steps)
     cleanup = manifest.get("cleanup", [])
     if not isinstance(cleanup, list) or not all(isinstance(s, dict) for s in cleanup):
         out.append("cleanup is a list of steps")
     if manifest.get("engine", "webkit") not in ENGINES:
         out.append(f"engine is one of {', '.join(ENGINES)}")
+    return out
+
+
+def click_problems(steps: list) -> list[str]:
+    """A click step's "ok" says the click was sent, not that it landed (docs/handbook in cmuxterm-hq:
+    click-sent-is-not-click-landed.md). cmux#77990's composer look clicked the chip's Remove, every step said ok, and
+    its composer-removed shot still showed the picture; the base copy's first read of the window had 45 nodes, none
+    of the page's, and failed. So in a flow a click on an element first waits for that element with a `look` step,
+    and every click is read back by a `look` step before the flow's next shot (or its end).
+
+    A look counts every match, so it takes no "nth" (the capture kit, cmuxterm-hq build-fleet/pr_capture/
+    nightly_steps.py check_look, refuses one): the look before a click with "nth" N waits for the click's element
+    without the nth (the page has the element), and the click then picks the Nth match. cmux#83647's look planned
+    with the annotation flow's nth on both and the kit refused it at capture, 25 minutes into the step."""
+    out = []
+    for index, step in enumerate(steps):
+        look = step.get("look") if isinstance(step, dict) else None
+        if isinstance(look, dict) and isinstance(look.get("element"), dict) and "nth" in look["element"]:
+            out.append(f"step {index}: a look counts every match; its element takes no nth")
+        click = step.get("click") if isinstance(step, dict) else None
+        if not isinstance(click, dict):
+            continue
+        element = click.get("element")
+        if isinstance(element, dict):
+            element = {key: value for key, value in element.items() if key != "nth"}
+            waited = next((s for s in reversed(steps[:index]) if isinstance(s, dict) and ("look" in s or "click" in s)),
+                          None)
+            look = waited.get("look") if waited else None
+            if not (isinstance(look, dict) and look.get("element") == element and not look.get("absent")):
+                out.append(f"step {index}: a click on an element waits for it with a look step just before it")
+        later = [s for s in steps[index + 1:] if isinstance(s, dict)]
+        until = next((i for i, s in enumerate(later) if "shot" in s or "click" in s), len(later))
+        if not any("look" in s for s in later[:until]):
+            out.append(f"step {index}: a click is read back by a look step before the next shot")
     return out
 
 
@@ -160,7 +200,7 @@ def make_gif(mp4: Path, gif: Path, ffmpeg: str | None = None) -> str | None:
     if not ffmpeg:
         return "no ffmpeg here to make a GIF"
     why = "no GIF made"
-    for fps, width in ((GIF_FPS, GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in GIF_STEPS:
         filters = (f"fps={fps},scale={width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
                    "[b][p]paletteuse=dither=bayer:bayer_scale=4")
         try:

@@ -745,6 +745,41 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     },
   );
 
+  // Leo, 2026-12-11: "I scroll down and there's like an extra bit of scroll that I maybe need to do,
+  // maybe not. And then like we cut it out." A reader who wheels back and stops just above the end
+  // keeps that last stretch: following resumes only at the end itself, never by snapping the view
+  // the rest of the way on its own.
+  test.each(engines.map(([name]) => name))(
+    "%s: stopping just above the latest row holds the view there",
+    async (name) => {
+      const page = await open(name);
+      const turn = events.length;
+      const marker = `Near end marker ${turn}`;
+      const box = (await page.locator(".acpmux-scroll").boundingBox())!;
+      try {
+        await stream(`p-${turn}`, `Near end turn ${turn}`, marker, 40, () => {});
+        endTurn();
+        await ended(page, marker);
+        await rest(page);
+        await page.mouse.move(box.x + box.width / 2, box.y + 120);
+        await page.mouse.wheel(0, -400);
+        await settledScrollTop(page);
+        expect(await fromEnd(page)).toBeGreaterThan(200);
+        await page.mouse.wheel(0, (await fromEnd(page)) - 12);
+        const stopped = await settledScrollTop(page);
+        await rest(page);
+        await painted(page, 30);
+        const held = await scrollTop(page);
+        const left = await fromEnd(page);
+        console.log(`${name}: near end stopped at ${stopped}px, held ${held}px, ${left}px from the end`);
+        expect({ moved: Math.round(held - stopped), leftAbove: left > 4 }).toEqual({ moved: 0, leftAbove: true });
+      } finally {
+        if (status === "running") endTurn();
+        await page.close();
+      }
+    },
+  );
+
   // The same with a grown composer: the reader typed five lines (the rows are drawn up by the card's
   // growth while the view follows) when the queued prompt is sent. The queue card leaving and its
   // prompt arriving move the reply only up on every painted frame: the room held for the prompt

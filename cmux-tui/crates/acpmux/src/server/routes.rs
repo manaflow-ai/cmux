@@ -73,6 +73,8 @@ fn enrich_route_view(
                     Some(super::accounts::codex_login(path))
                 } else if route.serves("claude") && !route.serves("codex") {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity") {
+                    Some(super::accounts::antigravity_login(path))
                 } else {
                     None
                 };
@@ -102,7 +104,7 @@ fn enrich_route_view(
         }
         routes::RouteKind::ClaudeToken => {
             let signed_in = route.file.secret.is_some()
-                && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp);
+                && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp);
             obj.insert("signedIn".into(), json!(signed_in));
         }
         routes::RouteKind::DirectApiKey => {
@@ -253,6 +255,9 @@ pub(super) async fn handle(
                         }
                         builtins.entry(family).or_insert(Value::Object(entry));
                     }
+                    // An added route can make the harness ready even after its native login is gone.
+                    // Do not infer another signed-in CLI account from that route's health.
+                    builtins.entry("antigravity").or_insert_with(|| json!({"signedIn": false}));
                 }
                 reply
             })

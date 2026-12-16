@@ -40,10 +40,13 @@ def case(root: Path, name: str, values: list[int], order_after=None, error=None)
 
 
 def look(root: Path) -> Path:
+    # ui_proof_verdict (ci-stable) fails a record whose after shot equals its before shot or whose light shot equals
+    # its dark shot (cmux-infra 9740beb3bd, 2026-12-13; a pixel moves past 8 per channel to count), so the look's own
+    # shots changed and differ by theme.
     out = root / "look"
-    for side in ("before", "after"):
-        for theme in ("light", "dark"):
-            png(out / side / f"{theme}.png", 200)
+    for side, light, dark in (("before", 200, 60), ("after", 210, 70)):
+        png(out / side / "light.png", light)
+        png(out / side / "dark.png", dark)
     (out / "receipt.json").write_text(json.dumps({"plan": {"head": HEAD, "layers": [], "base": "b" * 40},
                                                   "applied": {"app": {"how": "swap"}}, "errors": [], "steps": []}))
     return out
@@ -56,23 +59,35 @@ class RecordingTest(unittest.TestCase):
             out = look(root)
             # Before: the landing flies (frames 5-6 differ from rest). After: nothing moves after the release.
             case(root / "rec/before", "b", [10, 10, 10, 10, 10, 90, 60, 20])
-            case(root / "rec/after", "b", [10, 10, 10, 10, 20, 20, 20, 20])
+            case(root / "rec/after", "b", [30, 10, 10, 10, 40, 40, 40, 40])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=78469, head=HEAD,
                                repo="manaflow-ai/cmux", inert_result={"inert": True, "max_ratio": 0.0})
             self.assertEqual(record["verdict"], "pass", record["runs"])
             names = {c["name"]: c["verdict"] for c in record["captures"]}
             self.assertEqual(names["after/drag-b-landing.png"], "changed")
-            self.assertEqual(names["after/drag-b-hold.png"], "same")
+            self.assertEqual(names["after/drag-b-hold.png"], "changed")
             self.assertGreaterEqual(record["visual"]["changed"], 1)
             self.assertIn("drag b", [r["name"].removeprefix("step ") for r in record["runs"]])
             self.assertTrue((out / "proof-record.md").read_text())
+
+    def test_a_recorded_frame_equal_to_its_before_fails_the_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = look(root)
+            case(root / "rec/before", "h", [10, 30, 20])
+            case(root / "rec/after", "h", [10, 60, 45])
+            record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r",
+                               inert_result={"inert": True, "max_ratio": 0.0})
+            self.assertEqual(record["verdict"], "fail", record["runs"])
+            notes = " ".join(r.get("note", "") for r in record["runs"] if r["result"] == "fail")
+            self.assertIn("drag-h-hold.png unchanged", notes)
 
     def test_a_changed_tab_order_fails_the_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out = look(root)
             case(root / "rec/before", "a", [10, 20])
-            case(root / "rec/after", "a", [10, 20], order_after=["b", "a"])
+            case(root / "rec/after", "a", [30, 40], order_after=["b", "a"])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r")
             self.assertEqual(record["verdict"], "fail")
             failed = [r for r in record["runs"] if r["result"] == "fail"]
@@ -94,7 +109,7 @@ class RecordingTest(unittest.TestCase):
             root = Path(tmp)
             out = look(root)
             case(root / "rec/before", "e", [10, 30, 20])
-            case(root / "rec/after", "e", [10, 20, 20])
+            case(root / "rec/after", "e", [30, 50, 50])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r",
                                inert_result={"pairs": {}, "max_ratio": None, "inert": False})
             self.assertEqual(record["verdict"], "pass", record["runs"])
@@ -110,6 +125,14 @@ class RecordingTest(unittest.TestCase):
             result = rec.inert(root / "n", root / "b")
             self.assertFalse(result["inert"])
             self.assertEqual(rec.main(["inert", str(root / "n"), str(root / "missing")]), 2)
+
+    def test_the_look_shoots_its_before_on_the_bench_base_when_there_is_one(self):
+        """cmux#78469's look (2026-12-11): a release NIGHTLY has no debug.window_snapshot, so without a Screen Recording
+        grant its before shots failed and the record said "did not run"; the bench base of the same commit takes them."""
+        text = (ROOT / "scripts/measure/ui-proof-look.sh").read_text()
+        look = next(line for line in text.splitlines() if " look " in line and "--side upl-look" in line)
+        self.assertIn('--app "${base_app:-$app}"', look)
+        self.assertLess(text.index('base_app="$("$side" path upl-base)"'), text.index(look))
 
     def test_release_index_follows_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:

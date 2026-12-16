@@ -47,15 +47,18 @@ export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   useLayoutEffect(() => {
     if (drawn && reveal && ready) card.current?.scrollIntoView?.({ block: "start" });
   }, [drawn, reveal, ready]);
-  const revoke = async (ids: string[]) => {
+  const revoke = (ids: string[]) => {
     setBusy(true);
-    try {
-      setError(await store.revokeShares(ids));
-      await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
-    } finally {
-      setBusy(false);
-      setConfirming(false);
-    }
+    return store
+      .revokeShares(ids)
+      .then((nextError) => {
+        setError(nextError);
+        return queryClient.invalidateQueries({ queryKey: SHARES_KEY });
+      })
+      .finally(() => {
+        setBusy(false);
+        setConfirming(false);
+      });
   };
   const { onRevoke } = useStableHandlers({ onRevoke: (id: string) => void revoke([id]) });
   const unavailable = drawn && (state === null || !state.available);

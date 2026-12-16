@@ -3,6 +3,7 @@
 //! its models without creating a session.
 
 use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
+use super::probe_retry::ProbeOrigin;
 use super::*;
 use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
 use std::sync::PoisonError;
@@ -112,6 +113,29 @@ impl Hub {
         fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
+        self.remember_models_from_walked(
+            agent,
+            config_options,
+            models,
+            Default::default(),
+            Default::default(),
+            fingerprint,
+            written,
+        )
+    }
+
+    /// `walked`: the levels a probe learned by selecting each model (`model_probe_efforts`),
+    /// kept beside the ones the answer named.
+    fn remember_models_from_walked(
+        &self,
+        agent: &str,
+        config_options: Option<&Value>,
+        models: Option<&Value>,
+        walked: std::collections::HashMap<String, Vec<String>>,
+        walked_fast: std::collections::HashMap<String, bool>,
+        fingerprint: Option<AcpFingerprint>,
+        written: cmux_tag_cache::Stamp,
+    ) -> ModelReport {
         let options = config_options.and_then(Value::as_array);
         let mut list = options
             .and_then(|opts| {
@@ -140,14 +164,25 @@ impl Hub {
             Default::default()
         };
         if let Some((model, levels)) =
-            options.and_then(|opts| crate::model_catalog::option_efforts(opts))
+            options.and_then(|opts| crate::model_catalog::option_efforts(opts, models))
         {
             efforts.entry(model).or_insert(levels);
         }
+        for (model, levels) in walked {
+            efforts.entry(model).or_insert(levels);
+        }
+        // Grok lists each model's levels on the model itself (`meta_effort.rs`).
+        for (model, levels) in super::meta_effort::catalog_efforts(models) {
+            efforts.entry(model).or_insert(levels);
+        }
+        let mut fast = super::meta_fast::catalog_fast(models);
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
-            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            AcpModelList { models: list, efforts, fast, from_model_option, ..Default::default() },
             fingerprint,
             reported,
             available.is_some(),
@@ -307,9 +342,39 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_models_kinds(force, wait, only, true, None).await;
+    }
+
+    /// [`Self::probe_models_with`] without Claude Code's and Codex's live lists: an ACP probe's
+    /// retry (`probe_retry.rs`) runs its own kind alone.
+    pub(super) async fn probe_acp_models(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
+    ) {
+        self.probe_models_kinds(force, wait, only, false, retry).await;
+    }
+
+    async fn probe_models_kinds(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        with_live: bool,
+        retry: Option<u64>,
+    ) {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
+                }
+            }
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
@@ -328,16 +393,29 @@ impl Hub {
                 .map(|(n, p)| (n.clone(), p.clone()))
                 .collect()
         };
+        if let Some(token) = retry
+            && let Some(only) = only.as_ref()
+        {
+            for name in only {
+                if !agents.iter().any(|(scheduled, _)| scheduled == name) {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token).await;
+                }
+            }
+        }
         // Claude Code's and Codex's own lists, beside the ACP probes.
-        let live = {
+        let mut handles = Vec::new();
+        if with_live {
             let hub = self.clone();
             let only = only.clone();
-            tokio::spawn(async move { hub.probe_live_models(wait, only).await })
-        };
-        let mut handles = vec![live];
+            handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
+        }
         for (name, profile) in agents {
             let hub = self.clone();
             handles.push(tokio::spawn(async move {
+                // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
+                // this task ends, and a fresh episode unless it is a retry's own.
+                let origin = retry.map_or(ProbeOrigin::Fresh, ProbeOrigin::Retry);
+                let run = hub.probe_started(&name, super::probe_retry::ProbeKind::Acp, origin).await;
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
                 // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
@@ -351,18 +429,32 @@ impl Hub {
                 hub.resolve_launcher(&profile.argv).await;
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    hub.probe_one_at(&name, &profile, !wait),
+                    hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
                 )
                 .await
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
-                        hub.clear_probe_error(&name).await;
+                        let family = profile.family.as_deref().unwrap_or(&name);
+                        hub.record_probe_sign_in(&name, family, reported_models);
+                        hub.clear_probe_error_for_run(
+                            &name,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
                         let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
-                        hub.record_probe_error(&name, reason).await;
+                        // Retried before it stands: one failed try is no unavailable harness.
+                        hub.probe_failed(
+                            &name,
+                            reason,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
@@ -370,7 +462,13 @@ impl Hub {
                             &name,
                             "the model probe timed out after 60 s".into(),
                         );
-                        hub.record_probe_error(&name, reason).await;
+                        hub.probe_failed(
+                            &name,
+                            reason,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                 }
             }));
@@ -379,35 +477,6 @@ impl Hub {
             for h in handles {
                 let _ = h.await;
             }
-        }
-    }
-
-    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
-    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
-    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(harness.to_owned(), error.clone())
-            .as_deref()
-            != Some(error.as_str());
-        if changed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present.
-    pub(super) async fn clear_probe_error(&self, harness: &str) {
-        let removed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(harness)
-            .is_some();
-        if removed {
-            self.announce_harnesses().await;
         }
     }
 
@@ -468,7 +537,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
     ) -> anyhow::Result<(usize, usize)> {
-        self.probe_one_at(name, profile, false).await
+        self.probe_one_at(name, profile, false, None).await
     }
 
     /// `quiet`: nobody waits on this probe, so its agent runs in the background class
@@ -478,6 +547,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
         quiet: bool,
+        generation: Option<u64>,
     ) -> anyhow::Result<(usize, usize)> {
         self.acp_ages
             .lock()
@@ -499,11 +569,15 @@ impl Hub {
         // Notified on each report of full access: a probe ends on one under MDM's off (review 71).
         let reported = Arc::new(tokio::sync::Notify::new());
         let (seen, notify) = (reports.clone(), reported.clone());
+        // Options an agent names only in an update before its answer (Kiro's models).
+        let early = early_options::EarlyOptions::default();
+        let early_seen = early.clone();
         let tap: crate::agent::Tap = Arc::new(move |dir, msg, _| {
             if let (Direction::In, Message::Notification { method: m, params: Some(params) }) =
                 (dir, msg)
                 && m == method::SESSION_UPDATE
             {
+                early_seen.note(params);
                 seen.lock().unwrap_or_else(|e| e.into_inner()).note(params);
                 if super::full_access_bound::StartReports::reports_full_access(params) {
                     notify.notify_one();
@@ -521,25 +595,39 @@ impl Hub {
             self.probe_bound(&latch, &profile.argv).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         let mut resolved = profile.clone();
         resolved.argv = self.resolved_launcher_argv(resolved.argv);
+        // Nobody asked it to sign in: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+        resolved.env = crate::unattended_credentials::guarded(&resolved.env);
         // Snapshot the binary and auth-file identities before spawning: an upgrade or sign-in
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
+        let probed_family = family.clone();
+        let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
-        let (binary, auth) = tokio::task::spawn_blocking(move || {
+        let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
-            (binary, auth)
+            let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
+            (binary, auth, owed, efforts::signed_in_on_file(&family, program.as_deref(), &env))
         })
         .await
-        .unwrap_or((None, None));
-        // Kept whether or not this probe lists anything: a probe that fails records no list, and
-        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
-        if let Some(b) = &binary {
-            self.probed_binaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(name.to_owned(), b.clone());
+        .unwrap_or((None, None, None, None));
+        self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
+        // Watched above: once its setup writes the file, the next read probes it again.
+        if let Some(refusal) = owed {
+            anyhow::bail!(refusal);
+        }
+        if probed_family == "openrouter" && !resolved.env.contains_key("OPENROUTER_API_KEY") {
+            let (dir, state) = crate::routes::places(&*self.config.read().await);
+            let mut probe_env = resolved.env.clone();
+            if let Ok(updated) = tokio::task::spawn_blocking(move || {
+                early_options::apply_openrouter_route_env(dir.as_deref(), &state, &mut probe_env);
+                probe_env
+            })
+            .await
+            {
+                resolved.env = updated;
+            }
         }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
@@ -554,13 +642,28 @@ impl Hub {
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
             child
-                .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
+                .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {"_meta": {"parameterizedModelPicker": true}}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let res = child
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                .map_err(|e| {
+                    let message = e.to_string();
+                    // Gemini CLI signed out names a key; its own Google sign-in clears it.
+                    anyhow::anyhow!(
+                        efforts::signed_out_refusal(&probed_family, &message, signed_in_on_file)
+                            .unwrap_or(message)
+                    )
+                })?;
+            let res = early.into_answer(res);
+            // oh-my-pi or Hermes with no model provider lists no model at all, Prime Agent only Prime
+            // Inference's default: a sign-in owed.
+            if let Some(refusal) =
+                efforts::no_provider_refusal(&probed_family, &res, signed_in_on_file)
+            {
+                anyhow::bail!(refusal);
+            }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
             // once it answered, so an off that landed during the handshake counts.
@@ -570,17 +673,40 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
+            let (walked, walked_fast) = efforts::collect(&probed_family, walks, &child, &res).await;
+            // Whether this run's answer ended its episode as its list landed.
+            let mut answered = false;
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
-                (cfg.harnesses.get(name) == Some(profile)).then(|| {
-                    self.remember_models_from_with(
+                (cfg.harnesses.get(name) == Some(profile)
+                    && generation.is_none_or(|generation| {
+                        self.probe_run_is_current(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    }))
+                .then(|| {
+                    let report = self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
+                        walked,
+                        walked_fast,
                         Some((binary, auth)),
                         written,
-                    )
+                    );
+                    // The run's refusal ends in the step its list lands, with no await between:
+                    // a reader that saw the list never reads the refusal it answered.
+                    answered = generation.is_some_and(|generation| {
+                        self.probe_answered_for_generation(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    });
+                    report
                 })
             };
             // The answer's modes and option definitions: a new chat's choices before any chat of
@@ -599,6 +725,9 @@ impl Hub {
             if let Some(report) = &remembered {
                 self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
                     .await;
+            }
+            if answered {
+                self.announce_harnesses().await;
             }
             let reported_models = remembered.map_or(0, |report| report.reported);
             let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
@@ -646,7 +775,12 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed = self.probe_failures_to_reprobe();
+        let max_age = super::probe_retry::reprobe_age(&failed);
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_by(names, now, max_age)
     }
 
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list
@@ -667,7 +801,8 @@ impl Hub {
                         // No list: its last probe failed or listed nothing (an `agy` older than
                         // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
                         // that probe ran is the one an update replaces.
-                        None => (Some(self.probed_binary(name)?), None),
+                        // The auth files it saw stand in too: a sign-in after it is seen at once.
+                        None => self.probed_stamps(name),
                     };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
@@ -706,16 +841,10 @@ impl Hub {
         let mut changed = std::collections::BTreeSet::new();
         for (harness, read_binary, current_binary, read_auth, current_auth) in now {
             if self.model_lists.acp_fingerprint(&harness).is_none() {
-                // No list to mark stale: claim the new binary here, once per update.
-                if current_binary.is_some() && current_binary != read_binary {
-                    let mut probed =
-                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
-                    if probed.get(&harness) == read_binary.as_ref() {
-                        if let Some(current) = current_binary {
-                            probed.insert(harness.clone(), current);
-                        }
-                        changed.insert(harness);
-                    }
+                // No list to mark stale: claim a new binary or a sign-in here, once per change.
+                let binaries = (read_binary, current_binary);
+                if self.claim_unlisted_change(&harness, binaries, (read_auth, current_auth)) {
+                    changed.insert(harness);
                 }
                 continue;
             }
@@ -730,11 +859,6 @@ impl Hub {
             }
         }
         changed
-    }
-
-    /// The binary the last probe of `name` ran (`probed_binaries`).
-    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
-        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
     /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
@@ -782,8 +906,11 @@ impl Hub {
                         agents = ?changed,
                         "an ACP harness binary or sign-in changed; probing again"
                     );
-                    // Spare pooled sessions may still run the previous binary or account.
-                    hub.drain_pool();
+                    // Evict pooled entries and advance invalidation epochs only for changed
+                    // harnesses, keeping unrelated harnesses' warm spares intact.
+                    for harness in &changed {
+                        hub.pool_evict_harness(harness);
+                    }
                 }
                 due.extend(changed);
             }
@@ -794,32 +921,8 @@ impl Hub {
     }
 }
 
-/// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
-/// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
-
-#[cfg(unix)]
-impl EndGroupOnDrop {
-    /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
-
-#[cfg(unix)]
-impl Drop for EndGroupOnDrop {
-    fn drop(&mut self) {
-        // Never group 0 or 1: those name this daemon's own group and every process.
-        if let Some(group) = self.0.filter(|g| *g > 1) {
-            // SAFETY: killpg takes a process group id and a signal; the group is the probe's
-            // agent's, which the probe has not ended (or this was disarmed).
-            unsafe {
-                libc::killpg(group, libc::SIGKILL);
-            }
-        }
-    }
-}
+pub(super) use early_options::EndGroupOnDrop;
 
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
 pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
@@ -854,6 +957,18 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[path = "probe_early_options.rs"]
+mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
+#[path = "probe_errors.rs"]
+mod errors;
+#[path = "probe_stamps.rs"]
+pub(super) mod probe_stamps;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_parity_tests.rs"]
+mod parity_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;

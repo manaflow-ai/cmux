@@ -29,7 +29,7 @@
      "result": "success",
      "outputs": {
       "host": "signer-b",
-      "pin": "[\"glaeda-trusted-next-signing\",\"signer-b\"]",
+      "pin": "[\"mac-trusted-signing\",\"signer-b\"]",
       "attempt": "{run_attempt}",
       "hedge_pin": ""
      }

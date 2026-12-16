@@ -480,15 +480,15 @@
     "mobile.chief.colors.footer": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPhone."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPhone 上。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPhone 上。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 이 채팅만 바뀝니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このiPhoneのこのチャットだけが変わります。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Only this chat changes, on this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Nur dieser Chat ändert sich, auf diesem iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Seule cette discussion change, sur cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPad."}}, "other": {"stringUnit": {"state": "translated", "value": "تتغير هذه الدردشة فقط، على هذا الـiPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Solo cambia este chat, en este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPad 上。"}}, "other": {"stringUnit": {"state": "translated", "value": "只有此聊天會改變，僅在此 iPhone 上。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPad 上。"}}, "other": {"stringUnit": {"state": "translated", "value": "只有此聊天会改变，仅在此 iPhone 上。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 이 채팅만 바뀝니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 이 채팅만 바뀝니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadのこのチャットだけが変わります。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneのこのチャットだけが変わります。"}}}}}
       }
     },
     "mobile.chief.menu.more": {
@@ -587,6 +587,48 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "未发送"}},
         "ko": {"stringUnit": {"state": "translated", "value": "전송되지 않음"}},
         "ja": {"stringUnit": {"state": "translated", "value": "未送信"}}
+      }
+    },
+    "mobile.chief.unsent.tooManyWaiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Too many messages are waiting. Send this after some go out."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu viele Nachrichten warten. Sende diese, wenn einige gesendet sind."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Trop de messages en attente. Envoyez celui-ci quand certains seront partis."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رسائل كثيرة بانتظار الإرسال. أرسل هذه بعد إرسال بعضها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Hay demasiados mensajes en espera. Envía este cuando salgan algunos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "等待傳送的訊息太多。請在部分訊息送出後再傳送這則。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "等待发送的消息太多。请在部分消息发出后再发送这条。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기 중인 메시지가 너무 많습니다. 일부가 전송된 후 이 메시지를 보내세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信待ちのメッセージが多すぎます。いくつか送信された後にこのメッセージを送ってください。"}}
+      }
+    },
+    "mobile.chief.unsent.mediaRoomUsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Photos and files waiting to send have used the space kept for them. This one stays here until some go out, or delete some."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fotos und Dateien, die auf den Versand warten, haben den dafür vorgesehenen Platz belegt. Diese Nachricht bleibt hier, bis einige gesendet sind, oder lösche einige."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les photos et fichiers en attente d’envoi ont utilisé l’espace qui leur est réservé. Ce message reste ici jusqu’à ce que certains partent, ou supprimez-en."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الصور والملفات التي تنتظر الإرسال استهلكت المساحة المخصصة لها. تبقى هذه الرسالة هنا حتى يُرسل بعضها، أو احذف بعضها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Las fotos y los archivos que esperan para enviarse han ocupado el espacio reservado para ellos. Este mensaje se queda aquí hasta que salgan algunos, o elimina algunos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "等待傳送的照片和檔案已用完保留給它們的空間。這則訊息會留在這裡，直到部分送出，或是刪除一些。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "等待发送的照片和文件已用完为它们保留的空间。这条消息会留在这里，直到部分发出，或者删除一些。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송 대기 중인 사진과 파일이 할당된 공간을 모두 사용했습니다. 일부가 전송되거나 삭제될 때까지 이 메시지는 여기에 남습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信待ちの写真とファイルが、確保された容量を使い切りました。いくつか送信されるか削除するまで、このメッセージはここに残ります。"}}
+      }
+    },
+    "mobile.chief.unsent.attachmentsTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "These attachments are too large to send together. Send fewer at once."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diese Anhänge sind zu groß, um sie zusammen zu senden. Sende weniger auf einmal."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ces pièces jointes sont trop volumineuses pour être envoyées ensemble. Envoyez-en moins à la fois."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هذه المرفقات أكبر من أن تُرسل معًا. أرسل عددًا أقل في المرة الواحدة."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Estos adjuntos son demasiado grandes para enviarlos juntos. Envía menos a la vez."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這些附件太大，無法一起傳送。請一次傳送較少的附件。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这些附件太大，无法一起发送。请一次发送较少的附件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일이 너무 커서 함께 보낼 수 없습니다. 한 번에 더 적게 보내세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイルが大きすぎて、まとめて送信できません。一度に送る数を減らしてください。"}}
       }
     },
     "mobile.chief.draftKept": {
@@ -802,15 +844,15 @@
     "mobile.chief.notificationsFooter": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPhone."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPhone."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPhone."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPhone."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPhone."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPhone。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPhone。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPhone에 적용됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPhone に適用されます。"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPhone."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPhone。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPad。"}}, "other": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPhone。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPad에 적용됩니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPhone에 적용됩니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPad に適用されます。"}}, "other": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPhone に適用されます。"}}}}}
       }
     },
     "mobile.chief.busy": {
@@ -1253,6 +1295,360 @@
           "stringUnit": {
             "state": "translated",
             "value": "團隊"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.unreachableTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief couldn't reach its model"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief konnte sein Modell nicht erreichen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n’a pas pu joindre son modèle"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على Chief الوصول إلى نموذجه"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no pudo conectar con su modelo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 無法連線到其模型"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 无法连接到其模型"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief가 모델에 연결하지 못했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief がモデルに接続できませんでした"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.busyTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief's model was too busy"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiefs Modell war zu ausgelastet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le modèle de Chief était trop occupé"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كان نموذج Chief مشغولًا جدًا"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El modelo de Chief estaba demasiado ocupado"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型太忙碌"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型太忙"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief의 모델이 너무 바빴습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のモデルが混み合っていました"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.signInTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief's model sign-in failed"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldung bei Chiefs Modell fehlgeschlagen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La connexion au modèle de Chief a échoué"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل تسجيل الدخول إلى نموذج Chief"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falló el inicio de sesión del modelo de Chief"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型登入失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 的模型登录失败"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 모델 로그인에 실패했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のモデルへのサインインに失敗しました"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.otherTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief didn't finish"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief wurde nicht fertig"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n’a pas terminé"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُكمل Chief"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no terminó"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 未完成"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 未完成"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief가 완료하지 못했습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief は完了できませんでした"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send your last message again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende deine letzte Nachricht erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renvoyez votre dernier message."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أرسل رسالتك الأخيرة مرة أخرى."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuelve a enviar tu último mensaje."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次傳送你的上一則訊息。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次发送你的上一条消息。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마지막 메시지를 다시 보내세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後のメッセージをもう一度送信してください。"
+          }
+        }
+      }
+    },
+    "mobile.chief.failure.tryAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut versuchen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réessayer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة المحاولة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reintentar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試一次"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再试一次"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 시도"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度試す"
           }
         }
       }

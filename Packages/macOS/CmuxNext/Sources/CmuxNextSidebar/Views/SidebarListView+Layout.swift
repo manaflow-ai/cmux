@@ -528,18 +528,15 @@ extension SidebarListViewComponents {
             details.otherStates = model.detailedStatus
             // A collapsed group holding subgroups shows their unread and loading too (nested-groups prototype):
             // its header is the only row left of the whole subtree.
-            if row.isCollapsed {
-                let nested = (groupSubtrees[id] ?? []).filter { $0 != id }.compactMap { groups[$0] }
-                if !nested.isEmpty {
-                    group.workspaces += nested.flatMap(\.workspaces)
-                    details.unreadCount = true
-                }
+            let nestedIDs = (groupSubtrees[id]?.count ?? 0) > 1 ? groupSubtrees[id] : nil
+            if row.isCollapsed, let nestedIDs {
+                let nested = nestedIDs.filter { $0 != id }.compactMap { groups[$0] }
+                if !nested.isEmpty { group.workspaces += nested.flatMap(\.workspaces); details.unreadCount = true }
             }
             // Lawrence msg 11983: open or collapsed, the header rolls up its whole subtree's most urgent state.
-            // A collapsed header's group already holds its subgroups' members (above).
             var subtree = group
-            if !row.isCollapsed {
-                subtree.workspaces += (groupSubtrees[id] ?? []).filter { $0 != id }.compactMap { groups[$0] }.flatMap(\.workspaces)
+            if !row.isCollapsed, let nestedIDs {
+                subtree.workspaces += nestedIDs.filter { $0 != id }.compactMap { groups[$0] }.flatMap(\.workspaces)
             }
             // The chevron turns on every fold of the user's own (Lawrence msg 15763), also an opening whose new rows show
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
@@ -663,10 +660,9 @@ extension SidebarListViewComponents {
             rowViews[row.key] = view
         }
         followStuckHeader()
-        pruneOffscreen()
-        // A block's own items (a long Pinned or custom section) realize with the scroll too.
-        for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() }
-        showLinesInView()
+        pruneOffscreenNow(realize: realize)
+        if blocks != nil { for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() } }
+        showLinesInView(realize: realize)
         // What responsive scrolling may count as drawn: the rows just realized, never more (`prepareContent(in:)`).
         if !realize.isNull, preparedContentRect != realize { preparedContentRect = realize }
         let followed = hoverFollowsScroll
@@ -675,10 +671,10 @@ extension SidebarListViewComponents {
         updateHover()
     }
     func pruneOffscreen() {
-        withRowGeometry { pruneOffscreenNow() }
+        withRowGeometry { pruneOffscreenNow(realize: realizationRect()) }
     }
-    private func pruneOffscreenNow() {
-        let keepRect = realizationRect().insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
+    private func pruneOffscreenNow(realize: NSRect) {
+        let keepRect = realize.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
         // Only realized rows can be pruned: visit those, not every row.
         for (key, view) in rowViews where leaves(key, keepRect) {
             recycle(view)

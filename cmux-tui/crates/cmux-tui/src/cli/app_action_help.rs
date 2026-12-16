@@ -18,26 +18,71 @@ const OWN_HELP: &[&str] = &["cloud"];
 /// The widest verb column; a longer verb gets its title after two spaces.
 const VERB_COLUMN: usize = 30;
 
+/// A compact projection of the embedded action catalog shared by CLI help and
+/// argument guidance. The JSON tree and decompressed bytes are dropped after
+/// construction; callers keep their existing lookup and dispatch semantics.
+pub(super) struct ActionMetadata {
+    pub(super) id: Option<String>,
+    pub(super) cli_name: Option<String>,
+    pub(super) offered: bool,
+    pub(super) arguments: Vec<String>,
+    pub(super) required: Vec<String>,
+    title: String,
+    usage_suffix: String,
+}
+
+pub(super) fn catalog() -> &'static [ActionMetadata] {
+    static CATALOG: OnceLock<Vec<ActionMetadata>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
+        doc.get("actions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|action| {
+                let mut arguments = Vec::new();
+                let mut required = Vec::new();
+                for arg in action.get("args").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(name) = arg.get("name").and_then(Value::as_str) else { continue };
+                    arguments.push(name.to_owned());
+                    if arg.get("required").and_then(Value::as_bool) == Some(true) {
+                        required.push(name.to_owned());
+                    }
+                }
+                ActionMetadata {
+                    id: action.get("id").and_then(Value::as_str).map(str::to_owned),
+                    cli_name: action.get("cli_name").and_then(Value::as_str).map(str::to_owned),
+                    offered: action.get("cli").and_then(Value::as_str) == Some("offered"),
+                    arguments,
+                    required,
+                    title: action
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    usage_suffix: usage_line("", action),
+                }
+            })
+            .collect()
+    })
+}
+
 /// The offered app verbs by scope (the CLI name's first word): verb (the rest
 /// of the CLI name) and title, sorted by verb.
 fn offered() -> &'static BTreeMap<String, Vec<(String, String)>> {
     static OFFERED: OnceLock<BTreeMap<String, Vec<(String, String)>>> = OnceLock::new();
     OFFERED.get_or_init(|| {
-        let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
         let mut scopes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for action in doc.get("actions").and_then(Value::as_array).into_iter().flatten() {
-            if action.get("cli").and_then(Value::as_str) != Some("offered") {
-                continue;
-            }
-            let Some((scope, verb)) = action
-                .get("cli_name")
-                .and_then(Value::as_str)
-                .and_then(|name| name.split_once(' '))
+        for action in catalog().iter().filter(|action| action.offered) {
+            let Some((scope, verb)) =
+                action.cli_name.as_deref().and_then(|name| name.split_once(' '))
             else {
                 continue;
             };
-            let title = action.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
-            scopes.entry(scope.to_owned()).or_default().push((verb.to_owned(), title));
+            scopes
+                .entry(scope.to_owned())
+                .or_default()
+                .push((verb.to_owned(), action.title.clone()));
         }
         for verbs in scopes.values_mut() {
             verbs.sort();
@@ -98,13 +143,11 @@ pub(crate) fn verb_help(scope: &str, verb: &str) -> Option<String> {
         return None;
     }
     let name = format!("{scope} {verb}");
-    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).ok()?;
-    let action = doc.get("actions")?.as_array()?.iter().find(|action| {
-        action.get("cli").and_then(Value::as_str) == Some("offered")
-            && action.get("cli_name").and_then(Value::as_str) == Some(name.as_str())
-    })?;
-    let usage = usage_line(&format!("cmux {name}"), action);
-    let title = action.get("title").and_then(Value::as_str).unwrap_or_default();
+    let action = catalog()
+        .iter()
+        .find(|action| action.offered && action.cli_name.as_deref() == Some(name.as_str()))?;
+    let usage = format!("cmux {name}{}", action.usage_suffix);
+    let title = action.title.as_str();
     let title = title.trim_end_matches(['…', '.']);
     let about = if title.is_empty() { String::new() } else { format!("{title}.\n\n") };
     Some(format!(
@@ -152,20 +195,17 @@ fn usage_line(head: &str, action: &Value) -> String {
 /// apps install --app <value> [--deploy <value>]` for an offered verb, `usage: cmux action run
 /// <id> ...` for the others, and where its arguments are listed when the catalog lacks it.
 pub(super) fn usage_hint(action: &str) -> String {
-    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-    let found = doc.get("actions").and_then(Value::as_array).into_iter().flatten().find(|row| {
-        row.get("id").and_then(Value::as_str) == Some(action)
-            || row.get("cli_name").and_then(Value::as_str) == Some(action)
-    });
+    let found = catalog()
+        .iter()
+        .find(|row| row.id.as_deref() == Some(action) || row.cli_name.as_deref() == Some(action));
     let Some(row) = found else {
         return format!("`cmux action describe \"{action}\" --json` lists its arguments");
     };
-    let offered = row.get("cli").and_then(Value::as_str) == Some("offered");
-    let head = match (offered, row.get("cli_name").and_then(Value::as_str)) {
+    let head = match (row.offered, row.cli_name.as_deref()) {
         (true, Some(name)) => format!("cmux {name}"),
-        _ => format!("cmux action run {}", row.get("id").and_then(Value::as_str).unwrap_or(action)),
+        _ => format!("cmux action run {}", row.id.as_deref().unwrap_or(action)),
     };
-    format!("usage: {}", usage_line(&head, row))
+    format!("usage: {head}{}", row.usage_suffix)
 }
 
 /// `text` with the APP ACTIONS section of `scope` after it, when it has one.

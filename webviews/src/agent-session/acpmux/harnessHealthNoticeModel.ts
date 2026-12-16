@@ -42,15 +42,41 @@ export const installedHere = (catalogInstalled: boolean | undefined, row: Harnes
 /// Whether a health row's sign-in needs the person to log in: signed out, or its credential expired.
 export const needsLogin = (auth: HarnessHealth["auth"]): boolean => auth === "signedOut" || auth === "expired";
 
+/// An unknown auth state can be normal for a launcher, but cannot confirm an explicit login.
+export const confirmedLogin = (row: HarnessHealth | undefined, id: string): boolean =>
+  row?.id === id && row.auth === "signedIn" && row.verdict !== "missing" && row.verdict !== "installed-signed-out";
+
+/// The host checks whether the CLI is still outdated. Require its observed version too:
+/// a successful process exit alone cannot establish that the active binary changed.
+export function updatedVersion(reply: Record<string, unknown>, previous: string): string | undefined {
+  const version = typeof reply.version === "string" ? reply.version.trim() : "";
+  return reply.ok === true && version && version !== previous.trim() ? version : undefined;
+}
+
 /// The agent CLI versions the person chose to skip, by harness id (this browser profile).
 export const SKIPPED = "cmux.acpmux.skippedUpdates";
 
-export function skip(id: string, version: string): void {
+const skipListeners = new Set<() => void>();
+
+export function subscribeSkipped(listener: () => void): () => void {
+  skipListeners.add(listener);
+  return () => {
+    skipListeners.delete(listener);
+  };
+}
+
+export function skip(id: string, version: string): boolean {
+  let stored = false;
   try {
-    globalThis.localStorage?.setItem(SKIPPED, JSON.stringify({ ...skipped(), [id]: version }));
+    if (globalThis.localStorage) {
+      globalThis.localStorage.setItem(SKIPPED, JSON.stringify({ ...skipped(), [id]: version }));
+      stored = true;
+    }
   } catch {
     // No storage (a private window): skipped for this chat only.
   }
+  for (const listener of skipListeners) listener();
+  return stored;
 }
 
 /// An agent CLI update on offer (hq#2569 #12): never a banner over the chat, and never a dot on the
@@ -72,3 +98,19 @@ export type UpdateOffer = {
 export const UpdateOfferContext = createContext<UpdateOffer | undefined>(undefined);
 
 export const useUpdateOffer = () => useContext(UpdateOfferContext);
+
+/// A completed installer and daemon discovery can race. Repeat only the read,
+/// never the install, and stop when a replacement setup owns the page.
+export async function discoverAfterInstall(
+  read: () => Promise<HarnessHealth | undefined>,
+  alive: () => boolean,
+  interval = 500,
+): Promise<HarnessHealth | undefined> {
+  let row = await read();
+  for (let attempt = 0; attempt < 2 && alive() && (!row || row.verdict === "missing"); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, interval));
+    if (!alive()) return undefined;
+    row = await read();
+  }
+  return row;
+}

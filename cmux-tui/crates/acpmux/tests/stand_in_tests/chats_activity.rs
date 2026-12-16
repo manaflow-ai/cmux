@@ -4,7 +4,6 @@
 //! of either as `_acpmux/chat_changed {kind: "activity"}`. Synthetic temp
 //! homes only.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::adopt::HarnessHomes;

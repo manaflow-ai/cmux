@@ -199,7 +199,7 @@ pub fn provider(
     for (id, mark) in adding {
         let row = json!({"id": id, "family": family, "name": id, "signedIn": false, "accountKind": "subscription"});
         let view = account_view(&row, Some(mark), now_ms, None);
-        if view["state"] == "signingIn" {
+        if view.get("state").and_then(Value::as_str) == Some("signingIn") {
             accounts.push(view);
         }
     }
@@ -212,6 +212,7 @@ pub fn own_login_id(family: &str) -> String {
     match family {
         "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
         "claude" => life::CLAUDE_LOGIN_ID.to_owned(),
+        "antigravity" => super::super::accounts::AGY_LOGIN.to_owned(),
         other => other.to_owned(),
     }
 }
@@ -241,9 +242,12 @@ pub(super) async fn state(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcEr
         installed.insert(family.to_owned(), Some(found.is_some()));
         if let Some(cli) = &found {
             stores.insert(family.to_owned(), cli.store(agent));
-            if matches!(agent, Agent::Antigravity | Agent::OpenCode) {
+            if agent == Agent::OpenCode
+                || (agent == Agent::Antigravity
+                    && !rows.iter().any(|row| field(row, "family") == Some(family)))
+            {
                 rows.push(json!({
-                    "id": family, "family": family, "name": own_name(agent),
+                    "id": own_login_id(family), "family": family, "name": own_name(agent),
                     "signedIn": own_sign_in(hub, cli, agent), "default": true,
                     "builtin": true, "accountKind": "own",
                 }));
@@ -266,7 +270,10 @@ pub(super) async fn state(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcEr
         .collect();
     let mut reply = json!({"revision": revision, "providers": providers});
     if let Some(key) = params.get("sessionId").and_then(Value::as_str).filter(|k| !k.is_empty()) {
-        reply["chat"] = chat(hub, key).await?;
+        let chat = chat(hub, key).await?;
+        if let Some(fields) = reply.as_object_mut() {
+            fields.insert("chat".into(), chat);
+        }
     }
     Ok(reply)
 }
@@ -409,7 +416,11 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 /// The route `account` binds a chat to: none for its family's own login (the chat goes back to
 /// its default), else the account's own id (a route).
 pub fn route_of_account(account: &str) -> Option<String> {
-    let own = [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID];
+    let own = [
+        crate::routes::CODEX_LOGIN_ROUTE_ID,
+        life::CLAUDE_LOGIN_ID,
+        super::super::accounts::AGY_LOGIN,
+    ];
     (!own.contains(&account) && !READINESS_FAMILIES.iter().any(|(f, _)| *f == account))
         .then(|| account.to_owned())
 }

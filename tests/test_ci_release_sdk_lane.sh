@@ -29,11 +29,56 @@ require_job_contains() {
   fi
 }
 
-require_job_contains \
-  "$RELEASE_FILE" \
-  "build-ghostty-cli-helper" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-15'\'' || (vars.CI_PAID_MACOS_OVERFLOW == '\''1'\'' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}' \
-  "release must build the real Ghostty CLI helper on macOS 15"
+# Replay release 49676786085. The helper builds once, before the signing matrix.
+PYTHONPATH="$ROOT_DIR/tests" python3 - "$RELEASE_FILE" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+from test_ci_nightly_labels_reserved import evaluate
+
+jobs = yaml.safe_load(Path(sys.argv[1]).read_text())["jobs"]
+helper = jobs["build-ghostty-cli-helper"]
+context = {
+    "github.repository_owner": "manaflow-ai",
+    "github.repository": "manaflow-ai/cmux",
+    "github.repository_id": "1144115288",
+    "github.event_name": "workflow_dispatch",
+    "github.ref": "refs/heads/rc/v2.0.0-latest",
+    "github.run_attempt": 1,
+    "vars.RUNNER_POOLS.macos_15": "glaeda-std-xcode-27.2",
+    "vars.MACOS_RUNNER_15": "override",
+}
+for changes, expected in [
+    ({}, ["cmux-mac", "xcode-27.2"]),
+    ({"github.repository_id": "12345"}, context["vars.RUNNER_POOLS.macos_15"]),
+    ({"github.run_attempt": 2}, context["vars.RUNNER_POOLS.macos_15"]),
+    ({"vars.CI_PAID_MACOS_OVERFLOW": "1"}, "override"),
+    ({"github.repository_owner": "fork", "github.repository": "fork/cmux"}, "macos-15"),
+]:
+    actual = evaluate(helper["runs-on"], {**context, **changes})
+    assert actual == expected, (changes, actual, expected)
+
+assert helper["permissions"] == {"contents": "read"}
+assert "environment" not in helper and helper["needs"] == "pick-sign-runner"
+assert "(github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build')" in helper["if"]
+steps = {step["name"]: step for step in helper["steps"]}
+assert steps["Checkout"]["with"]["ref"] == "${{ github.sha }}"
+assert steps["Checkout"]["with"]["persist-credentials"] is False
+producer = steps["Build universal Ghostty CLI helper"]
+assert producer["env"]["CMUX_SKIP_ZIG_BUILD"] == "0"
+assert producer["env"]["CMUX_DISABLE_GHOSTTY_HELPER_CACHE"] == "1"
+build = producer["run"]
+assert "./scripts/build-ghostty-cli-helper.sh --universal" in build
+assert "for arch in arm64 x86_64" in build and '-verify_arch "$arch"' in build
+upload = steps["Upload universal Ghostty CLI helper"]["with"]
+download = next(step["with"] for step in jobs["build-sign-notarize"]["steps"]
+                if step["name"] == "Download universal Ghostty CLI helper")
+assert download["name"] == upload["name"] == "cmux-ghostty-cli-helper"
+assert not {"run-id", "github-token", "repository", "artifact-ids"} & download.keys()
+for job in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
+    assert "build-ghostty-cli-helper" in jobs[job]["needs"]
+PY
 
 require_job_contains \
   "$RELEASE_FILE" \
@@ -68,10 +113,33 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
   fi
 done
 
-if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$RELEASE_FILE"; then
-  echo "FAIL: release.yml must verify the app binary was built with a macOS 26 SDK" >&2
+# release.yml's build-sign-notarize checks the app against the SDK of the Xcode its
+# "Select Xcode" step chose (scripts/ci/xcode-pins.txt: Xcode 27.2 on macOS 26
+# runners since 2026-11-29), never below SDK 26. A literal 26 fails every release
+# built with that pin, as it failed CI's release-build on main (#79526).
+sign_section="$(job_section "$RELEASE_FILE" "build-sign-notarize")"
+# The signing job gets one immutable ci-stable overlay. A duplicated download
+# repeats artifact/network work and can overwrite scripts/ci in a reused runner
+# immediately before signing, which made this release lane slower and flaky.
+overlay_lays="$(grep -Fc '      - name: Lay ci-stable scripts/ci (RFD 0284)' <<<"$sign_section")"
+if [ "$overlay_lays" -ne 1 ]; then
+  echo "FAIL: release build-sign-notarize must lay ci-stable scripts/ci exactly once, got $overlay_lays" >&2
   exit 1
 fi
+if [[ "$sign_section" == *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
+  echo "FAIL: release.yml must verify the SDK major of the Xcode it selected, not a literal 26" >&2
+  exit 1
+fi
+for needle in \
+  'SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"' \
+  'SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"' \
+  '(( SELECTED_SDK_MAJOR >= 26 ))' \
+  '[[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]'; do
+  if [[ "$sign_section" != *"$needle"* ]]; then
+    echo "FAIL: release.yml must verify the app SDK is the selected Xcode's SDK major, at least 26 (missing: $needle)" >&2
+    exit 1
+  fi
+done
 
 if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
   echo "FAIL: CI release-build must verify the SDK major selected by the job" >&2
@@ -82,8 +150,14 @@ if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
   exit 1
 fi
 
+# CI's release-build keeps its own SDK check (#79583 moves it to the selected major).
+if ! grep -Fq '[[ "$SDK_VERSION" == ' "$CI_FILE"; then
+  echo "FAIL: ci-macos.yml must verify the app binary's macOS SDK" >&2
+  exit 1
+fi
+
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
-  echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2
+  echo "FAIL: release.yml must download the universal helper artifact" >&2
   exit 1
 fi
 

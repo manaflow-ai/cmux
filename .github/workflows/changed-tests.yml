@@ -83,68 +83,65 @@ permissions:
   contents: read
 
 env:
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 # A newer push cancels the older head's run. ready_for_review gets a group of its own: in the shared group the run it
 # starts cancelled the draft's run at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
+# A docs-only-fallback call evaluates this group in the caller's context, so it keys itself by the caller's run:
+# sharing the direct run's group, the call cancelled it (tests/test_ci_fallback_call_keeps_direct_run.py).
 concurrency:
-  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.workflow != 'Changed test files' && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: changed-tests
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   changed-tests:
     name: Changed test files run
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
-    needs: ci-infra-overlay
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/
             /ci/
             /scripts/ci/
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /.gitmodules
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
           set -euo pipefail
+          # Both checkouts use GitHub's pull-request merge commit. Its first parent is the base, even when the
+          # pull request's own head is a merge made by a base update.
           git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
+          import fnmatch
           import sys
           from pathlib import Path
 
           sys.path.insert(0, "scripts/ci")
           from changed_test_files import kind_of
 
-          paths = Path(sys.argv[1]).read_text().splitlines()
-          print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
+          paths = [path.strip() for path in Path(sys.argv[1]).read_text().splitlines()]
+          nightly = any(fnmatch.fnmatchcase(path, ".github/workflows/nightly*.yml") for path in paths)
+          print("full=true" if nightly or any(kind_of(path) for path in paths) else "full=false")
+          print(f"nightly={'true' if nightly else 'false'}")
           PY
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
         if: steps.candidates.outputs.full == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -157,36 +154,55 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        run: python3 tests/test_ci_changed_tests_full_tree.py
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router's
+        # _tree_is_complete read this tree as narrow, narrowed it to
+        # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
+        # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
+        # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
+        run: |
+          git sparse-checkout disable
+          python3 tests/test_ci_changed_tests_full_tree.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # A changed copied test runs at the same ci-infra/stable commit as the scripts it tests, never cmux's older
-      # copy (tests/test_ci_changed_tests_lay_copied_tests.py; cmux#79738).
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
-      # The copied-test artifact contains cmux-infra's versions of shared guard tests. Keep those for unchanged paths,
-      # but never let it replace a test changed by this pull request before the changed-tests check runs it.
-      - name: Restore changed test files from the pull request
-        if: ${{ !cancelled() && steps.candidates.outputs.full == 'true' }}
+      # Every attempt lays ci-infra/stable (or CI_INFRA_PIN) here, the same source the land gates test against: the
+      # checkout's tests come back to the commit's bytes, then the current copies are laid, less any the commit holds
+      # staged bytes of. This step once ran only on a rerun (`gh run rerun --failed` reuses attempt 1's artifacts,
+      # 2026-12-10, cmux#79289), so attempt 1 tested cmux's older in-tree scripts/ci and a rerun tested ci-stable's:
+      # a test of a script cmux-infra owns flipped between attempts (2026-12-13, cmux#82209 red on attempt 1, green on
+      # the rerun). Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
+      - name: Lay ci-infra/stable on every attempt (RFD 0284)
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          while IFS= read -r path; do
-            case "$path" in
-              tests/*)
-                git cat-file -e "HEAD:$path" 2>/dev/null || continue
-                git checkout -- "$path"
-                ;;
-            esac
-          done < "$RUNNER_TEMP/changed-tests-paths"
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra-stable"; rm -rf "$d"; mkdir -p "$d"
+          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not resolve $ref ($1); changed tests would run cmux's in-tree copies instead of ci-stable's: rerun this job"; exit 1; }
+          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
+          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
+          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          # A changed test ci-stable still replaces (its staged copy went stale after a push, cmux#82289, or it was
+          # never staged) fails this step naming "staged copy stale, restage" and the one-line restage, instead of
+          # running ci-stable's copy as if it were the edit. The head's own copy is never trusted (RFD 0284).
+          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
+            if grep -q -- '--changed-file' "$d/scripts/ci/staged_tests.py" 2>/dev/null && grep -q 'stale_errors' "$d/scripts/ci/staged_tests.py"; then
+              rc=0; python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" \
+                --changed-file "$RUNNER_TEMP/changed-tests-paths" --pr "${PR_NUMBER:-PR}" || rc=$?
+              if [ "$rc" = 1 ]; then echo "::error::a changed test would run ci-stable's copy, not this pull request's edit: restage it (above)"; exit 1; fi
+              [ "$rc" = 0 ] || stale "staged_tests.py keep failed"
+            else
+              python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+            fi
+          fi
+          git checkout -q HEAD -- tests
+          cp -a "$d/scripts/ci/." scripts/ci/
+          cp -a "$d/tests/." tests/
+          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over the checkout"
+
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |
@@ -196,14 +212,57 @@ jobs:
       - name: The routing's own tests
         run: python3 tests/test_ci_changed_test_files.py
 
+      # A test this change adds or edits that reads .github/workflows/ must be run by a workflow, or registered manual
+      # with its reason. The whole check runs only in the CI guard group, which a feat-cmux-next pull request does not
+      # start, so unwired guards landed one at a time and turned the base push run red; this names only the change's own.
+      - name: The change's own workflow guards are wired (tests/test_ci_workflow_guards_are_wired.py)
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_ci_workflow_guards_are_wired.py --changed "$RUNNER_TEMP/changed-tests-paths"
+
       - name: Run each changed Python and shell test file
         if: ${{ !cancelled() && steps.route.outputs.changed_tests != '' }}
         env:
           CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+          # SDK tests import the checkout's Python package, as in cmux-tui-sdks.yml.
+          PYTHONPATH: ${{ github.workspace }}/cmux-tui/bindings/python
         run: |
           set -euo pipefail
           read -ra files <<< "$CHANGED_TESTS"
           # A changed shell test that calls a workflow-guard module (yaml, bashlex) gets CI's pinned python3 first
           # on PATH, as the car guards do: scripts/ci/car-guard-python.sh.
           pinned="$(bash scripts/ci/car-guard-python.sh)"
-          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"
+          # A file that fails is run again at the merge parent (HEAD^1; fetch-depth 2 above): a red it shares test for
+          # test is the base's, warned and not counted. Base pushes never run this workflow, so no base run exists to
+          # compare with later (cmux#81615).
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run "${files[@]}"
+
+      # A change to .github/workflows/nightly*.yml runs the nightly-layout tests here, in the first minutes. They ran
+      # only in the land gates, which a cheap-tier head starts at the land ask, so a step edit's red showed 30 to 40
+      # minutes after the push or only at land (RFD 0217 step pull requests). A file that fails is run again at the
+      # merge parent: a red the base shares is warned, not counted. None of these reads the ghostty-next submodule,
+      # which CI checkouts lack; a test listed here that changed already ran in the step above.
+      - name: Run the nightly-layout tests for a nightly workflow change
+        if: ${{ !cancelled() && steps.candidates.outputs.nightly == 'true' }}
+        env:
+          CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+          PYTHONPATH: ${{ github.workspace }}/cmux-tui/bindings/python
+        run: |
+          set -euo pipefail
+          read -ra changed <<< "${CHANGED_TESTS:-}"
+          files=()
+          for f in \
+            tests/test_nightly_universal_build.sh \
+            tests/test_nightly_step_coverage.py \
+            tests/test_nightly_guard_steps.py \
+            tests/test_nightly_notices_submodule.py \
+            tests/test_nightly_trusted_routing.py \
+            tests/test_nightly_next_signer_admission.py \
+            tests/test_nightly_build_state.py \
+            tests/test_nightly_never_blacksmith.py \
+            tests/test_nightly_light_jobs_not_xl.py \
+            tests/test_nightly_background_steps.py; do
+            [[ " ${changed[*]:-} " == *" $f "* ]] || files+=("$f")
+          done
+          [ "${#files[@]}" -gt 0 ] || { echo "every nightly-layout test already ran as a changed test"; exit 0; }
+          pinned="$(bash scripts/ci/car-guard-python.sh)"
+          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run ${files[@]+"${files[@]}"}

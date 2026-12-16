@@ -23,7 +23,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One `agy usage --json` with `cli`'s program and env: its `usageLimits`, null when agy names
 /// no window. An agy that cannot start, fails or does not answer in time is an error.
-pub(super) async fn read(cli: &Cli, home: &Path) -> Result<Value, RpcError> {
+pub(super) async fn read(
+    cli: &Cli,
+    home: &Path,
+    account_home: Option<&Path>,
+) -> Result<Value, RpcError> {
     let mut cmd = tokio::process::Command::new(&cli.program);
     cmd.args(&cli.globals)
         .args(["usage", "--json"])
@@ -31,6 +35,18 @@ pub(super) async fn read(cli: &Cli, home: &Path) -> Result<Value, RpcError> {
         .current_dir(home)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
+    // `agy usage` has no `--gemini-dir` flag, reads `$HOME/.gemini`, and prefers the person's
+    // keychain: it runs in the account's private home (agent_login/antigravity_home.rs).
+    if let Some(dir) = account_home {
+        let dir = dir.to_owned();
+        let private = tokio::task::spawn_blocking(move || {
+            crate::agent_login::antigravity_home::private_home(&dir)
+        })
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(|e| RpcError::internal(format!("Antigravity usage: account home: {e}")))?;
+        cmd.env("HOME", private);
+    }
     let out = tokio::time::timeout(READ_TIMEOUT, cmd.output())
         .await
         .map_err(|_| RpcError::internal("Antigravity usage: agy did not answer in time"))?
@@ -53,8 +69,11 @@ pub(super) fn usage_limits(answer: &Value) -> Option<Value> {
         for bucket in group.get("buckets").and_then(Value::as_array).into_iter().flatten() {
             let Some(window) = window(bucket, plan_group) else { continue };
             let mut window = window;
-            if !plan_group && !name.is_empty() {
-                window["group"] = json!(name);
+            if !plan_group
+                && !name.is_empty()
+                && let Some(fields) = window.as_object_mut()
+            {
+                fields.insert("group".into(), json!(name));
             }
             windows.push(window);
         }
@@ -92,13 +111,15 @@ fn window(bucket: &Value, plan_group: bool) -> Option<Value> {
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp())
         .filter(|at| *at > 0);
-    if let Some(at) = resets {
-        out["resetsAt"] = json!(at);
+    if let Some(at) = resets
+        && let Some(fields) = out.as_object_mut()
+    {
+        fields.insert("resetsAt".into(), json!(at));
     }
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 

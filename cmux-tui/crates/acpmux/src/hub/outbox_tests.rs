@@ -93,6 +93,54 @@ fn list_is_newest_first_by_sender_without_bookkeeping() {
     assert_eq!(ids(outbox.list(None, 1)), ["d-0"]);
 }
 
+/// A short status listing should copy only the selected rows, even when the book contains
+/// many larger requests and bookkeeping entries. The pending count still covers all matches.
+#[test]
+fn list_clones_only_selected_deliveries_and_counts_all_pending() {
+    let outbox = Outbox::default();
+    for n in 0..256 {
+        let mut d = delivery(n);
+        d.caller = Some("sender".into());
+        d.created_at = (n / 2) as u64;
+        if n >= 4 {
+            d.state = State::Delivered;
+        }
+        outbox.add(d).unwrap();
+    }
+    let mut other = delivery(300);
+    other.caller = Some("other".into());
+    outbox.add(other).unwrap();
+    let mut intent = delivery(301);
+    intent.caller = Some("sender".into());
+    intent.request["_meta"]["acpmux"]["forwardProjection"] = json!({"text": "x"});
+    intent.state = State::Held;
+    outbox.add(intent).unwrap();
+    assert!(outbox.record_team_receipt("receipt", "team", Some("sender")));
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(Some("sender"), 3);
+    let ids: Vec<_> = rows.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["d-3", "d-2", "d-1"]);
+    assert_eq!(waiting, 4);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 3);
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(Some("sender"), 0);
+    assert!(rows.is_empty());
+    assert_eq!(waiting, 4);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 0);
+
+    LIST_CLONES.with(|c| c.set(0));
+    let (rows, waiting) = outbox.list(None, 20);
+    assert_eq!(rows.len(), 20);
+    assert_eq!(waiting, 5);
+    assert_eq!(LIST_CLONES.with(std::cell::Cell::get), 20);
+
+    let (rows, waiting) = outbox.list(Some("sender"), usize::MAX);
+    assert_eq!(rows.len(), 256);
+    assert_eq!(waiting, 4);
+}
+
 #[test]
 fn forward_intents_do_not_alias_other_senders_targets_or_queued_deliveries() {
     let outbox = Outbox::default();
@@ -681,4 +729,64 @@ fn a_failed_start_bounces_its_queued_sends_once() {
     assert!(outbox.fail_unsettled_to(|t| t == name, "again").is_empty());
     assert!(failed.try_recv().is_err());
     assert_eq!(outbox.get("d-3").map(|d| d.state), Some(State::Queued));
+}
+
+/// cmuxterm-hq lane acpmux-runtime-stall: many deliveries changing at once on a disk whose every write is
+/// slow never leave the runtime's few threads waiting on the outbox: a 20 ms tick on a two-thread runtime stays
+/// within 500 ms while 16 deliveries change three times each with `update_saved`, 100 ms a write, and every
+/// change is on disk when its call returns. Before the writes ran off the worker (`qos::off_worker`) each change
+/// held the thread that made it, under the disk's lock: on 2026-11-19 the daemon's 10 s tick ran 16-40 s late
+/// with thousands of messages waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changes_on_the_runtime_leave_its_threads_free_while_they_are_written() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    const DELIVERIES: usize = 16;
+    let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("outbox.json");
+    let outbox = std::sync::Arc::new(Outbox::default());
+    outbox.open(&path);
+    for n in 0..DELIVERIES {
+        outbox.add(delivery(n)).unwrap();
+    }
+    outbox.slow_write_ms.store(100, Ordering::Relaxed);
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let ticker = {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            let every = Duration::from_millis(20);
+            let mut late = Duration::ZERO;
+            while !stop.load(Ordering::Relaxed) {
+                let due = Instant::now() + every;
+                tokio::time::sleep(every).await;
+                late = late.max(Instant::now().saturating_duration_since(due));
+            }
+            late
+        })
+    };
+    let changes: Vec<_> = (0..DELIVERIES)
+        .map(|n| {
+            let outbox = outbox.clone();
+            tokio::spawn(async move {
+                for _ in 0..3 {
+                    assert!(outbox.update_saved(&format!("d-{n}"), |d| d.attempts += 1));
+                }
+            })
+        })
+        .collect();
+    for change in changes {
+        change.await.unwrap();
+    }
+    stop.store(true, Ordering::Relaxed);
+    let late = ticker.await.unwrap();
+    outbox.slow_write_ms.store(0, Ordering::Relaxed);
+    println!("RUNTIME-LATE max tick lateness {late:?}");
+    let reopened = Outbox::default();
+    reopened.open(&path);
+    for n in 0..DELIVERIES {
+        assert_eq!(reopened.get(&format!("d-{n}")).unwrap().attempts, 3, "d-{n} on disk");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(late < Duration::from_millis(500), "the tick ran {late:?} late");
 }

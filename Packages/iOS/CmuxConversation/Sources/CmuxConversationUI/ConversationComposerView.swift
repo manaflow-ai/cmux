@@ -93,6 +93,15 @@ protocol ConversationComposerViewDelegate: AnyObject {
     func composerDidTapPlus(_ composer: ConversationComposerView)
     /// Long press on send: "Send with effect".
     func composerDidLongPressSend(_ composer: ConversationComposerView)
+    /// An attachment was added to or removed from the box.
+    func composerDidChangeAttachments(_ composer: ConversationComposerView)
+    /// The field took or gave up the keyboard.
+    func composerDidChangeFocus(_ composer: ConversationComposerView)
+}
+
+extension ConversationComposerViewDelegate {
+    func composerDidChangeAttachments(_ composer: ConversationComposerView) {}
+    func composerDidChangeFocus(_ composer: ConversationComposerView) {}
 }
 
 /// Messages composer: a glass "+" circle and a glass capsule field that grows
@@ -105,8 +114,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
     /// Interactive, as the terminal composer's field: it lights and grows under a finger.
     let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: true, clipsContent: false)
-    /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
-    /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
+    /// iOS 26 over a dark background: the one-line glass field's fill and rim for a draft taller than
+    /// two lines, behind `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`;
+    /// up to two lines the field is the system's glass, which keeps that look by itself). Liquid Glass
     /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
     /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black). A finger on the
     /// field lights it as the glass would (`fieldPressWatcher`, the terminal's drawn touch light).
@@ -217,6 +227,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     private var sendLaterHeight: CGFloat { sendLaterDate == nil ? 0 : SendLaterChipView.height + 10 }
 
     private(set) var fieldHeight: CGFloat = ConversationTheme.composerMinHeight
+    /// The draft is taller than the tallest field: it scrolls inside it. (The text view scrolls at
+    /// every height, `ComposerTextView`; this says whether there is anything to scroll to.)
+    private(set) var textOverflows = false
     /// The text width the draft was last measured at.
     private var measurement = ComposerFieldMeasurement()
     /// Messages' photo shelf: 155 pt previews inset 6 pt, then a 1 pt divider.
@@ -374,7 +387,6 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: verticalPadding, left: 0, bottom: verticalPadding, right: 0)
         textView.textContainer.lineFragmentPadding = 0
-        textView.isScrollEnabled = false
         textView.delegate = self
         // The keyboard's Return starts a new line (as in Messages); a hardware
         // keyboard's Return sends and Shift- or Option-Return starts a new line.
@@ -542,7 +554,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // The full-width shelf and link card, the Send Later chip and
         // scrolled text reach the rounded corners; only then does the glass
         // clip (it costs an offscreen pass each frame behind it moves).
-        let reachesCorners = !attachments.isEmpty || linkPreview.preview != nil || sendLaterDate != nil || textView.isScrollEnabled
+        let reachesCorners = !attachments.isEmpty || linkPreview.preview != nil || sendLaterDate != nil || textOverflows
         if #available(iOS 26.0, *) {
             let clips = ConversationGlassClipping.clipsToBounds(liquidGlass: true, contentReachesCorners: reachesCorners)
             if fieldGlass.clipsToBounds != clips { fieldGlass.clipsToBounds = clips }
@@ -576,10 +588,17 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // A draft that grew past the height the glass keeps one look at, or came back under it.
+        fieldIsPastSteadyGlass = !ConversationComposerBacking.glassKeepsOneLook(fieldHeight: fieldGlass.frame.height)
         // The drawn surface follows the field in this same pass, so the keyboard's or the audio
         // stage's animation moves its rings with the field.
         fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
         fieldLayoutFrame.frame = fieldGlass.frame
+        // The field moved or grew: what is behind it may have changed with it.
+        if fieldGlass.frame != lastFieldFrame {
+            lastFieldFrame = fieldGlass.frame
+            fieldFrameDidChange?()
+        }
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -671,23 +690,57 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         }
     }
 
+    /// Told when the field's frame changed in a layout pass (the owner reads what is behind it again).
+    var fieldFrameDidChange: (() -> Void)?
+    private var lastFieldFrame = CGRect.null
+
+    /// Messages are behind the field (`ConversationComposerBacking`): the reader is up in history, or
+    /// pulls the transcript down. The field is the system's glass then, so they show through it.
+    var messagesAreBehindField = false {
+        didSet {
+            guard messagesAreBehindField != oldValue else { return }
+            updateFieldSurface()
+        }
+    }
+
+    /// The laid-out field is taller than the system's glass keeps its one-line look
+    /// (`ConversationComposerBacking.glassKeepsOneLook(fieldHeight:)`), from `layoutRow()`.
+    private var fieldIsPastSteadyGlass = false {
+        didSet {
+            guard fieldIsPastSteadyGlass != oldValue else { return }
+            updateFieldSurface()
+        }
+    }
+
     /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
-    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
-    /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
-    /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
-    /// picture behind it, which no drawn color can follow. The text view and everything in the
-    /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
+    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one a draft taller
+    /// than the glass keeps its one-line look draws that look with the glass off, else the field is the
+    /// system's glass (`ConversationComposerBacking.fieldDrawsItsSurface`, `ComposerFieldLook.current`).
+    /// Up to that height the glass has the one look by itself, and drawing it there made the rim change
+    /// as soon as a message came behind the field: the drawn rim is even, the glass's is lit at two
+    /// corners. Over a conversation background (a photo, a gradient) the glass stays: it takes its look
+    /// from the picture behind it, which no drawn color can follow. So it does with messages behind the
+    /// field (``messagesAreBehindField``): the drawn look is the glass over the plain background, and
+    /// over a bubble it was an opaque box. The text view and everything in the glass's content view stay
+    /// as they are, so the keyboard stays up through an appearance change or a draft's new line.
     func updateFieldSurface() {
-        let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
+        let draws = ConversationComposerBacking.fieldDrawsItsSurface(
+            fieldHeight: fieldGlass.frame.height, messagesBehind: messagesAreBehindField,
+            overBackdrop: traitCollection.isOverConversationBackdrop)
+        let look = draws ? ComposerFieldLook.current(
             over: ConversationTheme.background.resolvedColor(with: traitCollection),
             reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
-            increasedContrast: traitCollection.accessibilityContrast == .high)
-        fieldSurface.look = look
-        guard #available(iOS 26.0, *) else { return }
-        if look != nil {
-            if fieldGlass.effect != nil { fieldGlass.effect = nil }
-        } else if fieldGlass.effect == nil {
-            fieldGlass.effect = makeGlassEffect(interactive: true)
+            increasedContrast: traitCollection.accessibilityContrast == .high) : nil
+        // At once, also from a layout inside an animation (the keyboard's): a glass effect set in an
+        // animation block materializes over its duration, and the field would show neither surface whole.
+        UIView.performWithoutAnimation {
+            fieldSurface.look = look
+            guard #available(iOS 26.0, *) else { return }
+            if look != nil {
+                if fieldGlass.effect != nil { fieldGlass.effect = nil }
+            } else if fieldGlass.effect == nil {
+                fieldGlass.effect = makeGlassEffect(interactive: true)
+            }
         }
     }
 
@@ -734,9 +787,14 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textDidChange()
     }
 
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        delegate?.composerDidChangeFocus(self)
+    }
+
     func textViewDidEndEditing(_ textView: UITextView) {
         // The next focus brings the keyboard, not the Text Effects palette.
         self.textView.inputView = nil
+        delegate?.composerDidChangeFocus(self)
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
@@ -875,7 +933,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         natural += linkPreview.height(forFieldWidth: fieldWidth)
         natural += sendLaterHeight
         let height = min(natural, maximumFieldHeight)
-        textView.isScrollEnabled = natural > maximumFieldHeight
+        textOverflows = natural > maximumFieldHeight
         guard height != fieldHeight else { return }
         fieldHeight = height
         guard !animated else {
@@ -891,9 +949,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             self.layoutIfNeeded()
         }
         delegate?.composerDidChangeHeight(self)
-        if textView.isScrollEnabled {
-            textView.scrollRangeToVisible(textView.selectedRange)
-        }
+        textView.followCaret(overflows: textOverflows)
     }
 
     // MARK: Attachments
@@ -1082,6 +1138,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         updateSendButton(animated: false)
         setNeedsLayout()
         updateHeight(animated: shelfToggled && window != nil)
+        delegate?.composerDidChangeAttachments(self)
     }
 
     func clearAfterSend() {
@@ -1104,7 +1161,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let width = max(1, fieldGlass.bounds.width - fieldTextInset - sendSize.width - 10)
         _ = width
         fieldHeight = ConversationTheme.composerMinHeight + sendLaterHeight
-        textView.isScrollEnabled = false
+        textOverflows = false
         guard previous != fieldHeight else {
             delegate?.composerDidChangeText(self)
             return
@@ -1202,7 +1259,8 @@ final class ComposerTextView: UITextView {
 
     @objc private func hardwareLineBreak() {
         insertText("\n")
-        scrollRangeToVisible(selectedRange)
+        // The edit already measured the draft (`updateHeight`); only a draft past the field scrolls.
+        if textOverflows { scrollRangeToVisible(selectedRange) }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -1222,8 +1280,50 @@ final class ComposerTextView: UITextView {
     override func toggleItalics(_ sender: Any?) { toggle(.italic) }
     override func toggleUnderline(_ sender: Any?) { toggle(.underline) }
 
+    /// Scrolling stays on at every height, so the text container is as tall as the text and TextKit
+    /// lays out every line whatever the frame is now. With scrolling off, UIKit sized the container
+    /// to the frame: a line laid out before the frame grew to hold it did not fit, and it stayed
+    /// undrawn (with the caret on it) after the field grew a line (iOS 26, a draft that wrapped under
+    /// an attachment). While the text fits, the view is held at its top, so the offset the
+    /// keyboard's own caret scroll set in a frame that had not grown yet never shows.
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        isScrollEnabled = true
+        alwaysBounceVertical = false
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The text is taller than the view: the part past its edge is scrolled to, never cut.
+    var textOverflows: Bool { contentSize.height > bounds.height + 0.5 }
+
+    /// After an edit or a new height: a draft taller than the field (`overflows`) keeps the caret
+    /// line in view; one that fits stays at its top.
+    func followCaret(overflows: Bool) {
+        if overflows {
+            scrollRangeToVisible(selectedRange)
+        } else {
+            pinToTop()
+        }
+    }
+
+    private func pinToTop() {
+        let top = -adjustedContentInset.top
+        if contentOffset.y != top { contentOffset.y = top }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        let overflows = textOverflows
+        if !overflows { pinToTop() }
+        // A drag scrolls the draft, and its indicator shows, only when there is more of it: otherwise
+        // the drag goes on to the views under the field (the transcript's keyboard drag), as with
+        // scrolling off.
+        if panGestureRecognizer.isEnabled != overflows { panGestureRecognizer.isEnabled = overflows }
+        if showsVerticalScrollIndicator != overflows { showsVerticalScrollIndicator = overflows }
         refreshEffects()
     }
 

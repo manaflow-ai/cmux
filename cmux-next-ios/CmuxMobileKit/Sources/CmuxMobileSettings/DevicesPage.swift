@@ -127,9 +127,9 @@ struct DevicesPage: View {
                     }
                     .onDelete { offsets in pendingRemoval = offsets.first.map { phones[$0] } }
                 } header: {
-                    Text("Phones")
+                    Text(CmuxMobileDevice.isPad ? "Mobile Devices" : "Phones")
                 } footer: {
-                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : "Sign out to remove this iPhone.")
+                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : "Sign out to remove this \(CmuxMobileDevice.name).")
                 }
             }
             if directory != nil {
@@ -137,7 +137,7 @@ struct DevicesPage: View {
                     Button(role: .destructive) {
                         confirmingPhoneRemoval = true
                     } label: {
-                        Text(removingPhone ? "Removing…" : "Remove This iPhone from My Macs")
+                        Text(removingPhone ? "Removing…" : "Remove This \(CmuxMobileDevice.name) from My Macs")
                             .cmuxMobileTextColumn()
                     }
                     .disabled(removingPhone)
@@ -170,7 +170,7 @@ struct DevicesPage: View {
             Text(Self.removalExplanation(device, connected: isConnected(device), honorsRemoval: honorsRemoval(device),
                                          displayName: displayName(device)))
         }
-        .alert("Remove this iPhone from your Macs?", isPresented: $confirmingPhoneRemoval) {
+        .alert("Remove this \(CmuxMobileDevice.name) from your Macs?", isPresented: $confirmingPhoneRemoval) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await removeThisPhone() } }
         } message: {
@@ -270,7 +270,7 @@ struct DevicesPage: View {
                     StatusDot(Self.dot(status(device)?.dot ?? (device.online == true ? .connected : .offline)),
                               size: min(dotSize, 16))
                 } else {
-                    SettingsIcon("iphone")
+                    SettingsIcon(device.isThisDevice ? CmuxMobileDevice.symbol : "iphone")
                 }
             }
             // Centered on the name's line, not the two-line block (the offset
@@ -303,7 +303,7 @@ struct DevicesPage: View {
     private func subtitle(_ device: SettingsDevice, _ rows: DeviceRowContext) -> String {
         if device.kind == .phone {
             let notifications = device.receivesNotifications ? "Notifications on" : "Notifications off"
-            return device.isThisDevice ? "This iPhone · \(notifications)" : notifications
+            return device.isThisDevice ? "This \(CmuxMobileDevice.name) · \(notifications)" : notifications
         }
         let presence: String
         if device.online == true {
