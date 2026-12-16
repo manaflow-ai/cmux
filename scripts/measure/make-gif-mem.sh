@@ -18,16 +18,16 @@ trap 'rm -rf "$work"' EXIT
 swiftc -O -o "$work/clip" "$root/scripts/measure/make-gif-mem-clip.swift"
 swiftc -O -o "$work/check" "$root/scripts/measure/make-gif-mem-check.swift"
 swiftc -O -o "$work/make-gif" "$root/scripts/cmux-next/media/make-gif.swift"
-"$work/clip" "$work/still.mp4" 3 still
-"$work/make-gif" "$work/still.mp4" "$work/still.gif" 50 720
-still=$("$work/check" "$work/still.gif" "$work/still.mp4" still)
+"$work/clip" "$work/still.mov" 3 still
+"$work/make-gif" "$work/still.mov" "$work/still.gif" 50 720
+still=$("$work/check" "$work/still.gif" "$work/still.mov" still)
 echo "$still"
 [[ "$still" == *"]: frames=1 "* ]] || { echo "make-gif-mem[still]: a clip with no change should be one frame"; exit 1; }
-"$work/clip" "$work/partial.mp4" 4 partial
-"$work/make-gif" "$work/partial.mp4" "$work/partial.gif" 50 720
-"$work/check" "$work/partial.gif" "$work/partial.mp4" partial
-MAKE_GIF_UNREADABLE=0,1,7,150,199 "$work/make-gif" "$work/partial.mp4" "$work/unreadable.gif" 50 720
-"$work/check" "$work/unreadable.gif" "$work/partial.mp4" unreadable
+"$work/clip" "$work/partial.mov" 4 partial
+"$work/make-gif" "$work/partial.mov" "$work/partial.gif" 50 720
+"$work/check" "$work/partial.gif" "$work/partial.mov" partial
+MAKE_GIF_UNREADABLE=0,1,7,150,199 "$work/make-gif" "$work/partial.mov" "$work/unreadable.gif" 50 720
+"$work/check" "$work/unreadable.gif" "$work/partial.mov" unreadable
 "$work/clip" "$work/in.mp4" "$seconds"
 echo "make-gif-mem: clip ${seconds}s, $(stat -f %z "$work/in.mp4") bytes"
 start=$(date +%s)

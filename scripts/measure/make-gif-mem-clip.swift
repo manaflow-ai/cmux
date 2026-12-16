@@ -1,4 +1,4 @@
-// A test clip for make-gif-mem.sh: an H.264 MP4 of SECONDS at 30 fps, 1440x900. MODE busy (the default) changes
+// A test clip for make-gif-mem.sh: a video of SECONDS at 30 fps, 1440x900. MODE busy (the default) changes
 // every pixel on every frame; still repeats one frame; partial holds one frame for the first half, then moves a
 // square over it.
 //   make-gif-mem-clip OUT SECONDS [busy|still|partial]
@@ -16,13 +16,13 @@ guard args.count == 3 || args.count == 4, let seconds = Int(args[2]), seconds > 
 let url = URL(fileURLWithPath: args[1])
 try? FileManager.default.removeItem(at: url)
 let width = 1440, height = 900, fps: Int32 = 30
-let writer = try! AVAssetWriter(outputURL: url, fileType: .mp4)
-var settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height]
-if mode != "busy" {
-    // One key frame, so a repeated frame decodes to the same pixels rather than a re-encoded copy.
-    settings[AVVideoCompressionPropertiesKey] = [AVVideoMaxKeyFrameIntervalKey: seconds * Int(fps) + 1]
-}
-let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+let writer = try! AVAssetWriter(outputURL: url, fileType: mode == "busy" ? .mp4 : .mov)
+// still and partial are ProRes, whose every frame is coded alone, so an unchanged frame decodes to the same pixels;
+// an H.264 frame predicted from the one before comes back a little different every time.
+let codec = mode == "busy" ? AVVideoCodecType.h264 : AVVideoCodecType.proRes422
+let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+    AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height,
+])
 input.expectsMediaDataInRealTime = false
 let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
