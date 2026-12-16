@@ -16,11 +16,11 @@ enum ChiefInvite {
 
     /// The note above the link.
     static var message: String {
-        String(localized: "I'm using cmux to run my coding agents from my phone. Try it:")
+        String(localized: "I'm using cmux to run my coding agents from my phone. Try it:", bundle: .module)
     }
 
     /// The share sheet's button and its spoken label.
-    static var actionTitle: String { String(localized: "Invite to cmux") }
+    static var actionTitle: String { String(localized: "Invite to cmux", bundle: .module) }
 
     /// The header glyph.
     static let symbol = "person.badge.plus"
@@ -71,7 +71,7 @@ extension ChiefInvite {
 
         func activityViewController(_ controller: UIActivityViewController,
                                     subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
-            String(localized: "Try cmux")
+            String(localized: "Try cmux", bundle: .module)
         }
 
         func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {

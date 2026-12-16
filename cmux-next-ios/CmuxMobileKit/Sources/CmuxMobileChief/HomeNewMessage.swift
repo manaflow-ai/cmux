@@ -59,7 +59,7 @@ public final class HomeNewMessage {
             case let .cloudChief(agent, conversation):
                 guard sources.cloudConversation(CloudConversationRoute(conversationID: conversation, title: entry.contact.name,
                                                                        chief: agent)) != nil else {
-                    throw HomeNewMessageDirectory.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name)."))
+                    throw HomeNewMessageDirectory.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name).", bundle: .module))
                 }
             case .chief, .teammate, .agentTab, .address:
                 break
@@ -173,11 +173,11 @@ public final class HomeNewMessage {
             guard action.id.hasPrefix(HomeNewMessageDirectory.inviteToTeamPrefix), let sheet, let team = directory.snapshot.teamName else { return }
             let email = String(action.id.dropFirst(HomeNewMessageDirectory.inviteToTeamPrefix.count))
             // The Mac asks first (its confirmation dialog, prefilled).
-            let alert = UIAlertController(title: String(format: String(localized: "Invite to %@"), team),
-                                          message: String(format: String(localized: "%1$@ gets an email with a link to join %2$@."), email, team),
+            let alert = UIAlertController(title: String(format: String(localized: "Invite to %@", bundle: .module), team),
+                                          message: String(format: String(localized: "%1$@ gets an email with a link to join %2$@.", bundle: .module), email, team),
                                           preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            alert.addAction(UIAlertAction(title: String(localized: "Send Invite"), style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: .module), style: .cancel))
+            alert.addAction(UIAlertAction(title: String(localized: "Send Invite", bundle: .module), style: .default) { [weak self] _ in
                 self?.context.inviteToTeam?(email)
                 self?.sheet?.say(nil)
             })

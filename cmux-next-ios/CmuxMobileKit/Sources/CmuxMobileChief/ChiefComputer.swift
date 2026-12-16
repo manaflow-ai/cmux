@@ -97,10 +97,10 @@ public enum ChiefComputerState: Equatable, Sendable {
     /// The card's state row.
     public var title: String {
         switch self {
-        case .live: String(localized: "Awake")
-        case .asleep: String(localized: "Asleep")
-        case .waking: String(localized: "Waking up")
-        case .unavailable: String(localized: "Unavailable")
+        case .live: String(localized: "Awake", bundle: .module)
+        case .asleep: String(localized: "Asleep", bundle: .module)
+        case .waking: String(localized: "Waking up", bundle: .module)
+        case .unavailable: String(localized: "Unavailable", bundle: .module)
         }
     }
 }

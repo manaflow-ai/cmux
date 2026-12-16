@@ -44,11 +44,11 @@ struct HomeChiefs: Equatable {
     /// The tag after a Chief's name, the Mac's words except "This Mac", which names the Mac here.
     func tag(for conversation: String?, macName: String?) -> String? {
         guard let conversation else { return nil }
-        return list.tag(for: conversation, engine: nil, mainLabel: String(localized: "Main")) { place in
+        return list.tag(for: conversation, engine: nil, mainLabel: String(localized: "Main", bundle: .module)) { place in
             switch place {
             case .thisMac: macName
-            case .cloud: String(localized: "Cloud")
-            case let .server(name): name.isEmpty ? String(localized: "Paired server") : name
+            case .cloud: String(localized: "Cloud", bundle: .module)
+            case let .server(name): name.isEmpty ? String(localized: "Paired server", bundle: .module) : name
             }
         }
     }

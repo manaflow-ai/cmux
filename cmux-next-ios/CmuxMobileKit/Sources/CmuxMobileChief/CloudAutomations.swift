@@ -104,10 +104,10 @@ public final class CloudAutomationsModel {
 
         public var title: String {
             switch self {
-            case .needsYou: String(localized: "Needs you")
-            case .today: String(localized: "Today")
-            case .later: String(localized: "Later")
-            case .paused: String(localized: "Paused")
+            case .needsYou: String(localized: "Needs you", bundle: .module)
+            case .today: String(localized: "Today", bundle: .module)
+            case .later: String(localized: "Later", bundle: .module)
+            case .paused: String(localized: "Paused", bundle: .module)
             }
         }
     }
@@ -150,7 +150,7 @@ public final class CloudAutomationsModel {
 
     public func load() async {
         guard let account = account() else {
-            phase = .failed(String(localized: "Sign in to cmux to see your Cloud automations."))
+            phase = .failed(String(localized: "Sign in to cmux to see your Cloud automations.", bundle: .module))
             return
         }
         // Only a page that has not loaded shows the spinner: a reload after the last automation
@@ -268,11 +268,11 @@ public final class CloudAutomationsModel {
         switch error {
         case let failure as AccountCloud.Failure:
             switch failure.code {
-            case "feature.disabled": String(localized: "Your administrator turned off cmux Cloud, so Cloud automations are not shown.")
-            case "auth.unauthenticated": String(localized: "Sign in to cmux to see your Cloud automations.")
+            case "feature.disabled": String(localized: "Your administrator turned off cmux Cloud, so Cloud automations are not shown.", bundle: .module)
+            case "auth.unauthenticated": String(localized: "Sign in to cmux to see your Cloud automations.", bundle: .module)
             default: failure.description
             }
-        default: String(localized: "Couldn't reach cmux Cloud. Check your connection.")
+        default: String(localized: "Couldn't reach cmux Cloud. Check your connection.", bundle: .module)
         }
     }
 }

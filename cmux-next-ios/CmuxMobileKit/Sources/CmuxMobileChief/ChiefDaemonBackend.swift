@@ -214,7 +214,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     }
 
     /// What the phone says when the Mac has no Chief conversation yet.
-    public static let notStarted = String(localized: "Chief hasn't started on this Mac yet. Open Home in cmux on the Mac to start it.")
+    public static let notStarted = String(localized: "Chief hasn't started on this Mac yet. Open Home in cmux on the Mac to start it.", bundle: .module)
 
     actor Core {
         let client: DaemonClient

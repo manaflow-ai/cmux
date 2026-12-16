@@ -30,7 +30,7 @@ public struct CloudAutomationsScreen: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text("Loading automations…"))
+            CmuxSpinner(label: Text("Loading automations…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("automations.loading")
         case .failed(let message):
@@ -79,7 +79,7 @@ public struct CloudAutomationsScreen: View {
         .overlay {
             if sections.isEmpty {
                 ContentUnavailableView("No Automations", systemImage: "clock.badge.checkmark",
-                                       description: Text("Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one."))
+                                       description: Text("Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one.", bundle: .module))
                     .accessibilityIdentifier("automations.empty")
             }
         }
@@ -109,10 +109,10 @@ struct CloudAutomationRow: View {
 
     private var subtitle: String {
         var parts = [row.schedule]
-        if !row.enabled { parts.append(String(localized: "Paused")) }
-        if row.needsYou { parts.append(String(localized: "Last run failed")) }
+        if !row.enabled { parts.append(String(localized: "Paused", bundle: .module)) }
+        if row.needsYou { parts.append(String(localized: "Last run failed", bundle: .module)) }
         if row.enabled, let next = row.nextRun {
-            parts.append(String(localized: "next \(next.formatted(.relative(presentation: .named)))"))
+            parts.append(String(localized: "next \(next.formatted(.relative(presentation: .named)))", bundle: .module))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -173,7 +173,7 @@ struct CloudAutomationAlerts: ViewModifier {
                 .accessibilityIdentifier("automations.delete.confirm")
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("It stops running. Its run history stays.")
+                Text("It stops running. Its run history stays.", bundle: .module)
             }
             .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
                 Button("OK", role: .cancel) {}
@@ -197,7 +197,7 @@ struct CloudAutomationDetail: View {
                 List {
                     Section {
                         LabeledContent("Schedule", value: row.schedule)
-                        LabeledContent("Status", value: row.enabled ? String(localized: "On") : String(localized: "Paused"))
+                        LabeledContent("Status", value: row.enabled ? String(localized: "On", bundle: .module) : String(localized: "Paused", bundle: .module))
                         if row.enabled, let next = row.nextRun {
                             LabeledContent("Next run", value: next.formatted(date: .abbreviated, time: .shortened))
                         }
@@ -209,12 +209,12 @@ struct CloudAutomationDetail: View {
                         CloudAutomationActions(model: model, row: row, deleting: $deleting)
                     } footer: {
                         if model.startedID == row.id {
-                            Text("\(row.name) is running.").accessibilityIdentifier("automations.started")
+                            Text("\(row.name) is running.", bundle: .module).accessibilityIdentifier("automations.started")
                         }
                     }
                     Section("History") {
                         if row.runs.isEmpty {
-                            Text("No runs yet.").foregroundStyle(theme.colors.label2)
+                            Text("No runs yet.", bundle: .module).foregroundStyle(theme.colors.label2)
                         }
                         ForEach(row.runs.prefix(20)) { run in
                             HStack(spacing: 10) {

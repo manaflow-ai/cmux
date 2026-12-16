@@ -155,8 +155,8 @@ public final class ChiefAlerts: NSObject, UNUserNotificationCenterDelegate {
                                    macPushes: macPushesReplies()) else { return }
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = message.isUnsent ? String(localized: "Message unsent")
-            : message.text.isEmpty && !message.attachments.isEmpty ? String(localized: "Attachment") : PushPlainText(markdown: message.text).text
+        content.body = message.isUnsent ? String(localized: "Message unsent", bundle: .module)
+            : message.text.isEmpty && !message.attachments.isEmpty ? String(localized: "Attachment", bundle: .module) : PushPlainText(markdown: message.text).text
         content.sound = .default
         content.threadIdentifier = "chief.\(conversationID)"
         var userInfo: [String: String] = [Self.conversationKey: conversationID]

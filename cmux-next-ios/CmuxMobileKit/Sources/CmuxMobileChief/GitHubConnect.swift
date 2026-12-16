@@ -66,7 +66,7 @@ public final class GitHubConnect {
             forgetFinishedAttempt()
             if case .connected = state { return }
             guard state != .unavailable else {
-                failure = String(localized: "GitHub isn't set up on this cmux Cloud.")
+                failure = String(localized: "GitHub isn't set up on this cmux Cloud.", bundle: .module)
                 return
             }
             let key = connectKey ?? UUID().uuidString.lowercased()
@@ -168,12 +168,12 @@ public struct GitHubConnectRow: View {
     private var value: String? {
         switch model.state {
         case .unknown: nil
-        case .unavailable: String(localized: "Not available")
-        case .notConnected: String(localized: "Not connected")
-        case .pending: String(localized: "Finish on GitHub")
+        case .unavailable: String(localized: "Not available", bundle: .module)
+        case .notConnected: String(localized: "Not connected", bundle: .module)
+        case .pending: String(localized: "Finish on GitHub", bundle: .module)
         case .needsReauth: String(localized: "mobile.chief.github.reconnect", defaultValue: "Reconnect needed", bundle: .module)
         case .error: String(localized: "mobile.chief.github.error", defaultValue: "GitHub error", bundle: .module)
-        case let .connected(logins): logins.isEmpty ? String(localized: "Connected") : logins.joined(separator: ", ")
+        case let .connected(logins): logins.isEmpty ? String(localized: "Connected", bundle: .module) : logins.joined(separator: ", ")
         }
     }
 }
