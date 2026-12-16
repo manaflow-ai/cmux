@@ -225,13 +225,14 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
     repeats = collections.defaultdict(list)
     notes = annotations.get("evidence", {})
 
-    def add(key: str, platform: str, kind: str, path: Path) -> None:
+    def add(key: str, platform: str, kind: str, path: Path, allowed: Path) -> None:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key):
             raise ValueError(f"Use a safe scene name for {path.name}")
         pair = files[key].setdefault(platform, {})
         if kind in pair:
             raise ValueError(f"Duplicate {platform} {kind} for {key}")
-        if path.is_symlink() or not path.is_file():
+        if (not path.resolve().is_relative_to(allowed.resolve()) or path.is_symlink()
+                or not path.is_file()):
             raise ValueError(f"Expected a local capture file for {key}")
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
@@ -252,13 +253,16 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
             for path in sorted(directory.glob("*")):
                 if path.name.startswith(".") or path.suffix.lower() not in extensions:
                     continue
-                add(path.stem, platform, kind, path)
+                add(path.stem, platform, kind, path, folder)
     for key, review in notes.items():
         for platform in PLATFORMS:
             for kind in ("image", "video"):
                 override = review.get(platform, {}).get(kind)
                 if override:
-                    add(key, platform, kind, root / override)
+                    if (not isinstance(override, str) or Path(override).is_absolute()
+                            or ".." in Path(override).parts or "://" in override):
+                        raise ValueError(f"Expected a local capture file for {key}")
+                    add(key, platform, kind, root / override, root)
 
     expected = {f"{route}-{mode}" for route in SCENES for mode in ("dark", "light")}
     expected.update(annotations.get("expected", []))

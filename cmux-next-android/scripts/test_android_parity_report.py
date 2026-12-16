@@ -228,6 +228,30 @@ class OfflineReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.discover({"evidence": {"welcome": {"ios": {"image": "https://example.org/t.png"}}}})
 
+    def test_overrides_stay_below_the_review_directory(self):
+        with tempfile.TemporaryDirectory(dir=self.root.parent) as other:
+            outside = Path(other) / "unrelated.png"
+            outside.write_bytes(png(33))
+            (self.root / "jump").symlink_to(Path(other), target_is_directory=True)
+            for override in (str(outside), f"../{outside.parent.name}/unrelated.png", "jump/unrelated.png"):
+                with self.subTest(override=override), self.assertRaisesRegex(ValueError, "local capture"):
+                    self.discover({"evidence": {"welcome-dark": {"ios": {"image": override}}}})
+            local = self.root / "extra"
+            local.mkdir()
+            (local / "phone.png").write_bytes(png(48))
+            rows, _ = self.discover({"evidence": {"welcome-dark": {"ios": {"image": "extra/phone.png"}}}})
+            self.assertEqual(rows["welcome-dark"]["media"]["ios"]["image"]["file"], "phone.png")
+
+    def test_capture_directory_cannot_redirect_to_another_tree(self):
+        folder = self.roots["ios"] / "screens"
+        folder.rmdir()
+        alternate = self.root / "other"
+        alternate.mkdir()
+        (alternate / "sample-dark.png").write_bytes(png(17))
+        folder.symlink_to(alternate, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "local capture"):
+            self.discover()
+
     def test_matrix_includes_gestures_and_all_id_rows(self):
         matrix = DOCS / "ios-parity-matrix.md"
         rows, variants = REPORT["contracts"](matrix)

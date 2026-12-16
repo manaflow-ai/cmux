@@ -77,7 +77,7 @@ The generator reads an optional `review.json` from the Android capture root, or 
 
 - **Paired** means corresponding files exist. Page names and matching pixels cannot establish behavior.
 - **Verified** requires `status` set to `pass`, `notes`, a `test` string describing the successful behavior test, and a `hashes` object matching all captures for that state. Use full SHA-256 digests under `ios.image`, `android.image`, `ios.video`, and `android.video` for the files present. Provide screenshots for both platforms. Include both recordings when checking interactions or gestures. Mark a known mismatch with `status` set to `fail`.
-- **Review capture** flags repeated bytes or a digest listed under `flagged`. Replacing a file invalidates its old review. A capture path can also be assigned explicitly using `ios.image`, `ios.video`, `android.image`, or `android.video` nested beneath the scene as platform objects. Paths resolve next to the JSON. Remote URLs are unsupported.
+- **Review capture** flags repeated bytes or a digest listed under `flagged`. Replacing a file invalidates its old review. A capture path can also be assigned explicitly using `ios.image`, `ios.video`, `android.image`, or `android.video` nested beneath the scene as platform objects. Use relative paths within the directory containing the JSON. The report rejects remote URLs, parent paths and links outside the capture directory.
 - **Parity matrix** displays the [source inventory](ios-parity-matrix.md) including gestures. Links group related scenes for inspection. They never promote the matrix status. Use `python3 cmux-next-android/scripts/validate-parity-matrix.py --require-green` to check completion.
 
 ### Review interactions in longer recordings
