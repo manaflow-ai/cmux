@@ -34,6 +34,10 @@ PRODUCER = ".github/workflows/release.yml"
 BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
          "scripts/cmux-next/appcast-require-arm64.py": "b6bf0af078175b9f1e257ce20780935b4a4e7ebd",
          ".github/scripts/public_release_prepare.py": "a4d2604cd1c071804f9038ab1edb4bf49e106961"}
+# #85066 adds a tag-only read step. Keep the original #85039 handoff
+# valid for its retention window and require both new files as a pair.
+TAG_ROUTE = {**BLOBS, PRODUCER: "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e",
+             ".github/scripts/public_release_tag.py": "738a6f79b791c9a8dcda7c56b0e0b5b9a0d99648"}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -79,8 +83,11 @@ def producer(c, read):
             and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
-    for file, blob in BLOBS.items():
-        require(read(f"contents/{file}?ref={c['source']}")["sha"] == blob, "unreviewed producer")
+    workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
+    expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
+    for file, blob in expected.items():
+        actual = workflow if file == PRODUCER else read(f"contents/{file}?ref={c['source']}")["sha"]
+        require(actual == blob, "unreviewed producer")
     page = read(path + "/jobs?per_page=100")
     require(len(page["jobs"]) == page["total_count"] <= 100, "incomplete jobs")
     for arch in c["receipts"]:

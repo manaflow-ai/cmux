@@ -119,7 +119,7 @@ Verify the public feed after the origin readback. No signing key is needed.
 
 ## Public release handoffs
 
-A manual `release.yml` run uses the public `com.cmuxterm.app` identity and
+The original manual `release.yml` run uses the public `com.cmuxterm.app` identity and
 GitHub latest feed. On a branch, it also [embeds the branch name as the SSH
 daemon release tag](https://github.com/manaflow-ai/cmux/blob/7aca6513865c32dfd73d8fa9216af6e1c1355fb5/.github/workflows/release.yml#L868-L882)
 before signing. [Run 49676786085](https://github.com/manaflow-ai/cmux/actions/runs/49676786085)
@@ -129,12 +129,37 @@ also resolves to `09baa46f99f8`, while the run uses `7aca6513865c`.
 The manual job retains `cmux-release-variant-*` for one day. Only a tag push
 enters that revision's `publish-release` job.
 
-For a future public handoff, pin the intended version tag **before signing**
-and use it for both the daemon manifest and Sparkle URLs. A protected entry
-point could select the pinned packages above and route directly to the existing
-public release composer, asset uploader and finalizer under `release`. Resolve
-the target tag to the exact source before publishing. A tag event carrying
-a prepared selection must skip compilation entirely and fail on invalid
-receipts. Check monotonicity in enforce mode, reject an ARM-only CLI in a
-universal package and retain the primary lane's attested daemon assets even
-when selecting another lane. The NEXT Stable writer cannot publish public assets.
+### Generate the public publisher input
+
+This path requires a protected RC commit with the [tag routing change](https://github.com/manaflow-ai/cmux/pull/85066)
+and a publisher on main that recognizes its exact workflow and helper files.
+A release prepared on an older RC does not gain this behavior when main changes.
+
+1. In the manual Release workflow, set `prepare_tag` to the intended unused
+   version, `prepare_sha` to the full RC commit, and `prepare_draft_id` to
+   the existing private draft for that tag and exact commit. Select `all` or
+   `universal`. Sparkle 2.8.1 requires a universal first item on public latest.
+2. After staging completes, an authorized version-tag push at that commit
+   checks the receipts on Linux and stops before any Mac build. Copy the
+   candidate JSON from its summary. Without a matching draft preparation,
+   a tag still runs the ordinary release build. Ambiguous or incomplete
+   staging stops both paths.
+3. In [Publish a prepared public macOS release](https://github.com/manaflow-ai/cmux/actions/workflows/publish-prepared-release.yml)
+   on protected main, paste the JSON into `candidate`. The default `check`
+   mode verifies live draft assets, the tag target, signed release evidence,
+   and feed preconditions without writing. Only explicit `publish` mode
+   finalizes the draft. Keep the original JSON for retries.
+
+To generate the JSON directly from a known preparation, use its exact
+checkout and a GitHub CLI session with Actions read access. Substitute
+the real run ID and attempt for these example numbers.
+
+```sh
+python3 -IB .github/scripts/public_release_tag.py --run 23 --attempt 2
+```
+
+The command reads the receipt ZIPs, looks up the package digests and hashes
+the three public Stable feeds. It does not download DMGs or write to GitHub
+or R2. Generate the input within the one-day artifact retention window.
+If an old feed changed, investigate the intervening publication before using
+new pins. Never retarget a tag to make an older preparation match.
