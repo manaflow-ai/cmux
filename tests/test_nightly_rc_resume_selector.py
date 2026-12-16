@@ -1,13 +1,12 @@
 import hashlib
+import sys
 import unittest
 from dataclasses import replace
-
-import sys
 from pathlib import Path
 
 # scripts/rc_resume_selector.py is a product-owned offline planner.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from rc_resume_selector import Candidate, Pin, Receipt, STAGES, select, artifact_name
+from rc_resume_selector import STAGES, Candidate, Pin, Receipt, artifact_name, select
 
 
 def digest(value):
@@ -72,9 +71,13 @@ class Replay(unittest.TestCase):
         self.assertEqual(select(C, "publish", lanes)["x86_64"]["next"], "blocked")
 
     def test_wrong_identity(self):
-        for field, value in dict(
-            source="a" * 7 + "b" * 33, tag="other", version="2.0.2", build="124", run=8766
-        ).items():
+        for field, value in {
+            "source": "a" * 7 + "b" * 33,
+            "tag": "other",
+            "version": "2.0.2",
+            "build": "124",
+            "run": 8766,
+        }.items():
             pins, rs = fixture("arm64", 5)
             rs["sign"] = replace(rs["sign"], candidate=replace(C, **{field: value}))
             self.assertIn(
@@ -82,7 +85,12 @@ class Replay(unittest.TestCase):
             )
 
     def test_exact_keys(self):
-        for field, value in dict(attempt=9, id=999, archive=digest("bad"), payload=digest("bad")).items():
+        for field, value in {
+            "attempt": 9,
+            "id": 999,
+            "archive": digest("bad"),
+            "payload": digest("bad"),
+        }.items():
             pins, rs = fixture("x86_64", 5)
             rs["sign"] = replace(rs["sign"], pin=replace(pins["sign"], **{field: value}))
             self.assertIn(
@@ -91,14 +99,14 @@ class Replay(unittest.TestCase):
 
     def test_no_skip_on_conflicting_evidence(self):
         for stage, change in [
-            ("sign", dict(arch="arm64")),
-            ("compile", dict(valid=False)),
-            ("sign", dict(name="latest")),
-            ("notarize", dict(parent=None)),
-            ("notarize", dict(submission="")),
-            ("notarize", dict(status="pending")),
-            ("smoke", dict(launches=("arm64",))),
-            ("smoke", dict(status="failed")),
+            ("sign", {"arch": "arm64"}),
+            ("compile", {"valid": False}),
+            ("sign", {"name": "latest"}),
+            ("notarize", {"parent": None}),
+            ("notarize", {"submission": ""}),
+            ("notarize", {"status": "pending"}),
+            ("smoke", {"launches": ("arm64",)}),
+            ("smoke", {"status": "failed"}),
         ]:
             pins, rs = fixture("universal", 5)
             rs[stage] = replace(rs[stage], **change)
@@ -120,7 +128,7 @@ class Replay(unittest.TestCase):
         self.assertIn("smoke/payload", select(C, "publish", {"x86_64": (pins, rs)})["x86_64"]["error"])
 
     def test_workflow_keys(self):
-        pins, rs = fixture("x86_64", 5)
+        _pins, rs = fixture("x86_64", 5)
         self.assertEqual(rs["sign"].name, f"cmux-rc-signed-app-x86_64-{C.source}-rc-2.0.1-123-2")
         self.assertEqual(rs["smoke"].name, f"cmux-nightly-tested-x86_64-{C.source}-2-3")
         self.assertEqual(rs["notarize"].name, f"cmux-nightly-variant-x86_64-{C.source}-2")
@@ -152,14 +160,14 @@ class Replay(unittest.TestCase):
             pins["compile"] = pin
             records["compile"] = replace(records["compile"], pin=pin)
         for result in select(C, "compile", lanes).values():
-            self.assertEqual(result, dict(next="prepare", reuse=["compile"], input=pin))
+            self.assertEqual(result, {"next": "prepare", "reuse": ["compile"], "input": pin})
         self.assertEqual(select(C, "sign", lanes)["arm64"]["error"], "arm64/prepare/pin")
 
     def test_unsigned_archive_requires_exact_slices_and_build(self):
         pins, records = fixture("x86_64", 1)
         for update, field in [
-            (dict(slices=("arm64",)), "slices"),
-            (dict(candidate=replace(C, build="124")), "build"),
+            ({"slices": ("arm64",)}, "slices"),
+            ({"candidate": replace(C, build="124")}, "build"),
         ]:
             changed = replace(records["compile"], **update)
             result = select(C, "prepare", {"x86_64": (pins, {"compile": changed})})
