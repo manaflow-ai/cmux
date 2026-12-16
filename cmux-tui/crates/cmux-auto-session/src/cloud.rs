@@ -247,3 +247,36 @@ pub trait AutoCloud: Send + Sync {
         fence: &Fence,
     ) -> impl Future<Output = CloudResult<SessionView>> + Send;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::default_launch_check;
+    use crate::wire::LaunchCheckRequest;
+    use std::path::PathBuf;
+
+    fn request(harness: &str, cwd: &str) -> LaunchCheckRequest {
+        LaunchCheckRequest { harness: harness.to_owned(), cwd: PathBuf::from(cwd) }
+    }
+
+    #[test]
+    fn default_launch_check_accepts_supported_harnesses_in_absolute_folders() {
+        for harness in ["claude", "codex", "CoDeX"] {
+            assert!(default_launch_check(&request(harness, "/work/project")).ready);
+        }
+    }
+
+    #[test]
+    fn default_launch_check_refuses_unsupported_harnesses_and_relative_folders() {
+        let antigravity = default_launch_check(&request("antigravity", "/work"));
+        assert!(!antigravity.ready);
+        assert!(antigravity.words.contains("Antigravity"));
+
+        let unknown = default_launch_check(&request("gemini", "/work"));
+        assert!(!unknown.ready);
+        assert!(unknown.words.contains("gemini"));
+
+        let relative = default_launch_check(&request("codex", "work"));
+        assert!(!relative.ready);
+        assert!(relative.words.contains("absolute"));
+    }
+}

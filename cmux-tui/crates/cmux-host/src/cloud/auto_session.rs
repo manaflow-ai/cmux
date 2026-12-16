@@ -32,6 +32,7 @@
 //! | `inbox_ack` | `session`, `body` | `POST :id/inbox/ack` |
 //! | `assignment_ack` | `session`, `body` | `POST :id/assignment/ack` |
 //! | `move` | `session`, `body` (`{to, device?}`) | `POST :id/move` |
+//! | `ready` | `session`, `body` (`{harness, cwd}`) | `POST :id/ready` |
 //! | `keep` | `session`, `body` (`{keepInCloud}`) | `POST :id/keep` |
 //!
 //! `move` and `keep` are the chat's own agent moving it while this machine
@@ -51,6 +52,7 @@
 //! A chat's content (events, chunks, messages) is never in a journal line:
 //! [`note_for`] names the call, the chat and the outcome only.
 
+use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -409,8 +411,10 @@ impl Call {
             }
             Kind::Ready => {
                 let body = v.field("body");
-                if !body.is_object() {
-                    return Err("body must name the launch harness and folder".to_owned());
+                let harness = body.field("harness").as_str().filter(|h| !h.is_empty());
+                let cwd = body.field("cwd").as_str();
+                if harness.is_none() || cwd.is_none_or(|cwd| !Path::new(cwd).is_absolute()) {
+                    return Err("body must name a harness and absolute folder".to_owned());
                 }
                 call.body = Some(body.clone());
             }
