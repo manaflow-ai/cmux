@@ -425,7 +425,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
-        if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading {
+        if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
             sample.topLine = probeTopLine
         }
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).

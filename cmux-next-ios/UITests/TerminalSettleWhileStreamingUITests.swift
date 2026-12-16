@@ -82,6 +82,7 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fling["rebuildsCrossed"] as? Int ?? 0, 2, "older rows placed while the page decelerated: \(fling); \(timeline)")
         if !extra.isEmpty {
             XCTAssertGreaterThanOrEqual(timeline.filter { $0.contains("bench: a report from inside the replay") }.count, 2, "the bench handed no count from inside a replay: \(timeline)")
+            XCTAssertFalse((fling["placed"] as? [String] ?? []).isEmpty, "no rebuild's rows were read before and after they were placed: \(fling); \(timeline)")
         }
         XCTAssertEqual(fling["backFrames"] as? Int, 0, "the rows went back the way they came mid-fling (at most \(fling["backMaxPt"] ?? "-") pt): \(fling["log"] ?? "-")")
         XCTAssertEqual(fling["jumpFrames"] as? Int, 0, "the rows jumped mid-fling (at most \(fling["jumpMaxPt"] ?? "-") pt over a decelerating page's move): \(fling["log"] ?? "-")")

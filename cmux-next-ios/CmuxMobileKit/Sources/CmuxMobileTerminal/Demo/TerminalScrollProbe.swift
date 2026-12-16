@@ -34,7 +34,8 @@ import QuartzCore
 ///   rebuild replaces. `fling`: frames in which the rows went back the way they came
 ///   (`backFrames`), moved further than a decelerating page can (`jumpFrames`), or were
 ///   elsewhere once the page rested (`endJumps`), and the rebuilds placed mid-deceleration
-///   (`rebuildsCrossed`).
+///   (`rebuildsCrossed`). `placed`: how far the line at the top was from where it had been, for
+///   each rebuild read on both sides (a jump when further than the page moves meanwhile).
 ///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
 /// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
@@ -193,6 +194,14 @@ public final class TerminalScrollProbe {
     /// Where the last deceleration left the page, until the page is seen at rest.
     private var flingEnded: (at: Double, frames: Int, step: Double, suspect: Bool)?
     private var flingMoved: CGFloat = 0
+    /// The last line read at the top of the page (under a finger too), and when: what the first
+    /// line read after a rebuild's rows are placed is held against.
+    private var topRead: (at: Double, clock: Double, moved: CGFloat, past: Double)?
+    /// A rebuild's rows were placed between two reads: where the page was before, where the first
+    /// read after found it, and how long lay between them.
+    private var topPlaced: (before: Double, at: Double, clock: Double, seconds: Double, past: Double)?
+    private var flingClock = 0.0
+    private var placedLog: [String] = []
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -440,6 +449,14 @@ public final class TerminalScrollProbe {
         // Where the page is, in points down the numbered lines: the same line is the same place
         // before a rebuild and after it.
         let at = sample.rebuilding ? nil : sample.topLine.map { Double($0.number) * height - Double($0.below) }
+        flingClock += seconds
+        if let at {
+            trackPlaced(sample, at: at, height: height)
+        } else if !sample.rebuilding, !sample.decelerating, sample.phase != .reading {
+            // The page went elsewhere unread (following, or a fling of the bench's own).
+            topRead = nil
+            topPlaced = nil
+        }
         guard sample.decelerating else {
             flingNow = nil
             // At rest on the rows the fling reached: they are where its last frame left them.
@@ -523,6 +540,36 @@ public final class TerminalScrollProbe {
         if now.way != 0, move * now.way < -1 { now.back += abs(move) }
         flingNow = (at, move, now.since, 0, now.way, now.past, now.back, false)
         flingEnded = (at, 0, abs(move), false)
+    }
+
+    /// The first two lines read after a rebuild's rows were placed under a page that decelerates
+    /// or rests: the page is where it was before the rebuild, give or take what it moved meanwhile
+    /// (twice its speed after, three rows, and as far as it was past an edge). The deceleration's
+    /// own frames cannot tell when the rows were asked for under the finger and came as it lifted:
+    /// no frame of it was read before them.
+    private func trackPlaced(_ sample: Sample, at: Double, height: Double) {
+        let past = max(0, Double(-sample.legibleTop), Double(sample.offsetY - sample.bottomY))
+        defer { topRead = (at, flingClock, sample.contentMoved, past) }
+        if let placed = topPlaced {
+            topPlaced = nil
+            let speed = abs(at - placed.at) / max(flingClock - placed.clock, 0.001)
+            let most = 2 * speed * placed.seconds + 3 * height + max(placed.past, past)
+            let off = placed.at - placed.before
+            if placedLog.count < 24 {
+                placedLog.append(String(format: "[%@] %.1f pt in the %.0f ms across a rebuild, %.1f at most (off=%.1f)", step, off, placed.seconds * 1000, most, sample.offsetY))
+            }
+            if abs(off) > most {
+                fling.jumpFrames += 1
+                fling.jumpMaxPt = max(fling.jumpMaxPt, abs(off) - most)
+                if flingLog.count < 24 {
+                    flingLog.append(String(format: "[%@] the rows were %.1f pt from where they were before a rebuild, %.1f at most (off=%.1f)", step, off, most, sample.offsetY))
+                }
+            }
+        } else if let last = topRead, last.moved != sample.contentMoved, sample.decelerating || sample.phase == .reading,
+                  flingClock - last.clock < 0.5 {
+            // (Within half a second: a deceleration loses half its speed in 350 ms, and the speed after stands for the one before.)
+            topPlaced = (last.at, at, flingClock, flingClock - last.clock, max(last.past, past))
+        }
     }
 
     /// Of the legible rows inside the document: how many, how many show only background, and the
@@ -629,7 +676,7 @@ public final class TerminalScrollProbe {
             "frames": fling.frames, "backFrames": fling.backFrames, "jumpFrames": fling.jumpFrames, "endJumps": fling.endJumps,
             "rebuildsCrossed": fling.rebuildsCrossed, "backMaxPt": (fling.backMaxPt * 10).rounded() / 10,
             "jumpMaxPt": (fling.jumpMaxPt * 10).rounded() / 10, "endJumpMaxPt": (fling.endJumpMaxPt * 10).rounded() / 10,
-            "log": flingLog,
+            "log": flingLog, "placed": placedLog,
         ]
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
                 "rebuilt": rebuilt, "timeline": timeline, "fling": flung,
