@@ -10,18 +10,21 @@ import SwiftUI
 struct ContextUsageRing: View {
     let usage: ContextUsage
     @State private var showsDetails = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { showsDetails = true } label: {
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
                     .frame(width: 16, height: 16)
-                Text("\(usage.percent)%")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(usage.isNearlyFull ? Color.cmuxMobileWarning : .secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.numericText(value: Double(usage.percent)))
+                if !typeSize.isAccessibilitySize {
+                    Text("\(usage.percent)%")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(usage.isNearlyFull ? Color.primary : .secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.numericText(value: Double(usage.percent)))
+                }
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)

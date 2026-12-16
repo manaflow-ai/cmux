@@ -35,7 +35,10 @@ struct ChatComposerField: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
         view.textColor = .label
-        view.textContainerInset = .zero
+        // The padding belongs to the native editor, so tapping above or below
+        // the first line places the caret, including with a hardware keyboard.
+        let side = ChatComposerMetrics.textInset
+        view.textContainerInset = UIEdgeInsets(top: 14, left: side, bottom: 8, right: side)
         view.textContainer.lineFragmentPadding = 0
         // Prompts are code-like: no autocorrect, no capitals (full verify D5).
         view.autocorrectionType = .no
