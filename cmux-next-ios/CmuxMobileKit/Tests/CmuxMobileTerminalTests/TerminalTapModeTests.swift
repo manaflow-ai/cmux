@@ -135,6 +135,25 @@ import UIKit
         #expect(!screen.model.tapMode, "a two-finger tap turned the mode on outside its variant")
     }
 
+    /// Turning Tap Mode off brings the composer back after its slot opens, never drawn full size over
+    /// the key row while the row slides up (Aziz, 2026-12-15: the off transition was "a bit aggressive").
+    @Test func theComposerFadesInAfterItsSlotOpens() async throws {
+        let page = try await TerminalTUIAreaTests.open(.embedded)
+        defer { page.close() }
+        let screen = page.screen
+        screen.model.setTapMode(true)
+        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.hidden }
+        #expect(screen.debugComposerDrawn.hidden, "the composer stayed in Tap Mode")
+        screen.model.setTapMode(false)
+        let drawn = screen.debugComposerDrawn
+        #expect(!drawn.hidden)
+        if !UIAccessibility.isReduceMotionEnabled {
+            #expect(drawn.alpha == 0, "the composer was drawn at once, over the key row still moving")
+        }
+        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.alpha == 1 }
+        #expect(screen.debugComposerDrawn.alpha == 1, "the composer never faded in")
+    }
+
     @Test func turningItOnPutsTheKeyboardDown() async throws {
         let page = try await TerminalTUIAreaTests.open(.embedded)
         defer { page.close() }

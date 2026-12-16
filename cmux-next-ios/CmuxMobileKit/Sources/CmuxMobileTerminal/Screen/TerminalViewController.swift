@@ -1417,7 +1417,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyBarClip.isHidden = !dock.showsKeyRow
         // Unfolding: the row fades in once its slot is open, never over the composer.
         if revealsKeyRow { keyBarClip.alpha = 0 }
+        // The composer coming back (Tap Mode ending) waits for its slot as the row does: shown at
+        // once, it was drawn full size over the key row while the row was still sliding up.
+        let revealsComposer = composerHost.view.isHidden && dock.showsComposer
         composerHost.view.isHidden = !dock.showsComposer
+        if revealsComposer { composerHost.view.alpha = 0 }
         updateBottomBacking()
         view.setNeedsLayout()
         // motion: allow UIKit dock reflow, one bounded 0.25 s pass like classic's band; Reduce Motion applies it at once.
@@ -1434,6 +1438,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     // Interruptible: the key row takes taps while it fades in.
                     UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                         self.keyBarClip.alpha = 1
+                        self.composerHost.view.alpha = 1
                     }
                 }
                 self.keyboardDidChange()
@@ -1441,6 +1446,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         } else {
             view.layoutIfNeeded()
             keyBarClip.alpha = 1
+            composerHost.view.alpha = 1
             keyboardDidChange()
         }
     }
@@ -3743,6 +3749,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The terminal demo's tap (`-CmuxMobileTerminalDemoToggle tap`): the
     /// handler a tap on the terminal runs.
     func debugTapTerminal() { terminalTapped() }
+    /// The composer's visibility as drawn: hidden, and its alpha (it fades in after its slot opens).
+    var debugComposerDrawn: (hidden: Bool, alpha: CGFloat) { (composerHost.view.isHidden, composerHost.view.alpha) }
     /// A two-finger tap on the rows (Tap Mode Entry `twoFingers`).
     func debugTwoFingerTap() { twoFingerTapped() }
     #endif

@@ -238,6 +238,7 @@ struct KeyboardToggleKey: View {
             .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
         }
         .buttonStyle(KeyCapStyle(armed: tapMode))
+        .animation(.easeOut(duration: 0.22).unlessReduceMotion, value: tapMode)
         .keyGlass()
         // A long press turns Tap Mode on or off; the tap's action does not run after it.
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
@@ -255,7 +256,9 @@ struct KeyboardToggleKey: View {
             guard !Task.isCancelled else { return }
             withAnimation(.snappy(duration: 0.28).unlessReduceMotion) { spelled = false }
         }
-        .onChange(of: tapMode) { _, on in if !on { spelled = false } }
+        .onChange(of: tapMode) { _, on in
+            if !on { withAnimation(.easeOut(duration: 0.22).unlessReduceMotion) { spelled = false } }
+        }
         .accessibilityLabel(tapMode ? "Tap Mode" : shown ? "Hide Keyboard" : "Show Keyboard")
         .accessibilityValue(tapMode ? "On" : "")
         .accessibilityHint(tapMode ? "Ends Tap Mode and shows the keyboard" : "")
@@ -292,8 +295,10 @@ struct TapModeKey: View {
             .foregroundStyle(on ? Color.cmuxMobileOnAccent : Color.primary.opacity(0.78))
         }
         .buttonStyle(KeyCapStyle(armed: on))
+        // The fill eases in and out (it snapped off, the hardest change in the row while the composer
+        // also came back). The haptic is the model's one tick (`setTapMode`).
+        .animation(.easeOut(duration: 0.22).unlessReduceMotion, value: on)
         .keyGlass()
-        .sensoryFeedback(.selection, trigger: on)
         .task(id: model.tapModeAnnouncements) {
             guard model.tapMode, model.tapModeAnnouncements > 0 else { return }
             withAnimation(.snappy(duration: 0.28).unlessReduceMotion) { spelled = true }
@@ -302,7 +307,9 @@ struct TapModeKey: View {
             guard !Task.isCancelled else { return }
             withAnimation(.snappy(duration: 0.28).unlessReduceMotion) { spelled = false }
         }
-        .onChange(of: on) { _, now in if !now { spelled = false } }
+        .onChange(of: on) { _, now in
+            if !now { withAnimation(.easeOut(duration: 0.22).unlessReduceMotion) { spelled = false } }
+        }
         .accessibilityLabel("Tap Mode")
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityHint("Keeps the keyboard down while you tap and scroll")
