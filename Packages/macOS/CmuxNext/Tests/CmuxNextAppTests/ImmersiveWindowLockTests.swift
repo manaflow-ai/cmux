@@ -291,4 +291,36 @@ import Testing
         handle.setHovered(true)
         #expect(!handle.isLineVisible)
     }
+
+    @Test func immersiveOnboardingHoldsBackgroundCookieSyncAndRestoresOnExit() async {
+        var applied: [Bool] = []
+        let gate = OnboardingCookieSyncGate(heldForImmersive: true) { paused in
+            applied.append(paused)
+        }
+        #expect(gate.isPaused)
+
+        // Launch settings enabling cookie sync stay held until onboarding finishes (no early start).
+        await gate.setPausedBySetting(false)
+        #expect(gate.isPaused)
+        #expect(applied.isEmpty)
+
+        // Finishing onboarding immediately resumes background cookie sync when settings allow it.
+        gate.setHeldForImmersive(false)
+        await gate.waitForTransitions()
+        #expect(!gate.isPaused)
+        #expect(applied == [false])
+
+        // Re-opening onboarding pauses background sync again; turning off the setting mid-onboarding
+        // keeps it paused after onboarding closes.
+        gate.setHeldForImmersive(true)
+        await gate.waitForTransitions()
+        #expect(gate.isPaused)
+        #expect(applied == [false, true])
+
+        await gate.setPausedBySetting(true)
+        gate.setHeldForImmersive(false)
+        await gate.waitForTransitions()
+        #expect(gate.isPaused)
+        #expect(applied == [false, true])
+    }
 }
