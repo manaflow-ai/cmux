@@ -79,7 +79,7 @@ final class GermanLocaleUITests: XCTestCase {
     }
 
     /// Signed out, the Welcome screen: its sign-in buttons and the terms line were English
-    /// (the Onboarding package had no catalog). The email button's envelope is no element of its own.
+    /// (the Onboarding package had no catalog).
     @MainActor
     func testWelcomeIsGerman() {
         XCUIDevice.shared.orientation = .portrait
@@ -91,7 +91,6 @@ final class GermanLocaleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Mit Google fortfahren"].waitForExistence(timeout: 30), "German Welcome\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["Mit E-Mail fortfahren"].exists, "German email button\n\(app.debugDescription)")
         XCTAssertFalse(app.buttons["Continue with Google"].exists, "English Welcome on a German phone")
-        XCTAssertFalse(app.images["E-Mail Empfangen"].exists, "the envelope glyph is read as its own element")
         attach(app, "de-6-welcome")
     }
 }

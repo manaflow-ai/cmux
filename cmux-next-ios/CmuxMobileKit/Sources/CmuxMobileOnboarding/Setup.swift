@@ -355,6 +355,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
+    /// The scroll view's own height: the content's least height, so a short page centers in it.
+    @State private var viewport: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -379,15 +381,15 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                         .onboardingRise(2)
                 }
                 .padding(.top, 24)
+                // Short content centers in the page; taller content starts at its top, where a
+                // scroll view starts. A centered scroll anchor (`defaultScrollAnchor(.center, for:
+                // .alignment)`) also centered content taller than the page, top anchors for the
+                // initial offset and size changes notwithstanding: at accessibility sizes the
+                // Notifications page opened 150 pt into its content, its art and title cut off.
+                .frame(minHeight: viewport, alignment: .center)
             }
             .scrollBounceBehavior(.basedOnSize)
-            // Short content sits centered; content taller than the page starts at its top and
-            // stays there as it grows (art that lays out late, large text). Centered alone, a
-            // page centered while short kept that offset when it grew: its art and title were
-            // cut off above and its last lines below (Notifications at accessibility sizes).
-            .defaultScrollAnchor(.center, for: .alignment)
-            .defaultScrollAnchor(.top, for: .initialOffset)
-            .defaultScrollAnchor(.top, for: .sizeChanges)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             VStack(spacing: 10) { actions() }
                 .padding(.top, 12)
                 .padding(.bottom, 24)
