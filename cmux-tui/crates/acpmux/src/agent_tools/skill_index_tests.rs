@@ -31,6 +31,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-customization",
             "cmux-live",
             "cmux-ui-preview",
+            "cmux-native-pane",
             "cmux-rich-output",
             "agents",
             "cmux-quota",
@@ -50,6 +51,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-customization",
             "cmux-live",
             "cmux-ui-preview",
+            "cmux-native-pane",
             "cmux-rich-output",
             "agents",
             "cmux-quota"

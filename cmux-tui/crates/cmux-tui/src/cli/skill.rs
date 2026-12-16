@@ -237,6 +237,26 @@ pub(super) const RECIPES: &[Recipe] = &[
                uncommitted or unpushed work, unless `--discard`.",
     },
     Recipe {
+        ask: "Build a macOS app (SwiftUI or AppKit) and show it in a pane.",
+        commands: &[
+            "cmux helper check ./Counter.app",
+            "cmux helper open ./Counter.app --focus",
+            "cmux helper reload ./Counter.app",
+            "cmux --json helper state",
+        ],
+        read: "A helper is a native macOS app (an executable or .app) built with cmux's pane SDK, \
+               the Swift package `CmuxRemoteLayerKit`, which hosts an `NSView` (a SwiftUI view in an \
+               `NSHostingView`). The cmux-native-pane skill has every step: the SDK from the commit \
+               of the running app (`cmux --version`, its `app` line), the view, the build, an ad hoc \
+               signature (`codesign --sign -`). check says whether cmux would show it (`signed`, \
+               `added`, `next`). open asks the person on cmux's approval card and waits up to 3 \
+               minutes for their click on Add: tell them first; an agent cannot click it and must \
+               not try. `declined` opens no tab, and asking again within 2 minutes gets no card. \
+               reload restarts its tabs on a new build, which shows in Preview until the person \
+               clicks Use This Build. state prints each helper tab's `phase` (`running`, \
+               `crashed: why`, `blocked: not_signed`) and `preview`.",
+    },
+    Recipe {
         ask: "Clean up what you opened.",
         commands: &["cmux pane <pane> close", "cmux tab <tab> close"],
         read: "Close only the panes and tabs you made (their ids came from your split, run \
