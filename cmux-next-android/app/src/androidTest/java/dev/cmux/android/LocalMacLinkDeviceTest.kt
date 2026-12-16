@@ -22,6 +22,64 @@ import org.junit.runner.RunWith
  * Real encrypted link, fake account and stub daemon. Never read the account vault. */
 @RunWith(AndroidJUnit4::class)
 class LocalMacLinkDeviceTest {
+    /** Opt in with verify-supervised-pairing.py. This drives the production PairProof
+     * against an isolated Rust host supervised over its stdio control stream. */
+    @Test fun packagedLinkPerformsSupervisedPairing() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.containsKey("localPairing"))
+        check(BuildConfig.DEBUG)
+        val owner = requireNotNull(args.getString("localPairing"))
+        require(owner.matches(Regex("[0-9a-f]{32}")))
+        val port = requireNotNull(args.getString("localPort")).toInt()
+        require(port in 1024..65535)
+        val mac = UUID.fromString(requireNotNull(args.getString("localMac"))).toString()
+        val phone = UUID.fromString(requireNotNull(args.getString("localPhone"))).toString()
+        val runner = InstrumentationRegistry.getInstrumentation()
+        fun stage(name: String) = runner.sendStatus(2, Bundle().apply { putString("pairStage", name) })
+        val generator = java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }
+        val phoneIdentity = generator.generateKeyPair()
+        val phoneApproval = generator.generateKeyPair()
+        LinkTransport.init(runner.targetContext)
+        kotlinx.coroutines.runBlocking {
+            withTimeout(90_000L) {
+                LinkTransport.resetWarmState()
+                val link = LinkTransport.connect(
+                    "http://127.0.0.1:$port", "user:$owner", "local", phone, mac,
+                    transport = "wireguard", forceRelay = true, noVideoLane = true,
+                    noWebrtcMedia = true, ultra = "off",
+                )
+                try {
+                    stage("connect")
+                    val proof = PairProof(mac, phone, phoneIdentity, phoneApproval, null)
+                    proof.exchange("Android fixture", { asked -> stage(if (asked) "asked" else "held") }) { values ->
+                        val channel = link.openChannel("auth", org.json.JSONObject(values).toString())
+                        object : IdentityChannel {
+                            override suspend fun send(data: ByteArray) = channel.send(data)
+                            override suspend fun receive(): ByteArray = checkNotNull(channel.recv())
+                            override suspend fun close() = channel.close()
+                        }
+                    }
+                    check(!proof.provenKey.isNullOrBlank())
+                    val echo = link.openChannel("echo")
+                    try {
+                        val payload = "supervised-pairing".toByteArray()
+                        echo.send(payload)
+                        assertArrayEquals(payload, checkNotNull(echo.recv()))
+                    } finally {
+                        withContext(NonCancellable) { echo.close() }
+                    }
+                    stage("paired")
+                } finally {
+                    withContext(NonCancellable) { link.close() }
+                    LinkTransport.resetWarmState()
+                }
+                stage("closed")
+            }
+        }
+    }
+
     @Test fun packagedLinkReachesLocalHost() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.containsKey("localFixture"))

@@ -99,7 +99,7 @@ def exercise(args, owner: str, mac: str, port: int):
     try:
         result = adb(
             args, "shell", "am", "instrument", "-w", "-r",
-            "-e", "class", f"{APP}.LocalMacLinkDeviceTest",
+            "-e", "class", f"{APP}.LocalMacLinkDeviceTest#packagedLinkReachesLocalHost",
             "-e", "localFixture", owner, "-e", "localPort", value, "-e", "localMac", mac,
             RUNNER, timeout=180,
         )
