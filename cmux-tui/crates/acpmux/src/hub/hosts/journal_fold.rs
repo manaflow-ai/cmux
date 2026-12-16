@@ -2,7 +2,7 @@
 
 use super::super::checkpoint::{Checkpoint, Folds, UNSTARTED};
 use super::super::*;
-use super::{Fold, Reads, open_work_reads};
+use super::{Fold, Reads, WorkFold, open_work_reads};
 use crate::store::RecordHead;
 
 impl Hub {
@@ -179,7 +179,7 @@ impl Hub {
     /// `incarnation`'s checkpoint through `settled` (the log's last seq while no append ran),
     /// with the folds of an incarnation not started yet beside it: what
     /// `prime_adoption_checkpoint` saves.
-    pub(super) fn fold_checkpoint(
+    pub(in crate::hub::hosts) fn fold_checkpoint(
         &self,
         session: &Session,
         incarnation: &str,
@@ -190,7 +190,7 @@ impl Hub {
 
     /// [`Self::fold_checkpoint`] and how many records the fold read: past the checkpoint it
     /// resumed, only those since.
-    pub(super) fn fold_checkpoint_reading(
+    pub(in crate::hub::hosts) fn fold_checkpoint_reading(
         &self,
         session: &Session,
         incarnation: &str,
@@ -201,7 +201,7 @@ impl Hub {
 
     /// [`Self::fold_checkpoint_reading`] with an explicit cancellation check for tests and
     /// callers that own a more specific shutdown signal.
-    pub(super) fn fold_checkpoint_reading_until(
+    pub(in crate::hub::hosts) fn fold_checkpoint_reading_until(
         &self,
         session: &Session,
         incarnation: &str,
