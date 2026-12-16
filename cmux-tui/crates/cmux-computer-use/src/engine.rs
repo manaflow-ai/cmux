@@ -1270,18 +1270,7 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                if self.wait_change(watch, signals_before.unwrap_or(0), s.floor)
-                    && let Some(watch) = watch
-                {
-                    let read = watch.signals();
-                    // A burst which finished before the first capture is
-                    // already quiet. Use that count as the capture baseline,
-                    // but require a known quiet interval and still compare
-                    // with the signals after the capture.
-                    if read.since_last_ms.is_some_and(|ms| ms >= QUIET_MS) {
-                        signals_then = Some(read.total());
-                    }
-                }
+                signals_then = self.settle_floor(watch, 0, s.floor).or(signals_then);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
