@@ -6,6 +6,8 @@ import type { HeadingTarget } from "../markdown/links";
 import "../markdown/styles.css";
 import { Button } from "../../ui/Button";
 import type { ActiveFileState } from "./store";
+import { motionMode } from "../../ui/motion/motionMode";
+import { useScrollEdges } from "../../ui/scrollEdges";
 
 export interface ReadingPrefs {
   font: "sans" | "serif" | "mono";
@@ -44,7 +46,7 @@ function loadMarkdown() {
   return markdownModule;
 }
 
-const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
+export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   headings,
   activeHeading,
   bodyRef,
@@ -66,7 +68,17 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   const [open, setOpen] = useState<OutlineOpen>(null);
   const [geometry, setGeometry] = useState({ railTop: 34, maxRailH: 520, bodyH: 640 });
   const [railFade, setRailFade] = useState({ top: false, bottom: false });
-  const [listFade, setListFade] = useState({ top: false, bottom: false });
+  // The open outline's fades are marked on the list itself (data-fade-top/-bottom), read once a frame
+  // as it scrolls, resizes or changes (ui/scrollEdges.ts): no React state, so scrolling the list never
+  // renders the outline again (a fade object set on each scroll event rendered it every frame).
+  const listEdges = useScrollEdges();
+  const listNode = useCallback(
+    (node: HTMLOListElement | null) => {
+      listRef.current = node;
+      listEdges(node);
+    },
+    [listEdges],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -125,10 +137,6 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     if (activeItem && list.scrollHeight > list.clientHeight) {
       list.scrollTop = Math.max(0, activeItem.offsetTop - (list.clientHeight - activeItem.offsetHeight) / 2);
     }
-    setListFade({
-      top: list.scrollTop > 1,
-      bottom: list.scrollTop + list.clientHeight < list.scrollHeight - 1,
-    });
   }, [open, activeHeading]);
 
   const minLevel = Math.min(...headings.map((h) => h.level));
@@ -176,19 +184,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
           aria-hidden={open === null}
           style={{ top: `${panelTop}px`, maxHeight: `${panelMaxH}px` }}
         >
-          <ol
-            ref={listRef}
-            className="fv-outline-list"
-            data-fade-top={listFade.top ? "true" : undefined}
-            data-fade-bottom={listFade.bottom ? "true" : undefined}
-            onScroll={(event) => {
-              const el = event.currentTarget;
-              setListFade({
-                top: el.scrollTop > 1,
-                bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
-              });
-            }}
-          >
+          <ol ref={listNode} className="fv-outline-list">
             {headings.map((heading, idx) => {
               const depth = Math.min(2, Math.max(0, heading.level - minLevel));
               return (
@@ -350,7 +346,9 @@ export function MarkdownFilePane({
     const target = nodes?.[index] as HTMLElement | undefined;
     if (target && scrollEl) {
       const delta = target.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
-      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior: "smooth" });
+      // Reduce Motion or motion off: the jump lands at once.
+      const behavior = motionMode(scrollEl.ownerDocument, scrollEl) === "full" ? "smooth" : "auto";
+      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior });
     }
   }, []);
 

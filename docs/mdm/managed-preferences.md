@@ -721,7 +721,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sidebar.workspaceRow.mixed.log` | boolean |  |  | Log |
 | `sidebar.workspaceRow.mixed.notification` | boolean |  |  | Latest Notification |
 | `sidebar.workspaceRow.mixed.secondLineOrder` | array |  | `notification`, `directory`, `branch`, `process`, `agentStatus`, `ports`, `lastActivity` | Second Line Order |
-| `browser.toolbarButtons` | array | `["media","zoom","downloads","profile"]` | `media`, `zoom`, `favorites`, `downloads`, `designMode`, `profile`, `theme`, `devTools` | Toolbar Buttons. The rest are in the More menu. |
+| `browser.toolbarButtons` | array | `["profile"]` | `media`, `favorites`, `downloads`, `devTools`, `profile` | Toolbar Buttons. The rest are in the More menu. |
 | `browser.showLoadingBar` | boolean | `false` |  | Show Loading Bar. A thin line under the address bar while a page loads. |
 | `browser.defaultEngine` | string | `"chromium"` | `chromium`, `webkit` | Browser Engine. Browser tabs and cmux pages, such as History and Apps, open in this engine. |
 | `browser.siteEngines` | dictionary | `{"amazon.com/gp/video":"webkit","disneyplus.com":"webkit","hulu.com":"webkit","max.com":"webkit","music.apple.com":"webkit","netflix.com":"webkit","primevideo.com":"webkit","spotify.com":"webkit","tv.apple.com":"webkit"}` |  | Site Engines. Sites that always open in chromium or webkit, such as spotify.com. |
@@ -782,7 +782,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `browser.verificationAutofill.accounts` | array | `[]` |  | Email Accounts for Codes. Codes come only from these addresses. Mail is read on this Mac, never stored or sent. |
 | `home.server` | string | `"hosted"` | `hosted` | Server. Self-hosted: a Tailscale MagicDNS address, such as http://mini.tail1234.ts.net:7320. Also accepts a dictionary {"selfHosted": "http(s)://host[:port]"} in a raw profile. |
 | `home.chiefBubbleStyle` | string | `"imessage"` | `imessage`, `theme` | Bubble Style. iMessage: blue and gray. Theme: your theme's colors. |
-| `home.feedInChief` | boolean | `true` |  | Show the Feed in Chief. Feed notices show among the Chief's messages. The Chief does not read them. |
+| `home.feedInChief` | boolean | `false` |  | Show the Feed in Chief. Feed notices show among the Chief's messages. The Chief does not read them. |
 | `home.bubbleColors.sent` | string |  |  | My Bubble Color. Right-click a chat and choose Chat Colors to set its own. |
 | `home.bubbleColors.sentText` | string |  |  | My Text Color. Right-click a chat and choose Chat Colors to set its own. |
 | `home.bubbleColors.received` | string |  |  | Their Bubble Color. Right-click a chat and choose Chat Colors to set its own. |
@@ -874,7 +874,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `labs.previousBuild` | boolean | `false` |  | Go Back to Previous Build. Show the build cmux kept before the last update on the Updates card, with a button to go back to it. |
 | `labs.autoCloud` | boolean | `false` |  | AutoCloud. Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud. |
 | `labs.teamCompute` | boolean | `false` |  | Team Compute. Show your team's compute allotment and each member's use in Settings > Cloud. |
-| `labs.hostsSidebar` | boolean | `false` |  | Hosts Sidebar. Shows your machines in the sidebar with Add Host and per-host terminal actions. |
 | `labs.connectionsUpcoming` | boolean | `false` |  | Upcoming Connections. Lists Slack and Google in Connections before they can be connected. |
 | `experiments.appFontChrome` | boolean | `false` |  | App Font in Native Chrome. The sidebar, tabs and titlebar draw in the App Font too. Some text changes after cmux restarts. |
 | `experiments.glassToolbarGroups` | boolean | `false` |  | Glass Toolbar Groups. The chat header's buttons become round glass buttons, with related actions sharing one glass capsule, a search chip and shortcut keycaps. |
@@ -896,6 +895,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.menuRowStates` | boolean | `false` |  | Menu Row States. Menu rows that are unavailable say why, and rows that start work show their progress. |
 | `experiments.composerHatGroups` | boolean | `true` |  | Composer Hat: Two Groups. Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph. |
 | `experiments.forumCallCard` | boolean | `false` |  | Forum Tool Calls. Agent forum searches, reads and posts show as forum rows with links to their threads. |
+| `experiments.jumpUp` | boolean | `false` |  | Jump Up Button. Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped. |
 | `experiments.toastsV2` | boolean | `false` |  | Toasts v2. Spinner toasts that turn into their result in place, and an Undo after closing a tab or workspace or archiving a chat. |
 | `experiments.quietToasts` | boolean | `false` |  | Quiet Toasts. Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead. |
 | `experiments.themedPrompts` | boolean | `false` |  | Themed Floating Prompts. Prompts over other apps, such as a teammate asking to control this Mac, use your theme's glass and colors. |
@@ -987,7 +987,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `macScreen.systemShortcuts` | boolean | `false` |  | Send System Shortcuts to the Remote Mac. Shortcuts like ⌘Tab and ⌘Space go to the other Mac. Needs Accessibility. |
 | `macScreen.shareWithoutAsking` | boolean | `false` |  | Share This Mac Without Asking. Your own cmux CLI, agents and devices turn sharing on with no sheet. Each device's access still applies. |
 | `macScreen.onlyPersonStartsViewing` | boolean | `false` |  | Only Your Click Starts Viewing a Screen. On, a Screen Sharing tab an agent or the cmux CLI opens waits until you choose View Only or Full Control. Off, it starts viewing your own devices at once and says who started it. A device someone else owns always asks first. |
-| `macScreen.debug.relayOnly` | boolean | `false` |  | Relay Only. Mac Screen tabs connect only through the relay, to test it. |
+| `macScreen.debug.relayOnly` | boolean | `false` |  | Relay Only. Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only. |
 | `remote.endSharingOnQuit` | boolean | `false` |  | End Sharing When cmux Quits. Off: this Mac stays available to your devices while cmux is quit. |
 | `remote.agentShareIdleMinutes` | real | `15` | 1 to 240 | Agent Sharing Turns Off After. When one of your agents turns sharing on for this Mac, it turns off again after this many minutes with no device viewing or controlling it. |
 | `remote.ultra` | string | `"auto"` | `off`, `auto`, `always` | Ultra Connection Mode. Sends repair data so lossy networks stay fast. Always uses 2 to 3 times the data. |
@@ -997,7 +997,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `remoteDesktop.maxFps` | string | `"auto"` | `auto` | Screen Sharing Frame Rate Limit. The most frames per second a Screen Sharing session asks for. Auto follows this display's refresh rate. Also accepts a number from 1 to 240 in a raw profile. |
 | `remoteDesktop.maxBitrateMbps` | string | `"auto"` | `auto` | Screen Sharing Bitrate Limit. The most megabits per second a new Screen Sharing session may use. Auto lets the host decide. Also accepts a number from 0 to 80 in a raw profile. |
 | `remoteDesktop.sharpLinuxText` | boolean | `false` |  | Sharper Text from Linux Machines. A Linux machine without a GPU encoder codes its screen for sharp text instead of speed. Text reads clearer while it changes; typing and scrolling show a little later. |
-| `deviceHub.url` | string | `""` |  | Device Hub Address. The device hub for Mac Screen sharing. Empty uses the built-in one. |
+| `deviceHub.url` | string | `""` |  | Device Hub Address. The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only. |
 | `contextMenus.showCustomizeItem` | boolean | `false` |  | Show Customize Menu…. Adds Customize Menu… to the end of every right-click menu. |
 | `imessage.enabled` | boolean | `false` |  | Connect iMessage. Lets cmux read Messages conversations on this Mac. Sending needs your click. |
 | `imessage.automationSkipped` | boolean | `false` |  | Skip Messages Automation. Remembers that you skipped the Messages Automation step. |

@@ -109,6 +109,32 @@ fn the_task_command_quotes_every_part() {
 }
 
 #[test]
+fn a_remote_patch_is_gzipped_and_round_trips_as_binary() {
+    use base64::Engine as _;
+    use std::io::Read as _;
+
+    let patch = [b"diff --git a/x b/x\n".as_slice(), &[0, 159, 255, 7][..]].concat();
+    let encoded = super::compressed_patch(&patch).unwrap();
+    let packed = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+    assert!(packed.starts_with(&[0x1f, 0x8b]));
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(packed.as_slice()).read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, patch);
+}
+
+#[tokio::test]
+async fn a_remote_script_decodes_the_compressed_patch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = dirty_clone(tmp.path());
+    let plan = plan(&work).await.unwrap();
+    let script = remote_script(&plan, &plan.patch, &[], "true", "run-compressed").unwrap();
+    assert!(script.contains("base64_decode"));
+    assert!(script.contains("gzip -dc"));
+    assert!(script.contains(".cmux-patch-$run"));
+    assert!(!script.contains("diff --git a/"));
+}
+
+#[test]
 fn a_login_in_the_origin_url_never_leaves_this_machine() {
     assert_eq!(
         without_login("https://me:ghp_secret@github.com/acme/app.git"),

@@ -5,6 +5,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxMobileTerminal
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -16,8 +17,8 @@ struct SidebarToolbarItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button("Teams", systemImage: "line.3.horizontal") { sidebar.open() }
-                .accessibilityLabel("Teams")
+            Button(MobileNavigationText.teams, systemImage: "line.3.horizontal") { sidebar.open() }
+                .accessibilityLabel(MobileNavigationText.teams)
         }
     }
 }
@@ -94,6 +95,9 @@ struct WorkspacesScreen: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.screen.body")
+        #endif
         container
             // The close notice's time counts from when it can be read (a close in the background waits).
             .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
@@ -178,6 +182,7 @@ struct WorkspacesScreen: View {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -195,6 +200,7 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         } detail: {
             if let open {
                 NavigationStack {
@@ -223,6 +229,10 @@ struct WorkspacesScreen: View {
         .onChange(of: open == nil) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
         }
+        // The bar's Search tab opens the list's search: a hidden list shows for it.
+        .onChange(of: shell.workspacesSearchRequest) { _, _ in
+            if columns == .detailOnly { columns = .all }
+        }
     }
 
     /// One toast over the list, in both containers: what closed under the person (the workspace
@@ -231,6 +241,12 @@ struct WorkspacesScreen: View {
     /// read again.
     private var banner: ConnectionBannerState? {
         closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
+    /// The Workspaces toast on the session timeline: `banner_shown` with which one (a fixed word, never its
+    /// text) and why, `banner_hidden` with how long it was up.
+    static func bannerOnTimeline(_ kind: String?) {
+        SessionTimeline.shared.setShown("banner", state: kind.map(TimelineWord.id))
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
@@ -252,6 +268,7 @@ struct WorkspacesScreen: View {
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
             updating: $listUpdating,
+            searchRequest: shell.workspacesSearchRequest,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())

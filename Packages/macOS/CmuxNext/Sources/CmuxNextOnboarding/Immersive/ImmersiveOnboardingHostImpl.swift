@@ -21,7 +21,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var didSplitTerminalForTour = false
     var didSendTerminalWelcome = false
     var didOpenComputerUseTab = false
-    var didSetupCheckoutApiLayout = false
+    var didSetupCheckoutApiLayout = false; var beat4JumpRequested = false
     var didSendCheckoutApiTerminal = false
     var splashPreStaged = false
     var beat1ReplayStartedDuringZoom = false
@@ -45,15 +45,12 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var shortcutTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
-    var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
     var restoreSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
     var docsConfirmTask: Task<String?, Never>?
     var beat1PrewarmTask: Task<Void, Never>?
     var pendingWarmupWorkspaces: (apiID: String?, docsID: String?)?
-    var scrubBeat1Prepared = false
-    var scrubDesiredPhase: Int = -1
     var personalizeComposerHidden = false
 
     public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
@@ -61,15 +58,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         self.tourSettingsStore = ImmersiveTourSettingsStore(defaults: defaults)
     }
 
-    public func realAppWindow() -> NSWindow? {
-        adapter.realAppWindow()
-    }
-
-    public var ownsDedicatedOnboardingWindow: Bool {
-        adapter.ownsDedicatedOnboardingWindow
-    }
-
+    public func realAppWindow() -> NSWindow? { adapter.realAppWindow() }
+    public var ownsDedicatedOnboardingWindow: Bool { adapter.ownsDedicatedOnboardingWindow }
     public var onDedicatedWindowReady: (@MainActor () -> Void)?
+    public var onNewMessageSpotlight: (@MainActor (NewMessageSpotlightCircle?) -> Void)?
     private var didNotifyDedicatedWindowReady = false
 
     public func restoreUserWindowAfterDedicatedExit() {
@@ -148,15 +140,11 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         apiReplayTask?.cancel()
         apiReplayTask = nil
         jumpWatchTask?.cancel()
-        jumpWatchTask = nil
+        jumpWatchTask = nil; beat4JumpRequested = false
         shortcutTask?.cancel()
         shortcutTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
-        scrubTask?.cancel()
-        scrubTask = nil
-        scrubBeat1Prepared = false
-        scrubDesiredPhase = -1
     }
 
     func isTrackedDemoWorkspace(_ id: String?) -> Bool {

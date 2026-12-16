@@ -215,9 +215,27 @@ export class MockTeams {
     const admin = team.role === "admin";
     const editing = this.form !== null && this.form.kind !== "create";
     const members = [
-      { id: "user-you", name: "Sample User", detail: "sample@example.com", role: roleLabel(team.role), you: "You" },
+      {
+        id: "user-you",
+        name: "Sample User",
+        detail: "sample@example.com",
+        role: roleLabel(team.role),
+        you: "You",
+        avatar: null,
+        initials: "SU",
+      },
       ...(team.id === "team-acme"
-        ? [{ id: "user-ada", name: "Ada Lovelace", detail: "ada@example.com", role: "Admin", you: null }]
+        ? [
+            {
+              id: "user-ada",
+              name: "Ada Lovelace",
+              detail: "ada@example.com",
+              role: "Admin",
+              you: null,
+              avatar: null,
+              initials: "AL",
+            },
+          ]
         : []),
     ];
     const form = this.form;

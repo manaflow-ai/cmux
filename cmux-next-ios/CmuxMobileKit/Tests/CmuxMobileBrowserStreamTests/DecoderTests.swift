@@ -7,7 +7,7 @@ import VideoToolbox
 
 /// Real H.264 from VideoToolbox, framed as the Mac sends it (Annex-B, SPS and
 /// PPS before each IDR), decoded by `BrowserVideoDecoder`.
-@Suite struct DecoderTests {
+@Suite(.timeLimit(.minutes(2))) struct DecoderTests {
     final class Collected: @unchecked Sendable {
         let lock = NSLock()
         var units: [Data] = []

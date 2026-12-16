@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextPages
 import Foundation
 
@@ -9,6 +9,8 @@ extension ImmersiveOnboardingHostImpl {
         let logPrep: (String) -> Void = { label in
             let ms = Int(round((CFAbsoluteTimeGetCurrent() - prepStart) * 1000))
             prepTrace.append("\(label)=\(ms)ms")
+        }
+        let flushPrepLog: () -> Void = {
             let line = prepTrace.joined(separator: " ") + "\n"
             Task {
                 await ImmersiveDemoContent.writeTempText(line, toPath: "/tmp/cmux-onboarding-prep.log")
@@ -99,6 +101,7 @@ extension ImmersiveOnboardingHostImpl {
                     guard !Task.isCancelled, !isClosingForExit else { return }
                     splashPreStaged = true
                     logPrep("cacheHit")
+                    flushPrepLog()
                     pendingWarmupWorkspaces = (
                         apiID: workspaceIDByName["checkout-api"],
                         docsID: workspaceIDByName["docs-site"]
@@ -131,25 +134,6 @@ extension ImmersiveOnboardingHostImpl {
         }
         ensureSidebarVisible()
         logPrep("wsCreated")
-
-        let apiStarted = startQuietOptimisticWorkspace(
-            name: "checkout-api",
-            storeKey: "checkout-api",
-            withAgentChat: true,
-            opensNewTabPage: false,
-            belowWorkspaceID: showcaseID
-        )
-        apiConfirmTask = apiStarted.confirmTask
-        let docsStarted = startQuietOptimisticWorkspace(
-            name: "docs-site",
-            storeKey: "docs-site",
-            withAgentChat: false,
-            opensNewTabPage: true,
-            belowWorkspaceID: apiStarted.id
-        )
-        docsConfirmTask = docsStarted.confirmTask
-        let apiID: String? = apiStarted.id
-        let docsID: String? = docsStarted.id
 
         Task { [weak self] in
             guard let self, !self.isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
@@ -332,12 +316,20 @@ extension ImmersiveOnboardingHostImpl {
             guard !Task.isCancelled, !isClosingForExit else { return }
         }
 
+        // Stage sidebar sibling rows only after `webapp` finishes booting its chat, browser, and PTY panes.
+        let apiStarted = startQuietOptimisticWorkspace(name: "checkout-api", storeKey: "checkout-api", withAgentChat: true, opensNewTabPage: false, belowWorkspaceID: showcaseID)
+        apiConfirmTask = apiStarted.confirmTask
+        let docsStarted = startQuietOptimisticWorkspace(name: "docs-site", storeKey: "docs-site", withAgentChat: false, opensNewTabPage: true, belowWorkspaceID: apiStarted.id)
+        docsConfirmTask = docsStarted.confirmTask
+        applyTourSidebarFilter()
+
         splashSetSidebarVisible(true, animated: false)
         await OnboardingClock.pause(milliseconds: 20)
         guard !Task.isCancelled, !isClosingForExit else { return }
         splashPreStaged = true
         logPrep("allReady")
-        pendingWarmupWorkspaces = (apiID: apiID, docsID: docsID)
+        flushPrepLog()
+        pendingWarmupWorkspaces = (apiID: apiStarted.id, docsID: docsStarted.id)
     }
 
     public func startPostSplashBackgroundWarmup() {
@@ -690,66 +682,13 @@ extension ImmersiveOnboardingHostImpl {
         }
     }
 
-    public func scrubSplashToBeat1(phase: Int) {
-        if phase <= 0 {
-            let wasInBeat1 = scrubDesiredPhase > 0 || scrubBeat1Prepared
-            scrubDesiredPhase = phase
-            scrubTask?.cancel()
-            scrubTask = nil
-            scrubBeat1Prepared = false
-            if wasInBeat1,
-               !isClosingForExit,
-               let showcaseID = workspaceIDByName["webapp-bg"],
-               adapter.workspaceExists(showcaseID),
-               adapter.activeWorkspaceID() != showcaseID {
-                Task { [weak self] in
-                    guard let self, !self.isClosingForExit else { return }
-                    _ = await self.selectWorkspaceAndWait(showcaseID)
-                }
-            }
-            return
+    public func recoverFeaturedWindow() async -> NSWindow? {
+        if let existing = adapter.realAppWindow() { return existing }
+        if let recovered = await adapter.ensureOnboardingWindow() { return recovered }
+        for _ in 0..<40 {
+            if let win = adapter.realAppWindow() { return win }
+            await OnboardingClock.pause(milliseconds: 50, reason: "recover-window")
         }
-        guard !isClosingForExit else { return }
-
-        scrubDesiredPhase = phase
-        if scrubBeat1Prepared {
-            applyScrubBeat1PhaseNow(phase)
-            return
-        }
-
-        guard scrubTask == nil else { return }
-        scrubTask = Task { [weak self] in
-            guard let self else { return }
-            defer { self.scrubTask = nil }
-            guard !self.isClosingForExit, self.adapter.isAppAndDaemonReady() else { return }
-            await self.applyTourDemoSettings()
-            guard !Task.isCancelled, !self.isClosingForExit, self.scrubDesiredPhase > 0 else { return }
-            self.ensureSidebarVisible()
-            if let webappID = await self.ensureDemoWorkspace(name: "webapp", withAgentChat: true) {
-                self.applyTourSidebarFilter()
-                guard await self.selectWorkspaceAndWait(webappID) else { return }
-            }
-            guard !Task.isCancelled, !self.isClosingForExit, self.scrubDesiredPhase > 0 else { return }
-            _ = await self.runChatReplayNow(scenario: "webapp-scrub")
-            guard !Task.isCancelled, !self.isClosingForExit, self.scrubDesiredPhase > 0 else { return }
-            self.scrubBeat1Prepared = true
-            self.applyScrubBeat1PhaseNow(self.scrubDesiredPhase)
-        }
-    }
-
-    private func applyScrubBeat1PhaseNow(_ phase: Int) {
-        guard !isClosingForExit else { return }
-        let ms: Int = switch phase {
-        case ...0: -1
-        case 1: 120
-        case 2: 680
-        case 3: 1180
-        default: 1700
-        }
-        let script = "return Boolean(window.__cmuxOnbScrubBeat1 && window.__cmuxOnbScrubBeat1(\(ms)));"
-        Task { [weak self] in
-            guard let self, !self.isClosingForExit, self.isTrackedDemoWorkspace(self.adapter.mountedWorkspaceID()) else { return }
-            _ = await self.adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400)
-        }
+        return adapter.realAppWindow()
     }
 }

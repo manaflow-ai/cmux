@@ -354,10 +354,12 @@ export class Control {
     };
     this.machines.set(m.id, m);
     this.setMachine(m, {});
+    this.making.add(m.id);
     let providerId: string;
     try {
       ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot, owner: this.ownerOf(m) }));
     } catch (e) {
+      this.making.delete(m.id);
       // A machine whose create failed is gone (the driver deletes what it made of it): a pool
       // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
       // again a little later, not in a tight loop against a provider that is failing.
@@ -372,6 +374,9 @@ export class Control {
       if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
       throw e;
     }
+    this.making.delete(m.id);
+    // Its minute to dial in (`claimPooled`, `nudgeUnlinked`) counts from now, when the VM exists, not from the record.
+    if (!this.links.has(m.id)) this.unlinkedSince.set(m.id, Date.now());
     this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
     this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
     return m;
@@ -516,11 +521,11 @@ export class Control {
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
         started: (ms) => {
           startMs = ms;
-          if (w) this.wakeMark(m.id, "vm_started");
+          if (w) this.wakeLateMark(m.id, w, "vm_started");
           onStarted();
         },
       });
-      if (w) this.wakeProviderAnswered(m.id, w);
+      if (w) this.wakeLateMark(m.id, w, "provider_resumed");
     })();
     try {
       if ((await this.helloOrResume(m.id, resuming)) === "linked") {
@@ -608,20 +613,30 @@ export class Control {
   }
 
   /**
-   * The provider answered the wake. An agent that dialed in before that answer finished a wake no prompt waited on,
-   * and the sample was written without `provider_resumed`: the census could not split it into restore and link, so
-   * most production wakes named no stage. The late answer now marks the written sample.
+   * A provider mark of the wake (`vm_started`: its VM runs; `provider_resumed`: its whole call answered). An agent
+   * that dialed in before the provider's call answered finished a wake no prompt waited on, and the sample was
+   * written without them: the census could not split it into restore and link, and every production wake after the
+   * hello-ended resume (cmux#78975) read resume_s and link_s null. A late mark now lands on the written sample, and
+   * the features hear of it (`onResumeMarked`) so the census sends the sample again with it.
    */
-  private wakeProviderAnswered(machineId: string, w: Wake) {
+  private wakeLateMark(machineId: string, w: Wake, k: "vm_started" | "provider_resumed") {
     if (this.wakes.get(machineId) === w) {
-      this.wakeMark(machineId, "provider_resumed");
+      this.wakeMark(machineId, k);
       return;
     }
     if (this.wakesDone.get(machineId) !== w) return;
-    this.wakesDone.delete(machineId);
-    if (w.marks.provider_resumed !== undefined) return;
-    w.marks.provider_resumed = Math.round((performance.now() - w.t0) * 10) / 10;
+    if (k === "provider_resumed") this.wakesDone.delete(machineId);
+    if (w.marks[k] !== undefined) return;
+    w.marks[k] = Math.round((performance.now() - w.t0) * 10) / 10;
     this.o.store.sql.run("UPDATE resume_samples SET marks = ? WHERE machine_id = ? AND at = ?", JSON.stringify(w.marks), machineId, w.at);
+    const sample: ResumeSample = { at: w.at, machineId, threadId: w.threadId, via: w.via, ready_ms: w.marks.ready ?? 0, marks: w.marks };
+    for (const f of this.features) {
+      try {
+        f.onResumeMarked?.(sample, this.ctx);
+      } catch (e) {
+        this.log(`feature ${f.name}: onResumeMarked failed: ${(e as Error).message}`);
+      }
+    }
   }
 
   /** The wake failed: no sample. */
@@ -749,12 +764,19 @@ export class Control {
     }
   }
 
+  /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
+  private making = new Set<string>();
+
   private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
     // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
+    // A spare whose provider create is still in flight is booting however long the provider takes: nothing says it
+    // is gone, and if its making fails the start is told (NotMade) and makes its own (`place`). Its minute used to
+    // count from the record, so a standby the provider was still making after 60 s was passed over and the start
+    // made a second machine from nothing. One the provider made gets its minute from when it was made.
     const now = Date.now();
-    const booting = (m: Machine) => now - Math.max(m.createdAt, this.unlinkedSince.get(m.id) ?? 0) < 60_000;
+    const booting = (m: Machine) => this.making.has(m.id) || now - Math.max(m.createdAt, this.unlinkedSince.get(m.id) ?? 0) < 60_000;
     // A spare that was paused is nobody's to take: its old link answers nothing, and what is sent on it would wake
     // it unasked. Whoever paused it wakes it, and it is taken once it has dialed in again.
     const asleep = (m: Machine) => m.state === "paused" || m.state === "pausing";
@@ -854,10 +876,10 @@ export class Control {
     const wake = (async () => {
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
         started: () => {
-          if (w) this.wakeMark(machineId, "vm_started");
+          if (w) this.wakeLateMark(machineId, w, "vm_started");
         },
       });
-      if (w) this.wakeProviderAnswered(machineId, w);
+      if (w) this.wakeLateMark(machineId, w, "provider_resumed");
     })().catch(async (e) => {
       if (w) this.wakeLost(machineId, w);
       throw (await this.vmGone(m, e)) ? machineDeleted() : e;
@@ -898,10 +920,10 @@ export class Control {
       try {
         await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
           started: () => {
-            if (w) this.wakeMark(machineId, "vm_started");
+            if (w) this.wakeLateMark(machineId, w, "vm_started");
           },
         });
-        if (w) this.wakeProviderAnswered(machineId, w);
+        if (w) this.wakeLateMark(machineId, w, "provider_resumed");
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         if (w) this.wakeLost(machineId, w);
@@ -1229,10 +1251,10 @@ export class Control {
         p = (async () => {
           await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
             started: () => {
-              if (w) this.wakeMark(m.id, "vm_started");
+              if (w) this.wakeLateMark(m.id, w, "vm_started");
             },
           });
-          if (w) this.wakeProviderAnswered(m.id, w);
+          if (w) this.wakeLateMark(m.id, w, "provider_resumed");
         })();
         if (w) p.catch(() => this.wakeLost(m.id, w));
         // One wake for each machine, shared with `wakeUnlinked`: held until the wait below has seen it, so that
@@ -1459,18 +1481,42 @@ export class Control {
     let cwd = req.cwd;
     // The person's own variables first: what a feature sets (a repo token) wins over them.
     let env: Record<string, string> | undefined;
-    for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
-      if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
-    }
-    const context: string[] = [];
-    // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
-    if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
+    let context: string[] = [];
     if (t.repo) stage("clone");
-    for (const f of this.features) {
-      const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
-      if (r?.cwd) cwd = r.cwd;
-      if (r?.env) env = { ...env, ...r.env };
-      if (r?.context) context.push(r.context);
+    for (let replaced = false; ; ) {
+      cwd = req.cwd;
+      env = undefined;
+      for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
+        if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+      }
+      context = [];
+      // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
+      if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
+      try {
+        for (const f of this.features) {
+          const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
+          if (r?.cwd) cwd = r.cwd;
+          if (r?.env) env = { ...env, ...r.env };
+          if (r?.context) context.push(r.context);
+        }
+        break;
+      } catch (e) {
+        // A feature found that the machine this start was given can never serve it (a route that never reaches it)
+        // and retired it (`details.replace_machine`): the start gets a machine of its own once, as a spare that was
+        // never made does above, instead of the person seeing a refusal the next start would not. A machine the
+        // person picked keeps its refusal. Cloud move matrix 2026-12-11 (run 48879585030): three of three Codex moves
+        // refused team-unreachable on the machine they were given; the same chat's next move got a new one and worked.
+        if (replaced || req.machineId || !(e instanceof Refused) || e.details?.replace_machine !== true || t.status === "error") throw e;
+        replaced = true;
+        this.log(`thread ${t.id}: its machine ${m.id} cannot serve it (${e.code}): making its own machine`);
+        this.setThread(t, { machineId: null });
+        m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
+        if ((t.status as ThreadInfo["status"]) === "error") return void this.deleteMachine(m.id).catch(() => {});
+        t.marks.path = "cold";
+        this.setThread(t, { machineId: m.id });
+        link = await this.startLink(m.id);
+        m.lastActiveAt = Date.now();
+      }
     }
     if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
     stage("harness");

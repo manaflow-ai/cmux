@@ -17,14 +17,21 @@ if [[ "${CMUX_SCHED_GRANT_CORES:-}" =~ ^[1-9][0-9]?$ ]]; then
   xcode_jobs=(-jobs "$CMUX_SCHED_GRANT_CORES")
   printf 'golden compile parallelism: %s scheduler cores\n' "$CMUX_SCHED_GRANT_CORES"
 fi
-derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
+# Dispatches from other branches can run alongside the production golden compile, so they keep their own
+# DerivedData and SourcePackages in RUNNER_TEMP and file no seed. Run 49046389173 (a dispatch) resolved into
+# RUNNER_TEMP/golden-source-packages beside the host's shared DerivedData and filed that tree as the host's seed; the
+# next production compile on that host copied it and stopped on "There is no XCFramework found at
+# '.../_temp/golden-source-packages/artifacts/...'" for every binary target (run 49080853809).
+files_seed=1
+if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; then
+  derived="${CMUX_GOLDEN_DERIVED_DATA:-${RUNNER_TEMP:?}/golden-derived-data}"
+  files_seed=0
+else
+  derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
+fi
 mkdir -p "$derived"
 derived="$(cd "$derived" && pwd)"
 source_packages="$derived/SourcePackages"
-# Dispatches from other branches can run alongside the production golden compile.
-if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; then
-  source_packages="${RUNNER_TEMP:?}/golden-source-packages"
-fi
 package_cache="$source_packages/.package-cache"
 # SwiftPM sources and binary artifacts keyed by the Package.resolved hash: the first job for a lock files its
 # resolved SourcePackages in a host store, every later job clones that (APFS clone, no network) before xcodebuild.
@@ -47,6 +54,12 @@ swiftpm_seed_state=none
 if [[ -n "$resolved_key" && -d "$read_seed_dir/SourcePackages" && ! -d "$source_packages/checkouts" ]]; then
   mkdir -p "$source_packages"
   if cp -cR "$read_seed_dir/SourcePackages/." "$source_packages/" 2>/dev/null; then swiftpm_seed_state=hit; else swiftpm_seed_state=copy-failed; fi
+  # The seed's workspace-state.json names the tree it was filed from: point it here, or drop a copy that names
+  # artifacts this tree lacks so the resolve fetches them (scripts/ci/swiftpm_seed_rebase.py).
+  if [[ "$swiftpm_seed_state" == hit ]] && ! python3 -I scripts/ci/swiftpm_seed_rebase.py "$source_packages"; then
+    rm -rf -- "$source_packages"
+    swiftpm_seed_state=stale
+  fi
 elif [[ -d "$source_packages/checkouts" ]]; then
   swiftpm_seed_state=kept
 else
@@ -74,10 +87,12 @@ echo "golden swiftpm: seed $swiftpm_seed_state (key ${resolved_key:-none}, from 
 # the same way (nightly-steps/app-build-release.sh). Seeding links each artifact of the pinned graph from the
 # host's checksum-keyed store, downloading what the store lacks, and replaces any cache entry whose bytes are not
 # the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
-if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
-  echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
-  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
-    | tee -a "$log" || true
+# It seeds -packageCachePath's own artifacts/: seeding the default cache, as this did before, left xcodebuild to
+# download every binary target on a seed miss (run 48471380662, scripts/ci/lib/swiftpm-seed.sh).
+if [[ "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$PWD" "$package_cache" 2>&1 | tee -a "$log" || true
 fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
 # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
@@ -112,7 +127,10 @@ fi
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
 set +e
+cmux_compile_cache_run root-golden "$PWD" "$derived/Build/Products/Release" cmux.app -- \
 env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
@@ -137,7 +155,7 @@ if [[ "$swiftpm_seed_state" == hit && "${CMUX_GOLDEN_ALLOW_PACKAGE_FETCH:-0}" !=
   [[ "$status" != 0 ]] || status=1
 fi
 # A green build with a resolved tree and no store entry files it for the next job (atomic rename; best effort).
-if [[ "$status" == 0 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" && ! -d "$vol_seed/SourcePackages" && -d "$source_packages/checkouts" ]]; then
+if [[ "$status" == 0 && "$files_seed" == 1 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" && ! -d "$vol_seed/SourcePackages" && -d "$source_packages/checkouts" ]]; then
   if mkdir -p "$seed_root" 2>/dev/null && tmp_seed="$(mktemp -d "$seed_root/.tmp.XXXXXX" 2>/dev/null)"; then
     mkdir -p "$tmp_seed/SourcePackages"
     if cp -cR "$source_packages/." "$tmp_seed/SourcePackages/" 2>/dev/null && mv "$tmp_seed" "$seed_dir" 2>/dev/null; then

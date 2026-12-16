@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """A job that only drives the build fleet runs on Linux, not on a gateway Mac.
 
-A gateway job runs the fleet client (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
+A gateway job runs the fleet client from an RFD 0030 packed controller slot (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
 holding a Mac mini for that wait buys nothing (Leo, 2026-11-26: "How about freeing up the Mac's from doing things
 that don't need Mac's asap?"). The moved jobs fetch the controller's client with .github/actions/fleet-client
 (sha256-checked against the controller's manifest) and keep the same "no client, no verdict" path.
 
-GATEWAY_MAC is the jobs still on a glaeda-gateway label. It only shrinks: a new job on a gateway label fails here,
-and a listed job that left the label must leave the list.
+GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slot; a raw gateway Mac is forbidden.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,10 +24,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+HARNESS_PARITY = "acpmux-harness-parity-nightly.yml#parity-fleet"
 
-GATEWAY_MAC = frozenset({
+GATEWAY_CLIENTS = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    "cmux-next-swift-typecheck.yml#swift-typecheck-fleet",  # #80148 submits the pre-land typecheck from a packed slot
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
     # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
     "cmux-next.yml#daemon-test-fleet",
@@ -50,6 +52,9 @@ GATEWAY_MAC = frozenset({
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
+    # The daily Computer Use eval (suite=cueval), the same shape as screen-stream-eval: one exclusive measure step on a
+    # gui-session-v1 Mac and a wait. cmux#37003 removed the old copy of it with the cmux-cua helper.
+    "cu-driver-eval.yml#eval",
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
@@ -58,7 +63,9 @@ GATEWAY_MAC = frozenset({
     "cloud-move-matrix.yml#matrix-fleet",
     # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
     "mac-move-matrix.yml#matrix-fleet",
-    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
+    # cmux#79783: the ultra presented-frame pair on signed-in NIGHTLY copies, two paired fleet steps and a wait, the
+    # same shape as mac-move-matrix (the production agent pair is in its environment; cmux-linux has no controller route).
+    "screen-share-ultra-presented.yml#presented-fleet",
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-pane-transport-bench.yml#bench-fleet",
@@ -86,15 +93,36 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
-    "stable-next.yml#perf-budgets-fleet",
+})
+
+# Control-plane jobs run repository-local checks or redispatch queued gates on a
+# packed controller slot. They are not thin fleet clients, so they are excluded
+# from the gateway-client inventory and hook-name checks.
+GATEWAY_CONTROL_JOBS = frozenset({
+    "ci.yml#fast-guards",
+    "ci.yml#linux-preflight",
+    "ci.yml#static-preflight",
+    "cmux-next-guards.yml#ios-placeholder-bounds",
+    "cmux-next-guards.yml#spec-checks",
+    "cmux-next-guards.yml#workflow-start-lint",
+    "gallery-health.yml#plan",
+    "ios-reliability-matrix.yml#scope",
+    "swift-acpmux-protocol.yml#check",
+    "swift-acpmux-protocol.yml#ratchet",
+    "web-validation.yml#changes",
+    "workflow-file-lint.yml#lint",
+    # The stalled-gate watchdog invokes GitHub's API to redispatch queued gates
+    # and intentionally stays on the raw gateway Mac (#80189).
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
 })
 
 MOVED = {
+    "cmux-next-tab-switch.yml#frames": "CMUX_CI_CLIENT",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -139,7 +167,9 @@ HOOK_UNNAMED_KNOWN = frozenset({
 
 
 def gateway_jobs_the_hook_refuses() -> list[str]:
-    return sorted(key for key, job in jobs() if on_gateway(job) and not key.endswith("-fleet") and key not in HOOK_NAMED)
+    return sorted(key for key, job in jobs()
+                  if on_gateway(job) and key not in GATEWAY_CONTROL_JOBS
+                  and not key.endswith("-fleet") and key not in HOOK_NAMED)
 
 
 def reusable(document: dict) -> bool:
@@ -147,10 +177,22 @@ def reusable(document: dict) -> bool:
     return isinstance(triggers, dict) and "workflow_call" in triggers
 
 
+# Each test walks every workflow; parsing them all once per walk made the file take about 90 s.
+# Keyed by the file's text, so a fixture tree with other contents is parsed on its own.
+_PARSED: dict[str, object] = {}
+
+
+def load_workflow(path: Path):
+    text = path.read_text(encoding="utf-8")
+    if text not in _PARSED:
+        _PARSED[text] = yaml.safe_load(text) or {}
+    return _PARSED[text]
+
+
 def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
     refused = []
     for path in sorted(root.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
@@ -162,7 +204,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
 
 def jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         for name, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict):
                 yield f"{path.name}#{name}", job
@@ -170,7 +212,72 @@ def jobs():
 
 def on_gateway(job: dict) -> bool:
     runs_on = yaml.safe_dump(job.get("runs-on", ""))
-    return "glaeda-gateway" in runs_on or "mac-gateway" in runs_on
+    return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
+
+
+# A packed cmux-ctl-linux-x64 slot submits by OIDC on the controller's public route, which admits only the listed
+# ci-step scripts and delivers no sign-in session (delivery needs a submitter the tailnet verified). A job whose
+# client runs `--sign-in` was refused there ("controller HTTP 400: script is not a ci-step script", chat-move
+# readback run 48891418363, after #78954 moved it), so it runs on mac-gateway, a tailnet peer.
+SIGN_IN = re.compile(r"(?<![\w-])--sign-in\b")
+
+
+def signs_in(job: dict) -> bool:
+    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(SIGN_IN.search(line) for run in runs for line in run.splitlines() if not line.lstrip().startswith("#"))
+
+
+# The same route carries no compile-check job either (a compile-check is its own job kind, not a ci-step script): from a
+# packed slot fleet-compile-check.yml's submit got the 403, its OIDC retry was refused, and every run from 2026-12-12
+# 10:07Z ended "the build fleet could not give a compile verdict (HTTPError)" in seconds (runs 48961414096 ..
+# 49086404221), so the base verdict every land judge waits on stayed red. Such a client stays on mac-gateway too.
+COMPILE_CHECK = re.compile(r"(?:\bcmux-ci|\$\{?(?:client|CMUX_CI_CLIENT)\}?\"?)\s+compile-check\b")
+
+
+def submits_compile_check(job: dict) -> bool:
+    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(COMPILE_CHECK.search(line) for run in runs for line in run.splitlines()
+               if not line.lstrip().startswith("#"))
+
+
+def tailnet_only(job: dict) -> bool:
+    """A client the public route cannot carry: a --sign-in step or a compile-check submit."""
+    return signs_in(job) or submits_compile_check(job)
+
+
+# A packed cmux-ctl-linux-x64 slot hands the job's steps to a Linux pool machine, which has no ~/.local/bin/cmux-ci (a
+# gateway Mac had one). Since #78954 moved the gateway clients there, a job that falls back to that path with no
+# .github/actions/fleet-client step before it failed in seconds: "cmux-ci is not installed on runner ..."
+# (ios-sim-linux-build.yml build-fleet, run 48973380617, 2026-12-12).
+INSTALLED_CLIENT = re.compile(r"\.local/bin/cmux-ci\b")
+INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
+# Only a Mac runner host (mac-gateway, a macOS label) has ~/.local/bin/cmux-ci. Every other job that runs the client
+# (a container, a packed cmux-ctl-linux-x64 slot, a Linux pool runner) fetches it first: ten packed-slot jobs carried
+# the installed path with no fetch and each failed "cmux-ci is not installed" when it ran (screen stream eval runs
+# 48964791762 and 49023778614 left feat-cmux-next red for a day). No job is exempt, so the list is gone.
+MAC_RUNNER = re.compile(r"mac-gateway|glaeda-gateway|macos|-mac\b")
+
+
+def runs_without_an_installed_client(job: dict) -> bool:
+    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    return "container" in job or "cmux-ctl-linux-x64" in runs_on or not MAC_RUNNER.search(runs_on)
+
+
+def reads_installed_client(steps: list[dict]) -> bool:
+    return any(INSTALLED_CLIENT.search(str(step.get("run", ""))) for step in steps)
+
+
+def packed_jobs_without_a_client() -> list[str]:
+    found = []
+    for key, job in jobs():
+        if not runs_without_an_installed_client(job):
+            continue
+        steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+        fetch = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).endswith("/.github/actions/fleet-client")
+                      or INLINE_FETCH.search(str(s.get("run", "")))), len(steps))
+        if reads_installed_client(steps[:fetch]):
+            found.append(key)
+    return sorted(found)
 
 
 # The overflow switches (vars.CI_OVERFLOW_LINUX, vars.CI_GATE_LINUX) put a job on a hosted overflow VM, which is no
@@ -200,12 +307,74 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 
 
 class GatewayJobsOnLinuxTests(unittest.TestCase):
+    def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
+        filename, job = HARNESS_PARITY.split("#")
+        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        self.assertEqual(
+            parity["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
+        )
+        self.assertNotIn("container", parity)
+        self.assertEqual(parity["permissions"]["id-token"], "write")
+        self.assertIn("./.github/actions/fleet-client", [step.get("uses") for step in parity["steps"]])
+
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
-        self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
+        clients = gateway - GATEWAY_CONTROL_JOBS
+        self.assertEqual(sorted(clients - GATEWAY_CLIENTS), [],
                          "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
                          "with .github/actions/fleet-client")
-        self.assertEqual(sorted(GATEWAY_MAC - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
+        self.assertEqual(sorted(GATEWAY_CLIENTS - clients), [], "left the gateway label: drop it from GATEWAY_CLIENTS")
+        self.assertEqual(sorted(GATEWAY_CONTROL_JOBS - gateway), [],
+                         "left the raw gateway control job: drop it from GATEWAY_CONTROL_JOBS")
+
+    def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
+        for key, job in jobs():
+            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or tailnet_only(job):
+                continue  # a tailnet-only client is test_signed_in_clients_stay_on_the_tailnet_gateway's
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            with self.subTest(job=key):
+                self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
+                self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
+                self.assertIn("container", job, "RFD 0030 slots require the container hook")
+
+    def test_packed_slot_timeouts_cover_runner_placement(self) -> None:
+        # GitHub counts the container hook's placement wait against the job timeout.
+        # Match the slot's 17-minute cap and 10-minute minimum for running the steps.
+        for key, job in jobs():
+            if "cmux-ctl-linux-x64" not in str(job.get("runs-on", "")):
+                continue
+            timeout = str(job.get("timeout-minutes", ""))
+            if timeout.startswith("${{"):  # The performance planner computes its own budget.
+                continue
+            with self.subTest(job=key):
+                self.assertGreaterEqual(int(timeout), 17 + 10,
+                                        "allow time for runner placement before the job steps")
+
+    def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
+        signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
+        self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
+        self.assertIn("fleet-compile-check.yml#compile-check", signed_in)
+        for key, job in jobs():
+            if key not in signed_in:
+                continue
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            with self.subTest(job=key):
+                self.assertNotIn("cmux-ctl-linux-x64", runs_on,
+                                 "a --sign-in step submitted from a packed slot is refused \"script is not a ci-step "
+                                 "script\": run it on mac-gateway")
+                self.assertIn("mac-gateway", runs_on, "a signed-in client submits from the tailnet gateway runner")
+                self.assertNotIn("container", job, "mac-gateway runs the job on the host, not in a container")
+
+    def test_the_sign_in_detector_reads_commands_not_comments(self) -> None:
+        self.assertTrue(signs_in({"steps": [{"run": '"$client" run --class exclusive --sign-in agent \\\n  --script x'}]}))
+        self.assertFalse(signs_in({"steps": [{"run": "# the client's `--sign-in agent` account\nrun --script x"}]}))
+        self.assertFalse(signs_in({"steps": [{"run": "cmux-ci run --no-sign-in --script x"}]}))
+        self.assertFalse(signs_in({"steps": [{"uses": "./.github/actions/fleet-client"}]}))
+        self.assertTrue(submits_compile_check({"steps": [{"run": '"$client" compile-check --ref "$SHA" --app'}]}))
+        self.assertTrue(submits_compile_check({"steps": [{"run": "cmux-ci compile-check --app"}]}))
+        self.assertFalse(submits_compile_check({"steps": [{"run": "# `cmux-ci compile-check --app`\ntrue"}]}))
+        self.assertFalse(submits_compile_check({"steps": [{"run": '"$client" run --script x'}]}))
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())
@@ -250,13 +419,36 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 later = yaml.safe_dump(steps[client + 1:])
                 self.assertIn(marker, later, "the fleet step runs after the client is in place")
 
+    def test_packed_slot_jobs_fetch_the_client_before_they_run_it(self) -> None:
+        self.assertEqual(packed_jobs_without_a_client(), [],
+                         "only a Mac runner host has ~/.local/bin/cmux-ci; a container, packed slot or Linux runner does not: "
+                         "run ./.github/actions/fleet-client (sparse-checkout it with /scripts/ci/fleet_client_fetch.py "
+                         "and scripts/ci/deadline_http.py) before the step that runs the client")
+
+    def test_the_client_check_names_the_runners_without_one(self) -> None:
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "cmux-linux"}))
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "cmux-ctl-linux-x64", "container": "ubuntu:24.04"}))
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "${{ 'macos-26' || 'cmux-ctl-linux-x64' }}"}))
+        self.assertFalse(runs_without_an_installed_client({"runs-on": "mac-gateway"}))
+        self.assertFalse(runs_without_an_installed_client({"runs-on": "macos-15"}))
+
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
         for key, job in jobs():
-            uses = [str(s.get("uses", "")) for s in job.get("steps") or [] if isinstance(s, dict)]
-            if any(u.endswith("/.github/actions/fleet-client") for u in uses) and not on_gateway(job) \
-                    and "vars.CI_EVAL_STEP_GATEWAY" not in yaml.safe_dump(job.get("runs-on", "")) \
-                    and "cmux-linux" in yaml.safe_dump(job.get("runs-on", "")):
+            if key == HARNESS_PARITY:
+                # Its measurement is admitted over OIDC. The native client must stay alive for the full wait.
+                continue
+            steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+            uses = [str(s.get("uses", "")) for s in steps]
+            # The action, or the fetch it wraps run inline: on CI_OVERFLOW_LINUX (Blacksmith, off the tailnet) an inline
+            # fetch had no route to the controller (run 48288380665). The owned cmux-linux slots reach it and send a
+            # tag:macbuilder-alone refusal again with the run's OIDC token (cmux#78949, cmuxterm-hq#53200).
+            fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
+                or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
+                    and ("vars.CI_OVERFLOW_LINUX" in runs_on
+                         or "cmux-linux" in runs_on and any(u.endswith("/.github/actions/fleet-client") for u in uses)):
                 bare.append(key)
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
@@ -279,31 +471,71 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
-        report["steps"] = [s for s in report["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
-        fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
+        checkout = next(s for s in report["steps"] if str(s.get("uses", "")).startswith("actions/checkout"))
+        fallback = checkout["with"]["sparse-checkout"].splitlines()
+        # The packed slot has no installed client (post-merge batch fast tier, job 150871521271, 2026-12-13).
+        self.assertIn(".github/actions/fleet-client/", fallback)
+        self.assertIn("scripts/ci/fleet_client_fetch.py", fallback)
+        fetch = next(s for s in report["steps"] if str(s.get("uses", "")) == "./.github/actions/fleet-client")
+        self.assertEqual(fetch["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
-    def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
-        """stable-next.yml's lane jobs (env LANE) post the annotations of the run's job named LANE
-        (stable_next_slack.py job_reasons matches by name). A gate whose id took -fleet for the hook keeps
-        `name: LANE`, so its Slack lane still finds its reasons and the check run keeps its name."""
-        document = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())
-        jobs = document["jobs"]
+    def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
+        workflow = (WORKFLOWS / "stable-next.yml").read_text()
+        jobs = yaml.safe_load(workflow)["jobs"]
+        self.assertNotIn("--suite=budgets", workflow)
+        self.assertNotIn("perf-budgets-fleet", jobs)
+        self.assertNotIn("slack-perf-budgets", jobs)
+        gates = ["crash-class", "sign", "smoke-27", "smoke-26"]
+        self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
+        self.assertCountEqual(jobs["publish"]["if"].split(" && "), [
+            "needs.plan.outputs.go == 'true'", "!cancelled()",
+            *(f"needs.{gate}.result == 'success'" for gate in gates),
+        ])
+        # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
+        self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
-        self.assertIn("slack-perf-budgets", lanes)
+        self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
             lane = job["env"]["LANE"]
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
-        self.assertEqual(jobs["perf-budgets-fleet"].get("name"), "perf-budgets")
+
+    def test_stable_checks_live_health_once_before_writing(self) -> None:
+        jobs = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())["jobs"]
+        self.assertNotIn("soak", jobs)
+        self.assertNotIn("slack-soak", jobs)
+        steps = jobs["publish"]["steps"]
+        runs = [step.get("run", "") for step in steps]
+        sentry, = [i for i, run in enumerate(runs) if "sentry-new-crashes" in run]
+        pulled, = [i for i, run in enumerate(runs) if "stable_next.py soak " in run]
+        write, = [i for i, run in enumerate(runs) if "stable-next-publish.sh" in run]
+        self.assertLess(sentry, pulled)
+        self.assertLess(pulled, write)
+        self.assertIn('--verdicts "$NEXT_VERDICTS_BASE/verdicts"', runs[pulled])
+        self.assertNotIn("if", steps[sentry])
+        self.assertNotIn("if", steps[pulled])
+        # Replay the actual shell policy without querying Sentry or writing a feed.
+        for result, policy, mode, expected in [
+            (0, "enforce", "publish", 0), (1, "warn", "publish", 1),
+            (2, "warn", "publish", 0), (2, "enforce", "publish", 1), (2, "enforce", "dry-run", 0),
+        ]:
+            with self.subTest(result=result, policy=policy, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run = subprocess.run(["bash", "-c", 'python3() { return "$STATUS"; }\n' + runs[sentry]],
+                                     env={"MODE": mode, "SENTRY_GATE": policy, "RELEASE": "test",
+                                          "STATUS": str(result), "RUNNER_TEMP": tmp, "GITHUB_STEP_SUMMARY": tmp + "/log"},
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                self.assertEqual("::warning" in run.stdout, result == 2 and expected == 0)
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
@@ -316,7 +548,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
         # isolated (-I).
         self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
-        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        # #81496 passes --public and the run's OIDC token when the runner has a public route to the controller.
+        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 ${with_public[@]+"${with_public[@]}"} || exit 1'
         self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).

@@ -9,6 +9,8 @@
 // A busy runner can't make a timing row regress by accident: the suite probes the host's CPU contention right
 // before and after each bench (bench/hostLoad.ts) and divides that bench's ms rows by it (1 on a host with a free
 // core, so most runs keep their rows as measured). Each bench's factor is in the report's `benches`.
+// A slow runner can't either: the suite times a fixed canary around each bench and stamps the bench's time rows with
+// it (`speed`); the cron judges a row only against values from a runner about as fast.
 //   bun bench/web-ui-suite.ts [--only chat-open,chat-switch] [--out report.json]
 // The browser benches need Playwright's webkit (playwright install --with-deps webkit) and Chrome
 // (scripts/ci/ensure-system-chrome.sh; bench/browsers.ts launches it) and build the pane themselves.
@@ -16,7 +18,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { contentionFactor, normalizeRows, probe } from "./hostLoad";
+import { contentionFactor, hostSpeed, normalizeRows, probe, speedProbe, stampSpeed } from "./hostLoad";
 import { PERF_ROW_MARK, type PerfRow } from "./perfRow";
 import { SHARED_BUILD_ENV, sharedBuildDir, sharedPageKey } from "./support/sharedBuilds";
 
@@ -250,13 +252,14 @@ export const BENCHES: readonly Bench[] = [
   },
   // The sim's stress ladder (goal sim-fidelity-flat-ladder): chats and browser tabs at 1, 10 and 100 in one shared
   // renderer listing 3,000 chats; the cost per added item at 100 over at 10 (sim_ladder.ratio_max). perf-cron.py's
-  // web-ui-ladder part runs it, under that part's 45-minute run cap (its chats rungs up to 16 min, its tabs rungs up to
-  // 3 x 180 s of windows while their error is over rungSeTarget, and the loads).
+  // web-ui-ladder part runs it, under that part's 45-minute run cap (its chats rungs up to 25 min of whole GC cycles,
+  // sim-ladder.bench.ts CYCLE_BUDGET_MS, its tabs rungs up to 3 x 180 s of windows while their error is over
+  // rungSeTarget, and the loads): 2,640 s, under the part's 2,700.
   {
     name: "sim-ladder",
     file: "sim-ladder.bench.ts",
     args: ["--sessions", "3000"],
-    timeoutMs: 2_400_000,
+    timeoutMs: 2_640_000,
     ownPart: true,
   },
   // The ladder at the scale of goal sim-fidelity-flat-ladder-500-tabs: browser tabs at 50, 200 and 500 beside the
@@ -279,7 +282,8 @@ export const BENCHES: readonly Bench[] = [
       "--row-prefix",
       "sim_ladder_500",
     ],
-    timeoutMs: 2_400_000,
+    // Its workspaces rungs read whole GC cycles as the chats rungs do (CYCLE_BUDGET_MS); under the part's 2,700 s.
+    timeoutMs: 2_640_000,
     ownPart: true,
   },
   // The same sim at a profile of Leo's running NIGHTLY (goal sim-fidelity-flat-ladder): its pages, tabs, listed chats,
@@ -601,22 +605,25 @@ async function main() {
   }
   const rows: PerfRow[] = [];
   const failed: Failure[] = [];
-  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number }> = {};
+  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number; speed: number }> =
+    {};
   const selected = BENCHES.filter((each) => (only ? only.includes(each.name) : !each.ownPart));
   const shared = await sharedBuilds(selected);
   for (const bench of selected) {
     console.log(`web-ui-suite: ${bench.name} ${bench.args.join(" ")}`);
     const before = probe();
+    const canary = speedProbe();
     const timeoutMs = timeoutS === undefined ? bench.timeoutMs : timeoutS * 1000;
     const result = await run(bench, timeoutMs, sharedEnv(bench, shared));
+    const speed = hostSpeed([...canary, ...speedProbe()]);
     const load = contentionFactor([...before, ...probe()]);
     const { rows: measured, bad } = parseRows(result.stdout);
-    const got = normalizeRows(measured, load);
+    const got = stampSpeed(normalizeRows(measured, load), speed);
     if (load > 1) console.log(`web-ui-suite: ${bench.name} ran on a busy host: its ms rows are divided by ${load}`);
     // The bench's own human output stays readable in the log.
     for (const line of result.stdout.split("\n"))
       if (line && !line.startsWith(PERF_ROW_MARK)) console.log(`  ${bench.name}| ${line}`);
-    benches[bench.name] = { exit: result.exit, seconds: result.seconds, rows: got.length, load };
+    benches[bench.name] = { exit: result.exit, seconds: result.seconds, rows: got.length, load, speed };
     const why = result.timedOut
       ? `timed out after ${timeoutMs / 1000} s`
       : result.exit !== 0

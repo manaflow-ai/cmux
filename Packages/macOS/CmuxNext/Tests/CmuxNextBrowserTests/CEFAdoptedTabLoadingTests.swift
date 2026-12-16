@@ -163,6 +163,22 @@ import Testing
         #expect(runtime.orphans.takeEarlyEvents(Self.child).isEmpty, "a closed browser keeps nothing")
     }
 
+    /// A cross-store navigation cancelled by an inherited navigation guard before the child tab is adopted
+    /// stays buffered until the adopting `CEFTab` mounts and consumes it via `takePendingRerouteURL()`.
+    @Test func earlyNavigationRerouteIsBufferedUntilAdoptedTabConsumesIt() async throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try Self.liveHost(runtime)
+        var created = CEFCreatedBy(opener: Self.opener, disposition: .newForegroundTab, userGesture: true, features: nil)
+        created.url = "https://github.com/manaflow-ai/cmux"
+        runtime.handle(.afterCreated(browser: Self.child, request: 0, window: 0, created: created))
+        runtime.handle(CEFShimEvent(kind: 27, browser: Self.child, request: 0, a: 0, b: 0, s1: "https://github.com/manaflow-ai/cmux", s2: ""))
+        runtime.handle(CEFShimEvent(kind: 16, browser: Self.child, request: CEFForkTabEvent.inserted.rawValue, a: 1, b: 0, s1: "", s2: ""))
+        let tab = try await Self.adopted(Self.child, runtime)
+        #expect(tab.takePendingRerouteURL()?.absoluteString == "https://github.com/manaflow-ai/cmux")
+        #expect(tab.takePendingRerouteURL() == nil)
+    }
+
     // MARK: Fixtures
 
     /// A Command-click's window.open tab (`CEFCommandClickTabTests`): created with its opener and no popup, matched

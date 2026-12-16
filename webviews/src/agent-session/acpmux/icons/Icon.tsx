@@ -1,9 +1,8 @@
 import { useId, type CSSProperties } from "react";
 import { MISSING_ICON, resolveIcon } from "./iconPack";
-import { iconLayers, type IconLayerPaint } from "./iconLayers";
-import { ICON_FLOOR, ICON_STROKE, ROW_VIEWBOX } from "./iconSize";
+import type { IconLayerPaint } from "./iconLayers";
+import { renderIconSvg } from "./IconSvg";
 import { useIcons } from "./iconsContextModel";
-import { opticalRowFit } from "./opticalFit";
 import type { IconLayer } from "./types";
 
 /// Drawn when neither the icon nor the pack's icon.missing exists: a dashed square.
@@ -41,7 +40,7 @@ export function Icon({
   layerPaint?: IconLayerPaint;
 }) {
   const { pack, accent } = useIcons();
-  const id = useId().replace(/[^\w-]/g, "");
+  const id = useId();
   const style = selected ? "solid" : "line";
   let layers = resolveIcon(pack, name, style, accent);
   if (!layers) {
@@ -51,29 +50,18 @@ export function Icon({
     }
     layers = resolveIcon(pack, MISSING_ICON, style, accent) ?? PLACEHOLDER;
   }
-  const fitted = row && fit ? opticalRowFit(layers) : undefined;
-  const px = Math.max(ICON_FLOOR, size);
-  const viewBox = fitted?.viewBox ?? (row ? ROW_VIEWBOX : "0 0 24 24");
-  const span = Number(viewBox.split(" ")[2]);
-  // Normalize in viewBox units, including the optical crop. The same glyph then
-  // has the same rendered stroke in a row, a fitted column, or a plain button.
-  const strokeWidth = selected ? undefined : (ICON_STROKE * span) / 16;
-  return (
-    <svg
-      viewBox={viewBox}
-      width={px}
-      height={px}
-      overflow={row ? "visible" : undefined}
-      className={className}
-      style={color ? { ...cssStyle, color } : cssStyle}
-      data-icon={name}
-      role={title ? "img" : undefined}
-      aria-hidden={title ? undefined : true}
-      aria-label={title}
-      focusable="false"
-    >
-      {title && <title>{title}</title>}
-      {iconLayers(fitted?.layers ?? layers, `cmux-icon-${id}`, strokeWidth, layerPaint)}
-    </svg>
-  );
+  return renderIconSvg({
+    id,
+    name,
+    layers,
+    selected,
+    size,
+    row,
+    fit,
+    title,
+    className,
+    color,
+    style: cssStyle,
+    layerPaint,
+  });
 }

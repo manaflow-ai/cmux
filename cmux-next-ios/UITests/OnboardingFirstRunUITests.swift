@@ -103,7 +103,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         app.buttons["setup.intro.dot.browser"].tap()
         XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertNil(stripShows(app, page: "browser"))
-        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        XCTAssertTrue(waitForDisabled(app.buttons["setup.intro.skip"]), "Skip hides on the last page")
         // Skip leaving the bar moves nothing: the strip keeps its top and height (it jumped up and
         // grew when the empty bar collapsed, Aziz 2026-12-02).
         if let moved = frameMoves(tour, from: firstFrame, within: 1.5) {
@@ -236,6 +237,17 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         back.tap()
         XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 10),
                       "Back must return to Connect your Mac\n\(app.debugDescription)")
+    }
+
+    /// Gone, or still in the tree but disabled (a hidden toolbar item keeps its place).
+    @MainActor
+    private func waitForDisabled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if !element.exists || !element.isEnabled { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return !element.exists || !element.isEnabled
     }
 
     /// The element (an intro dot) is the selected one within `timeout`.
@@ -372,6 +384,13 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                 ])
             },
             Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3),
+            // The finale between setup's last page and Home.
+            Scene(group: g, id: "finale", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
+                    { C.wait(C.any(app, "setup.finale"), "finale") },
+                ])
+            },
             Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
@@ -442,6 +461,26 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                     { C.wait(app.buttons["setup.pair-mac.cta"], "Connect your Mac") },
                 ])
             },
+        ])
+    }
+
+    /// Connect your Mac's picture, the field of cells: waiting and ready, the motion sampled
+    /// through the pair demo (a Mac appears about 4 s in and allows the phone 3.5 s later; frames
+    /// are launch-relative), and at an accessibility text size.
+    @MainActor
+    func testCaptureConnectYourMacArt() {
+        let g = "C2 Connect your Mac art"
+        capture([
+            Scene(group: g, id: "art-asking", args: Self.at("pairMac", Self.approval("asking")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-motion", args: ["-cmux-mobile-setup-pair"] + Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 0,
+                  frames: [("art-scan-a", 2.6), ("art-scan-b", 3.1), ("art-gap", 4.4), ("art-moment-a", 6.2),
+                           ("art-moment-b", 6.8), ("art-moment-c", 7.4), ("art-settled", 11)]),
+            Scene(group: g, id: "art-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 4),
         ])
     }
 

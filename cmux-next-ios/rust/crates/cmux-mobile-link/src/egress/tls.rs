@@ -16,14 +16,16 @@
 //! bearer token, exactly what URLSession already hands it for the app's API
 //! calls. A certificate the OS does not trust still fails the connection.
 
+use std::collections::HashSet;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rustls::client::WebPkiServerVerifier;
-use rustls::client::danger::ServerCertVerifier;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
-use rustls::pki_types::CertificateDer;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, RootCertStore};
+use rustls::{DigitallySignedStruct, SignatureScheme};
 
 /// The roots a connection trusts.
 #[derive(Clone, Default)]
@@ -92,6 +94,86 @@ fn system_verifier(extra: &[CertificateDer<'static>]) -> Result<Arc<dyn ServerCe
     }
 }
 
+/// Hosts whose last verified chain the OS trusted and the bundled web PKI did
+/// not. This identifies a TLS-inspecting proxy or private CA.
+fn inspected_hosts() -> &'static Mutex<HashSet<String>> {
+    static HOSTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    HOSTS.get_or_init(Default::default)
+}
+
+pub fn inspected(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    inspected_hosts().lock().map(|hosts| hosts.contains(host)).unwrap_or(false)
+}
+
+/// Forget which hosts were inspected after the network changes.
+pub fn forget_inspected() {
+    if let Ok(mut hosts) = inspected_hosts().lock() {
+        hosts.clear();
+    }
+}
+
+fn mark(host: &str, inspected: bool) {
+    let Ok(mut hosts) = inspected_hosts().lock() else { return };
+    let changed = if inspected { hosts.insert(host.to_owned()) } else { hosts.remove(host) };
+    if changed && inspected {
+        tracing::info!(
+            host,
+            "TLS to this host is inspected: the OS trusts its chain, the public web PKI does not"
+        );
+    }
+}
+
+#[derive(Debug)]
+struct Inspecting {
+    system: Arc<dyn ServerCertVerifier>,
+    public: Arc<dyn ServerCertVerifier>,
+}
+
+impl ServerCertVerifier for Inspecting {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let verified =
+            self.system.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)?;
+        let public =
+            self.public.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now);
+        mark(&server_name.to_str(), public.is_err());
+        Ok(verified)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.system.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.system.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.system.supported_verify_schemes()
+    }
+}
+
+fn inspecting(system: Arc<dyn ServerCertVerifier>) -> Result<Arc<dyn ServerCertVerifier>, String> {
+    Ok(Arc::new(Inspecting { system, public: webpki_verifier(bundled_roots())? }))
+}
+
 fn with_verifier(verifier: Arc<dyn ServerCertVerifier>) -> Result<ClientConfig, String> {
     Ok(ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
@@ -103,8 +185,8 @@ fn with_verifier(verifier: Arc<dyn ServerCertVerifier>) -> Result<ClientConfig, 
 
 fn build(trust: &TlsTrust) -> Result<ClientConfig, String> {
     match trust {
-        TlsTrust::System => with_verifier(system_verifier(&[])?),
-        TlsTrust::SystemWith(extra) => with_verifier(system_verifier(extra)?),
+        TlsTrust::System => with_verifier(inspecting(system_verifier(&[])?)?),
+        TlsTrust::SystemWith(extra) => with_verifier(inspecting(system_verifier(extra)?)?),
         TlsTrust::Only(roots) => Ok(ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(|error| error.to_string())?
@@ -123,4 +205,77 @@ pub fn client_config(trust: &TlsTrust) -> Result<Arc<ClientConfig>, String> {
         return SYSTEM.get_or_init(|| build(trust).map(Arc::new)).clone();
     }
     build(trust).map(Arc::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A verifier whose verdict the test sets.
+    #[derive(Debug)]
+    struct Verdict(Arc<AtomicBool>);
+
+    impl ServerCertVerifier for Verdict {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            if self.0.load(Ordering::SeqCst) {
+                Ok(ServerCertVerified::assertion())
+            } else {
+                Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))
+            }
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            // The tests call verify_server_cert only; no handshake asks for a scheme.
+            Vec::new()
+        }
+    }
+
+    /// Review F3: the inspected mark is the host's latest handshake, not
+    /// sticky: a clean (public-CA) handshake after an inspected one clears
+    /// it, and a host never inspected is never marked.
+    #[test]
+    fn a_clean_handshake_after_an_inspected_one_is_not_inspected() {
+        let public_ok = Arc::new(AtomicBool::new(false));
+        let verifier = Inspecting {
+            system: Arc::new(Verdict(Arc::new(AtomicBool::new(true)))),
+            public: Arc::new(Verdict(Arc::clone(&public_ok))),
+        };
+        let host = "turn.f3-inspected.test";
+        let other = "api.f3-clean.test";
+        let handshake = |name: &str| {
+            let name = ServerName::try_from(name.to_owned()).unwrap();
+            verifier.verify_server_cert(&CertificateDer::from(vec![0u8]), &[], &name, &[], UnixTime::now())
+        };
+        handshake(host).expect("the OS trusts the company root");
+        assert!(inspected(host), "a chain only the OS trusts is inspected");
+        assert!(!inspected(other), "the mark is per host");
+        public_ok.store(true, Ordering::SeqCst);
+        handshake(host).expect("a public chain");
+        assert!(!inspected(host), "a clean handshake left the host marked inspected");
+        handshake(other).expect("a public chain");
+        assert!(!inspected(other));
+    }
 }

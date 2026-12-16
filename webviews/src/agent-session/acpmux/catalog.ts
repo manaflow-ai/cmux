@@ -1,5 +1,7 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect, useState } from "react";
+import { HARNESS_CATALOG_STORAGE_KEY } from "./catalogKey";
+import { picksOwnModel } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -23,13 +25,16 @@ export type HarnessCatalogSource = {
 /** How long a fetched catalog counts as fresh. After that, focusing the pane refetches it. */
 export const HARNESS_CATALOG_STALE_MS = 60_000;
 
+/** How long a read in flight may draw a stored failed probe as Checking…: a read that never
+ *  answers (a busy or restarting daemon) then draws the stored state again, whose Sign In or
+ *  Refresh models the person can press, never Checking… for good (Kiro, 2026-12-13). */
+export const HARNESS_CHECKING_BOUND_MS = 20_000;
+
 export function createPaneQueryClient(): QueryClient {
   // One retry: a failed request usually means the socket closed, and the pane
   // makes a new client (and so a new query key) when it reconnects.
   return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 }
-
-const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v1";
 
 /// The last catalog the pane fetched, kept per viewer so the model picker opens with real data
 /// before acpmux answers (stale-while-revalidate: the query refetches it in the background).
@@ -41,18 +46,24 @@ const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v1";
 export class HarnessCatalogCache {
   private memory: { catalog: HarnessCatalog; at: number } | undefined;
   private loaded = false;
+  private fetchGeneration = 0;
   constructor(private readonly storage: () => Storage | undefined = defaultStorage) {}
+
+  beginFetch(): number {
+    this.fetchGeneration += 1;
+    return this.fetchGeneration;
+  }
 
   read(): { catalog: HarnessCatalog; at: number } | undefined {
     if (this.loaded) return this.memory;
     this.loaded = true;
     try {
-      const value = JSON.parse(this.storage()?.getItem(CATALOG_KEY) ?? "null") as {
+      const value = JSON.parse(this.storage()?.getItem(HARNESS_CATALOG_STORAGE_KEY) ?? "null") as {
         catalog?: unknown;
         at?: unknown;
       } | null;
       if (value && Array.isArray(value.catalog) && typeof value.at === "number")
-        this.memory = { catalog: value.catalog as HarnessCatalog, at: value.at };
+        this.memory = { catalog: unknownUntilFetched(value.catalog as HarnessCatalog), at: value.at };
     } catch {
       // A broken entry reads as none; the next fetch writes a good one.
     }
@@ -61,9 +72,14 @@ export class HarnessCatalogCache {
 
   /// `fresh` with each harness's cached models where `fresh` has none yet; stored for next time.
   /// A folder's profiles pass through but are never stored: they belong to one chat's folder.
-  merge(fresh: HarnessCatalog, at: number): HarnessCatalog {
-    const cached = new Map((this.read()?.catalog ?? []).map((entry) => [entry.id, entry]));
+  merge(fresh: HarnessCatalog, at: number, generation = this.fetchGeneration): HarnessCatalog {
     const profiles = fresh.filter((entry) => entry.folder);
+    if (generation < this.fetchGeneration) {
+      const current = this.read()?.catalog ?? [];
+      return profiles.length > 0 ? [...current, ...profiles] : current;
+    }
+    this.fetchGeneration = generation;
+    const cached = new Map((this.read()?.catalog ?? []).map((entry) => [entry.id, entry]));
     const merged = fresh
       .filter((entry) => !entry.folder)
       .map((entry) =>
@@ -73,12 +89,25 @@ export class HarnessCatalogCache {
       );
     this.memory = { catalog: merged, at };
     try {
-      this.storage()?.setItem(CATALOG_KEY, JSON.stringify(this.memory));
+      this.storage()?.setItem(HARNESS_CATALOG_STORAGE_KEY, JSON.stringify(this.memory));
     } catch {
       // Private windows and blocked storage keep the catalog for this page only.
     }
     return profiles.length > 0 ? [...merged, ...profiles] : merged;
   }
+}
+
+/// A stored catalog as a new pane draws it before acpmux answers: a harness whose model probe had
+/// failed, or was being retried, when it was stored is unknown now, so it reads as checking, never
+/// as the stored "Unavailable" (Leo 2026-12-12: "eliminate the sometimes a harness showing as
+/// unavailable bug"). A launcher refusal (`unavailable` without `probeFailed`) is acpmux's config
+/// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
+export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
+  return catalog.map((entry) => {
+    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) return entry;
+    const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
+    return { ...rest, checking: true as const };
+  });
 }
 
 /// Whether acpmux has a real list for the harness: until an agent's probe ends it reports only its
@@ -116,11 +145,59 @@ export function followHarnessChanges(
   onCatalogChanged?: () => void,
 ): void {
   client.onHarnessesChanged = () => {
-    void queryClient.invalidateQueries({ queryKey: harnessCatalogKey(clientId) });
+    void rereadHarnesses(queryClient, harnessCatalogKey(clientId));
     // A machine's agents are read again with this Mac's: a profile written or a list refreshed.
     void queryClient.invalidateQueries({ queryKey: peerHarnessesKey(clientId) });
   };
   client.onCatalogChanged = onCatalogChanged;
+}
+
+// Invalidation alone joins an in-flight first fetch when there is no cached data.
+// Its snapshot can predate the notice, so retire it before requesting the new list.
+export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[] = ["acpmux", "harnesses"]) {
+  void client.cancelQueries({ queryKey, fetchStatus: "fetching" });
+  return client.invalidateQueries({ queryKey });
+}
+
+/// An installed harness acpmux listed before its model probe answered (only its "default"
+/// placeholder, no refusal): any harness, not only Grok (Muse Code's tab read "No models yet" while
+/// acpmux already had its six models). The Chief picks its own model and never lists one.
+function awaitsProbe(row: HarnessCatalog[number]): boolean {
+  return (
+    row.pickable !== false &&
+    !row.unavailable &&
+    !row.folder &&
+    !picksOwnModel(row.family ?? row.id) &&
+    !probedModels(row)
+  );
+}
+
+// A pane can stay focused across a model release. A normal read lets acpmux decide
+// which probes are due, without forcing every CLI to launch on every open.
+export function useRefreshOnPickerOpen(shown: boolean) {
+  const client = useContext(QueryClientContext);
+  useEffect(() => {
+    if (!shown || !client) return;
+    const queryKey = ["acpmux", "harnesses"];
+    // The first read can predate a CLI's model probe. Re-read incomplete lists
+    // on open and once more if a completion event was missed. Never force a CLI restart.
+    const read = (includeStale: boolean) =>
+      client.refetchQueries(
+        {
+          queryKey,
+          type: "active",
+          predicate: (query) => {
+            if (includeStale && query.isStale()) return true;
+            const rows = query.state.data as HarnessCatalog | undefined;
+            return rows?.some((row) => row.checking || awaitsProbe(row)) ?? false;
+          },
+        },
+        { cancelRefetch: false },
+      );
+    void read(true);
+    const retry = setTimeout(() => void read(false), 3000);
+    return () => clearTimeout(retry);
+  }, [client, shown]);
 }
 
 /** Key per direct client and machine (never under `harnessCatalogKey`: `useHarnessesListed` reads
@@ -175,10 +252,16 @@ export function useHarnessCatalog(
   snapshotCatalog: HarnessCatalog,
   cache: HarnessCatalogCache = harnessCatalogCache,
   cwd?: string,
+  checkingBoundMs: number = HARNESS_CHECKING_BOUND_MS,
 ): HarnessCatalog {
   const query = useQuery({
     queryKey: harnessCatalogKey(source?.id ?? 0, cwd),
-    queryFn: async () => cache.merge(await source!.client.harnesses(cwd), Date.now()),
+    queryFn: async ({ signal }) => {
+      const generation = cache.beginFetch();
+      const entries = await source!.client.harnesses(cwd);
+      // The socket request can still answer after cancellation. Keep it out of the shared cache.
+      return signal.aborted ? entries : cache.merge(entries, Date.now(), generation);
+    },
     enabled: source !== undefined,
     staleTime: HARNESS_CATALOG_STALE_MS,
     // The cached catalog draws at once and counts as stale, so every client fetches its own.
@@ -194,6 +277,8 @@ export function useHarnessCatalog(
   // Until this client's fetch lands, a catalog the host pushed wins over the cached one.
   else if (query.dataUpdatedAt === 0 && snapshotCatalog.length > 0) catalog = snapshotCatalog;
   else catalog = query.data ?? cached();
+  const checkingOutlasted = useOutlasted(query.isFetching, checkingBoundMs);
+  if (query.isFetching && !checkingOutlasted) catalog = unknownUntilFetched(catalog);
   return useMemo(
     () =>
       catalog.some((entry) => entry.folder && !profileCovers(entry.folder.folder, cwd))
@@ -227,4 +312,16 @@ export function useHarnessesListed(): boolean {
         .findAll({ queryKey: ["acpmux", "harnesses"] })
         .some((query) => query.state.status === "success" && query.state.dataUpdatedAt > 0) ?? false,
   );
+}
+
+/// Whether `active` has stayed true for `boundMs` since it last turned true; false again once it ends.
+function useOutlasted(active: boolean, boundMs: number): boolean {
+  const [outlasted, setOutlasted] = useState(false);
+  useEffect(() => {
+    setOutlasted(false);
+    if (!active) return;
+    const timer = setTimeout(() => setOutlasted(true), boundMs);
+    return () => clearTimeout(timer);
+  }, [active, boundMs]);
+  return active && outlasted;
 }

@@ -1,6 +1,4 @@
-// Immersive Agents stage & Personalize Window Style tests: verifies restored curated agent indexing
-// (Ready/Connected first, then Installed, then Available to install), in-place account sign-in via
-// `cmux.onboarding.accounts.run`, terminal fallback `agentSignIn`, `agentInstall`, and Window Style.
+// Immersive onboarding coverage for the shared harness list and its account and setup gestures.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -54,7 +52,7 @@ async function mount(
     handle: () => () => {},
   };
   const payload: ImmersivePayload = {
-    ...basePayload(null),
+    ...basePayload(),
     stage: "Agents",
     stageIndex: 2,
     agentsLoaded: true,
@@ -74,40 +72,69 @@ async function mount(
   return { root: el, calls, settle };
 }
 
-test("curates internal harnesses, sorts Ready first, and renders original status copy", async () => {
+test("adapts the legacy payload and keeps ready harnesses first", async () => {
   const { root } = await mount();
-  const rows = [...root.querySelectorAll<HTMLElement>(".imm-agents-list .imm-row[data-agent]")];
+  const rows = [...root.querySelectorAll<HTMLElement>(".onb-agent[data-agent]")];
   expect(rows.map((row) => row.dataset.agent)).toEqual(["gemini", "claude", "codex"]);
 
   const gemini = rows[0]!;
-  expect(gemini.querySelector(".imm-row-title")?.textContent).toBe("Gemini CLI");
-  expect(gemini.querySelector(".imm-row-detail")?.textContent).toBe("Connected");
-  expect(gemini.querySelector(".imm-status-ok")?.textContent).toContain("Ready");
+  expect(gemini.querySelector(".onb-agent-name")?.textContent).toBe("Gemini CLI");
+  expect(gemini.querySelector(".onb-agent-pill")?.textContent).toBe("Signed in");
+  expect(gemini.querySelector(".onb-agent-pill")?.getAttribute("data-state")).toBe("done");
 
   const claude = rows[1]!;
-  expect(claude.querySelector(".imm-row-title")?.textContent).toBe("Claude Code");
-  expect(claude.querySelector(".imm-row-detail")?.textContent).toBe("Installed");
+  expect(claude.querySelector(".onb-agent-name")?.textContent).toBe("Claude Code");
+  expect(claude.querySelector(".onb-agent-pill")?.textContent).toBe("Not signed in");
   expect(claude.querySelector("button")?.textContent?.trim()).toBe("Sign In");
 
   const codex = rows[2]!;
-  expect(codex.querySelector(".imm-row-title")?.textContent).toBe("Codex");
-  expect(codex.querySelector(".imm-row-detail")?.textContent).toBe("Available to install");
+  expect(codex.querySelector(".onb-agent-name")?.textContent).toBe("Codex");
+  expect(codex.querySelector(".onb-agent-pill")?.textContent).toBe("Not installed");
   expect(codex.querySelector("button")?.textContent?.trim()).toBe("Install");
 });
 
-test("terminal Sign In and Install send agentSignIn and agentInstall when readiness is absent", async () => {
+test("the shared controls send terminal Sign In and Install when readiness is absent", async () => {
   const { root, calls } = await mount();
-  const button = (id: string) => root.querySelector<HTMLButtonElement>(`.imm-row[data-agent="${id}"] button`)!;
-  await act(async () => button("claude").click());
-  await act(async () => button("codex").click());
-  expect(
-    calls.filter(
-      (c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string }).action?.startsWith("agent"),
-    ),
-  ).toEqual([
-    { op: "cmux.onboarding.immersive", params: { action: "agentSignIn", id: "claude" } },
-    { op: "cmux.onboarding.immersive", params: { action: "agentInstall", id: "codex" } },
+  const button = (id: string) => root.querySelector<HTMLButtonElement>(`.onb-agent[data-agent="${id}"] button`)!;
+  for (const id of ["claude", "codex"]) {
+    const control = button(id);
+    expect(control.type).toBe("button");
+    expect(control.tabIndex).toBe(0);
+    await act(async () => control.click());
+  }
+  expect(calls.filter((c) => c.op === OPS.signIn || c.op === OPS.install)).toEqual([
+    { op: OPS.signIn, params: { id: "claude" } },
+    { op: OPS.install, params: { id: "codex" } },
   ]);
+});
+
+test("a failed install keeps its retry and routes its setup guide through the host", async () => {
+  const guide = "https://developers.openai.com/codex/cli";
+  const { root, calls } = await mount({
+    agents: {
+      loaded: true,
+      signingIn: null,
+      signInFailed: false,
+      rows: [
+        {
+          id: "codex",
+          name: "Codex",
+          auth: "signedOut",
+          offersSignIn: false,
+          icon: null,
+          install: { state: "failed", message: "Installer exited", vendorURL: guide },
+        },
+      ],
+    },
+  });
+  const row = root.querySelector<HTMLElement>('.onb-agent[data-agent="codex"]')!;
+  expect(row.querySelector(".onb-agent-pill")?.textContent).toBe("Install failed");
+  expect(row.querySelector(".onb-agent-pill")?.getAttribute("title")).toBe("Installer exited");
+  expect(row.dataset.trailing).toBe("retry");
+  await act(async () => row.querySelector<HTMLAnchorElement>("a")!.click());
+  await act(async () => row.querySelector<HTMLButtonElement>("button")!.click());
+  expect(calls).toContainEqual({ op: "cmux.onboarding.agents.openPage", params: { url: guide } });
+  expect(calls).toContainEqual({ op: OPS.install, params: { id: "codex" } });
 });
 
 test("in-place account Sign In runs over cmux.onboarding.accounts.run and shows DeviceSignInCard", async () => {
@@ -120,7 +147,12 @@ test("in-place account Sign In runs over cmux.onboarding.accounts.run and shows 
   };
   const { root, calls, settle } = await mount(
     {
-      agents: [{ id: "codex", name: "Codex", installed: true, signedIn: false }],
+      agents: {
+        loaded: true,
+        signingIn: null,
+        signInFailed: false,
+        rows: [{ id: "codex", name: "Codex", auth: "signedOut", offersSignIn: true, icon: null }],
+      },
       signInAccounts: [
         { id: "codex-login", family: "codex", name: "ChatGPT", signedIn: false, default: true, builtin: true },
       ],
@@ -150,12 +182,12 @@ test("in-place account Sign In runs over cmux.onboarding.accounts.run and shows 
     },
   );
 
-  const btn = root.querySelector<HTMLButtonElement>('.imm-row[data-agent="codex"] button')!;
+  const btn = root.querySelector<HTMLButtonElement>('.onb-agent[data-agent="codex"] button')!;
   await act(async () => btn.click());
   await settle();
 
-  const row = root.querySelector<HTMLElement>('.imm-row[data-agent="codex"]')!;
-  expect(row.dataset.signing).toBe("true");
+  const row = root.querySelector<HTMLElement>('.onb-agent[data-agent="codex"]')!;
+  expect(row.hasAttribute("data-signing")).toBe(true);
   expect(row.textContent).toContain("K7QX-29PF");
   expect(calls).toContainEqual({
     op: "cmux.onboarding.immersive",
@@ -164,7 +196,14 @@ test("in-place account Sign In runs over cmux.onboarding.accounts.run and shows 
 
   await act(async () => releaseFinish());
   await settle();
-  expect(row.querySelector(".imm-status-ok")?.textContent).toContain("Ready");
+  expect(row.dataset.readyState).toBe("ready");
+  expect(row.hasAttribute("data-signing")).toBe(false);
+  const manage = row.querySelector<HTMLAnchorElement>('a[data-sign-in-action="manage"]')!;
+  await act(async () => manage.click());
+  expect(calls).toContainEqual({
+    op: "cmux.onboarding.agents.openPage",
+    params: { url: "https://chatgpt.com/settings/usage" },
+  });
 });
 
 test("Make cmux yours renders Window style choices and sends setChromeStyle", async () => {
