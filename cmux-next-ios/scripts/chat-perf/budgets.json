@@ -34,6 +34,38 @@
       "regress": {
         "pct": 0,
         "abs": 1
+      },
+      "_why": "5 warm opens and 2 cold opens, one frame over 100 ms each: the push builds the workspace page in its first frame; target 0"
+    },
+    "open.openWarmOver100": {
+      "max": 5,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      },
+      "_why": "one per reopen (worst frame 114-133 ms with kept transcripts, 141-222 ms before); target 0"
+    },
+    "open.openColdOver100": {
+      "max": 2,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      },
+      "_why": "a cold open builds the page and its transcript in one frame (113-142 ms); target 0"
+    },
+    "open.leaveOver100": {
+      "max": 6,
+      "regress": {
+        "pct": 0,
+        "abs": 2
+      },
+      "_why": "the pop back to the list: 1-6 per run on mini-cmux13s with and without kept pages (same build, CMUX_MOBILE_KEPT_PAGES=0); target 0"
+    },
+    "open.leaveWorstMs": {
+      "max": 170,
+      "regress": {
+        "pct": 30,
+        "abs": 20
       }
     },
     "expand.expandTaps": {
