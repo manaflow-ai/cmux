@@ -1672,7 +1672,7 @@ final class DemoStartScript {
         if let session = bound[summary.id] { return session }
         let tab = summary.id
         let harness = summary.harness
-        let hooks = StartOnSendAgentSource.Hooks(
+        var hooks = StartOnSendAgentSource.Hooks(
             startWith: { [self] _, start in
                 starts[tab] = start
                 try await Task.sleep(for: pause)
@@ -1696,6 +1696,8 @@ final class DemoStartScript {
                 return true
             },
             choices: choices(harness: harness))
+        // As the live app's: the composer's folder chip chooses the folder before the first message.
+        hooks.choosesFolder = true
         let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
         if script == "stay-offline" { source.macWaits = 400 }
         return source

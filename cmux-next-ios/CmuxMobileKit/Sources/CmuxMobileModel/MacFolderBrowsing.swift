@@ -252,6 +252,12 @@ public final class MacFolderBrowsing {
         /// button uses the folder on screen instead of starting a workspace there.
         public var choosing = false
         public var id: String { macID }
+
+        public init(macID: String, macName: String, choosing: Bool = false) {
+            self.macID = macID
+            self.macName = macName
+            self.choosing = choosing
+        }
     }
 
     public let access: MacFolderAccess

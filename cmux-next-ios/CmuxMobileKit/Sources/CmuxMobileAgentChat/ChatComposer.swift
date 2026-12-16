@@ -66,6 +66,8 @@ struct ChatComposer: View {
     /// already (`shownPrimary`).
     @State private var sentAwaitsTurn = false
     @State private var planMode = false
+    /// Browse Folders… from the folder chip: the Mac's folder browser sheet.
+    @State private var browsingFolders = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
@@ -98,9 +100,17 @@ struct ChatComposer: View {
                 slashSuggestions
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            card
+            VStack(alignment: .leading, spacing: 8) {
+                // Before the first message, the folder the chat starts in (the Mac's composer and
+                // the Workspaces list's inline composer show the same chip); gone once it started.
+                if store.choosesFolder, !collapsed {
+                    folderRow.transition(.opacity)
+                }
+                card
+            }
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: collapsed)
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: store.choosesFolder)
         // A list coming, going or changing its rows moves the stack's top on the composer's spring,
         // the one the transcript rides (`DrawnHeightReporter`). Typing gives no animation: the list
         // was drawn whole at once over the rows, which then rose to it over the spring (I36's
@@ -146,6 +156,25 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
+        }
+        // `-cmux-mobile-composer-demo attachments` (ChatComposerParityUITests): a photo, a PDF and a
+        // Swift file in the composer, as the Photos and Files pickers would add them, so the file
+        // chips' kind tiles show without a picker.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-cmux-mobile-composer-demo"),
+                  arguments.indices.contains(index + 1), arguments[index + 1] == "attachments", attachments.isEmpty else { return }
+            let photo = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).jpegData(withCompressionQuality: 0.8) { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+                UIColor.systemOrange.setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 60, y: 60, width: 120, height: 120))
+            }
+            attachments = [
+                AgentAttachment(kind: .image, name: "Mockup.jpg", data: photo),
+                AgentAttachment(kind: .file, name: "Design spec.pdf", data: Data(repeating: 0x25, count: 182_000)),
+                AgentAttachment(kind: .file, name: "ChatComposer.swift", data: Data(repeating: 0x20, count: 41_000)),
+            ]
         }
         // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
         // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
@@ -289,10 +318,13 @@ struct ChatComposer: View {
                 // At accessibility sizes the pill takes a row of its own over the controls: beside
                 // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
                 if pillOwnRow {
-                    pickerMenu
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 4)
+                    HStack(spacing: 2) {
+                        pickerMenu
+                        effortMenu
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                 }
             }
             HStack(spacing: 8) {
@@ -324,7 +356,12 @@ struct ChatComposer: View {
                         // The label is the chat's name, so tests find the capsule by this id.
                         .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if hasPicker, !pillOwnRow { pickerMenu }
+                    if hasPicker, !pillOwnRow {
+                        pickerMenu
+                        // Its own chip right of the model, as the inline composer's: never squeezed
+                        // (the model's name truncates first), so the two never overlap.
+                        effortMenu
+                    }
                     Spacer(minLength: 0)
                     if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                 }
@@ -465,16 +502,15 @@ struct ChatComposer: View {
     /// The pill on its own row: the field is open and the text is an accessibility size.
     private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
 
-    /// The one picker button after +: its menu holds three nested submenus, the harness with
-    /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
-    /// row naming its current value. The button names the model and, when they fit, the effort.
+    /// The model picker after +: its menu holds the harness with its models ("Claude > Opus 5.5",
+    /// as the Mac's model menu nests them) and Mode, each row naming its current value. The button
+    /// names the model (and a mode symbol); the effort is its own chip after it (``effortMenu``).
     private var pickerMenu: some View {
         Menu {
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
-            if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
             // Above the other agents: with the keyboard up the menu is short, and below a list of
             // three agents Fork Conversation… sat under the fold on an iPhone 16e (2026-12-05).
             // The agent list scrolls; the action a person reaches for does not.
@@ -486,11 +522,7 @@ struct ChatComposer: View {
             }
             otherAgentsSection
         } label: {
-            // Model and effort when they fit; at large text sizes the model alone.
-            ViewThatFits(in: .horizontal) {
-                pickerLabel(withEffort: true)
-                pickerLabel(withEffort: false)
-            }
+            pickerLabel
             // Loading: the pill's own shape, its words a placeholder bar until the Mac answers.
             .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
             .font(.subheadline.weight(.medium))
@@ -506,23 +538,22 @@ struct ChatComposer: View {
         // Ahead of the Spacer and the context ring: at large text sizes the button keeps its
         // width (its name truncates) instead of being squeezed to nothing.
         .layoutPriority(1)
-        // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
+        // Source order (model, Mode), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([store.currentModelName ?? store.currentModelID, currentModeName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
 
-    /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
-    /// the rest quieter. A mode other than the agent's first (Plan, Full access) is a small symbol,
-    /// not its name, and the effort a secondary word (issue 51331:
-    /// "Opus 5.5 Bypass permissions Medium" read as one long run of words).
-    private func pickerLabel(withEffort: Bool) -> some View {
+    /// The pill as the Mac's model chip draws it: the harness's mark and the model in full weight.
+    /// A mode other than the agent's first (Plan, Full access) is a small symbol, not its name
+    /// (issue 51331: "Opus 5.5 Bypass permissions Medium" read as one long run of words).
+    private var pickerLabel: some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
         return HStack(spacing: 6) {
             if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
@@ -537,13 +568,120 @@ struct ChatComposer: View {
                     .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
-            if withEffort, hasModel, let effort = currentEffortName {
-                Text(effort)
+        }
+    }
+
+    /// The effort chip, right of the model (the inline composer's `effortMenu`): the level in force
+    /// in a quieter ink than the model, no capsule and no arrow; a tap lists the agent's levels, the
+    /// model's own marked "(Default)" when the Mac's catalog names it. An agent with no levels has
+    /// no chip, and the row closes up.
+    @ViewBuilder private var effortMenu: some View {
+        if let effort = effortChoices, !store.newChatPickerLoading {
+            let title = effort.title ?? String(localized: "mobile.agentChat.composer.effort", defaultValue: "Effort", bundle: .module)
+            Menu {
+                Picker(String(localized: "mobile.agentChat.composer.effort", defaultValue: "Effort", bundle: .module),
+                       selection: Binding(get: { effort.current ?? "" },
+                                          set: { store.setConfig(effort.optionID, value: $0) })) {
+                    ForEach(effort.levels) { level in
+                        Text(level.isDefault
+                             ? String(localized: "mobile.agentChat.composer.effortDefault", defaultValue: "\(level.name) (Default)", bundle: .module)
+                             : level.name)
+                            .tag(level.value)
+                    }
+                }
+            } label: {
+                Text(title)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .padding(.vertical, -5)
+            // Never squeezed: the model's name truncates first.
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
+            .menuOrder(.fixed)
+            .accessibilityLabel(String(localized: "mobile.agentChat.composer.effortLabel", defaultValue: "Effort, \(title)", bundle: .module))
+            .accessibilityIdentifier("agentChat.composer.effort")
+        }
+    }
+
+    /// The effort chip's levels: the chat's effort option, the default named by the Mac's catalog
+    /// entry for the chat's agent and model when the phone has it.
+    private var effortChoices: ChatEffortMenu? {
+        let harness = store.newChatHarness ?? store.summary.harness
+        return ChatEffortMenu(option: store.effortOption,
+                              harness: store.harnessChoices.first { $0.id == harness },
+                              model: store.currentModelID)
+    }
+
+    // MARK: The folder (before the first message)
+
+    /// The folder chip above the card, as the inline composer's: the folder the first message starts
+    /// in; its menu lists the Mac's recent folders, then Browse Folders… for any other one.
+    private var folderRow: some View {
+        HStack {
+            folderMenu
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue) + 4)
+        .sheet(isPresented: $browsingFolders) {
+            if let browser = folderChoices?.browser {
+                browser { path in
+                    browsingFolders = false
+                    store.chooseFolder(path)
+                }
             }
         }
-        .fixedSize(horizontal: withEffort, vertical: false)
+    }
+
+    private var folderChoices: ChatFolderChoices? {
+        AgentSessionDirectory.shared.folderChoices?(store.summary.macID, store.summary.macName)
+    }
+
+    private var folderMenu: some View {
+        let current = store.newChatFolder ?? ""
+        let choices = folderChoices
+        let menu = ChatFolderMenu(current: current, recent: choices?.recent ?? [])
+        let name = ChatFolderMenu.name(current)
+        let chooseTitle = String(localized: "mobile.agentChat.composer.chooseFolder", defaultValue: "Choose a folder", bundle: .module)
+        return Menu {
+            if !menu.folders.isEmpty {
+                Picker(String(localized: "mobile.agentChat.composer.folder", defaultValue: "Folder", bundle: .module),
+                       selection: Binding(get: { current }, set: { store.chooseFolder($0) })) {
+                    ForEach(menu.folders, id: \.self) { path in
+                        Text(ChatFolderMenu.name(path) ?? path).tag(path)
+                    }
+                }
+            }
+            if choices?.browser != nil {
+                Divider()
+                Button(String(localized: "mobile.agentChat.composer.browseFolders", defaultValue: "Browse Folders…", bundle: .module),
+                       systemImage: "folder.badge.plus") { browsingFolders = true }
+                    .accessibilityIdentifier("agentChat.composer.browseFolders")
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "folder")
+                    .font(.footnote.weight(.semibold))
+                Text(name ?? chooseTitle).lineLimit(1)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .contentShape(.capsule)
+            // A 44 pt target around the 36 pt capsule.
+            .padding(.vertical, 4)
+            .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel(String(localized: "mobile.agentChat.composer.folderLabel",
+                                   defaultValue: "Folder, \(name ?? chooseTitle)", bundle: .module))
+        .accessibilityIdentifier("agentChat.composer.folder")
     }
 
     /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac. A
@@ -647,28 +785,6 @@ struct ChatComposer: View {
         // The agent's order.
         .menuOrder(.fixed)
         .accessibilityIdentifier("agentChat.composer.mode")
-    }
-
-    /// The agent's thought-level option, always called Effort (an agent may name it "Reasoning").
-    private func effortSubmenu(_ effort: ACPConfigOption) -> some View {
-        Menu {
-            ForEach(effort.options, id: \.value) { option in
-                checkButton(option.name ?? option.value, checked: option.value == effort.currentValue) {
-                    store.setConfig(effort.id, value: option.value)
-                }
-            }
-        } label: {
-            Text("Effort")
-            if let name = currentEffortName { Text(name) }
-        }
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("agentChat.composer.effort")
-    }
-
-    private var currentEffortName: String? {
-        store.effortOption.flatMap { effort in
-            effort.options.first { $0.value == effort.currentValue }.map { $0.name ?? $0.value }
-        }
     }
 
     private var currentModeName: String? {
@@ -1121,62 +1237,60 @@ struct QueuedPromptsView: View {
 
 }
 
-/// 56 x 56 thumbnail (images) or a 56 h chip (files) with an X badge. A tap
-/// opens it (`open`) full screen.
+/// An attachment as the Workspaces list's inline composer draws it (``ComposerFileChip``): a photo
+/// as a tall thumbnail with its remove button inside its top corner; a file as its kind's tile
+/// ("PDF", "SWIFT") with its name over its kind and size, its remove button inside the chip. A tap
+/// opens it (`open`) full screen. A sent file (no `remove`) is the same chip without the button.
 struct AttachmentThumb: View {
+    /// A photo's side in the composer, as the inline composer's.
+    static let photoSide: CGFloat = 100
+
     let attachment: AgentAttachment
     /// Opens the attachment's preview.
     var open: (() -> Void)?
-    /// nil: a sent attachment (no remove badge).
+    /// nil: a sent attachment (no remove button).
     var remove: (() -> Void)?
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Group {
-                if attachment.kind == .image, let data = attachment.data, let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFill().frame(width: 56, height: 56)
-                } else if attachment.kind == .image {
-                    LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .overlay { Image(systemName: "photo").foregroundStyle(.white) }
-                        .frame(width: 56, height: 56)
-                } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: AgentVideo.isVideoName(attachment.name) ? "film" : attachment.isPDF ? "doc.richtext" : "doc.text")
-                            .font(.title3)
-                        Text(attachment.name).font(.footnote).lineLimit(2).frame(maxWidth: 110, alignment: .leading)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 56)
-                    .background(Color.cmuxMobileFill)
-                }
-            }
-            .clipShape(.rect(cornerRadius: 12, style: .continuous))
-            .contentShape(.rect(cornerRadius: 12, style: .continuous))
-            .onTapGesture { open?() }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(attachment.kind == .image ? "Image, \(attachment.name)" : attachment.name))
-            .accessibilityAddTraits(open == nil ? [] : .isButton)
-            .accessibilityHint(open == nil ? "" : "Opens a preview")
-            .accessibilityIdentifier("attachment.thumb")
-            if let remove {
-                Button(action: remove) {
-                    // Opaque, ringed badge (as in Messages): readable over any thumbnail.
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .cmuxMobilePressBackground(Color(white: 0.18), in: .circle)
-                        .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.cmuxPressFillInLabel)
-                .offset(x: 17, y: -17)
-                .accessibilityLabel("Remove attachment")
+        Group {
+            if attachment.kind == .image {
+                photo
+            } else {
+                ComposerFileChip(name: attachment.name, byteCount: attachment.data?.count ?? attachment.byteCount, remove: remove)
+                    .contentShape(.rect(cornerRadius: ComposerFileChip.corner, style: .continuous))
+                    .onTapGesture { open?() }
             }
         }
-        .padding(.top, 6)
-        .padding(.trailing, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(attachment.kind == .image
+            ? String(localized: "mobile.agentChat.attachment.image", defaultValue: "Image, \(attachment.name)", bundle: .module)
+            : attachment.name))
+        .accessibilityAddTraits(open == nil ? [] : .isButton)
+        .accessibilityHint(open == nil ? "" : String(localized: "mobile.agentChat.attachment.opensPreview", defaultValue: "Opens a preview", bundle: .module))
+        .accessibilityIdentifier("attachment.thumb")
+    }
+
+    private var photo: some View {
+        let side = Self.photoSide
+        return Group {
+            if let data = attachment.data, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color.cmuxMobileFill.overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(.rect(cornerRadius: ComposerFileChip.corner, style: .continuous))
+        .contentShape(.rect(cornerRadius: ComposerFileChip.corner, style: .continuous))
+        .onTapGesture { open?() }
+        .overlay(alignment: .topTrailing) {
+            if let remove {
+                // 44 pt target, glyph 6 pt in from the corner: inside the photo, never over the card's edge.
+                ComposerAttachmentRemove(label: String(localized: "mobile.agentChat.attachment.remove", defaultValue: "Remove attachment", bundle: .module),
+                                         onPhoto: true, action: remove)
+                    .padding(-5)
+            }
+        }
     }
 }
 /// UIImagePickerController's camera (SwiftUI has no camera picker). Public for the Workspaces

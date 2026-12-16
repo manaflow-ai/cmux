@@ -8,8 +8,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private let theme = CmuxMobileTheme.standard
-
 /// What the inline composer's attach menu adds to the draft (``WorkspaceCreator/taskDraft``'s
 /// photos and files): photos (the library's, the camera's, the clipboard's) go to the agent as
 /// images with the first message; videos from the library and files are uploaded to the chat's
@@ -152,8 +150,6 @@ struct InlineComposerAttachmentStrip: View {
     /// A photo's side: tall enough to tell photos apart at a glance (Aziz, 2026-12-14, on the
     /// reference: "i like the height they use for the images").
     static let photoSide: CGFloat = 100
-    /// A file chip's height: its type tile and two lines.
-    static let fileHeight: CGFloat = 60
     static let corner: CGFloat = 16
 
     var body: some View {
@@ -184,33 +180,6 @@ struct InlineComposerAttachmentStrip: View {
     }
 }
 
-/// The remove glyph, drawn inside its attachment (never over the card's edge), a 44 pt target
-/// around it. `onPhoto` puts it on a dark disc that reads over any photo.
-private struct InlineComposerRemove: View {
-    let label: String
-    let disabled: Bool
-    var onPhoto = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(onPhoto ? Color.white : theme.colors.label2.color)
-                .frame(width: 22, height: 22)
-                .background(
-                    onPhoto ? AnyShapeStyle(.black.opacity(0.55)) : AnyShapeStyle(theme.colors.label3.color.opacity(0.35)),
-                    in: Circle()
-                )
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .disabled(disabled)
-        .accessibilityLabel(label)
-    }
-}
-
 /// One attached photo, its remove button inside its top corner.
 struct InlineComposerPhoto: View {
     let image: TaskImage
@@ -231,7 +200,7 @@ struct InlineComposerPhoto: View {
         .clipShape(RoundedRectangle(cornerRadius: InlineComposerAttachmentStrip.corner, style: .continuous))
         .overlay(alignment: .topTrailing) {
             // 44 pt target, glyph 6 pt in from the corner.
-            InlineComposerRemove(label: "Remove photo", disabled: disabled, onPhoto: true, action: remove)
+            ComposerAttachmentRemove(label: "Remove photo", disabled: disabled, onPhoto: true, action: remove)
                 .padding(-5)
         }
         .task(id: image.id) { thumbnail = await Self.thumbnail(image.data) }
@@ -247,105 +216,18 @@ struct InlineComposerPhoto: View {
     }
 }
 
-/// A file's kind as the strip draws it: a tile color, a glyph and a short label.
-struct InlineComposerFileKind: Equatable {
-    let color: Color
-    let symbol: String
-    let label: String
-
-    init(name: String) {
-        let ext = (name as NSString).pathExtension.lowercased()
-        let label = ext.isEmpty ? "FILE" : String(ext.uppercased().prefix(4))
-        switch ext {
-        case "pdf":
-            self.init(Color(red: 0.86, green: 0.24, blue: 0.22), "doc.richtext.fill", "PDF")
-        case _ where AgentVideo.isVideoName(name):
-            self.init(Color(red: 0.42, green: 0.36, blue: 0.90), "play.fill", label)
-        case "png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "svg":
-            self.init(Color(red: 0.16, green: 0.62, blue: 0.48), "photo.fill", label)
-        case "csv", "xls", "xlsx", "numbers", "tsv":
-            self.init(Color(red: 0.18, green: 0.58, blue: 0.30), "tablecells.fill", label)
-        case "zip", "gz", "tar", "tgz", "7z", "rar", "xz":
-            self.init(Color(red: 0.55, green: 0.47, blue: 0.38), "archivebox.fill", label)
-        case "swift", "rs", "ts", "tsx", "js", "jsx", "py", "go", "rb", "c", "h", "cpp", "m", "java", "kt",
-             "sh", "zsh", "json", "yaml", "yml", "toml", "html", "css", "sql", "zig":
-            self.init(Color(red: 0.20, green: 0.45, blue: 0.92), "chevron.left.forwardslash.chevron.right", label)
-        case "md", "txt", "rtf", "doc", "docx", "pages", "log":
-            self.init(Color(red: 0.30, green: 0.52, blue: 0.86), "doc.text.fill", label)
-        default:
-            self.init(Color(red: 0.47, green: 0.49, blue: 0.54), "doc.fill", label)
-        }
-    }
-
-    private init(_ color: Color, _ symbol: String, _ label: String) {
-        self.color = color
-        self.symbol = symbol
-        self.label = label
-    }
-}
-
-/// One attached file or video: its kind's tile, its name over its kind and size, and its remove
-/// button inside the chip's trailing edge.
+/// One attached file or video: the chat composer's chip (``ComposerFileChip``: its kind's tile, its
+/// name over its kind and size, its remove button inside the chip's trailing edge), so a file reads
+/// the same here, in the chat's composer and in its sent bubble.
 struct InlineComposerFile: View {
     let file: TaskFile
     let disabled: Bool
     let remove: () -> Void
 
     var body: some View {
-        let kind = InlineComposerFileKind(name: file.name)
-        HStack(spacing: 10) {
-            InlineComposerFileTile(kind: kind)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(file.name)
-                    .font(theme.type.meta.weight(.semibold))
-                    .foregroundStyle(theme.colors.label.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text("\(kind.label) · \(Self.size(file.data.count))")
-                    .font(.caption2)
-                    .foregroundStyle(theme.colors.label2.color)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: 140, alignment: .leading)
-            InlineComposerRemove(label: "Remove \(file.name)", disabled: disabled, action: remove)
-                .padding(.horizontal, -8)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 12)
-        .frame(height: InlineComposerAttachmentStrip.fileHeight)
-        .background(
-            Color.cmuxMobileFill,
-            in: RoundedRectangle(cornerRadius: InlineComposerAttachmentStrip.corner, style: .continuous)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("workspaces.inlineComposer.file")
-    }
-
-    static func size(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-    }
-}
-
-/// A file kind's tile: a rounded square in the kind's color, a white glyph over a short label.
-struct InlineComposerFileTile: View {
-    let kind: InlineComposerFileKind
-
-    var body: some View {
-        VStack(spacing: 1) {
-            Image(systemName: kind.symbol)
-                .font(.system(size: 14, weight: .semibold))
-            Text(kind.label)
-                .font(.system(size: 8, weight: .heavy, design: .rounded))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .foregroundStyle(.white)
-        .frame(width: 40, height: 40)
-        .background(
-            kind.color.gradient,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .accessibilityHidden(true)
+        ComposerFileChip(name: file.name, byteCount: file.data.count, disabled: disabled, remove: remove)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspaces.inlineComposer.file")
     }
 }
 

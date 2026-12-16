@@ -1391,7 +1391,8 @@ struct SentAttachments: View {
                 }
             }
             ForEach(files) { file in
-                AttachmentThumb(attachment: file, open: { open(file) }).padding(.top, -6).padding(.trailing, -6)
+                // The composer's file chip (kind tile, name over kind and size), without its remove button.
+                AttachmentThumb(attachment: file, open: { open(file) })
             }
         }
         .filePreview($preview)

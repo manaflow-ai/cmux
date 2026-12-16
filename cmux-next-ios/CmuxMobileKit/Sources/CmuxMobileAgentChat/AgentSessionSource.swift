@@ -149,6 +149,11 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Every agent the chat's Mac lists (`_acpmux/harnesses` with its models), in its order: the
     /// composer's picker offers the others below the chat's own, as the Mac's lists every harness.
     case harnessChoices([AgentHarnessChoice])
+    /// A chat that has not started yet whose first message the phone starts
+    /// (``AgentClientIntent/setFolder(_:)``): the folder on the Mac it starts in, which the composer's
+    /// folder chip shows and may change. nil: the chat's folder is fixed (started, or a source
+    /// that can't choose one).
+    case newChatFolder(String?)
     case status(AgentSessionSummary.Status)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
@@ -203,6 +208,9 @@ public enum AgentClientIntent: Hashable, Sendable {
     case retryWithModel(model: String, text: String, attachments: [AgentAttachment], promptID: String)
     case setMode(String)
     case setConfigOption(id: String, value: String)
+    /// The folder on the Mac a chat that has not started starts in (the composer's folder chip
+    /// before the first message): the tab's `agent-session-start {cwd}`. A started chat ignores it.
+    case setFolder(String)
     case removeQueued(promptId: String)
     /// Edit queued prompt: `_acpmux/queue_edit {op: update, text}`.
     case editQueued(promptId: String, text: String)

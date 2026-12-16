@@ -132,8 +132,8 @@ public final class MockAgentSession: AgentSessionSource {
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(modelList, current: id))
-        case .setHarness:
-            // A started chat keeps its agent (the composer opens a new chat on the other).
+        case .setHarness, .setFolder:
+            // A started chat keeps its agent (the composer opens a new chat on the other) and its folder.
             break
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))

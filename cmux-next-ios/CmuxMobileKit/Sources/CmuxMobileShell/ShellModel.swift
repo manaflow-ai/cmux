@@ -391,6 +391,8 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        // A new chat's folder chip lists what the inline composer's does (recent folders, Browse Folders…).
+        creator.installChatFolderChoices()
         #if DEBUG
         // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
         // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
