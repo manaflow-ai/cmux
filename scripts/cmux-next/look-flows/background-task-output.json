@@ -1,5 +1,6 @@
 {
   "name": "background-task-output",
+  "fakeHarness": {"id": "claude"},
   "why": "Clicking a running background shell command in the composer hat should open the deduped Background tasks view focused on Background Task Output (command bar, copy action, live line-numbered output) rather than spawning duplicate blank Background task terminal tabs.",
   "paths": [
     "webviews/src/agent-session/acpmux/backgroundTasks/**",
