@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import os
 import re
-import subprocess
+import subprocess, warnings  # noqa: E401
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -50,12 +50,12 @@ def _without_comments(text: str) -> str:
 @lru_cache(maxsize=32)
 def _parsed_python(text: str) -> Optional[tuple[ast.AST, tuple[ast.AST, ...]]]:
     """A Python source's tree and its nodes in ast.walk() order, or None when it does not parse. The helper walk asks
-    several questions of each referrer it reads (_python_names, _python_file_can_run, _python_imports_or_names_file):
-    one parse and one walk serve them all. After cmux-infra#6733 the walk of scripts/ci/owned_build_state.py went past
-    its old false hits and parsed about 5,200 times; outside a _helper_walk_scope (the cmux test) it ran 54 minutes
-    (cmux#81709, 2026-12-13). Callers only read the tree."""
+    several questions of each referrer it reads: one parse and one walk serve them all, SyntaxWarning-free (after cmux-infra#6733 it parsed
+    about 5,200 times, 54 minutes outside a _helper_walk_scope: cmux#81709, 2026-12-13). Callers only read the tree."""
     try:
-        tree = ast.parse(text)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return None
     return tree, tuple(ast.walk(tree))
