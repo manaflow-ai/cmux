@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49850368554",
+  "recorded_at": "2026-12-16T17:06:10Z",
+  "reason": "cmux-tui ee1936d2d991 changes the image's cmux-tui (pinned 31964c107710)",
+  "dry_run": false,
+  "cmux_tui": "ee1936d2d9914345721b05a5b7d154dc4d32b2c4",
+  "fixes": [
+    {
+      "sha": "ee1936d2d9914345721b05a5b7d154dc4d32b2c4",
+      "mergedAt": "2026-12-16T16:19:22+00:00",
+      "subject": "feat(acpmux): Antigravity main and subagent token/spend accounting in usage_stats (#85620)"
+    },
+    {
+      "sha": "10237419f30b699ac34c18b048e16b6384279b71",
+      "mergedAt": "2026-12-16T08:12:52-08:00",
+      "subject": "fix(cmux-tui): a narrower pane keeps every line of an agent's scrollback once (#85556)"
+    },
+    {
+      "sha": "35b602f92b6a249a1d822d9d2d0a720ec7ef5819",
+      "mergedAt": "2026-12-16T16:10:04+00:00",
+      "subject": "broker-forward: redial a dead kept circuit after three failed checks (#85739)"
+    },
+    {
+      "sha": "f5e197a0fddde5da115d6c57b61642263bf1e995",
+      "mergedAt": "2026-12-16T16:09:15+00:00",
+      "subject": "cloud: attach epoch-fenced intent to machine resize (#85765)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-16T17:06:10Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
