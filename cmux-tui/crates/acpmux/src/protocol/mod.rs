@@ -488,6 +488,13 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_SEND_FANOUT, Request),
         untyped(method::MUX_MEDIA_OPEN, Request),
         untyped(method::MUX_MEDIA_RANGE, Request),
+        // Persistent local artifact store (`server/artifacts.rs`).
+        untyped(method::ARTIFACT_CREATE, Request),
+        untyped(method::ARTIFACT_UPDATE, Request),
+        untyped(method::ARTIFACT_LIST, Request),
+        untyped(method::ARTIFACT_GET, Request),
+        untyped(method::ARTIFACT_DELETE, Request),
+        untyped(method::ARTIFACT_EXPORT, Request),
         // Permissions.
         request::<PermissionRespondParams, PermissionRespondResult>(method::MUX_PERMISSION_RESPOND),
         request::<PermissionGroupsParams, PermissionGroupList>(method::MUX_PERMISSION_GROUPS),
