@@ -1046,8 +1046,12 @@ check_no_github_hosted_runners() {
     # #80333 (Leo): the pull request router and its ci-infra overlay read run hosted, so the five-minute gate the land
     # queue waits on never queues behind the shared cmux-linux backlog; non-PR callers keep the reserved gate labels.
     "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
+    # 2026-12-15 (Leo: faster and faster checks for everything): the 17 s superseded cancel runs hosted on every pull_request attempt; the one-job cmux-need-secret VMs queued it p95 1,545 s while hosted started jobs in 3 s. The router is hosted the same way (#84176).
+    "ci-pr-superseded-cancel.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; only a non-pull_request caller keeps cmux-need-secret"
     # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
     "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
+    # Root PR router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "ci.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
@@ -1678,6 +1682,9 @@ PYTHON
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"
       content="${content/"$nightly_next_side_selector"/}"
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
+      # Ignore only the repository comparison; scan both runner choices.
+      content="${content/"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.

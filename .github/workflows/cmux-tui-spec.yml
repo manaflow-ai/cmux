@@ -151,6 +151,7 @@ on:
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
       - ".github/actions/ci-infra-lay/**"
+      - "webviews/test/fixtures/picker-parity/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -2285,6 +2286,20 @@ jobs:
           # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
           jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      # clippy-changed builds the changed cmux-tui packages, the base panic-ratchet targets and cmux-host's
+      # identity tests into one cargo target. A pool VM used to reserve only the default 17 GiB job need, so
+      # another runner could be admitted beside it and the shared disk reached ENOSPC during a cold target or
+      # warm-target restore. Declare the Rust check's 36 GiB need before any cargo cache or warm target restore;
+      # the helper is a no-op off a pool VM and never fails this leg.
+      - name: Make room for clippy on a pool runner
+        if: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash scripts/ci/tests/pool-disk-need.test.sh
+          bash scripts/ci/pool-disk-need.sh 36
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
       # that... for our own workflows? our own remote machines, our own ci?"): the last
