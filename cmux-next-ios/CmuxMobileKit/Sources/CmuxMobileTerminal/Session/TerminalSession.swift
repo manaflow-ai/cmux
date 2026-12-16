@@ -252,6 +252,10 @@ public protocol TerminalSession: AnyObject {
     /// the longer it streamed, and none at 2,000 new rows).
     @discardableResult
     func loadOlderHistory(holding rows: Int) -> Bool
+    /// Rows of the terminal's history older than the oldest row the screen holds (0: it holds
+    /// the start of the history, or the session does not say). The oldest row held is the
+    /// start of the history only at 0: above it, rows are still to be fetched.
+    var historyRowsOmitted: Int { get }
     /// Before the first attach: the screen will put a reader back on a row
     /// `rows` rows above the end (a tab back from the warm set,
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
@@ -294,6 +298,8 @@ extension TerminalSession {
 
     @discardableResult
     public func loadOlderHistory(holding rows: Int) -> Bool { loadOlderHistory() }
+
+    public var historyRowsOmitted: Int { 0 }
 
     public func requestHistoryRows(_ rows: Int) {}
 

@@ -2193,6 +2193,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var placingRebuild = false
     /// Older rows were asked for and their reset has not come.
     private var olderFetchOut = false
+    /// When they were asked for (0: none out).
+    private var olderAskedAt: CFTimeInterval = 0
+    /// The page's speed under the gesture that has it (`didScroll`).
+    private var pageSpeed = TerminalScrollSpeed()
+    /// A deceleration ran into the oldest row held while the Mac has older ones: when, and
+    /// at what speed (pt/s, negative). The page springs back there as at the start of the history.
+    private var topEdgeHit: (at: CFTimeInterval, speed: CGFloat)?
+    /// The Mac has rows older than the oldest one held: asked for, being replayed, or left out.
+    private var olderRowsExist: Bool {
+        olderFetchOut || rebuild?.olderRows == true || model.session.historyRowsOmitted > 0
+    }
     /// The still is the surface's own, in the scroll view: it moves with the rows under a
     /// finger or a deceleration (a still of the page would stand over them).
     private var stillScrolls = false
@@ -2219,7 +2230,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard !model.isTUI, !olderFetchOut, rebuild == nil, !replayGate.isReplaying,
               model.session.loadOlderHistory(holding: heldHistoryRows) else { return false }
         olderFetchOut = true
-        probeNote(String(format: "older rows asked %@ (off=%.0f, %d rows held)", why, scrollView.contentOffset.y, scrollbar.total))
+        olderAskedAt = CACurrentMediaTime()
+        sizingLog.notice("older rows asked \(why, privacy: .public): \(Int(self.scrollView.contentOffset.y + self.scrollView.contentInset.top), privacy: .public) pt below the oldest of \(self.scrollbar.total, privacy: .public) rows, at \(Int(self.pageSpeed.speed), privacy: .public) pt/s (pace \(Int(self.pageSpeed.pace), privacy: .public))")
+        probeNote(String(format: "older rows asked %@ (off=%.0f, %d rows held) at %.0f pt/s, pace %.0f", why, scrollView.contentOffset.y, scrollbar.total, pageSpeed.speed, pageSpeed.pace))
         return true
     }
 
@@ -2555,6 +2568,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 sizingLog.notice("replay done bytes=\(self.replayBytes, privacy: .public) ms=\(Int((CACurrentMediaTime() - started) * 1000), privacy: .public)")
                 probeNote("replay parsed: \(replayBytes) bytes, \(Int((CACurrentMediaTime() - started) * 1000)) ms after its reset (state=\(scroll.state))")
                 probeRebuild("parsed", bytes: replayBytes)
+                if rebuildBroughtOlderRows, olderAskedAt > 0 {
+                    let seconds = CACurrentMediaTime() - olderAskedAt
+                    olderAskedAt = 0
+                    sizingLog.notice("older rows in \(Int(seconds * 1000), privacy: .public) ms after they were asked for (\(self.replayBytes, privacy: .public) bytes; the reset after \(Int((started - (CACurrentMediaTime() - seconds)) * 1000), privacy: .public) ms)")
+                    probeNote("older rows in \(Int(seconds * 1000)) ms after they were asked for")
+                }
                 replayStartedAt = nil
             }
             outputSinceProbe = true
@@ -3668,6 +3687,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // for rows that are being rebuilt.
         if !replayGate.isReplaying { updateViewport(visibleMinY: scrollView.contentOffset.y) }
         if !settingOffset { scroll.scrolled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY) }
+        // The page's speed, and a deceleration that ran into the oldest row held with older rows on the Mac.
+        let scrolledAt = CACurrentMediaTime()
+        let speedBefore = pageSpeed.speed
+        if settingOffset {
+            pageSpeed.contentMoved(by: scrollView.contentOffset.y - lastDidScrollY)
+        } else {
+            pageSpeed.moved(to: scrollView.contentOffset.y, at: scrolledAt)
+        }
+        if topEdgeHit == nil, !settingOffset, scrollView.isDecelerating, !scrollView.isTracking,
+           scrollView.contentOffset.y < -scrollView.contentInset.top - 0.5, speedBefore < 0, olderRowsExist {
+            topEdgeHit = (scrolledAt, speedBefore)
+            let waiting = olderFetchOut ? "asked for" : rebuild?.olderRows == true ? "being replayed" : "not asked for"
+            sizingLog.notice("scroll: a fling ran into the oldest row held at \(Int(speedBefore), privacy: .public) pt/s (\(self.model.session.historyRowsOmitted, privacy: .public) older rows on the Mac, \(waiting, privacy: .public))")
+            probeNote(String(format: "a fling ran into the oldest row held at %.0f pt/s: %d older rows on the Mac, %@", speedBefore, model.session.historyRowsOmitted, waiting))
+        }
         // The reader moved to within a screen of the oldest row held: a Mac
         // terminal that attached with its latest screen first brings older
         // rows (never for the page's own placement or a short document).
@@ -3727,6 +3761,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A finger caught the fling: it asks for older rows itself if it
         // drags near the top.
         olderRowsWanted = false
+        topEdgeHit = nil
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -3767,6 +3802,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         let olderWanted = olderRowsWanted
         olderRowsWanted = false
+        pageSpeed.rested()
+        if let hit = topEdgeHit {
+            // The page sprang back and rests at a row that is not the start of the history.
+            topEdgeHit = nil
+            sizingLog.notice("scroll: a fling stopped at the oldest row held (\(Int(hit.speed), privacy: .public) pt/s there, \(Int((CACurrentMediaTime() - hit.at) * 1000), privacy: .public) ms ago)")
+            probeNote(String(format: "a fling stopped at the oldest row held (%.0f pt/s there, %d ms ago); %@", hit.speed, Int((CACurrentMediaTime() - hit.at) * 1000), probeTopRow))
+        }
         guard !model.isTUI, cell.height > 0 else { return }
         if olderWanted, scrollView.contentOffset.y < -scrollView.contentInset.top + Self.olderRowsLead * scrollView.bounds.height {
             askForOlderRows("as the gesture ended")
