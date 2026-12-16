@@ -27,6 +27,7 @@ async fn headless_dial(base_url: &str, token: &str, team: &str, device: &str, ma
         wg_public_key: None,
         machine_id: None,
         sibling_device_ids: Vec::new(),
+        capabilities: Vec::new(),
     };
     let _ = api.register_device(&registration).await;
     if let Ok(macs) = api.macs(team).await {
