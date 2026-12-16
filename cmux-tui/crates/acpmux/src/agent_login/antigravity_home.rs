@@ -158,6 +158,6 @@ fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
     run(&["set-keychain-settings".as_ref(), path])
 }
 
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "antigravity_home_tests.rs"]
 mod tests;

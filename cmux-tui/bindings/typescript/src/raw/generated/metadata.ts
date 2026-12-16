@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77" as const;
+export const SDK_IR_SHA256 = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -66,6 +66,36 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
+    ]
+  },
+  "api-describe": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-describe-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers the cmux.api/1 per-method contract: strict JSON Schema 2020-12 input, open output and stream schemas, reachable $defs, metadata and resource error schemas for one mux command or resource-api-v2 operation. See spec/commands.md."
+    ]
+  },
+  "api-list": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers the cmux.api/1 list: describe-api's {registry, surfaces} plus envelope \"cmux.api/1\", each mux section's methods [{name, since, capability, authority, stream}] and events [{name, since, capability, streams}], and each resource-api-v2 section's methods [{name, class}], read from this build's sdk-schema.json and resource-operations-v2.json. See spec/commands.md."
+    ]
+  },
+  "api-llms": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {envelope: \"cmux.api/1\", format: \"text/markdown\", text}: api-list as Markdown, one line per method (request fields, gate, first constraint), event and operation, for an agent to call from. See spec/commands.md."
     ]
   },
   "apply-layout": {
@@ -1416,6 +1446,16 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
+    ]
+  },
+  "describe-api": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-describe-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {registry, surfaces: [{id, protocol, version, min_version, capabilities, digest, counts}]} for the api-registry surfaces this daemon serves (mux and resource-api-v2); digest and counts are cmux-tui/spec/api-registry.json's. See spec/commands.md."
     ]
   },
   "detach-attached-view": {
@@ -18437,6 +18477,51 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
       "name": "TabGroupOutcome"
     }
   },
+  "api-describe": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "method": {
+          "constraints": [
+            "The mux command name from sdk-schema.json or resource-api-v2 operation name from resource-operations-v2.json to describe."
+          ],
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "api-list": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "api-llms": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
   "apply-layout": {
     "request": {
       "additional_properties": false,
@@ -24372,6 +24457,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           }
         }
       },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "describe-api": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
       "kind": "object"
     },
     "result": {

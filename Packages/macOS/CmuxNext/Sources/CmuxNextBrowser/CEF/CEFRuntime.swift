@@ -369,7 +369,7 @@ final class CEFRuntime {
     }
 
     /// `cef_log_severity_t` for cef.log and every helper: WARNING (3) in DEBUG, ERROR (4) in release to avoid idle log churn.
-    #if DEBUG
+    #if DEBUG // dev-nightly: Debug keeps CEF warnings in cef.log; Release logs errors only
     nonisolated static let logSeverity: Int32 = 3
     #else
     nonisolated static let logSeverity: Int32 = 4
