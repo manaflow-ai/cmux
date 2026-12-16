@@ -138,7 +138,7 @@ guard let raw = Data(base64Encoded: args[2]) else { exit(1) }
 let key = try Curve25519.Signing.PublicKey(rawRepresentation: raw)
 let bytes = try Data(contentsOf: URL(fileURLWithPath: args[1]), options: .mappedIfSafe)
 guard let sig = Data(base64Encoded: args[3]), key.isValidSignature(sig, for: bytes) else { exit(1) }
-""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k != "GH_TOKEN"})
+""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k not in ("GH_TOKEN", "GH_APP_TOKEN")})
     record["verified_at"] = int(time.time())
     start = time.monotonic()
     if record["draft"]:

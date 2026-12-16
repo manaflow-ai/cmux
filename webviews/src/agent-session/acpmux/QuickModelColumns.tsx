@@ -868,6 +868,18 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
+  // The shown tab of a harness whose models have not come asks for them now (`checksOnShow`): once
+  // per opening per harness, never for tabs not shown.
+  const checkedOnShow = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) {
+      checkedOnShow.current.clear();
+      return;
+    }
+    if (query || !shown?.checksOnShow || !shown.logIn || checkedOnShow.current.has(shown.id)) return;
+    checkedOnShow.current.add(shown.id);
+    shown.logIn();
+  }, [open, query, shown]);
   // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
   // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
   const shownSetup = shown?.setup ?? setup;

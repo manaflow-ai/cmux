@@ -30,7 +30,6 @@
     "agent-session/acpmux/ModelPicker.tsx": 1,
     "agent-session/acpmux/NoFolderChip.gallery.tsx": 1,
     "agent-session/acpmux/permissions/HoldButton.tsx": 1,
-    "agent-session/acpmux/place/PlaceControl.tsx": 1,
     "agent-session/acpmux/PlanUsageCard.tsx": 1,
     "agent-session/acpmux/ProjectBadge.tsx": 2,
     "agent-session/acpmux/ProjectChooser.gallery.tsx": 1,

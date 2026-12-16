@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-POOL_TAIL = "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+POOL_TAIL = "vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
 
 
 def jobs() -> dict:

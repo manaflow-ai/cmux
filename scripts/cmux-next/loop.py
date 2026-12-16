@@ -2100,6 +2100,27 @@ def pinned_commit(p, want: str) -> str | None:
     return None
 
 
+def install_head_cli(p, state) -> dict:
+    """Make the slot's `cmux` CLI (the app bundle's Resources/bin/cmux, what `side-instance.sh cli` runs) the CLI this
+    checkout built, so a slot command is the head's: `cmux app inner` and every verb a PR adds. A Swift-only push left
+    the bundle's CLI at the base's build, and a slot's `app inner` answered with the base's usage (2026-12-16)."""
+    built = cargo_out(p) / "cmux-tui"
+    app = state.get("app")
+    if not app or not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui or no app"}
+    target = Path(app) / "Contents/Resources/bin/cmux"
+    try:
+        if target.is_file() and target.stat().st_size == built.stat().st_size \
+                and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+            return {"installed": False, "why": "already the head's build"}
+        tmp = target.with_name(".cmux.loop-new")
+        shutil.copy2(built, tmp)
+        os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+        return {"installed": True, "bytes": target.stat().st_size}
+    except OSError as e:
+        return {"installed": False, "why": f"{type(e).__name__}: {e}"[:200]}
+
+
 def cargo_build(p, state, force: bool = False) -> float | None:
     """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
     sha = git(p, "rev-parse", "HEAD")
@@ -3455,6 +3476,8 @@ def remote_apply(args) -> int:
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
+            if out["ok"]:
+                out["cli"] = install_head_cli(p, state)
         except CleanBuild:
             pass
         except DiskAdmissionRefused as e:
@@ -4552,8 +4575,10 @@ def shot(p, slot: str, out_png: str) -> dict:
         refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
-    res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
-               window_title(slot), check=False, timeout=90)
+    # side-instance.sh shot draws the slot's own window through the app's control socket (side_window.py): one window is
+    # chosen (a sheet or the key window first), so a stray second window no longer fails it with "2 windows match
+    # 'cmux warm a'" the way Computer Use's --window title match did.
+    res = side(p, "shot", side_name(slot), "--out", out_png, "--title", window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
     detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
     if ok:
