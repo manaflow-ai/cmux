@@ -3215,7 +3215,6 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/ensure-setup-node.sh
           sparse-checkout-cone-mode: false
-      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - &restore-pinned-node-22
         name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
@@ -6819,7 +6818,6 @@ jobs:
       - *x57
       - *x58
       - *x59
-      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         run: |
