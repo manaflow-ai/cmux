@@ -147,8 +147,35 @@ skew_gate() {
   [[ $rc == 0 ]] || echo "::warning::the shipped-app skew check did not run (exit $rc); the $label moves unjudged"
   return 0
 }
+# The runtime pairs (cmuxterm-hq RFD 0247, Building row "Mac<->cloud runtime pairs"): CLOUD_CHANNEL_PAIRS_RESULT is
+# the verdict scripts/ci/mac-cloud-pair-skew.sh wrote for this commit, real daemons of each shipped Mac build linked
+# to this build and this build's Mac side linked to the channel's commit. A cell that ran and failed ("red forward:"
+# or "red reverse:" without "has no result") holds the channel, with the same override as the static gate. A cell
+# with no result (a shipped build whose binaries were never published, an unread feed) is red in the job summary
+# and warns here: until the shipped-window ledger rebuilds old builds, an unpublished old stable must not stop
+# every deploy. No file for this commit (the step did not run) warns and moves, as the static gate does.
+pairs_gate() {
+  local result="${CLOUD_CHANNEL_PAIRS_RESULT:-}" broke
+  if [[ -z "$result" || ! -f "$result" ]] || ! [[ "$(head -n1 "$result")" =~ ^commit\ ([0-9a-f]{40})\ rc\ ([0-9]+)$ ]] \
+      || [[ "${BASH_REMATCH[1]}" != "$commit" ]]; then
+    echo "::warning::the Mac<->cloud runtime pairs did not run for $commit; the $label moves unjudged by them"
+    return 0
+  fi
+  # red: a pair ran and did not link (holds). unjudged: a pair with no result (warns; never a pass).
+  broke="$(tail -n +2 "$result" | grep -E '^red (forward|reverse): ' || true)"
+  tail -n +2 "$result" | grep -E '^unjudged ' | sed 's/^/::warning::Mac<->cloud pair not judged: /' || true
+  [[ -n "$broke" ]] || return 0
+  printf '%s\n' "$broke"
+  if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
+    echo "::warning::the $label moves past a broken Mac<->cloud pair: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"
+    return 0
+  fi
+  echo "::error::the $label stays: $commit does not link with a shipped Mac app (above). Fix it, or set CLOUD_CHANNEL_SKEW_OVERRIDE with the reason"
+  return 1
+}
 if [[ "$purpose" == cmux-cloud-machine-update && -z "${CLOUD_CHANNEL_SKEW_SKIP:-}" ]]; then
   skew_gate || exit 1
+  pairs_gate || exit 1
 fi
 if [[ -z "${SIGNING_KEY:-}" ]]; then
   echo "::error::CMUX_WEB_OTA_SIGNING_KEY is required to sign the $label"
