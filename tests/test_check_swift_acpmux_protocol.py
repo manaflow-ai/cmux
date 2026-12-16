@@ -166,6 +166,28 @@ class CheckTests(unittest.TestCase):
         self.assertIn("'_acpmux/gone' is no longer named", problems[0])
         self.assertIn("'session/prompt' is in the protocol now", problems[1])
 
+    def test_a_source_with_no_method_literal_skips_the_comment_strip(self):
+        # The scan reads every Swift source of the app (~10k files); the agent-preflight check that runs it
+        # has 10s. strip_comments walks a file one character at a time, so it runs only on a file that has a
+        # method-shaped literal: stripping only removes text, so a file with none has none after it.
+        root = self.tree(client='send(method: "_acpmux/attachh")\n')
+        (root / check.SOURCES / "Plain.swift").write_text("let plainMarker = 1 // no method here\n")
+        stripped: list[str] = []
+        real = check.strip_comments
+
+        def spy(text: str) -> str:
+            stripped.append(text)
+            return real(text)
+
+        check.strip_comments = spy
+        try:
+            problems = check.check(root)
+        finally:
+            check.strip_comments = real
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Client.swift:1: '_acpmux/attachh'", problems[0])
+        self.assertFalse([t for t in stripped if "plainMarker" in t], "Plain.swift went through strip_comments")
+
     def test_the_repository_is_green(self):
         self.assertEqual(check.check(ROOT), [])
 
