@@ -48,6 +48,11 @@
 # engines the arena assembles (arms=, cu_fast=, cu_rewrite=), with no model and no route: reps=
 # rounds of every op against Calculator.
 #
+# suite=pull stops after the image stage: it fetches the pinned Lume and pulls the pinned image into this
+# worker's Lume home when the checked base is missing (vm.json image.pull_s; 0 when the base was already
+# there), then exits 0 with no VM booted. A lane host that runs suite=cueval pre-pulls with it off the
+# eval's clock (cmux-infra tools/cu_eval_daily.py prepull): a cold pull took 4692 s on 2026-12-16.
+#
 # suite=cueval base_url=... runs the CU hill-climb suite (evals/computer-use, its macOS prereg: 20 tasks
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
@@ -83,7 +88,7 @@ for arg in "$@"; do
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
-[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency or cueval" >&2; exit 2; }
+[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval || "$suite" == pull ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency, cueval or pull" >&2; exit 2; }
 [[ "$arms" =~ ^[a-z0-9.,-]*$ && "$arena_tasks" =~ ^[a-z0-9,-]*$ && "$harness" =~ ^[a-z0-9.,:-]*$ ]] || { echo "cu-driver-bench.sh: arms=, arena_tasks= and harness= are comma lists" >&2; exit 2; }
 for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cu-driver-bench.sh: an engine commit is a full sha" >&2; exit 2; }; done
 [[ -z "$cu_cli" || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: cu_cli= is for suite=cueval" >&2; exit 2; }
@@ -214,6 +219,7 @@ if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_f
   lume delete "$base" --force >/dev/null 2>&1 || true
   base_status=""
 fi
+pull_s=0
 if [[ -z "$base_status" ]]; then
   rm -f "$base_digest_file"
   rm -rf "$lume_home/tmp/"* # a cut-short pull's scratch; this folder is only this script's
@@ -230,7 +236,14 @@ if [[ -z "$base_status" ]]; then
     exit 4
   fi
   echo "$image_digest" >"$base_digest_file"
-  note "pulled $image_digest in $(( $(date +%s) - started )) s"
+  pull_s=$(( $(date +%s) - started ))
+  note "pulled $image_digest in $pull_s s"
+fi
+if [[ "$suite" == pull ]]; then
+  facts=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["image"] = {"digest": sys.argv[2], "pull_s": int(sys.argv[3])}; print(json.dumps(d))' "$facts" "$image_digest" "$pull_s")
+  note "base $base holds $image_digest (pull_s $pull_s)"
+  finish
+  exit 0
 fi
 
 note "STAGE boot"
