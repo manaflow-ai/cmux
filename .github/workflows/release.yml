@@ -391,7 +391,8 @@ jobs:
     needs: pick-sign-runner
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    permissions: {}
+    permissions:
+      contents: read
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
@@ -399,6 +400,13 @@ jobs:
       variants: ${{ steps.resolve.outputs.variants }}
       primary_variant: ${{ steps.resolve.outputs.primary_variant }}
     steps:
+      - name: Checkout release state machine
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: ".github/scripts"
       - name: Resolve release variant matrix
         id: resolve
         env:
@@ -406,75 +414,7 @@ jobs:
           INPUT_VARIANTS: ${{ inputs.variants }}
           REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
           MISSING_VARIANTS: ${{ needs.pick-sign-runner.outputs.missing_variants }}
-        run: |
-          set -euo pipefail
-          mode="all"
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VARIANTS:-}" ]; then
-            mode="$INPUT_VARIANTS"
-          fi
-          if [ "$EVENT_NAME" = "push" ] && [ "${REUSE_MODE:-}" = "partial" ] && [ -n "${MISSING_VARIANTS:-}" ]; then
-            matrix="["
-            sep=""
-            primary=""
-            for v in $MISSING_VARIANTS; do
-              case "$v" in
-                arm64) arch="arm64" ;;
-                x86_64) arch="x86_64" ;;
-                universal) arch="arm64 x86_64" ;;
-                *) echo "Unsupported missing release variant: $v" >&2; exit 1 ;;
-              esac
-              matrix="${matrix}${sep}{\"variant\":\"${v}\",\"arch\":\"${arch}\"}"
-              sep=","
-              [ -n "$primary" ] || primary="$v"
-            done
-            matrix="${matrix}]"
-            {
-              echo "mode=partial"
-              echo "matrix=$matrix"
-              echo "variants=arm64 x86_64 universal"
-              echo "primary_variant=$primary"
-            } >> "$GITHUB_OUTPUT"
-            echo "Release variant mode: partial (building missing only: $MISSING_VARIANTS; primary=$primary)"
-            exit 0
-          fi
-          case "$mode" in
-            all)
-              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"},{"variant":"universal","arch":"arm64 x86_64"}]'
-              variants="arm64 x86_64 universal"
-              primary="arm64"
-              ;;
-            split)
-              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"}]'
-              variants="arm64 x86_64"
-              primary="arm64"
-              ;;
-            arm64)
-              matrix='[{"variant":"arm64","arch":"arm64"}]'
-              variants="arm64"
-              primary="arm64"
-              ;;
-            x86_64)
-              matrix='[{"variant":"x86_64","arch":"x86_64"}]'
-              variants="x86_64"
-              primary="x86_64"
-              ;;
-            universal)
-              matrix='[{"variant":"universal","arch":"arm64 x86_64"}]'
-              variants="universal"
-              primary="universal"
-              ;;
-            *)
-              echo "Unsupported release variants mode: $mode" >&2
-              exit 1
-              ;;
-          esac
-          {
-            echo "mode=$mode"
-            echo "matrix=$matrix"
-            echo "variants=$variants"
-            echo "primary_variant=$primary"
-          } >> "$GITHUB_OUTPUT"
-          echo "Release variant mode: $mode ($variants; primary=$primary)"
+        run: python3 -IB .github/scripts/public_release_state_machine.py resolve-variants
 
   build-sign-notarize:
     permissions: &build-sign-notarize-permissions
@@ -2016,6 +1956,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2067,46 +2008,7 @@ jobs:
         id: compose
         env:
           RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
-        run: |
-          set -euo pipefail
-          cd release-stage
-          ls -la
-          has_arm=0; has_x64=0; has_uni=0
-          [ -f appcast-arm64.xml ] && has_arm=1
-          [ -f appcast-x86_64.xml ] && has_x64=1
-          [ -f appcast-universal.xml ] && has_uni=1
-          if [ "$has_uni" = 1 ] && [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
-            python3 ../scripts/ci/compose_stable_appcast.py \
-              --universal appcast-universal.xml \
-              --arm64 appcast-arm64.xml \
-              --x86_64 appcast-x86_64.xml \
-              --out appcast.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
-            python3 ../scripts/ci/compose_stable_appcast.py \
-              --arm64 appcast-arm64.xml \
-              --x86_64 appcast-x86_64.xml \
-              --out appcast.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_uni" = 1 ]; then
-            cp appcast-universal.xml appcast.xml
-            cp appcast-universal.xml appcast-arm64.xml
-            cp appcast-universal.xml appcast-x86_64.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_arm" = 1 ]; then
-            feeds="appcast-arm64.xml"
-          elif [ "$has_x64" = 1 ]; then
-            feeds="appcast-x86_64.xml"
-          else
-            echo "No variant appcasts found in release-stage" >&2
-            exit 1
-          fi
-          if [ -f appcast.xml ]; then
-            test -s appcast.xml
-            grep -q 'sparkle:edSignature' appcast.xml
-          fi
-          echo "feeds=$feeds" >> "$GITHUB_OUTPUT"
-          echo "Composed stable feeds: $feeds"
+        run: python3 -IB .github/scripts/public_release_state_machine.py compose-appcasts --stage-dir release-stage --github-output "$GITHUB_OUTPUT"
 
       - name: Upload release asset
         id: upload_release
