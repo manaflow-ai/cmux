@@ -393,6 +393,15 @@ class CloudChatProofTests(unittest.TestCase):
                 return stopped.exception.code, json.loads(evidence_path.read_text()), calls
             expected_launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", "CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-ccp-999.sock",
                                "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
+            if launch.call_count:
+                # The app gets its own Chief home, never the runner account's ~/.cmux/chief/default: that home's Chief
+                # ran agent turns on a CI runner (run 49577929093).
+                chief = [a for a in launch.call_args[0][0] if a.startswith("CMUX_NEXT_CHIEF_HOME=")]
+                self.assertEqual(len(chief), 1, "The launch names its own Chief home")
+                chief_home = chief[0].split("=", 1)[1]
+                self.assertTrue(chief_home.startswith("/tmp/ccp-chief-"), chief_home)
+                self.assertFalse(Path(chief_home).exists(), "The proof removes its Chief home")
+                expected_launch += ["--env", "CMUX_NEXT_CHIEF_ISOLATED=1", "--env", f"CMUX_NEXT_CHIEF_HOME={chief_home}"]
             if codex:
                 # The import ran once, before the launch, on the job's Codex login, and was cleared after the quit.
                 self.assertEqual(len(FakeCodexImport.made), 1)
