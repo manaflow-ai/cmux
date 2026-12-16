@@ -35,6 +35,18 @@ export class MessagePlacement {
     }
   }
 
+  /// Shifts a known index from `previous` forward after an older-page prepend.
+  adoptShifted(previous: ConversationLayout | undefined, delta: number, rowsLength: number): void {
+    const prevLatest = previous ? latest.get(previous) : undefined;
+    if (prevLatest !== undefined && prevLatest >= 0) {
+      const shifted = prevLatest + delta;
+      if (shifted < rowsLength) this.index = Math.max(this.index, shifted);
+      this.search = -1;
+    } else if (prevLatest === -1) {
+      this.search = -1;
+    }
+  }
+
   finish(rows: readonly AcpmuxRow[], layout: ConversationLayout): void {
     for (let index = this.search; index > this.index; index--) {
       if (hasMessage(rows[index]!)) {

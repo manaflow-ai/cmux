@@ -122,4 +122,26 @@ import Testing
         let back = try JSONDecoder().decode(WorkspaceListLoad.self, from: data)
         #expect(back == load)
     }
+
+    /// `begin` reads "now" once, before it reads the origin's elapsed time, and measures both against
+    /// that one instant: time spent between the two reads (a slow `elapsed`, a preempted thread, a
+    /// loaded CI machine) moves no phase. Before, it read the instant again after `elapsed`, so the
+    /// channel opened that much earlier than it did. Uses only the recorder's real clock, so it
+    /// compiles against the recorder before and after the injected clock.
+    @Test func timeSpentReadingTheOriginMovesNoPhase() {
+        let start = ContinuousClock.now - .seconds(1)
+        final class Read: @unchecked Sendable { var ms: Double = -1 }
+        let read = Read()
+        let loads = WorkspaceListLoadRecorder(elapsed: {
+            read.ms = WorkspaceListLoadRecorder.ms(ContinuousClock.now - start)
+            Thread.sleep(forTimeInterval: 0.25)
+            return ("launch", read.ms)
+        }, network: { "cellular" })
+        loads.begin(macID: "m")
+        loads.finish(macID: "m", outcome: .complete, at: start + .seconds(5))
+
+        let load = try! #require(loads.loads().last)
+        // The channel opened at the elapsed time the origin read, not 250 ms before it.
+        #expect(load.channelOpenMs == read.ms)
+    }
 }

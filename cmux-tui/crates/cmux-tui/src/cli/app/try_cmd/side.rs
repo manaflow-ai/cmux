@@ -342,9 +342,9 @@ pub(super) fn list_sides(
             let app_pid = pid.filter(|recorded| {
                 app.as_ref().is_some_and(|app| {
                     let prefix = format!("{}/Contents/MacOS/", app.to_string_lossy());
-                    all_procs.iter().any(|(actual, comm)| {
-                        actual == recorded && comm.starts_with(&prefix)
-                    })
+                    all_procs
+                        .iter()
+                        .any(|(actual, comm)| actual == recorded && comm.starts_with(&prefix))
                 })
             });
             let app_prefix = app.as_ref().map(|a| format!("{}/", a.to_string_lossy()));

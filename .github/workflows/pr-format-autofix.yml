@@ -77,6 +77,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/cmux-next/pr_format_autofix.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Resolve pull request metadata
@@ -231,6 +232,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/cmux-next/pr_format_autofix.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Checkout PR head commit
