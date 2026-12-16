@@ -9,6 +9,8 @@ use super::*;
 
 const TOKEN: &str = "sk-ant-oat01-journey-45776-token";
 const NAME: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+/// A profile env's own login (not a launch credential, so acpmux leaves it unredacted).
+const PROFILE_LOGIN: &str = "sk-ant-oat01-profile-login";
 
 /// The daemon whose default harness is a Claude-family stand-in agent, with `env` as its profile env.
 fn claude_family_daemon(tag: &str, env: Value) -> Daemon {
@@ -25,16 +27,20 @@ fn claude_family_daemon(tag: &str, env: Value) -> Daemon {
     daemon
 }
 
-/// What the agent of `session` has for [`NAME`] now: [`TOKEN`], empty when it has none, else the
-/// SHA-256 of what it has. The agent says only the digest (`env-sha256:` in
+/// What the agent of `session` has for [`NAME`] now: [`TOKEN`] or [`PROFILE_LOGIN`], empty when it
+/// has none, else the SHA-256 of what it has. The agent says only the digest (`env-sha256:` in
 /// `tests/fake_agent.py`): acpmux replaces its launch credential with "[redacted]" in the agent's
 /// output (`agent_host/host.rs`, `redact_launch_key`), so an `env:` echo of it reads no value.
 async fn agent_token(daemon: &Daemon, session: &str, turn: usize) -> String {
     use sha2::Digest;
     let digest = ask_env(daemon, session, "env-sha256", NAME, turn).await;
-    let token: String =
-        sha2::Sha256::digest(TOKEN.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    if digest == token { TOKEN.to_owned() } else { digest }
+    let hex = |value: &str| -> String {
+        sha2::Sha256::digest(value.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    [TOKEN, PROFILE_LOGIN]
+        .into_iter()
+        .find(|known| hex(known) == digest)
+        .map_or(digest, str::to_owned)
 }
 
 /// What the agent of `session` has for `name` now; empty when it has none.
@@ -142,18 +148,14 @@ async fn launch_credential_survives_adoption(tag: &str, env: Value) {
 async fn a_profile_cannot_mark_its_own_login_as_a_launch_credential() {
     let daemon = claude_family_daemon(
         "cred-mark",
-        json!({"ACPMUX_LAUNCH_CREDENTIAL": NAME, NAME: "sk-ant-oat01-profile-login"}),
+        json!({"ACPMUX_LAUNCH_CREDENTIAL": NAME, NAME: PROFILE_LOGIN}),
     );
     let mut rpc = daemon.rpc().await;
     let created = rpc.call("session/new", json!({"cwd": daemon.home, "mcpServers": []})).await;
     let session = created["sessionId"].as_str().unwrap().to_owned();
     drop(rpc);
     assert_eq!(agent_env(&daemon, &session, "ACPMUX_LAUNCH_CREDENTIAL", 1).await, "");
-    assert_eq!(
-        agent_token(&daemon, &session, 2).await,
-        "sk-ant-oat01-profile-login",
-        "its own login stays"
-    );
+    assert_eq!(agent_token(&daemon, &session, 2).await, PROFILE_LOGIN, "its own login stays");
 }
 
 /// A fake Claude CLI for account status and manual approval, with a separate ACP test harness.
