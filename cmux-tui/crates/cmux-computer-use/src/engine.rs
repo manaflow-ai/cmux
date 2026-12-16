@@ -368,10 +368,15 @@ impl Engine {
         // page); the new-window chord is let through ([`crate::leases`]).
         // With `wait_ms` it waits for the window instead, woken when the
         // holder's lease ends, so a second agent never polls.
+        // A window this call claimed afresh: released again when the call is
+        // refused before it acts (not approved, denied app, look only), so a
+        // refused agent never keeps another agent out of a window it never used.
+        let mut fresh_claim: Option<String> = None;
         if tool.acts()
             && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
             && !crate::leases::opens_new_window(name, args)
         {
+            let had = self.leases.of_session(&ctx.session).iter().any(|w| w == window_id);
             let wait = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
             let (claim, waited) = if wait == 0 {
                 let now = std::time::Instant::now();
@@ -390,6 +395,9 @@ impl Engine {
                 self.write_audit(ctx, name, None, &out);
                 self.log_action(ctx, name, window_id, &out);
                 return out;
+            }
+            if !had {
+                fresh_claim = Some(window_id.to_string());
             }
         }
         // An acting call is recorded on disk before it acts and again with its
@@ -475,6 +483,12 @@ impl Engine {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),
         };
+        if let Some(window_id) = &fresh_claim
+            && app.is_none()
+            && out.code.as_deref().and_then(refusal_caption).is_some()
+        {
+            self.leases.release(window_id, &ctx.session);
+        }
         // The live preview shows the window a call passed the policy for.
         if !out.is_error
             && app.is_some()
