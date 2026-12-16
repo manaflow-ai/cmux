@@ -30,6 +30,8 @@ struct RemoteLayerSwiftUIAccessibilityTests {
 
     @Test("its controls are nodes with roles, labels, values and frames, and a press reaches the button")
     func swiftUIControls() async throws {
+        // The SDK's application before any SwiftUI view: SwiftUI observes the app it finds, which then cannot change class.
+        RemoteLayerApplication.adopt(.shared)
         guard let screen = NSScreen.screens.first else { return }
         RemoteLayerAccessibility.enableClientAccessibility(RemoteLayerApplication.shared)
         let window = RemoteLayerWindow(size: NSSize(width: 300, height: 200))

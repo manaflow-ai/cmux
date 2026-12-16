@@ -19,6 +19,19 @@ public final class RemoteLayerApplication: NSApplication {
         let panes = windows.compactMap { $0 as? RemoteLayerWindow }
         return panes.first { $0.hostFocused } ?? panes.first
     }
+
+    /// Makes `app` the SDK's application when something made a plain `NSApplication` before the helper: an
+    /// `NSHostingView` or a window made before ``RemoteLayerHelper/init(name:view:)`` makes one, and the helper then
+    /// drew as an inactive app (gray selections, no caret blink, first clicks only activating) with nothing sent to no
+    /// target reaching it. It becomes an instance of this class, which adds no storage. False for an app's own
+    /// subclass, which stays as it is.
+    @discardableResult
+    static func adopt(_ app: NSApplication) -> Bool {
+        if app is RemoteLayerApplication { return true }
+        guard object_getClass(app) == NSApplication.self else { return false }
+        object_setClass(app, RemoteLayerApplication.self)
+        return true
+    }
 }
 
 /// AppKit's private live-resize methods on `NSWindow`, declared so ``RemoteLayerWindow/setLiveResize(_:)`` takes their
