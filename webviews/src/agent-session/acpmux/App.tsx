@@ -4633,8 +4633,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => setImageView(undefined), [snapshot.sessionId]);
   // A queued prompt's image, read from acpmux by id (ComposerQueue's thumbnails).
   const readQueuedImage = useCallback(
-    // No client yet is a read to try again, never a missing image (useTurnActions.ts `promptImage`).
-    (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
+    (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
     [],
   );
   const readTurn = useCallback(
