@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49913557854",
+  "recorded_at": "2026-12-16T22:09:12Z",
+  "reason": "cmux-tui 4ccac45f6907 changes the image's cmux-tui (pinned 2477915ecbf7)",
+  "dry_run": false,
+  "cmux_tui": "4ccac45f69072f70025343b1f43b01216c08bb13",
+  "fixes": [
+    {
+      "sha": "b913baef0044fb13e269c7b0a8bd579ab5c44f3f",
+      "mergedAt": "2026-12-16T13:17:04-08:00",
+      "subject": "worktree-care tests: remove their short /tmp scratch folders on drop (#85882)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-16T22:09:12Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
