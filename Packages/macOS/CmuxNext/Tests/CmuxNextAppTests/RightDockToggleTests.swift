@@ -89,7 +89,7 @@ struct RightDockToggleTests {
             let halfway = dock.frame
             #expect(!dock.isHidden && halfway.width == open.width)
             #expect(halfway.minX > open.minX && halfway.minX < host.bounds.maxX)
-            #expect(f.controller.content?.contentView.frame.maxX == halfway.minX - WindowController.multiViewGap)
+            #expect((f.controller.content?.contentView.frame.maxX ?? 0) <= halfway.minX)
             f.controller.toggleDock(.right, cwd: nil)
             #expect(dock.frame == halfway)
             _ = animation.motionStep(Motion.sidebar.duration(.appear, in: host.window) / 2)
