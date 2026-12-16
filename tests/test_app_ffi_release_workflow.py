@@ -2053,7 +2053,8 @@ class PortableUnitTests(unittest.TestCase):
                 self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
 
     def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
-        job = workflow_jobs.jobs(WORKFLOW)["portable-tests"]
+        jobs = workflow_jobs.jobs(WORKFLOW)
+        job = jobs["portable-tests"]
         for attempt in (1, 3):
             runner = evaluate(workflow_jobs.runs_on(job), {"github": {"repository_owner": "manaflow-ai",
                                                         "run_attempt": attempt}})
