@@ -769,9 +769,9 @@ class NightlyArtifactEvidenceTests(unittest.TestCase):
             handoff=handoff, tui_producer_arm64=PRODUCER, tui_key=KEY, tui_commit=PRODUCER,
             tui_sha256=self.version["sha256"],
             identity=dict(schema="nightly-signed-v1", repo="manaflow-ai/cmux", job="nightly-next-one",
-                          ref=REF, run=RUN, attempt=1, build=BUILD, source=COMMIT, workflow=COMMIT,
-                          variant="arm64", team="7WLXT3NR37", channel="nightly",
-                          bundle="com.cmuxterm.app.nightly", appName="cmux NIGHTLY.app",
+                          run=RUN, attempt=1, ref=REF, workflow=COMMIT, source=COMMIT, build=BUILD,
+                          variant="arm64", team="7WLXT3NR37", appName="cmux NIGHTLY.app",
+                          bundle="com.cmuxterm.app.nightly", channel="nightly",
                           prebuild=handoff["sha256"]),
             index=dict(notary=NOTARY, hashes={self.dmg.name: self.manifest["bundle_sha256"]}))
         self.pin = self.save()
@@ -805,6 +805,47 @@ class NightlyArtifactEvidenceTests(unittest.TestCase):
 
     def test_producer_manifests_and_pinned_checkpoint(self):
         self.assertIsNone(self.manifest["notarization_submission_id"])
+        self.expect("verified")
+
+    def test_saved_index_from_checkpoint_writer(self):
+        # Reproduce the one-job checkpoint using synthetic bytes and a one-use
+        # key. The CLI receives only the resulting record and its public pin.
+        identity = self.receipt["identity"]
+        release = "cmux-nightly-next-macos-arm64.dmg"
+        (self.root / release).write_bytes(self.dmg.read_bytes())
+        (self.root / f"accepted-dmg-{BUILD}").write_text(NOTARY + "\n")
+        daemon = self.root / "remote-daemon-assets"
+        daemon.mkdir()
+        (daemon / f"cmuxd-remote-manifest-{BUILD}.json").write_text("{}")
+        env = dict(PATH=os.environ["PATH"], HOME=str(self.root), RUNNER_TEMP=str(self.root),
+                   CHECKPOINT_KEY=os.urandom(32).hex(), GITHUB_OUTPUT=str(self.root / "outputs"),
+                   GITHUB_REPOSITORY=identity["repo"], GITHUB_JOB=identity["job"],
+                   GITHUB_REF=REF, GITHUB_EVENT_NAME="push", GITHUB_RUN_ID=RUN, GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_WORKFLOW_REF=f"manaflow-ai/cmux/.github/workflows/nightly.yml@{REF}",
+                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, BUILD_SHA=COMMIT,
+                   TRACK="nightly-next", NIGHTLY_BUILD=BUILD, NIGHTLY_VARIANT="arm64",
+                   CHANNEL_APP_NAME="cmux NIGHTLY", CHANNEL_BUNDLE_ID=identity["bundle"],
+                   SIGN_CHANNEL="nightly", PREBUILD_SHA256=identity["prebuild"],
+                   NIGHTLY_DMG_IMMUTABLE=self.dmg.name, NIGHTLY_DMG_RELEASE=release)
+        subprocess.run(["node", ROOT / "scripts/nightly/signed-checkpoint.cjs", "save"],
+                       cwd=self.root, env=env, check=True, capture_output=True, timeout=10)
+        # Only the fields supplied above appear in the serialized associated
+        # data. Authentication also checks their order against the real writer.
+        read_index = """
+const crypto = require('node:crypto'), fs = require('node:fs');
+const id = crypto.createHash('sha256').update('index').digest('hex');
+const data = fs.readFileSync('nightly-checkpoint-1/' + id + '.bin');
+const key = Buffer.from(process.env.CHECKPOINT_KEY, 'hex');
+const cipher = crypto.createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
+cipher.setAAD(Buffer.from(fs.readFileSync(0, 'utf8') + '/index'));
+cipher.setAuthTag(data.subarray(-16));
+process.stdout.write(Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]));
+"""
+        result = subprocess.run(["node", "-e", read_index], input=json.dumps(identity, separators=(",", ":")),
+                                cwd=self.root, env=env, check=True, stdout=subprocess.PIPE, text=True, timeout=10)
+        self.receipt["index"] = json.loads(result.stdout)
+        self.assertEqual(self.receipt["index"]["notary"], NOTARY)
+        self.pin = self.save()
         self.expect("verified")
 
     def test_adopted_tui_needs_exact_publisher_and_tree(self):
