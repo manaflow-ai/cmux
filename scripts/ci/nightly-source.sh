@@ -305,7 +305,7 @@ mirror() {
   if (( ! mirror_has_sha )); then
     printf '%s\n' "$mirror_refs" | git update-ref --stdin 2>/dev/null || true
     local fetch_timeout="${NIGHTLY_SOURCE_MIRROR_FETCH_TIMEOUT:-90}"
-    if ! GIT_NO_LAZY_FETCH=0 GIT_TERMINAL_PROMPT=0       perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127' "$fetch_timeout"         git -c protocol.version=2 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30         fetch -q --no-tags --no-recurse-submodules origin "$sha" 2>/dev/null; then
+    if ! GIT_NO_LAZY_FETCH=0 GIT_TERMINAL_PROMPT=0       perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$fetch_timeout"         git -c protocol.version=2 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30         fetch -q --no-tags --no-recurse-submodules origin "$sha" 2>/dev/null; then
       say "the host mirror lacks $sha and incremental delta fetch failed; this run's pack serves it"
       trap - ERR INT TERM
       mirror_undo
