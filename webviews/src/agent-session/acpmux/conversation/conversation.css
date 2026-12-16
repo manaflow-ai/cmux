@@ -252,7 +252,7 @@
   text-align: center;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
-  line-height: 20px;
+  line-height: calc(var(--cv-font-size) * 20 / 14);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
@@ -267,15 +267,19 @@ article.acpmux-row.acpmux-date {
   inset-inline: 0;
   top: calc(var(--cv-date-gap, 0px) / 2);
   translate: 0 -50%;
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), max(14px, calc(var(--cv-date-gap, 20px) - 2px)));
+  white-space: nowrap;
   pointer-events: none;
 }
-/* At the thread's top (above the first turn, gap 0): sit in the THREAD_TOP band above row 0. */
+/* At the thread's top (above the first turn, gap 0): center inside the THREAD_TOP (32 px) band
+   above row 0 so the label never clips against the top edge (y < 0) or collides with the first bubble. */
 .acpmux-row.acpmux-date[data-date-edge="top"] > .cv-date-line {
-  top: calc(-1 * var(--grid-base, 8px));
+  top: calc(var(--cv-thread-top, 32px) * -0.5);
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), calc(var(--cv-thread-top, 32px) - 2px));
 }
 /* When a shown unread divider (not folded into a Worked-for line) shares the same gap with a
-   date line, nudge the date into the upper quarter and the unread line into the lower three-
-   quarters (unread.css) so neither overlaps and neither adds height. */
+   date line, seat the date cleanly in the upper half and the unread line in the lower half
+   (unread.css) so neither clips above the gap, overlaps the other, or adds height. */
 .acpmux-row.acpmux-sinceDivider:has(.cv-since[data-shown]:not([data-recap])):not(
     :has(.cv-since[data-look="worked"]):has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
   )
@@ -290,6 +294,8 @@ article.acpmux-row.acpmux-date {
   )
   > .cv-date-line {
   top: calc(var(--cv-date-gap, 0px) / 4);
+  font-size: var(--text-caption);
+  line-height: min(var(--text-caption--line-height, 14px), max(12px, calc(var(--cv-date-gap, 32px) / 2 - 2px)));
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
