@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49763033890",
+  "recorded_at": "2026-12-16T09:36:05Z",
+  "reason": "cmux-tui 9bbc5a1e668d changes the image's cmux-tui (pinned 46759ace5112)",
+  "dry_run": false,
+  "cmux_tui": "9bbc5a1e668d4ed5f9593c96ab77f9c7e2069654",
+  "fixes": [
+    {
+      "sha": "ede5c9c4476186162b334753ecceafcc744a3c04",
+      "mergedAt": "2026-12-15T23:53:20-08:00",
+      "subject": "fix(acpmux): treat GEMINI.md and AGENTS.md as native folder instructions for Antigravity (#85420)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T09:36:05Z",
+    "snapshot_id": "sh-feeb29834fdb4e91b078b88e059ba6b4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49763033890): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b7a27f35d30943fcfc7ad0fdd81e75d1b0408d04",
+    "image": "cloud-native-auto-9bbc5a1e-49763033890-1",
+    "revision": "ci-49763033890-1",
+    "at": "2026-12-16T09:36:05Z"
+  },
+  "rolled_back": false
+}
