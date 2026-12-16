@@ -3095,6 +3095,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_ci_release_dmg_lzma.sh
 
+      - name: Validate release DMG app is readable by every user
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: ./tests/test_ci_release_dmg_readable_app.sh
+
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
