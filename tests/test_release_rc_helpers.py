@@ -70,6 +70,39 @@ class ReleaseRcHelpers(unittest.TestCase):
             {"build-ghostty-cli-helper", "resolve-release-cmux-tui-client", "pick-sign-runner"} <= needs
         )
 
+    def test_embedded_profile_is_readable_by_every_user(self):
+        """Run 49676786085: the profile was copied from a 0600 mktemp file, and the shipped-app
+        readability check failed after Apple had already notarized the app and the DMG."""
+        step = next(s for s in _job("build-sign-notarize")["steps"]
+                    if s.get("name") == "Embed release provisioning profile")
+        script = step["run"].replace("/usr/libexec/PlistBuddy ", "PlistBuddy ")
+        fake = r"""
+case "${0##*/}" in
+  security) cat "$4" ;;
+  PlistBuddy) case "$2" in
+    *application-identifier*) echo 7WLXT3NR37.com.cmuxterm.app ;;
+    *) echo true ;;
+  esac ;;
+esac
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contents = root / "build-universal/Build/Products/Release/cmux.app/Contents"
+            contents.mkdir(parents=True)
+            for name in ("security", "PlistBuddy"):
+                (root / name).write_text("#!/bin/bash\n" + fake)
+                (root / name).chmod(0o755)
+            # The notary sidecar writers run under umask 077; the profile must not inherit it.
+            result = subprocess.run(
+                ["bash", "-e", "-c", "umask 077\n" + script], cwd=root, capture_output=True, text=True, timeout=10,
+                env=dict(PATH=f"{tmp}:/usr/bin:/bin", TMPDIR=tmp,
+                         APPLE_RELEASE_PROVISIONING_PROFILE_BASE64="cHJvZmlsZQ=="),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            profile = contents / "embedded.provisionprofile"
+            self.assertEqual(profile.read_text(), "profile")
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
+
     def test_notary_failures_identify_the_phase_before_delivery(self):
         step = next(s for s in _job("build-sign-notarize")["steps"] if s.get("name") == "Notarize app")
         # Run the workflow shell with fake tools. Replace the one absolute tool path too.
@@ -103,6 +136,10 @@ esac
             (root / "scripts/ci/lib").mkdir(parents=True)
             (root / "scripts/ci/lib/notary-auth.sh").write_text(
                 'notary_auth_init() { NOTARY_AUTH_ARGS=(--key fixture); }\nnotary_auth_forget() { :; }\n')
+            app = root / "build-universal/Build/Products/Release/cmux.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            owner_only = app / "Contents/embedded.provisionprofile"
+            owner_only.write_text("profile")
             for name in ("xcrun", "ditto", "spctl", "create-dmg", "hdiutil", "codesign", "scripts/codesign-retry.sh",
                          "scripts/ci/signing-keychain.sh", "scripts/ci/verify-dmg-artifact.sh"):
                 (root / name).write_text("#!/bin/bash\n" + fake)
@@ -111,7 +148,9 @@ esac
             stale = root / "cmux-macos-x86_64.dmg"
             stale.write_text("unrelated")
             for fault, phase, submissions in (
-                ("stapler", "locate stapler", 0), ("transport", "app submission or wait (transport error)", 1),
+                ("stapler", "locate stapler", 0),
+                # Run 49676786085 found a 0600 profile only after both Apple waits.
+                ("unreadable", "check the app is readable by every user", 0), ("transport", "app submission or wait (transport error)", 1),
                 ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
                 ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
                 ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
@@ -119,6 +158,7 @@ esac
             ):
                 with self.subTest(fault=fault):
                     (root / "submissions").write_text("")
+                    owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
                     variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
                     result = subprocess.run(
                         ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
