@@ -1,0 +1,85 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.12157,0.12157,0.12157,1.00000",
+      "srgb:0.05882,0.05882,0.05882,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "groups": [
+    {
+      "name": "Chevron",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "chevron.png",
+          "name": "chevron",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              37.357790031201375,
+              -0.5
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "dark",
+          "value": false
+        }
+      ]
+    },
+    {
+      "name": "Glow",
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "glow.png",
+          "name": "glow",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              37.357790031201375,
+              -0.5
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

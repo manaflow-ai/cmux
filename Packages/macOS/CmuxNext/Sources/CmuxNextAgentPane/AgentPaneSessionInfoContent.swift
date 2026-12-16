@@ -675,7 +675,7 @@ final class SessionInfoListView: NSView {
 
 extension SessionInfoListView: VisibleRowsList {
     /// Line views alive: the realized rows, and a line kept for the keyboard, a drag or a menu.
-    var rowViewsAlive: Int { mounted.count }
+    var rowViewsAlive: Int { mountedLines.count }
 }
 
 /// A hairline between the list's groups.

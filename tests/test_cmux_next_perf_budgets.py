@@ -118,6 +118,72 @@ class GateTests(unittest.TestCase):
                                              {"panes": [r"panes\..*\.frame"]}, ["panes"]), [])
 
 
+class HostClassGateTests(unittest.TestCase):
+    """The gate may run on any fleet Mac: a stable-next run sat queued for an M4 Pro (the only class with
+    a stored baseline) that never came free (run 49593699655). A class with no stored baseline compares
+    against the newest earlier report of the same class; p95s never compare across classes."""
+
+    ROW = "idle.app.app_cpu_pct"
+
+    def _finish(self, cls, p95, stored=None, references=()):
+        rows = {self.ROW: (None if p95 is None else p95 / 2, p95)}
+        budgets = {"rows": {}, "expected": {"idle": ["idle\\..*\\.app_cpu_pct"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            if stored is not None:
+                with open(os.path.join(tmp, f"{cls}.json"), "w") as f:
+                    json.dump({"host_class": cls, "p95": stored}, f)
+            paths = []
+            for n, (ref_cls, ref_p95, stamp) in enumerate(references):
+                path = os.path.join(tmp, f"ref{n}.json")
+                with open(path, "w") as f:
+                    json.dump({"host_class": ref_cls, "measured_at": stamp,
+                               "rows": [{"name": self.ROW, "p95": ref_p95}]}, f)
+                paths.append(path)
+            opts = pb.argparse.Namespace(out=tmp, profile=False, baseline=None, tag="t", json=os.path.join(tmp, "r.json"),
+                                         raw="", write_baseline=None, gate=True, reference=paths)
+            with patch.object(pb, "BASELINE_DIR", tmp), patch.object(pb, "host_class", return_value=cls), \
+                    patch.object(pb, "display_refresh_ms", return_value=None), \
+                    patch("sys.stdout", new_callable=__import__("io").StringIO):
+                with self.assertRaises(SystemExit) as done:
+                    pb.finish(opts, budgets, ["idle"], {}, rows)
+                report = json.load(open(opts.json))
+        return done.exception.code, report
+
+    def test_a_non_m4_pro_class_compares_against_its_newest_reference_and_passes(self):
+        code, report = self._finish("apple-m6-macos27", 9.0, references=[("apple-m6-macos27", 9.0, "2026-12-15T01:00:00Z")])
+        self.assertEqual([], report["incomplete"])
+        self.assertEqual(0, code)
+
+    def test_a_regression_on_a_non_m4_pro_class_fails_against_its_reference(self):
+        code, report = self._finish("apple-m6-macos27", 9.0, references=[
+            ("apple-m6-macos27", 20.0, "2026-12-14T01:00:00Z"), ("apple-m6-macos27", 5.0, "2026-12-15T01:00:00Z")])
+        self.assertEqual([self.ROW], [r["name"] for r in report["regressed"]])
+        self.assertEqual(5.0, report["regressed"][0]["baseline"])
+        self.assertEqual(1, code)
+
+    def test_a_reference_of_another_class_is_never_compared(self):
+        code, report = self._finish("apple-m6-macos27", 9.0, references=[("apple-m4-pro-macos27", 5.0, "2026-12-15T01:00:00Z")])
+        self.assertEqual([], report["regressed"])
+        self.assertIn("baseline", [r["name"] for r in report["incomplete"]])
+        self.assertEqual(1, code)
+
+    def test_a_class_with_no_baseline_and_no_reference_is_incomplete(self):
+        code, report = self._finish("apple-m6-macos27", 9.0)
+        self.assertIn("baseline", [r["name"] for r in report["incomplete"]])
+        self.assertEqual(1, code)
+
+    def test_a_stored_baseline_wins_and_a_regression_against_it_fails(self):
+        code, report = self._finish("apple-m6-macos27", 9.0, stored={self.ROW: 5.0},
+                                    references=[("apple-m6-macos27", 9.0, "2026-12-15T01:00:00Z")])
+        self.assertEqual([self.ROW], [r["name"] for r in report["regressed"]])
+        self.assertEqual(1, code)
+
+    def test_a_missing_row_still_fails(self):
+        code, report = self._finish("apple-m6-macos27", None, references=[("apple-m6-macos27", 9.0, "2026-12-15T01:00:00Z")])
+        self.assertTrue(report["incomplete"])
+        self.assertEqual(1, code)
+
+
 class MappingTests(unittest.TestCase):
     def test_stat_shapes(self):
         self.assertEqual(pb.p50_p95({"p50": 3, "p95": 7}), (3, 7))

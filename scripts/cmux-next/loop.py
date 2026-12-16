@@ -86,6 +86,7 @@ import json
 import os
 import re
 import shlex
+import platform
 import shutil
 import signal
 import stat
@@ -244,6 +245,11 @@ KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
 # After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
 # waiting up to a whole 600 s tick with the slot behind.
+# A DEV build is served from a slot at most this many commits from its commit (WARM_SERVE_NEAR_COMMITS). keep-warm
+# builds the tip again after a build only when the slot is past it: inside it the slot is usable and a lease builds
+# the few commits that landed meanwhile. 2026-12-16: tip builds took 9-20 min, the tip moved 3, 8, 14, 16 commits
+# meanwhile, and each rebuild kept the slot busy and out of use. Leo, 2026-12-16: "these should all be warm and <1min!".
+CLAIM_NEAR_COMMITS = int(os.environ.get("WARM_SERVE_NEAR_COMMITS", "10"))
 KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
@@ -423,6 +429,7 @@ def streamed(argv: list[str], stdin: str | None, timeout, check: bool) -> subpro
 
 
 MISSING_REMOTE_SCRIPT = 86
+MISSING_REMOTE_SENTINEL = "__CMUX_LOOP_MISSING_SCRIPT__"
 _SCRIPT_DIGEST_CACHE: tuple[Path, int, int, str] | None = None
 
 
@@ -438,7 +445,7 @@ def script_digest() -> str:
 
 
 def _install_remote_script(host: str, target: str, check: bool):
-    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -f {target} ]; then cat > {target}.$$.tmp && "
+    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -s {target} ]; then cat > {target}.$$.tmp && "
                f"mv -f {target}.$$.tmp {target}; else cat >/dev/null; fi")
     with SCRIPT.open("rb") as fh:
         try:
@@ -469,7 +476,10 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
                      if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
     run_cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} exec python3 {target} remote "
                + " ".join(map(shlex.quote, op)))
-    fast_cmd = f"if [ ! -f {target} ]; then exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
+    # Emit a stdout sentinel before exit 86 and test -s (non-empty): hosts whose SSH shell
+    # zeroes exit codes (e.g. hosts whose SSH shell swallows non-zero exit codes) return rc=0 on `exit 86`, which skipped upload and
+    # surfaced as `unreachable (exit 0)`; -s also self-heals 0-byte truncated uploads.
+    fast_cmd = f"if [ ! -s {target} ]; then printf '%s\\n' {MISSING_REMOTE_SENTINEL}; exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
 
     def invoke(cmd: str, raise_on_err: bool):
         argv = ["ssh", *SSH_OPTS, host, cmd]
@@ -484,7 +494,7 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
             return subprocess.CompletedProcess(["ssh", host], UNREACHABLE, "", f"ssh {host}: no answer in {timeout} s")
 
     res = invoke(fast_cmd, False)
-    if res.returncode == MISSING_REMOTE_SCRIPT:
+    if res.returncode == MISSING_REMOTE_SCRIPT or (res.stdout or "").strip() == MISSING_REMOTE_SENTINEL:
         err = _install_remote_script(host, target, check)
         if err is not None:
             return err
@@ -863,6 +873,12 @@ def fetch_bundle(p, data: bytes, want: str | None) -> tuple[str | None, str]:
 
 
 def cmd_push(args) -> int:
+    flag = getattr(args, "branch_flag", None)
+    if flag and args.branch and args.branch != flag:
+        raise SystemExit(f"loop push: two branches named ({args.branch!r} and --branch {flag!r}); name one")
+    args.branch = flag or args.branch
+    if args.sha and not args.branch and not args.diff:
+        raise SystemExit("loop push: --sha checks a branch's tip; name the branch: loop push --branch BRANCH --sha SHA")
     t0 = time.monotonic()
     phases: dict[str, float] = {}
     top = run(["git", "rev-parse", "--show-toplevel"], check=False)
@@ -1068,7 +1084,9 @@ def lease_free(s: dict, now: float) -> bool:
 
 def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
     """Why lease found nothing, in the slots' own words (the same phases `status` prints)."""
-    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot]
+    # A host whose status probe failed (a timeout on a loaded Mac) has an error row and no slot rows: it is unread,
+    # never "not set up" (2026-12-16: three set-up slots were refused "no slot a set up" while their host was busy).
+    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot or (not s.get("slot") and s.get("error"))]
     if not rows:
         return f"no slot {want_slot} set up on the asked host(s)" if want_slot else "no slot set up; `loop setup HOST`"
     parts = []
@@ -1077,11 +1095,86 @@ def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
         who = f"{s.get('host')}/{s.get('slot')}" if s.get("slot") else str(s.get("host"))
         if phase == "setup":
             parts.append(f"slot {who} is setting up ({detail}); retry in a minute or lease another slot")
+        elif phase == "none" and s.get("error"):
+            parts.append(f"{who} did not answer the status probe ({detail[-200:]}); its slots are unread, not unset")
         elif phase == "none":
             parts.append(f"{who}: {detail}")
         else:
             parts.append(f"slot {who} is {phase} ({detail})" if detail else f"slot {who} is {phase}")
     return "no free slot: " + "; ".join(parts)
+
+
+LOST_LEASE_READS = 4  # reads of a host's own lease record after the lease call's ssh died
+LOST_LEASE_READ_GAP_S = 15.0
+LOST_LEASE_ABSENT_READS = 2  # answered reads in a row without the lease before it counts as never taken
+LOST_LEASE_BUILD_WAIT_S = 3600.0  # the lease's build on the host: a rebuild is 5-40 min
+
+
+def host_lease_record(host: str, slot: str, lease_id: str, reads: int = LOST_LEASE_READS,
+                      gap: float = LOST_LEASE_READ_GAP_S, build_wait: float | None = None,
+                      absent_reads: int = LOST_LEASE_ABSENT_READS,
+                      sleep=time.sleep, clock=time.monotonic) -> dict | None:
+    """The host's own word on a lease whose call lost its ssh: SLOT's status row once its lease.json holds LEASE_ID
+    and its build ended (read again while it is still busy, up to BUILD_WAIT), {} when ABSENT_READS answered reads
+    in a row lacked that lease (never taken: one read can come before the host's write), None when READS reads in a
+    row went unanswered."""
+    build_wait = LOST_LEASE_BUILD_WAIT_S if build_wait is None else build_wait
+    misses, absent, deadline = 0, 0, clock() + build_wait
+    while True:
+        try:
+            got = remote_json(host, ["status", "--fast"], timeout=60)
+        except (subprocess.SubprocessError, OSError) as e:
+            got = {"error": str(e)}
+        rows = got.get("slots") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            misses += 1
+            if misses >= reads:
+                return None
+            sleep(gap)
+            continue
+        misses = 0
+        row = next((r for r in rows if r.get("slot") == slot), None) or {}
+        if ((row.get("lease") or {}).get("id")) != lease_id:
+            absent += 1
+            if absent >= absent_reads:
+                return {}
+            sleep(gap)
+            continue
+        absent = 0
+        if row.get("busy") and clock() < deadline:
+            sleep(gap)
+            continue
+        return row
+
+
+def adopted_lease(host: str, slot: str, lease_id: str, row: dict, sha: str | None) -> dict:
+    """A lease answer from the host's record, for a lease call whose ssh died after the host took it. Applied means
+    the slot's last build is the lease's own commit: the asked sha, else the one the host resolved for --pr or
+    --branch and wrote into the lease (never an older build that was there before), and that build ended ok."""
+    last = row.get("last") if isinstance(row.get("last"), dict) else {}
+    lease = row.get("lease") if isinstance(row.get("lease"), dict) else {}
+    built = last.get("sha") or row.get("built_sha")
+    want = sha or lease.get("sha")
+    errors = []
+    if row.get("busy"):
+        errors.append("the lease's build is still running on the host")
+    if not want:
+        errors.append("the host had not resolved the lease's commit yet")
+    elif built != want:
+        errors.append(f"the slot's last build is {built}, not the lease's {want}")
+    if last.get("ok") is False:
+        errors.append(str(last.get("error") or "the slot's last build failed"))
+    out = {"ok": not errors, "host": host, "slot": slot, "lease": row.get("lease"),
+           "adopted": "the lease call lost its ssh; this is the host's lease record",
+           "sha": built, "want_sha": want, "shows_sha": bool(want) and built == want, "rung": last.get("rung"),
+           "busy": bool(row.get("busy"))}
+    if errors:
+        out["error"] = "; ".join(errors)
+    here = "scripts/cmux-next/loop"
+    out["edit"] = f"{here} push --host {host} --slot {slot} --lease {lease_id}"
+    out["renew"] = f"{here} renew --lease {lease_id}"
+    out["release"] = f"{here} release --lease {lease_id}"
+    return out
 
 
 def cmd_lease(args) -> int:
@@ -1093,6 +1186,11 @@ def cmd_lease(args) -> int:
     slots = all_slots(hosts)
     now = time.time()
     free = [s for s in slots if lease_free(s, now) and (not args.slot or s.get("slot") == args.slot)]
+    # A named slot on a host whose probe did not answer is asked anyway: the host-side lease judges it by the slot's
+    # own record (ready, healthy, not leased) under the lease lock, and refuses with exit 4 if it is not free.
+    if args.host and args.slot and not any(s.get("slot") for s in slots if s.get("host") == args.host) \
+            and any(s.get("error") for s in slots if s.get("host") == args.host):
+        free.append({"host": args.host, "slot": args.slot, "unread": True})
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
@@ -1115,7 +1213,18 @@ def cmd_lease(args) -> int:
             op += ["--idle-release", str(args.idle_release)]
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
         if res.returncode == UNREACHABLE and not res.stdout:
-            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:], "slots": last.get("slots")}
+            # The ssh died, not necessarily the lease: the host may have taken it and be building for it
+            # (2026-12-16, hosted#5527: exit 255 read "no free slot" while the host had taken the lease and built for it).
+            # The host's own lease record decides; only a host that answers without this lease means not taken.
+            row = host_lease_record(host, slot, lease_id)
+            if row:
+                adopted = adopted_lease(host, slot, lease_id, row, args.sha)
+                print(json.dumps(adopted) if args.json else json.dumps(adopted, indent=2))
+                return 0 if adopted["ok"] else 1
+            note = "" if row == {} else (f"; its lease record is unread too, so {lease_id} may be held there: "
+                                         f"`loop release --lease {lease_id}` frees it")
+            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:] + note, "slots": last.get("slots"),
+                    **({"maybe_lease": lease_id} if note else {})}
             continue
         try:
             out = json.loads(res.stdout.strip().splitlines()[-1])
@@ -1319,7 +1428,29 @@ def host_capacity() -> dict:
             "total_gb": gib(total_pages),
             "available_gb": gib(available_pages),
         },
+        "swap": swap_usage(),
     }
+
+
+# keep-warm builds nothing while swap in use is at least this share of its total (2026-12-16: a stale slot built the
+# tip past "host busy" with rustc at 4-12 GB each while swap was nearly full, starving everything else on the Mac). A
+# stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
+KEEP_WARM_SWAP_STOP = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP", "0.75"))
+
+
+def swap_usage(run=None) -> dict:
+    """Swap in use and total in GB (sysctl vm.swapusage) and whether keep-warm must stand down. Unread or no swap:
+    not pressured."""
+    try:
+        out = (run or subprocess.run)(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
+        m = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", out.stdout or "") if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        m = None
+    if not m or float(m.group(1)) <= 0:
+        return {"pressured": False}
+    total, used = float(m.group(1)) / 1024, float(m.group(2)) / 1024
+    return {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_ratio": KEEP_WARM_SWAP_STOP,
+            "pressured": used / total >= KEEP_WARM_SWAP_STOP}
 
 
 def host_idle(state) -> bool:
@@ -1579,6 +1710,117 @@ def ensure_shim(p, state) -> None:
     state["_shim"] = True
 
 
+# ============================================================ the slot's stable signing identity
+# A side copy re-sealed ad hoc is a new app to macOS at every rebuild: its signature is only its cdhash, so the
+# Screen Recording grant a person gave the slot's app (System Settings, Privacy & Security) stops applying, its
+# next capture is denied and a prompt comes up with nobody to answer it. Each slot Mac gets one self-signed code
+# signing certificate, made here on the Mac, in a keychain of its own; the side copy's outer seal signs with it
+# (CMUX_SIDE_SIGN_IDENTITY, lib/adhoc-seal.sh), so its designated requirement (bundle id and certificate) stays the
+# same across rebuilds and a grant given once keeps applying. The certificate has no team (no OU), so the copy
+# still reads as unsigned to the daemon's install-key trust (CodeSigningTeam.current() is nil), as it did ad hoc.
+# Nothing Apple issued is used or copied. The keychain password is made on the Mac, kept 0600 beside the keychain's
+# folder, and never put on a command line or in a log: `security -i` reads it from stdin.
+SIGN_KEYCHAIN = Path.home() / "Library/Keychains/cmux-slot-sign.keychain-db"
+SIGN_SECRET = Path.home() / ".config/cmux-slot-sign/keychain-password"
+SIGN_CN = "cmux slot dev signing"
+SIGN_DAYS = 7300
+
+
+def _security_stdin(lines: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+    """`security -i` with LINES on stdin: a password in them never reaches argv or ps."""
+    return subprocess.run(["security", "-i"], input="\n".join(lines) + "\n", capture_output=True, text=True,
+                          timeout=timeout)
+
+
+def _sign_secret() -> str:
+    if SIGN_SECRET.is_file():
+        return SIGN_SECRET.read_text().strip()
+    import secrets
+    SIGN_SECRET.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(SIGN_SECRET.parent, 0o700)
+    value = secrets.token_hex(24)
+    fd = os.open(str(SIGN_SECRET), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value + "\n")
+    return value
+
+
+def _sign_hashes() -> list[str]:
+    """SHA-1s of the code signing identities in the slot keychain (trusted or not: a self-signed one never is)."""
+    res = subprocess.run(["security", "find-identity", "-p", "codesigning", str(SIGN_KEYCHAIN)],
+                         capture_output=True, text=True, timeout=30)
+    return re.findall(r"^\s*\d+\)\s+([0-9A-F]{40})\s+\"" + re.escape(SIGN_CN), res.stdout, re.M)
+
+
+def _make_sign_cert(secret: str) -> None:
+    """A self-signed code signing certificate and key, made with the system's openssl, imported for codesign only."""
+    import secrets
+    with tempfile.TemporaryDirectory(prefix="cmux-slot-sign.") as tmp:
+        t = Path(tmp)
+        os.chmod(tmp, 0o700)
+        (t / "req.cnf").write_text(
+            "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n"
+            f"[dn]\nCN={SIGN_CN}\n"
+            "[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n"
+            "extendedKeyUsage=critical,codeSigning\nsubjectKeyIdentifier=hash\n")
+        run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(SIGN_DAYS),
+             "-config", str(t / "req.cnf"), "-keyout", str(t / "key.pem"), "-out", str(t / "cert.pem")], timeout=60)
+        p12pass = secrets.token_hex(16)
+        (t / "p12pass").write_text(p12pass)
+        run(["/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(t / "key.pem"), "-in", str(t / "cert.pem"),
+             "-name", SIGN_CN, "-out", str(t / "id.p12"), "-passout", f"file:{t / 'p12pass'}"], timeout=60)
+        # -T: codesign reads the key without a dialog; the partition list does the same for apple tools.
+        res = _security_stdin([f"import {shlex.quote(str(t / 'id.p12'))} -k {shlex.quote(str(SIGN_KEYCHAIN))} "
+                               f"-f pkcs12 -P {p12pass} -T /usr/bin/codesign",
+                               f"set-key-partition-list -S apple-tool:,apple:,codesign: -s -k {secret} "
+                               f"{shlex.quote(str(SIGN_KEYCHAIN))}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            raise RuntimeError(f"importing the slot signing identity failed: "
+                               f"{(res.stderr or res.stdout).replace(secret, '***').replace(p12pass, '***')[-300:]}")
+
+
+def slot_sign_identity() -> dict:
+    """{"identity": SHA-1, "keychain": path} of this Mac's slot signing identity, made once and unlocked now, else
+    {"error": why}. Never raises: a slot that cannot have one seals ad hoc, as before, and says so."""
+    if sys.platform != "darwin" or os.environ.get("LOOP_SLOT_SIGN", "1") == "0":
+        return {"error": "off (not macOS, or LOOP_SLOT_SIGN=0)"}
+    try:
+        secret = _sign_secret()
+        kc = shlex.quote(str(SIGN_KEYCHAIN))
+        if not SIGN_KEYCHAIN.exists():
+            res = _security_stdin([f"create-keychain -p {secret} {kc}"])
+            if not SIGN_KEYCHAIN.exists():
+                return {"error": f"create-keychain failed: {(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        # No auto-lock timeout and no lock on sleep: a lease's seal never meets a locked keychain mid-day.
+        res = _security_stdin([f"unlock-keychain -p {secret} {kc}", f"set-keychain-settings {kc}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            return {"error": f"unlocking {SIGN_KEYCHAIN.name} failed: "
+                             f"{(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        hashes = _sign_hashes()
+        if not hashes:
+            _make_sign_cert(secret)
+            hashes = _sign_hashes()
+        if not hashes:
+            return {"error": f"no '{SIGN_CN}' identity in {SIGN_KEYCHAIN} after making one"}
+        return {"identity": hashes[0], "keychain": str(SIGN_KEYCHAIN)}
+    except Exception as e:  # noqa: BLE001 - signing ad hoc is the fallback, never a failed lease
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def slot_sign_env() -> dict:
+    """The env that has side-instance.sh seal the slot's copy with the stable identity, or {} (ad hoc)."""
+    got = slot_sign_identity()
+    if not got.get("identity"):
+        log(f"slot signing identity: {got.get('error')}; the side copy is sealed ad hoc (a rebuild drops its "
+            "Screen Recording grant)")
+        return {}
+    return {"CMUX_SIDE_SIGN_IDENTITY": got["identity"], "CMUX_SIDE_SIGN_KEYCHAIN": got["keychain"]}
+
+
+# side-instance.sh verbs that seal a copy (make, and the spare, clone and rollback copies it keeps).
+SEALING_SIDE_VERBS = ("make", "clone", "spare", "rollback")
+
+
 def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedProcess:
     """side-instance.sh for the slot. touch=False: a call that is not use (status's health ping), so the app's
     cli-used mark, which the idle bound reads, stays as it was."""
@@ -1588,6 +1830,8 @@ def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedP
         env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
     if not touch:
         env = dict(env or os.environ, CMUX_SIDE_NO_TOUCH="1")
+    if args and args[0] in SEALING_SIDE_VERBS and (sign := slot_sign_env()):
+        env = dict(env or os.environ, **sign)
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
                cwd=p["checkout"], env=env)
 
@@ -1961,8 +2205,15 @@ def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
         state["tui_key"] = env["CMUX_TUI_TREE_KEY"] = key
     res = None
     if verdict != "none":
-        res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
-                  check=False, env=env, cwd=p["checkout"], timeout=300)
+        try:
+            res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
+                      check=False, env=env, cwd=p["checkout"], timeout=300)
+        except subprocess.TimeoutExpired:
+            # The published-acpmux fetch can sit past the bound (a slot Mac, 2026-12-16: a lease died with
+            # "resolve-acpmux.sh timed out after 300 seconds" and no slot lease at all). A timeout is a miss: the
+            # slot builds the daemons itself, as it does for any tree nobody published.
+            log("resolve-acpmux timed out after 300 s; building the daemons locally")
+            res = None
     state.pop("acpmux_bin", None)
     if (res is None or res.returncode != 0) and key and (bin_ := substitute_acpmux(p, env)):
         # build-acpmux.sh seeds its commit cache from this commit's own tree only, so a cold cache misses: the
@@ -2066,6 +2317,44 @@ def pinned_commit(p, want: str) -> str | None:
             check=False, timeout=600)
         return resolve()
     return None
+
+
+def install_head_cli(p, state) -> dict:
+    """Make the slot's `cmux` CLI the CLI this checkout built, so a slot command is the head's: `cmux app inner` and
+    every verb a PR adds. `side-instance.sh cli` runs the side instance's COPY of the app (`side-instance.sh path`),
+    not the build product in state["app"], so the copy is the target that counts; the build product is kept in step.
+    The first version wrote only the build product: the copy kept the base's CLI and a slot's `app inner` answered with
+    the base's usage (2026-12-16)."""
+    built = cargo_out(p) / "cmux-tui"
+    if not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui"}
+    apps = []
+    if state.get("app"):
+        apps.append(Path(state["app"]))
+    try:
+        copy = side(p, "path", side_name(state["slot"]), check=False, touch=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        copy = ""
+    if copy and Path(copy) not in apps:
+        apps.append(Path(copy))
+    if not apps:
+        return {"installed": False, "why": "no app"}
+    out = {"installed": False, "targets": {}}
+    for app in apps:
+        target = app / "Contents/Resources/bin/cmux"
+        try:
+            if target.is_file() and target.stat().st_size == built.stat().st_size \
+                    and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+                out["targets"][str(app)] = "already the head's build"
+                continue
+            tmp = target.with_name(".cmux.loop-new")
+            shutil.copy2(built, tmp)
+            os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+            out["targets"][str(app)] = f"installed {target.stat().st_size} bytes"
+            out["installed"] = True
+        except OSError as e:
+            out["targets"][str(app)] = f"{type(e).__name__}: {e}"[:200]
+    return out
 
 
 def cargo_build(p, state, force: bool = False) -> float | None:
@@ -2352,6 +2641,11 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     live = ["--live-code"] if state.get("build") == "live" else []
     # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
     side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
+    # No slot host holds the agent account's password (cmux-ci run --sign-in agent keeps it on the submitting Mac), so
+    # a slot's chat cannot start an agent: it gets a recorded chat to show instead (side-instance.sh seed-chat).
+    # LOOP_SEED_CHAT=0 leaves the slot without one.
+    if os.environ.get("LOOP_SEED_CHAT", "1") != "0":
+        side(p, "seed-chat", name, check=False, timeout=60)
     if not launch:
         return
     side(p, "launch", name, f"--{placement}", timeout=300)
@@ -2519,18 +2813,23 @@ def web_reload(p, state, files: list[str]) -> dict:
     """The checkout already holds the change; Vite's watcher sends the HMR update to every open page. Asking the dev
     server for each changed module waits until it has transformed it (the update is out), bounded at 30 s."""
     import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
     port = state["web"]["port"]
     t = time.monotonic()
-    for f in files:
+
+    def wait_for_module(f: str) -> None:
         url = f"http://127.0.0.1:{port}/{f[len('webviews/'):]}"
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
                 with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
-                break
+                return
             except OSError:
                 time.sleep(0.2)
+    if files:
+        with ThreadPoolExecutor(max_workers=len(files)) as executor:
+            list(executor.map(wait_for_module, files))
     return {"ok": True, "seconds": round(time.monotonic() - t, 2)}
 
 
@@ -3054,6 +3353,11 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
+        # The slot's stable signing identity, made once per Mac (slot_sign_identity): its side copy keeps one
+        # signature across rebuilds, so a Screen Recording grant survives them.
+        sign = slot_sign_identity()
+        state["sign_identity"] = sign.get("identity") or None
+        log(f"setup: slot signing identity {sign.get('identity') or 'none: ' + str(sign.get('error'))}")
         ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
@@ -3215,6 +3519,26 @@ def needs_clean(files: list[str]) -> list[str]:
 
 
 def remote_apply(args) -> int:
+    """A push's apply. A lease holder's push (`push --lease ID`) keeps that lease alive while it builds: its holder
+    waits on this build and cannot renew meanwhile, so a rebuild longer than the TTL lapsed the lease mid-push and
+    the slot read free to everyone else (2026-12-16: a lease with a 600 s TTL lapsed at 17:16:42Z in its holder's
+    rebuild that began 17:12:25Z). The lease's own setup (owner "lease ...") already beats in remote_lease."""
+    p = slot_paths(args.slot)
+    lease = live_lease(p) if getattr(args, "lease", None) else None
+    if not (lease and lease.get("id") == args.lease and not str(getattr(args, "owner", "") or "").startswith("lease ")):
+        return _remote_apply(args)
+    stop = threading.Event()
+    ttl = float(lease.get("ttl") or 600)
+    beat = threading.Thread(target=keep_initial_lease, args=(p, dict(lease), ttl, stop), name="push-lease-beat",
+                            daemon=True)
+    beat.start()
+    try:
+        return _remote_apply(args)
+    finally:
+        stop.set()
+
+
+def _remote_apply(args) -> int:
     # Read the pusher's bundle first, before any wait: ssh writes all of stdin before it reads our output.
     bundle_data = base64.b64decode(sys.stdin.read()) if getattr(args, "bundle_stdin", False) else None
     p = slot_paths(args.slot)
@@ -3227,7 +3551,7 @@ def remote_apply(args) -> int:
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
         out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%S', time.localtime(lease.get('expires_at')))}; push with --lease ID",
+                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
                    lease=lease)
         print(json.dumps(out))
         return EXIT_LEASED
@@ -3254,13 +3578,26 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    # A new lease's setup behind the same holder's earlier lease's setup, still running (its client gave up, or the
+    # lease was released and taken again): the holder waits for its own setup, never a refusal "slot busy (lease
+    # NAME's setup)" (2026-12-16, a fleet Mac). Another holder's setup keeps the immediate refusal.
+    own_setup = (bool(lease) and str(owner).startswith("lease ") and bool(load_state(p).get("busy"))
+                 and load_state(p).get("owner") == owner)
     # A person's push outranks keep-warm's background rewarm, as a lease does: stop that build (its incremental
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
+    if yields(owner) and os.getpgid(0) != os.getpid():
+        # A build a lease may stop leads a process group of its own (as keep-warm's tick does), so busy_pgid names it
+        # and preempt_keep_warm can stop it: warm-slot's reset push (`push feat-cmux-next --owner keep-warm`) runs
+        # here over ssh, in sshd's group, and a lease was refused "busy" behind it (2026-12-16, two slots).
+        try:
+            os.setpgid(0, 0)
+        except OSError:
+            pass
     if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
-    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
+    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push or own_setup else (30 if out.get("preempted") else 0),
               slot=args.slot):
         try:
             # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
@@ -3320,6 +3657,15 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
+            built = built_app_commit(state)
+            if rung != "rebuild" and built and built != state.get("built_sha") and not state.get("rolled_back"):
+                # The slot's record said built_sha while its app was another commit's build, so a push read rung
+                # "none" and reported applied while the app ran the old base (2026-12-16, a lease at 6446f6fa served
+                # app 5a62d4d4). The app's own CMUXCommit decides: rebuild.
+                out["stale_built_sha"] = {"recorded": state.get("built_sha"), "app": built}
+                log(f"slot-{args.slot}: the app is {built[:12]}'s build, not {str(state.get('built_sha'))[:12]}: "
+                    f"rebuilding")
+                rung = "rebuild"
             if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -3418,6 +3764,8 @@ def remote_apply(args) -> int:
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
+            if out["ok"]:
+                out["cli"] = install_head_cli(p, state)
         except CleanBuild:
             pass
         except DiskAdmissionRefused as e:
@@ -3525,7 +3873,11 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
-PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+# 28, not 12: a full slot try profile regrows to 20+ GiB in every tip build, so a 12 GiB cap dropped 9-10 GiB of
+# units at each pass (a slot Mac keep-warm.log, 2026-12-15: cargo try over 12 GiB: 1450 least recently
+# written entries, 9.9 GiB) and the next cargo took 835-2313 s (20 builds, median ~1250 s) against the 300 s
+# edit-to-running target. Under CARGO_CAP_GB (40), above a lean slot own 16.
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
 # Xcode's build database keeps a key set per configured target hash and never drops the old ones: a slot Mac,
 # 2026-12-12, dd-live's build.db at 5.7 GB (191,327 keys), grown by a link flag that changed per symbol set
 # (live-code/build.sh now alternates two names). Over the cap, XCBuildData goes; the next build plans again.
@@ -3546,7 +3898,7 @@ def apply_size_bounds() -> None:
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
-    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
     INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
@@ -4111,6 +4463,15 @@ def commits_behind_tip(p, state) -> int | None:
     return int(out) if out.isdigit() else None
 
 
+def keep_warm_build_again(behind, capacity: dict) -> bool:
+    """Whether keep-warm builds the tip again after a build that the tip moved past: only a slot more than
+    CLAIM_NEAR_COMMITS behind (inside it the slot is claimable and a lease builds the small diff), and not under
+    swap pressure or, within KEEP_WARM_STALE_COMMITS, on a busy Mac."""
+    if not behind or behind <= CLAIM_NEAR_COMMITS or (capacity.get("swap") or {}).get("pressured"):
+        return False
+    return not (behind <= KEEP_WARM_STALE_COMMITS and not capacity["cpu"]["startable"])
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -4127,7 +4488,9 @@ def remote_keep_warm(args) -> int:
         report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
-    cpu = host_capacity()["cpu"]
+    capacity = host_capacity()
+    cpu = capacity["cpu"]
+    swap = capacity.get("swap") or {}
     # Read once per tick: a slot reaching a build here is unleased (a live lease is skipped above), so no holder.
     held = reservation_hold()
     for d in sorted(root.glob("slot-*")):
@@ -4204,6 +4567,11 @@ def remote_keep_warm(args) -> int:
         if prebuilt and not forced and time.time() - ((state.get("last") or {}).get("ts") or 0) < PREBUILD_HOLD_S:
             report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
             continue
+        if swap.get("pressured") and not forced:
+            # Deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
+            report.append({"slot": slot, "skipped": f"host deep in swap: {swap.get('used_gb')} of "
+                           f"{swap.get('total_gb')} GB, keep-warm stops at {KEEP_WARM_SWAP_STOP:g}"})
+            continue
         if always_on():
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
             report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
@@ -4246,7 +4614,7 @@ def remote_keep_warm(args) -> int:
             # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
             state = load_state(p)
             behind = commits_behind_tip(p, state)
-            if not behind or (behind <= KEEP_WARM_STALE_COMMITS and not host_capacity()["cpu"]["startable"]):
+            if not keep_warm_build_again(behind, host_capacity()):
                 break
             log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
@@ -4410,6 +4778,37 @@ def product_missing(state: dict) -> str | None:
     return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
 
 
+MIN_PYTHON = (3, 10)
+
+
+def build_tools_unmet(which=shutil.which, run=subprocess.run, system: str | None = None) -> list[str]:
+    """What the slot's build needs on this Mac and it lacks: python3 >= 3.10 (the wire-types plugins) and, on a Mac,
+    a working Xcode. 2026-12-16: a slot read free, then failed after 7 minutes of cargo work on Python 3.9."""
+    unmet = []
+    py = which("python3")
+    if not py:
+        unmet.append("no python3 on PATH (the build's wire-types plugins need 3.10+)")
+    else:
+        try:
+            got = run([py, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True,
+                      timeout=20)
+            ver = tuple(int(x) for x in got.stdout.strip().split(".")[:2])
+            if got.returncode or ver < MIN_PYTHON:
+                unmet.append(f"python3 is {'.'.join(map(str, ver)) if got.returncode == 0 else 'unreadable'}; the "
+                             f"build's wire-types plugins need {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ ({py})")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            unmet.append(f"python3 does not answer ({type(e).__name__}) at {py}")
+    if (system or platform.system()) == "Darwin":
+        try:
+            got = run(["xcodebuild", "-version"], capture_output=True, text=True, timeout=30)
+            if got.returncode:
+                unmet.append(f"xcodebuild -version exits {got.returncode}: "
+                             f"{(got.stderr or got.stdout).strip()[-120:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            unmet.append(f"xcodebuild does not run ({type(e).__name__})")
+    return unmet
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
@@ -4425,6 +4824,7 @@ def slot_unmet(p, state: dict) -> list[str]:
     hung = windowserver_unmet()
     if hung:
         unmet.append(hung)
+    unmet.extend(build_tools_unmet())
     return unmet
 
 
@@ -4502,8 +4902,10 @@ def shot(p, slot: str, out_png: str) -> dict:
         refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
-    res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
-               window_title(slot), check=False, timeout=90)
+    # side-instance.sh shot draws the slot's own window through the app's control socket (side_window.py): one window is
+    # chosen (a sheet or the key window first), so a stray second window no longer fails it with "2 windows match
+    # 'cmux warm a'" the way Computer Use's --window title match did.
+    res = side(p, "shot", side_name(slot), "--out", out_png, "--title", window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
     detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
     if ok:
@@ -4511,6 +4913,19 @@ def shot(p, slot: str, out_png: str) -> dict:
     elif "screen_capture permission is not granted" in detail:
         write_capture(p, False, detail)
     return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
+
+
+def built_app_commit(state: dict) -> str | None:
+    """The CMUXCommit of the slot's build product (state["app"]), or None when there is none to read."""
+    app = state.get("app")
+    if not app or not Path(str(app)).is_dir():
+        return None
+    res = run(["/usr/libexec/PlistBuddy", "-c", "Print :CMUXCommit", f"{app}/Contents/Info.plist"], check=False)
+    return (res.stdout or "").strip() or None
+
+
+# Rungs that patch the running app in place: its CMUXCommit stays the build's commit.
+LIVE_RUNGS = ("swift-live", "web-live", "swift-web-live", "rust-swap")
 
 
 def app_commit(p, slot: str) -> str | None:
@@ -4698,15 +5113,44 @@ def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
     claimed: dict = {}
+    stop = threading.Event()
+    args.initial_beat = stop
+    beat = threading.Thread(target=keep_initial_lease, args=(slot_paths(args.slot), claimed, args.ttl, stop),
+                            name="initial-lease-beat", daemon=True)
+    beat.start()
     try:
         return _remote_lease(args, claimed)
     except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
+        stop.set()
         p = slot_paths(args.slot)
         drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
                           "error": f"lease {args.id} failed; its claim was given back if still owned: "
                                    f"{type(e).__name__}: {e}"[-800:]}))
         return 1
+    finally:
+        stop.set()
+
+
+def keep_initial_lease(p, claimed: dict, ttl: float, stop: threading.Event) -> None:
+    """Hold the slot's own record of a lease alive while that lease's first build runs. The caller is blocked in
+    `lease` and cannot renew, so a TTL (warm-slot's 1200 s) shorter than the build let keep-warm lapse the claim and
+    the lease then failed "initial lease lost or expired" on a build that succeeded (2026-12-16: two slots, builds of
+    1320 s and 1246 s under a 1200 s TTL). Renews only the same claim (id, taken_at, holder) while it is still live,
+    and never after the lease's hand-over set STOP (checked under the lease lock, so a beat never follows it)."""
+    every = max(0.05, min(60.0, float(ttl) / 4))
+    while not stop.wait(every):
+        try:
+            with LeaseLock(p):
+                if stop.is_set():
+                    return
+                held = read_lease(p)
+                now = time.time()
+                if same_initial_lease(held, claimed) and (held.get("expires_at") or 0) > now:
+                    held["expires_at"] = max(held.get("expires_at") or 0, now + float(ttl))
+                    write_lease(p, held)
+        except (OSError, ValueError):
+            continue  # one missed beat; the next one renews
 
 
 def same_initial_lease(held: dict | None, claimed: dict) -> bool:
@@ -4819,6 +5263,19 @@ def _remote_lease(args, claimed: dict) -> int:
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
     out["shows_sha"] = out["app_commit"] == sha
+    if not out["shows_sha"] and applied.get("ok") and applied.get("rung") not in LIVE_RUNGS:
+        # Applied means the running app is the asked commit, read after the apply: a rebuild's app carries it, and
+        # rung "none" only when nothing a build reads changed between the app's commit and it.
+        try:
+            same = bool(out["app_commit"]) and applied.get("rung") == "none" and \
+                classify(changed_files(p, out["app_commit"], sha)) == "none"
+        except Exception:  # an app commit the checkout does not have: not shown to be the same
+            same = False
+        if not same:
+            applied["ok"] = False
+            applied["error"] = (f"the app runs {str(out['app_commit'])[:12]}, not the asked {sha[:12]} "
+                                f"(rung {applied.get('rung')})")
+            out["error"] = applied["error"]
     if not out["shows_sha"]:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
@@ -4841,8 +5298,13 @@ def _remote_lease(args, claimed: dict) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if stop := getattr(args, "initial_beat", None):
+        stop.set()  # before the lock: a beat that takes the lock after this writes nothing
     with LeaseLock(p):
         held = require_initial_lease(p, claimed)
+        if out["ok"]:  # the TTL is the holder's time with the slot: it starts now, not when the build began
+            held["expires_at"] = max(held.get("expires_at") or 0, time.time() + float(args.ttl))
+            write_lease(p, held)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
@@ -5098,11 +5560,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("push")
     s.add_argument("branch", nargs="?")
+    # `warm-slot push --branch lane/X` takes the flag; two helpers in a row typed it here too and got "unrecognized
+    # arguments" (2026-12-16). Both spellings name the same ref.
+    s.add_argument("--branch", dest="branch_flag", metavar="BRANCH", help="the branch, as `loop push BRANCH`")
     s.add_argument("--diff", action="store_true")
     s.add_argument("--host")
     s.add_argument("--slot")
     s.add_argument("--rebuild", action="store_true")
-    s.add_argument("--sha", help="the commit REF must be at (checked on the slot)")
+    s.add_argument("--sha", help="the commit BRANCH must be at (checked on the slot)")
     s.add_argument("--bundle", action="store_true", help="an incremental build, never a live patch: app_path is a built app")
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")

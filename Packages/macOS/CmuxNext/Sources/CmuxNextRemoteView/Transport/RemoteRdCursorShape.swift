@@ -59,4 +59,9 @@ public nonisolated extension RemoteRdHello {
     /// a loss by coding against an acknowledged reference instead of a keyframe. A host without
     /// `--ltr 1` does not offer it back, and the session runs as before.
     static let ltrCap = "video.ltr"
+    /// Trackpad scroll phases (`caps::SCROLL_PHASE`): the viewer sends `.scrollPhased` with
+    /// AppKit's gesture and momentum phases, and a macOS host posts them as scroll-wheel phases,
+    /// so apps rubber-band and carry momentum. Without it in the welcome the transport sends
+    /// plain `.scroll` events (`RemoteInputEvent.withoutScrollPhase`).
+    static let scrollPhaseCap = "input.scroll_phase"
 }

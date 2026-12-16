@@ -47,7 +47,8 @@ class WindowServerTest(unittest.TestCase):
                                 for mode in ("none", "frosted", "glass", "glassClear")],
                  "many-panes": [("terminal", "idle", "stress")]}[scenario]
         return {"runs": [{"surface": surface, "phase": phase, "session": session, "keys": 40, "measured": 40,
-                          "complete": True, "clear": {"verified": True}, "streams": [1] if phase == "load" else [],
+                          "complete": True, "clear": {"verified": True}, "streams": [1, 2] if phase == "load" else [],
+                          "pane": "fg", "stream_successes": {"bg1": 1, "bg2": 2} if phase == "load" else {},
                           "cpu_pct": {"window_server": 1.0}} for surface, phase, session in cells]}
 
     def test_requires_complete_scenario_matrix(self):
@@ -101,6 +102,14 @@ class WindowServerTest(unittest.TestCase):
         report["runs"][1]["frame_timing"] = {"valid": False, "load_source": "mock_stream"}
         self.assertEqual(_harness.validate_report("typing", report, 40)[1]["frame_timing"],
                          report["runs"][1]["frame_timing"])
+
+    def test_typing_needs_two_distinct_successful_background_streams(self):
+        for proof in ({}, {"bg1": 2}, {"fg": 1, "bg1": 1}, {"bg1": 1, "bg2": 0},
+                      {"bg1": 1, "bg2": True}, {"": 1, "bg1": 1}):
+            report = self.scenario_fixture("typing")
+            report["runs"][1]["stream_successes"] = proof
+            with self.subTest(proof=proof), self.assertRaisesRegex(RuntimeError, "stream"):
+                _harness.validate_report("typing", report, 40)
 
     def test_zero_exit_partial_child_is_rejected_in_production(self):
         for scenario in ("glass-blur", "typing", "spinner"):
@@ -266,12 +275,30 @@ class WindowServerTest(unittest.TestCase):
             app, output = root / "existing app.app", root / "output"
             app.mkdir()
             (root / "scripts").mkdir()
+            # The retry helper imports sibling modules in CI. Keep its import path intact.
+            (root / "scripts/ci").symlink_to(BENCH_DIR.parent / "ci", target_is_directory=True)
             for name, source in {
                 "git": '''#!/bin/sh
+while [ "$1" = -c ]; do shift 2; done
 case "$*" in
     "rev-parse --show-toplevel") echo "$FAKE_ROOT" ;;
     "rev-parse HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
-    "submodule update --init --depth 1 ghostty ghostty-next") mkdir ghostty ghostty-next ;;
+    "submodule update --init --depth 1 "*)
+        shift 5
+        if [ "$1" = -- ]; then shift; fi
+        for sub in "$@"; do
+            echo "$sub" >> attempts
+            case "$sub:$FAILURE" in
+                ghostty-next:refused) echo "fatal: not our ref" >&2; exit 128 ;;
+                ghostty-next:dropped) echo "fatal: early EOF" >&2; exit 128 ;;
+            esac
+            if [ -z "$FAILURE" ] && [ ! -e "$sub.interrupted" ]; then
+                touch "$sub.interrupted"
+                echo "fatal: early EOF" >&2
+                exit 128
+            fi
+            mkdir -p "$sub"
+        done ;;
     *) exit 1 ;;
 esac
 ''',
@@ -282,13 +309,20 @@ mkdir "$app"
 echo "App path:"
 echo "  $app"
 ''',
-                "python3": '#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_ROOT/args"\nprintf "{}" > "$FAKE_ROOT/output/report.json"\n',
+                "python3": '''#!/bin/sh
+case "$1" in
+    *git_fetch_retry.py) retry="$1"; shift; exec "$REAL_PYTHON" -B "$retry" --backoff 0 "$@" ;;
+esac
+printf "%s\\n" "$@" > "$FAKE_ROOT/args"
+printf "{}" > "$FAKE_ROOT/output/report.json"
+''',
             }.items():
                 path = root / name
                 path.write_text(source)
                 path.chmod(0o755)
             command = ["bash", str(wrapper), f"--app={app}", f"--out={output}"]
-            env = {**os.environ, "FAKE_ROOT": tmp, "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            env = {**os.environ, "FAKE_ROOT": tmp, "REAL_PYTHON": sys.executable, "FAILURE": "",
+                   "PATH": tmp + os.pathsep + os.environ["PATH"]}
             rejected = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(rejected.returncode, 2)
             accepted = subprocess.run(command + ["--app-source-sha=" + "a" * 40, "--vdisplay=120"],
@@ -299,8 +333,20 @@ echo "  $app"
             self.assertEqual(args[args.index("--app-source-sha") + 1], "a" * 40)
             self.assertEqual(args[args.index("--vdisplay") + 1], "120")
             self.assertFalse((root / "ghostty-next").exists())
-            built = subprocess.run(["bash", str(wrapper), f"--out={output}"], env=env, capture_output=True, text=True)
+            attempts = root / "attempts"
+            self.assertFalse(attempts.exists())
+            build = ["bash", str(wrapper), f"--out={output}"]
+            for failure, tries in (("refused", 1), ("dropped", 3)):
+                with self.subTest(failure=failure):
+                    failed = subprocess.run(build, env={**env, "FAILURE": failure}, capture_output=True, text=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertTrue(attempts.is_file(), failed.stderr)
+                    self.assertEqual(attempts.read_text().splitlines(), ["ghostty"] + ["ghostty-next"] * tries)
+                    self.assertFalse((root / "cmux DEV windowserver887.app").exists())
+                    attempts.write_text("")
+            built = subprocess.run(build, env=env, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
+            self.assertEqual(attempts.read_text().splitlines(), ["ghostty", "ghostty", "ghostty-next", "ghostty-next"])
             args = (root / "args").read_text().splitlines()
             self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
             self.assertEqual(args[args.index("--vdisplay") + 1], "0")
@@ -468,6 +514,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     opts=SimpleNamespace(launch="open", chat_agent="mock", prefill=0, sample=False,
                                          samples=1, interval=0.01, json=None),
                     foreground_activation=lambda: {}, rpc=rpc, wait=lambda fn, *a, **k: fn(),
+                    focus_agent_composer=lambda pane: ({}, {"app_active": True}),
                     draw_on_input_frames=lambda: None, launch_switch_once=lambda: (True, None),
                     cpu_seconds=cpu_seconds, time=Mock(monotonic=Mock(side_effect=range(100)),
                                                        time=Mock(return_value=1.0)),
