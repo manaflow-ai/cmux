@@ -5,10 +5,8 @@ import Testing
 /// Settings titles resolve in this package's catalog. Before, a literal title looked in the app's main
 /// bundle, which has no catalog, so a German phone read "General", "Devices", "Search Settings".
 @Suite struct SettingsLocalizedTests {
-    private func german(_ title: LocalizedStringResource) -> String {
-        var resource = title
-        resource.locale = Locale(identifier: "de")
-        return resource.settingsText
+    private func german(_ title: String.LocalizationValue) -> String {
+        title.settingsText(locale: Locale(identifier: "de"))
     }
 
     @Test func rootTitlesReadInThePhonesLanguage() {

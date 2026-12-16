@@ -22,7 +22,7 @@ extension View {
         }
     }
 
-    func settingsPage(_ title: LocalizedStringResource) -> some View {
+    func settingsPage(_ title: String.LocalizationValue) -> some View {
         listStyle(.insetGrouped)
             // Bold section titles in the label color, as the pages' only structure now that rows carry no
             // icons (Rex's pages: a title over each card, the descriptions inside the rows).
