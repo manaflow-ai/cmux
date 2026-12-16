@@ -249,7 +249,8 @@ impl Daemon {
         let mut command = std::process::Command::new(&self.exe);
         daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
         command
-            .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log", "warn"])
+            .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log"])
+            .arg(std::env::var("PROBE_DAEMON_LOG").unwrap_or_else(|_| "warn".into()))
             .args(extra)
             .env("ACPMUX_HOME", &self.home)
             .env("ACPMUX_SOCKET", &self.socket)
