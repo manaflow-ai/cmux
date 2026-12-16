@@ -2845,6 +2845,17 @@ class GitHub:
     def branch_head(self, branch: str) -> str:
         return str(((self.request("GET", f"/branches/{branch}") or {}).get("commit") or {}).get("sha") or "")
 
+    def newer_dispatch_runs(self, path: str, run_id: int, branch: str) -> list[Mapping[str, Any]]:
+        """`path`'s workflow_dispatch runs on `branch` newer than `run_id` and not cancelled (one request): the
+        candidates for a run that shares the concurrency group of a dispatch run a re-run would join
+        (dispatch_group_rivals())."""
+        workflow = path.rsplit("/", 1)[-1]
+        data = self.request("GET", f"/actions/workflows/{workflow}/runs?branch={urllib.parse.quote(branch, safe='')}"
+                                   "&event=workflow_dispatch&per_page=30")
+        return [run for run in (data or {}).get("workflow_runs") or []
+                if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
+                and run.get("event") == "workflow_dispatch" and run.get("conclusion") != "cancelled"]
+
     def branch_exists(self, branch: str) -> bool:
         """Whether the run's ref still exists as a branch or a tag (a dispatch on a tag names the tag as its
         head_branch). False only when both answer 404; other errors raise, so read() retries them."""
@@ -6064,6 +6075,47 @@ def rerun_placement_plan(text: str | None, path: str, jobs: Sequence[Mapping[str
     return plan
 
 
+# cmux-next.yml's concurrency group of a tip Swift suite dispatch is its sha (`cmux-next-tip-swift-{sha}`, no cancel in
+# progress): only a run at the same sha shares it. Any other dispatch run shares its ref's group.
+TIP_SWIFT_SUITE_TITLE = "cmux-next tip Swift suite"
+
+
+def dispatch_group_rivals(run: Mapping[str, Any], newer: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The runs of `newer` (GitHub.newer_dispatch_runs()) that share `run`'s concurrency group, oldest first: a re-run
+    of `run` would join that group and cancel or queue behind them."""
+    per_sha = str(run.get("display_title") or "").startswith(TIP_SWIFT_SUITE_TITLE)
+    rivals = []
+    for other in newer:
+        if per_sha:
+            same = (str(other.get("display_title") or "").startswith(TIP_SWIFT_SUITE_TITLE)
+                    and other.get("head_sha") == run.get("head_sha"))
+        else:
+            same = other.get("head_branch") == run.get("head_branch")
+        if same:
+            rivals.append(other)
+    return sorted(rivals, key=lambda other: int(other.get("id") or 0))
+
+
+def dispatch_superseded(api: GitHub, run: Mapping[str, Any], path: str, *,
+                        sleep: Callable[[float], None], log: Callable[[str], None]) -> str:
+    """Why a workflow_dispatch run (no pull request, so no head to check) must not be re-run, or "" when it may: its
+    head is still the tip of its branch (read live), or no newer run shares its concurrency group. A dispatch run
+    names the newer run it would collide with."""
+    branch, head = str(run.get("head_branch") or ""), str(run.get("head_sha") or "")
+    if not branch or not head:
+        return f"run {run.get('id')} names no branch or head"
+    tip = read(lambda: api.branch_head(branch), sleep, log)
+    if tip == head:
+        return ""
+    rivals = dispatch_group_rivals(run, read(lambda: api.newer_dispatch_runs(path, int(run.get("id") or 0), branch),
+                                             sleep, log) or [])
+    if rivals:
+        other = rivals[0]
+        return (f"run {other.get('id')} ({other.get('display_title') or other.get('name')}, {other.get('status')}) "
+                f"is newer in the same concurrency group, and {branch} has moved on from {head[:12]} to {str(tip)[:12]}")
+    return ""
+
+
 def rerun_named(api: GitHub, run_id: int, repository: str, *, now: Callable[[], dt.datetime],
                 sleep: Callable[[float], None], log: Callable[[str], None], side_label: str = "") -> str:
     """The rerun input (ci-owned-pool-rescue.yml `rerun: 1` with `run_id`): re-run a named run's failed and cancelled
@@ -6095,13 +6147,16 @@ def rerun_named(api: GitHub, run_id: int, repository: str, *, now: Callable[[], 
     following = attempt + 1
     head = str(run.get("head_sha") or "")
     pulls = [int(pr["number"]) for pr in run.get("pull_requests") or [] if isinstance(pr, Mapping) and pr.get("number")]
-    if not pulls:
-        # Only a pull request's run has a head to check: a re-run of an older push or dispatch would join its
+    if not pulls and run.get("event") != "workflow_dispatch":
+        # Only a pull request's or a dispatch's run has a head to check: a re-run of an older push would join its
         # concurrency group and cancel a newer run there.
         return f"not re-run: run {run_id} names no pull request, so whether its head is current cannot be checked"
 
     def head_moved() -> str:
         # A re-run of a superseded head would join its concurrency group and cancel the newer head's run.
+        if not pulls:
+            # A dispatch has no pull request: its head is the branch tip, else no newer run may share its group.
+            return dispatch_superseded(api, run, path, sleep=sleep, log=log)
         for number in pulls:
             pull = read(lambda: api.pull(number), sleep, log) or {}
             if pull.get("state") != "open" or str((pull.get("head") or {}).get("sha") or "") != head:
