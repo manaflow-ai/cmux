@@ -19,6 +19,10 @@ use serde::{Deserialize, Serialize};
 const LOCK: &str = ".pass.lock";
 // No `.json` extension: `Store::list` reads every `*.json` as a manifest.
 const STAMP: &str = ".pass-stamp";
+/// An idle pass (freed nothing) leaves the machine this many times its own length before the next.
+const IDLE_PASS_FACTOR: u64 = 4;
+/// ... but never past this (the longest base spacing, 6 hours, is not shortened by it).
+const IDLE_PASS_SPACING_MAX_MS: u64 = 60 * 60 * 1000;
 
 /// When the machine's last recorded pass ran.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,11 +31,27 @@ pub struct Stamp {
     pub started_ms: u64,
     #[serde(default)]
     pub finished_ms: Option<u64>,
+    /// Bytes the pass freed, when it recorded them (`Claim::finish_freed`).
+    #[serde(default)]
+    pub freed: Option<u64>,
 }
 
 impl Stamp {
     fn last_ms(&self) -> u64 {
         self.started_ms.max(self.finished_ms.unwrap_or(0))
+    }
+
+    /// The spacing the next automatic pass waits. A pass that ran and freed nothing is
+    /// not repeated sooner than IDLE_PASS_FACTOR of its own length: a machine over its disk
+    /// budget with plenty of space free otherwise re-scanned every worktree (git status over
+    /// each) back to back, a pass that freed nothing each time.
+    fn spacing(&self, spacing: u64) -> u64 {
+        match (self.finished_ms, self.freed) {
+            (Some(end), Some(0)) => spacing
+                .max(end.saturating_sub(self.started_ms).saturating_mul(IDLE_PASS_FACTOR))
+                .min(IDLE_PASS_SPACING_MAX_MS),
+            _ => spacing,
+        }
     }
 }
 
@@ -68,9 +88,17 @@ impl Claim {
     /// Records the end of a recorded pass; the lock goes with `self`. The
     /// error of a stamp that could not be written, at the start or now.
     pub fn finish(self, now_ms: u64) -> Result<(), String> {
+        self.finish_freed(now_ms, None)
+    }
+
+    /// [`Claim::finish`] with the bytes the pass freed: `Some(0)` backs the next automatic
+    /// pass off to a multiple of this one's length.
+    pub fn finish_freed(self, now_ms: u64, freed: Option<u64>) -> Result<(), String> {
         let Some(path) = &self.stamp else { return Ok(()) };
-        let end =
-            write_stamp(path, Stamp { started_ms: self.started_ms, finished_ms: Some(now_ms) });
+        let end = write_stamp(
+            path,
+            Stamp { started_ms: self.started_ms, finished_ms: Some(now_ms), freed },
+        );
         match self.stamp_error.as_ref() {
             Some(error) => Err(error.clone()),
             None => end,
@@ -123,14 +151,14 @@ fn claim_on(
         // A stamp from the future (the clock was ahead) does not hold
         // cleanup back on every daemon until the clock gets there.
         && stamp.last_ms() <= now_ms
-        && now_ms - stamp.last_ms() < spacing
+        && now_ms - stamp.last_ms() < stamp.spacing(spacing)
     {
         return Err(Refused::NotDue);
     }
     let stamp = record.then(|| dir.join(STAMP));
-    let stamp_error = stamp
-        .as_deref()
-        .and_then(|path| write_stamp(path, Stamp { started_ms: now_ms, finished_ms: None }).err());
+    let stamp_error = stamp.as_deref().and_then(|path| {
+        write_stamp(path, Stamp { started_ms: now_ms, finished_ms: None, freed: None }).err()
+    });
     Ok(Claim { _lock: lock, stamp, started_ms: now_ms, stamp_error })
 }
 

@@ -31,7 +31,7 @@ fn a_second_daemon_waits_while_one_runs_a_pass() {
 fn the_next_automatic_pass_waits_a_spacing_after_the_last_ended() {
     let dir = folder("spacing");
     claim(&dir, 0, Some(HOUR), true).expect("first pass").finish(2 * HOUR).unwrap();
-    assert_eq!(last(&dir), Some(Stamp { started_ms: 0, finished_ms: Some(2 * HOUR) }));
+    assert_eq!(last(&dir), Some(Stamp { started_ms: 0, finished_ms: Some(2 * HOUR), freed: None }));
     // A daemon that starts (or wakes) an hour after the start, but before
     // an hour after the end, does not scan again.
     assert_eq!(claim(&dir, 2 * HOUR + HOUR / 2, Some(HOUR), true).unwrap_err(), Refused::NotDue);
@@ -78,4 +78,31 @@ fn a_pass_not_due_leaves_the_lock_free_while_a_forked_child_keeps_its_descriptor
     assert_eq!(not_due.unwrap_err(), Refused::NotDue);
     assert!(asked.is_ok(), "a pass that was not due left the pass lock held");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_pass_that_freed_nothing_backs_the_next_off_to_a_multiple_of_its_length() {
+    let dir = folder("idle");
+    let minute = 60 * 1000;
+    // A 13 minute pass that freed nothing, spacing 10 minutes: not again for 4 x 13 min.
+    claim(&dir, 0, Some(10 * minute), true)
+        .expect("first pass")
+        .finish_freed(13 * minute, Some(0))
+        .unwrap();
+    assert_eq!(
+        claim(&dir, 13 * minute + 30 * minute, Some(10 * minute), true).unwrap_err(),
+        Refused::NotDue
+    );
+    assert!(claim(&dir, 13 * minute + 53 * minute, Some(10 * minute), true).is_ok());
+}
+
+#[test]
+fn a_pass_that_freed_something_keeps_the_plain_spacing() {
+    let dir = folder("useful");
+    let minute = 60 * 1000;
+    claim(&dir, 0, Some(10 * minute), true)
+        .expect("first pass")
+        .finish_freed(13 * minute, Some(5))
+        .unwrap();
+    assert!(claim(&dir, 13 * minute + 10 * minute, Some(10 * minute), true).is_ok());
 }
