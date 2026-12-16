@@ -155,7 +155,7 @@ struct TabCard<Content: View>: View {
                 .background { CardShadow(radius: radius) }
                 .opacity(contentHidden ? 0 : 1)
             HStack(spacing: 6) {
-                Image(systemName: systemImage).font(.system(size: 14))
+                Image(tabsSymbol: systemImage).font(.system(size: 14))
                     .foregroundStyle(theme.colors.secondaryLabel)
                 Text(title)
                     .font(.system(size: 15, weight: .semibold))
@@ -755,7 +755,11 @@ struct TabOverview<Source: TabsDataSource>: View {
             if options.count > 1 {
                 Menu {
                     ForEach(options) { option in
-                        Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
+                        // `Image(tabsSymbol:)`: the app's own symbols (the agent's mark, Claude's and
+                        // Codex's logos) too, which `systemImage:` does not load.
+                        Button { onNewTab(option) } label: {
+                            Label { Text(option.title) } icon: { Image(tabsSymbol: option.systemImage) }
+                        }
                     }
                 } label: {
                     plusGlyph
@@ -813,7 +817,7 @@ struct PinnedCard: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: systemImage).font(.system(size: 15)).foregroundStyle(.white.opacity(0.6))
+            Image(tabsSymbol: systemImage).font(.system(size: 15)).foregroundStyle(.white.opacity(0.6))
             Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
             Spacer(minLength: 4)
             ZStack {

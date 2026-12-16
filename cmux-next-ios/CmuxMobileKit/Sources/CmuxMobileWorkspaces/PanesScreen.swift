@@ -206,7 +206,7 @@ struct PanesScreen: View {
             dismiss()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.symbol(tab.kind))
+                Image(symbol: (tab.kind == .agent || tab.kind == .terminal ? WorkspaceTab.agentMark(tab.harness) : nil) ?? Self.symbol(tab.kind))
                     .frame(width: 24)
                     .foregroundStyle(theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {
