@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1529,
+    "entries": 1528,
     "shortcuts": 211
   },
   "sections": [
@@ -2190,7 +2190,7 @@
         {
           "id": "equalizeSplits",
           "title": "Equalize Splits",
-          "shortcut": "⌃⌘=",
+          "shortcut": "⌃⇧⌘=",
           "command": "cmux pane equalize-splits"
         },
         {
@@ -8502,7 +8502,7 @@
         {
           "id": "appearance.uiScale.increase",
           "title": "Increase App Zoom",
-          "shortcut": "⌃⇧⌘=",
+          "shortcut": "⌃⌥⌘=",
           "command": null
         },
         {

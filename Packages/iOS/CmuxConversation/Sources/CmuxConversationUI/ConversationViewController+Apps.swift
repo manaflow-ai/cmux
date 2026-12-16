@@ -412,24 +412,10 @@ extension ConversationViewController {
             let message = model.message
             viewer.onReply = { [weak self] in self?.enterReplyMode(for: message) }
         }
-        if viewer.usesSystemZoom, #available(iOS 18.0, *) {
-            // iOS 27 Messages: UIKit's zoom transition, the whole viewer a
-            // rounded card that grows out of the bubble, drags down and
-            // shrinks back into it, the bubble's photo aligned to the photo.
-            let options = UIViewController.Transition.ZoomOptions()
-            options.interactiveDismissShouldBegin = { [weak viewer] _ in
-                MainActor.assumeIsolated { viewer?.allowsInteractiveDismiss ?? true }
-            }
-            options.alignmentRectProvider = { [weak viewer] _ in
-                MainActor.assumeIsolated { viewer?.photoAlignmentRect }
-            }
-            let sourceView = source.view
-            viewer.preferredTransition = .zoom(options: options) { [weak sourceView] _ in sourceView }
-            viewer.modalPresentationStyle = .fullScreen
-            photoTransition = nil
-            present(viewer, animated: true)
-            return
-        }
+        // One flight on every iOS: the photo alone leaves its bubble and
+        // returns to it over the transcript. UIKit's zoom transition (used on
+        // iOS 27 until 2026-12-15) moves the whole viewer page instead, which
+        // came back as a gray rectangle around the photo.
         let transition = ConversationPhotoZoomTransition(source: source)
         photoTransition = transition
         viewer.hidesSource = { [weak sourceView = source.view] hidden in sourceView?.alpha = hidden ? 0 : 1 }

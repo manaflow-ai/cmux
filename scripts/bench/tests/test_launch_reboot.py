@@ -74,6 +74,25 @@ class LaunchRebootTests(unittest.TestCase):
             with self.assertRaises(BenchError):
                 self.ingest(log)
 
+    def test_launch_before_missing_failure_line_is_not_a_sample(self):
+        prefix = "LB-LAUNCH arm=noread reboot=4 main_start=120.2 "
+        for field in ("", "null", "-1", "nan", "inf", "broken", '"420'):
+            with self.subTest(field=field), self.assertRaises(BenchError):
+                self.ingest(prefix + ("window_on_screen=" + field if field else ""))
+        with self.assertRaisesRegex(BenchError, "window_on_screen"):
+            self.ingest(report_line(REPORT) + LAUNCH + prefix + "window_on_screen=null\n")
+
+    def test_only_settle_comparisons_depend_on_the_usability_mark(self):
+        for fields, source in (("900.3 settle_by=window_usable", "window_usable"),
+                               ("6420.7 settle_by=window+6s", "window+6s"),
+                               ("900.3", "unknown")):
+            with self.subTest(source=source):
+                rows = self.ingest(f"LB-LAUNCH arm=noread reboot=4 window_on_screen=420.7 settle={fields}\n")
+                metrics = {row["metric"]: row for row in rows}
+                labels = {"arm": "noread", "reboot": "4"}
+                self.assertEqual(metrics["window_on_screen"]["labels"], labels)
+                self.assertEqual(metrics["settle"]["labels"], {**labels, "settle_by": source})
+
 
 if __name__ == '__main__':
     unittest.main()
