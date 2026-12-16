@@ -243,6 +243,15 @@ pub fn should_ask(authorization: Option<isize>) -> bool {
     authorization == Some(AUTHORIZATION_NOT_DETERMINED)
 }
 
+/// Whether a paired device with this Apple model id may be an iPhone: an `iPhone…` id, or none
+/// known. The helper listens only for these, never a paired keyboard or headphones.
+pub fn may_be_phone(model: Option<&str>) -> bool {
+    match model {
+        None | Some("") => true,
+        Some(model) => model.starts_with("iPhone"),
+    }
+}
+
 /// Why a report was not written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WriteError {

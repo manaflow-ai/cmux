@@ -124,8 +124,9 @@ struct State {
     manager: Option<Obj>,
     /// The public central manager that asked macOS for Bluetooth, kept while the prompt is up.
     asker: Option<Obj>,
-    /// The phone being connected, kept alive while its channels open.
-    _peer: Option<Obj>,
+    /// Every phone this side dialed or listens for, kept alive so CoreBluetooth hands it the
+    /// channels the phone opens (a peer it no longer holds gets "No known channel").
+    peers: Vec<Obj>,
     control: Option<Obj>,
     interrupt: Option<Obj>,
     /// The interrupt channel's socket, written from the worker thread.
@@ -350,7 +351,109 @@ fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
             let _: () = msg_send![peer, setDisconnectL2CAPCallback: &*closed];
         }
     }
-    lock(state)._peer = retain((peer as *const AnyObject).cast_mut());
+    let mut guard = lock(state);
+    if !guard.peers.iter().any(|held| std::ptr::eq(&*held.0, peer)) {
+        if let Some(peer) = retain((peer as *const AnyObject).cast_mut()) {
+            guard.peers.push(peer);
+        }
+    }
+}
+
+/// Knows every paired iPhone before it connects, so a phone that connects on its own (the person
+/// taps this Mac in its Bluetooth settings) has its channels taken instead of closed ("No known
+/// channel on <peer> with psm 17": 2026-12-15, a peer CoreBluetooth was never asked about has no
+/// address on this side). The list comes from the manager with an options dictionary (with nil it
+/// never reaches bluetoothd), else from the pairing agent; each phone is then retrieved by address,
+/// which bluetoothd answers. Only iPhones or peers of unknown model ([`may_be_phone`]). Runs on the
+/// queue; returns how many.
+fn listen_for_paired_phones(manager: &AnyObject, state: &Arc<Mutex<State>>) -> usize {
+    let mut paired = Vec::new();
+    if responds(manager, objc2::sel!(retrievePairedPeersWithOptions:)) {
+        if let Some(options) = empty_dictionary() {
+            // SAFETY: -retrievePairedPeersWithOptions: takes a dictionary and answers an NSArray.
+            let list: Option<Retained<AnyObject>> =
+                unsafe { msg_send![manager, retrievePairedPeersWithOptions: &*options] };
+            paired = array_items(list.as_deref());
+        }
+    }
+    if paired.is_empty() && responds(manager, objc2::sel!(sharedPairingAgent)) {
+        // SAFETY: -sharedPairingAgent answers the manager's CBClassicPairingAgent (or nil), whose
+        // -retrievePairedPeers answers an NSArray.
+        let agent: Option<Retained<AnyObject>> = unsafe { msg_send![manager, sharedPairingAgent] };
+        if let Some(agent) = agent.filter(|agent| responds(agent, objc2::sel!(retrievePairedPeers)))
+        {
+            // SAFETY: as above.
+            let list: Option<Retained<AnyObject>> =
+                unsafe { msg_send![&*agent, retrievePairedPeers] };
+            paired = array_items(list.as_deref());
+        }
+    }
+    let mut count = 0;
+    for candidate in paired {
+        if !may_be_phone(model_of(&candidate).as_deref()) {
+            continue;
+        }
+        let Some(address) = address_of(&candidate) else { continue };
+        let mut peer = candidate;
+        if responds(manager, objc2::sel!(retrievePeerWithAddress:)) {
+            if let Some(text) = ns_string(&address) {
+                // SAFETY: -retrievePeerWithAddress: takes an NSString and answers a CBClassicPeer or nil.
+                let found: Option<Retained<AnyObject>> =
+                    unsafe { msg_send![manager, retrievePeerWithAddress: &*text] };
+                if let Some(found) = found {
+                    peer = found;
+                }
+            }
+        }
+        attach(&peer, state);
+        count += 1;
+    }
+    count
+}
+
+/// An NSArray's objects.
+fn array_items(array: Option<&AnyObject>) -> Vec<Retained<AnyObject>> {
+    let Some(array) = array else { return Vec::new() };
+    if !responds(array, objc2::sel!(count)) || !responds(array, objc2::sel!(objectAtIndex:)) {
+        return Vec::new();
+    }
+    // SAFETY: NSArray's -count is an NSUInteger and -objectAtIndex: answers the object at an index
+    // below it.
+    let count: usize = unsafe { msg_send![array, count] };
+    (0..count)
+        // SAFETY: as above.
+        .filter_map(|index| unsafe { msg_send![array, objectAtIndex: index] })
+        .collect()
+}
+
+/// An NSString as text (nil or not a string: None).
+fn ns_text(value: Option<Retained<AnyObject>>) -> Option<String> {
+    let value = value?;
+    if !responds(&value, objc2::sel!(UTF8String)) {
+        return None;
+    }
+    // SAFETY: -[NSString UTF8String] answers a NUL-terminated buffer alive while the string is.
+    let text: *const c_char = unsafe { msg_send![&*value, UTF8String] };
+    // SAFETY: as above.
+    (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
+}
+
+/// A paired peer's Apple model id (`iPhone17,4`), when CoreBluetooth knows it.
+fn model_of(peer: &AnyObject) -> Option<String> {
+    if !responds(peer, objc2::sel!(appleModelIdentifier)) {
+        return None;
+    }
+    // SAFETY: CBClassicPeer's -appleModelIdentifier answers an NSString or nil.
+    ns_text(unsafe { msg_send![peer, appleModelIdentifier] })
+}
+
+/// A peer's Bluetooth address (`14:35:B7:C4:C6:C0`), when it has one.
+fn address_of(peer: &AnyObject) -> Option<String> {
+    if !responds(peer, objc2::sel!(addressString)) {
+        return None;
+    }
+    // SAFETY: CBClassicPeer's -addressString answers an NSString or nil.
+    ns_text(unsafe { msg_send![peer, addressString] }).filter(|address| !address.is_empty())
 }
 
 /// Opens control, then interrupt (HID profile order). Runs on the queue.
@@ -428,7 +531,7 @@ impl Backend for MacBluetooth {
         self.queue
             .sync(move || {
                 let guard = lock(&state);
-                let Some(manager) = guard.manager.as_ref() else {
+                let Some(manager) = guard.manager.as_ref().map(|held| Obj(held.0.clone())) else {
                     return Err(StartError::Unavailable);
                 };
                 let manager: &AnyObject = &manager.0;
@@ -455,6 +558,11 @@ impl Backend for MacBluetooth {
                         let _: () = msg_send![manager, setBTConnectable: Bool::YES];
                     }
                 }
+                drop(guard);
+                let listening = listen_for_paired_phones(manager, &state);
+                eprintln!(
+                    "cmux iphone use: HID record published, handle {handle}; listening for {listening} paired phone(s)"
+                );
                 Ok(())
             })
             .unwrap_or(Err(StartError::Unavailable))

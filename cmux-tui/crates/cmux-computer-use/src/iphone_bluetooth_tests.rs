@@ -293,3 +293,18 @@ fn bluetooth_not_yet_allowed_is_the_permission_step_and_is_asked_once() {
         assert!(!should_ask(settled), "{settled:?}");
     }
 }
+
+/// 2026-12-15: the 16 Plus tapped the Mac in its Bluetooth settings and got "Connection
+/// Unsuccessful": the helper never listed the paired phones, so bluetoothd's inbound HID channels
+/// found no known peer. It now listens for every paired iPhone (or device of unknown model), and
+/// only those.
+#[test]
+fn only_phones_are_listened_for() {
+    assert!(may_be_phone(Some("iPhone17,4")));
+    assert!(may_be_phone(Some("iPhone19,4")));
+    assert!(may_be_phone(None));
+    assert!(may_be_phone(Some("")));
+    assert!(!may_be_phone(Some("Device1,8194")));
+    assert!(!may_be_phone(Some("MacBookPro18,2")));
+    assert!(!may_be_phone(Some("iPad16,3")));
+}
