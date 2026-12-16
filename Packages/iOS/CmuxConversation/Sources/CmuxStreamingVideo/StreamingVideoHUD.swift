@@ -44,6 +44,11 @@ public final class StreamingVideoHUD: UILabel {
         if window == nil { timer?.invalidate(); timer = nil }
     }
 
+    private static func localBytes(_ url: URL) -> Int64 {
+        guard url.isFileURL else { return -1 }
+        return ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1
+    }
+
     private func refresh() {
         guard let player, let url else { return }
         let mode = StreamingVideo.isStream(url) ? "stream" : "whole"
@@ -57,13 +62,15 @@ public final class StreamingVideoHUD: UILabel {
         let buffered = StreamingVideoBuffer.fractions(of: player.currentItem).last.map { String(format: "%.0f%%", $0.upperBound * 100) } ?? "0%"
         let failed = player.currentItem?.status == .failed ? " failed" : ""
         Task { @MainActor [weak self] in
-            let held = await StreamingVideo.stats(for: url).map {
+            let stats = await StreamingVideo.stats(for: url)
+            let fileBytes = stats?.byteCount ?? Self.localBytes(url)
+            let held = stats.map {
                 String(format: "%.1f/%.1f MB", Double($0.heldBytes) / 1e6, Double($0.byteCount) / 1e6)
-            } ?? "local file"
+            } ?? String(format: "local file %.1f MB", Double(fileBytes) / 1e6)
             guard let self else { return }
             let line = "\(mode) · first frame \(first) · \(held) · loaded to \(buffered) · \(state)\(failed)"
             self.text = " " + line + " "
-            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state)\(failed)"
+            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed)"
             self.sizeToFit()
             self.superview?.setNeedsLayout()
         }

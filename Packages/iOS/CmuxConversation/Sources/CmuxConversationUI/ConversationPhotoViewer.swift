@@ -276,6 +276,11 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         scrubber.maximumTrackTintColor = .clear
         bufferedTrack.isUserInteractionEnabled = false
         bufferedTrack.accessibilityIdentifier = "conversation.video.buffered"
+        #if DEBUG
+        // A plain view is not in the UI test's tree; the streaming runs read the arrived spans.
+        // VoiceOver keeps AVKit's behaviour (no buffered element) everywhere else.
+        bufferedTrack.isAccessibilityElement = StreamingVideoHUD.isEnabled
+        #endif
         scrubberBar.addSubview(bufferedTrack)
         scrubber.setThumbImage(UIImage(), for: .normal)
         scrubber.accessibilityLabel = ConversationVideoStrings.position

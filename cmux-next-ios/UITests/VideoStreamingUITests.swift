@@ -5,9 +5,10 @@ import XCTest
 /// as the user watches like YouTube, and the native player's buffered-progress bar shows bytes
 /// arriving").
 ///
-/// Every scene runs on the demo Mac (`-cmux-mobile-video-stream-demo`): a 40 s, 30 MB recording
-/// (and a 3 s clip) served over a 4 Mbit/s link (`cmux-mobile-video-kbps`), so a whole read and a
-/// stream pay the same bytes per second. The HUD (`-cmux-mobile-video-hud`) says how each video
+/// Every scene runs on the demo Mac (`-cmux-mobile-video-stream-demo`): a 40 s recording of up to
+/// 10 Mbit/s (tens of MB; the HUD's `bytes=` says how many) and a 3 s clip, served over a 16 Mbit/s
+/// link (`cmux-mobile-video-kbps`), faster than the video plays, as a home or office link is. A
+/// whole read and a stream pay the same bytes per second. The HUD (`-cmux-mobile-video-hud`) says how each video
 /// plays (`mode=stream|whole`) and how long from the tap to its first frame; each run prints
 /// `VIDEOSTREAM <step> wall=<time>` lines and `VIDEOSTREAM-RESULT` lines the report reads.
 ///
@@ -63,7 +64,7 @@ final class VideoStreamingUITests: XCTestCase {
 
     @MainActor
     func testChiefStreamWaitsOutALinkDrop() throws {
-        // The link drops once 6 MB went (the first 12 s or so of the recording) and comes back after 5 s.
+        // The link drops once 6 MB went (during the first seconds of buffering) and comes back after 5 s.
         let app = launchChief(["-cmux-mobile-video-drop-at-bytes", "6000000", "-cmux-mobile-video-drop-seconds", "5"])
         defer { app.terminate() }
         let row = try videoRow(app, length: "0:40")
@@ -184,7 +185,7 @@ final class VideoStreamingUITests: XCTestCase {
         return element.exists && element.isHittable
     }
 
-    static let demoArguments = ["-cmux-mobile-video-stream-demo", "-cmux-mobile-video-hud", "-cmux-mobile-video-kbps", "4000"]
+    static let demoArguments = ["-cmux-mobile-video-stream-demo", "-cmux-mobile-video-hud", "-cmux-mobile-video-kbps", "16000"]
 
     @MainActor
     private func launchChief(_ extra: [String]) -> XCUIApplication {
@@ -204,7 +205,7 @@ final class VideoStreamingUITests: XCTestCase {
         var args: [Any] = ["Video, \(length)"]
         if let messageID { format += " AND identifier == %@"; args.append("conversation.message.\(messageID)") }
         let row = app.cells.matching(NSPredicate(format: format, argumentArray: args)).firstMatch
-        // The demo writes its 30 MB recording on first launch (about 10 s on a simulator).
+        // The demo writes its recording on first launch (tens of seconds on a simulator).
         try require(row.waitForExistence(timeout: 120), "the \(length) video's row", app)
         pause(1.0)
         return row
