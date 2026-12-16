@@ -30,6 +30,15 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
@@ -313,11 +322,11 @@ def main() -> int:
         screens = subprocess.run([cli, "app", "mac-screens", "--json"], env=cli_env, capture_output=True, text=True,
                                  timeout=30)
         report["window"] = {"mode": mode, "zoom": zoom, "frames": window_frames(screens.stdout)}
-        print(result_line(report, selected, movie.name), flush=True)
+        safe_print(result_line(report, selected, movie.name), flush=True)
         status = 0 if replay.returncode == 0 and isinstance(report, dict) and report.get("ok") is True else 1
     except Exception as error:
         reason = str(error) if type(error) is RuntimeError else f"{type(error).__name__}: {str(error)[:200]}"
-        print(result_line({"ok": False, "error": reason}, selected, ""), flush=True)
+        safe_print(result_line({"ok": False, "error": reason}, selected, ""), flush=True)
     finally:
         cleanup_ok = True
         if owned_pid and cli and cli_env:

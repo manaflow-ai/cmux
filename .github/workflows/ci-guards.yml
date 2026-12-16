@@ -2685,6 +2685,7 @@ jobs:
           python3 tests/test_nightly_next_artifact_check.py || status=1
           python3 tests/test_nightly_next_rollback_drill.py || status=1
           python3 tests/test_one_agent_cursor.py || status=1
+          python3 tests/test_python_guard_logs_survive_closed_pipe.py || status=1
           python3 tests/test_report_debug_labs_keys.py || status=1
           python3 tests/test_scroll_measurement_metrics.py || status=1
           python3 tests/test_side_instance_protected_root.py || status=1

@@ -1266,8 +1266,7 @@ reason = "Red at feat-cmux-next b8a52340 (a push run's cancel assertion); wire i
 
 [[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
-lane = "manual"
-reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_python_guard_logs_survive_closed_pipe.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_python_http_server_no_lookup.py"

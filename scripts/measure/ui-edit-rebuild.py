@@ -20,6 +20,15 @@ The edits are taken back with git checkout when the run ends; a run refuses to s
 The log prints UI-EDIT-REBUILD-ROW {json} per build and UI-EDIT-REBUILD {json} at the end; report.json in --out.
 """
 import argparse, json, os, re, shutil, signal, subprocess, sys, time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 PKG = "Packages/macOS/CmuxNext/Sources"
@@ -122,7 +131,7 @@ def build(exe, work, scheme, label):
     seconds = round(time.monotonic() - start, 1)
     text = open(log_path, errors="replace").read()
     if rc != 0:
-        print("\n".join(l for l in text.splitlines() if "error:" in l)[:4000], file=sys.stderr)
+        safe_print("\n".join(l for l in text.splitlines() if "error:" in l)[:4000], file=sys.stderr)
         raise SystemExit(f"ui-edit-rebuild: build {label} failed (exit {rc}) after {seconds} s; log {log_path}")
     timing = {}
     summary = text.rsplit("Build Timing Summary", 1)[-1] if "Build Timing Summary" in text else ""

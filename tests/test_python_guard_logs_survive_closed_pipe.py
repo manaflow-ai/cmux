@@ -23,9 +23,8 @@ Two detectors:
   statement, so a script's closing `try: ... finally:` that kills is one cleanup path. A three-statement window
   (cmux#41855) missed a log nested under an `if` and longer cleanup paths; this rule has nothing to miss by distance.
 
-Not in CI (tests/test-execution.d/other.toml: manual; no new CI tests, Lawrence 2026-10-23, lifted 2026-11-18): run
-`python3 -I tests/test_python_guard_logs_survive_closed_pipe.py` after adding or changing a script that prints right
-before it stops a process (about 20 s; needs python3 and ps).
+In CI: ci-guards.yml's "Validate the consistency checks a diff selects" step runs it on every pull request (lane
+linux-guard). Run it yourself: `python3 -I tests/test_python_guard_logs_survive_closed_pipe.py` (needs python3 and ps).
 """
 
 from __future__ import annotations
@@ -34,8 +33,10 @@ import ast
 import builtins
 import importlib.util
 import json
+import multiprocessing
 import os
 import plistlib
+import re
 import signal
 import subprocess
 import sys
@@ -43,6 +44,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -110,16 +112,43 @@ def unsafe_logs(tree: ast.Module) -> list[ast.Call]:
     return sorted(found, key=lambda call: (call.lineno, call.col_offset))
 
 
+# A file can hold a hit only if its text has a kill word (each KILL_CALLS name is an identifier kills() matches by
+# name, each KILL_ARGV word a string constant) and a log word (print, or the write of sys.std*.write or os.write).
+# Parsing only those files skips four in five and drops no hit: the rule reads names the text must spell out.
+_KILL_WORD = re.compile(r"\b(?:%s)\b" % "|".join(sorted(KILL_CALLS | KILL_ARGV)))
+_LOG_WORD = re.compile(r"\b(?:print|write)\b")
+
+
+def may_hit(text: str) -> bool:
+    """Whether TEXT could hold a hit: false only when no AST walk of it could find one."""
+    return bool(_KILL_WORD.search(text) and _LOG_WORD.search(text))
+
+
+def _file_hits(path: str, rel: str) -> list[str]:
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        if not may_hit(text):
+            return []
+        tree = ast.parse(text)
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        return []
+    return [f"{rel}:{call.lineno}: {ast.unparse(call)[:120]}" for call in unsafe_logs(tree)]
+
+
 def scan_print_in_cleanup(root: Path = ROOT) -> list[str]:
-    """Each print in a function that stops a process, as path:line: call."""
-    hits = []
-    for path in sorted((root / "scripts").rglob("*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError):
-            continue
-        rel = path.relative_to(root).as_posix()
-        hits.extend(f"{rel}:{call.lineno}: {ast.unparse(call)[:120]}" for call in unsafe_logs(tree))
+    """Each print in a function that stops a process, as path:line: call.
+
+    Files are parsed in forked processes, largest first: parsing scripts/ (over 20 MB of Python) is most of the cost.
+    A fork child has this module loaded however the test was started; where fork is missing the scan runs in turn."""
+    paths = sorted((root / "scripts").rglob("*.py"), key=lambda path: (-path.stat().st_size, path))
+    args = ([str(path) for path in paths], [path.relative_to(root).as_posix() for path in paths])
+    if "fork" in multiprocessing.get_all_start_methods():
+        context = multiprocessing.get_context("fork")
+        with ProcessPoolExecutor(max_workers=min(16, os.cpu_count() or 1), mp_context=context) as pool:
+            found = list(pool.map(_file_hits, *args, chunksize=4))
+    else:
+        found = list(map(_file_hits, *args))
+    hits = [hit for file_hits in found for hit in file_hits]
     return sorted(hits, key=lambda hit: (hit.split(":")[0], int(hit.split(":")[1])))
 
 
@@ -359,6 +388,23 @@ class ScanPrintInCleanup(unittest.TestCase):
             (Path(tmp) / "scripts" / "fixture.py").write_text(source)
             hits = scan_print_in_cleanup(Path(tmp))
         self.assertEqual([int(hit.split(":")[1]) for hit in hits], [2, 7, 12, 21, 24, 28, 51])
+
+    def test_the_word_filter_keeps_every_file_the_rule_could_flag(self) -> None:
+        """may_hit skips a file only when it has no kill word or no log word: every kill and log form passes it."""
+        kill_forms = ["app.terminate()", "os.kill(pid, 9)", "os.killpg(pid, 15)", "server.shutdown()",
+                      "p.send_signal(15)", "signal.pidfd_send_signal(fd, 9)", "p.kill()",
+                      "subprocess.run(['kill', str(pid)])", 'subprocess.run(["pkill", "-f", name])',
+                      "subprocess.run(('killall', name))", "subprocess.run(['sudo', 'shutdown', '-h', 'now'])",
+                      "os.kill \\\n        (pid, 9)", "(os.kill)(pid, 9)", "subprocess.run([r'kill', str(pid)])"]
+        log_forms = ["print('x')", "sys.stderr.write('x')", "sys.stdout.write('x')", "os.write(2, b'x')"]
+        for kill in kill_forms:
+            for log in log_forms:
+                source = f"def cleanup(app, pid, fd, name, server, p):\n    {log}\n    {kill}\n"
+                with self.subTest(kill=kill, log=log):
+                    self.assertEqual(len(unsafe_logs(ast.parse(source))), 1, source)
+                    self.assertTrue(may_hit(source), f"the word filter skipped a file the rule flags:\n{source}")
+        self.assertFalse(may_hit("def stop(app):\n    safe_print('x')\n    app.terminate()\n"))
+        self.assertFalse(may_hit("def hello():\n    print('x')\n"))
 
 
 if __name__ == "__main__":

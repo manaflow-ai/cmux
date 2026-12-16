@@ -47,6 +47,15 @@ from sessions import (Agent, Owned, Terminal, UnplacedTerminal, bundle_commit, p
                       unplaced_survived, wait_path)
 from tag_teardown import TagTeardown  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL_ACTION = "palette.applyUpdateIfAvailable"
@@ -1184,7 +1193,7 @@ def main():
                     "return_delay_s": a.unplaced_return_delay, "settle_s": a.unplaced_settle,
                 }
                 # One line a fleet step's log keeps, whatever the run's status.
-                print("UNPLACED " + json.dumps(result["unplaced_summary"]), flush=True)
+                safe_print("UNPLACED " + json.dumps(result["unplaced_summary"]), flush=True)
                 terminal_ok = terminal_ok and all(unplaced_survived(r) for r in rows_unplaced)
             agent_ok = all(r["harness_alive_after_swap"] and r["same_host"] and r["transcript_prefix_preserved"]
                            and r["gate_released"] and r["turn_results"] == 1 and r["turn_status"] == "completed"

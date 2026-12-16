@@ -61,6 +61,15 @@ import threading
 import time
 import uuid
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "perf-bench"))
@@ -897,14 +906,14 @@ def main():
         if arm == "cmux":
             row["own"] = {p: own_cost(row, p) for p in ("idle", "stream")}
         report["arms"].append(row)
-        print("CPU-DURESS " + json.dumps(row), flush=True)
+        safe_print("CPU-DURESS " + json.dumps(row), flush=True)
         time.sleep(10)  # bench: the Mac settles between arms
     with open(os.path.join(opts.out, "report.json"), "w") as handle:
         json.dump(report, handle, indent=1)
     md = markdown(report)
     with open(os.path.join(opts.out, "REPORT.md"), "w") as handle:
         handle.write(md)
-    print(md)
+    safe_print(md)
     stand.shutdown()
     sys.exit(status)
 

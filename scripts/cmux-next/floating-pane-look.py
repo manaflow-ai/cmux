@@ -45,6 +45,15 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_stable  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--tag", required=True)
@@ -395,7 +404,7 @@ def daemon_only(binary):
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
-    print(f"FLOATING-PANE-LOOK daemon-only {'PASS' if good else 'FAIL'}", flush=True)
+    safe_print(f"FLOATING-PANE-LOOK daemon-only {'PASS' if good else 'FAIL'}", flush=True)
     return 0 if good else 1
 
 

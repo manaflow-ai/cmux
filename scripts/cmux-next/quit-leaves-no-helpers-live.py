@@ -35,6 +35,15 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("dev_build", ROOT / "scripts/dev-build.py")
@@ -95,18 +104,18 @@ def launch(app: str, tag: str, sock: str):
 def run(tag: str, app: str, mode: str, settle: float) -> list:
     sock = f"/tmp/cmux-debug-{tag}.sock"
     proc = launch(app, tag, sock)
-    print(f"[{mode}] launched pid {proc.pid}", flush=True)
+    safe_print(f"[{mode}] launched pid {proc.pid}", flush=True)
     owner = lambda: any("--headless" in p.command for p in tag_processes(tag))  # noqa: E731
     if not wait_for(lambda: os.path.exists(sock) and owner(), 180):
-        print(f"[{mode}] the terminal owner never started", flush=True)
+        safe_print(f"[{mode}] the terminal owner never started", flush=True)
     wait_for(lambda: any("acpmux daemon run" in p.command or "acp daemon run" in p.command
                          for p in tag_processes(tag)), 30)
     before = tag_processes(tag)
-    print(f"[{mode}] {len(before)} process(es) of the tag before the quit", flush=True)
+    safe_print(f"[{mode}] {len(before)} process(es) of the tag before the quit", flush=True)
     if mode == "quit":
-        print(f"[{mode}] {rpc(sock, 'action.run', {'id': 'quit'})}", flush=True)
+        safe_print(f"[{mode}] {rpc(sock, 'action.run', {'id': 'quit'})}", flush=True)
     elif mode == "end-sessions":
-        print(f"[{mode}] {rpc(sock, 'action.run', {'id': 'quitEndSessions'})}", flush=True)
+        safe_print(f"[{mode}] {rpc(sock, 'action.run', {'id': 'quitEndSessions'})}", flush=True)
     elif mode == "sigterm":
         proc.send_signal(signal.SIGTERM)
     else:
@@ -114,14 +123,14 @@ def run(tag: str, app: str, mode: str, settle: float) -> list:
     try:
         proc.wait(timeout=60)
     except subprocess.TimeoutExpired:
-        print(f"[{mode}] the app did not exit in 60s; SIGKILL", flush=True)
+        safe_print(f"[{mode}] the app did not exit in 60s; SIGKILL", flush=True)
         proc.kill()
         proc.wait()
     wait_for(lambda: not tag_processes(tag), settle)
     left = tag_processes(tag)
     for p in left:
-        print(f"[{mode}] LEFT {p.pid} {p.command[:200]}", flush=True)
-    print(f"[{mode}] {'PASS' if not left else 'FAIL'}: {len(left)} process(es) left", flush=True)
+        safe_print(f"[{mode}] LEFT {p.pid} {p.command[:200]}", flush=True)
+    safe_print(f"[{mode}] {'PASS' if not left else 'FAIL'}: {len(left)} process(es) left", flush=True)
     return left
 
 

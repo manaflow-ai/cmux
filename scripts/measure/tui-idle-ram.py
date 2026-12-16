@@ -27,6 +27,15 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROLLUP_KEYS = ("Rss", "Pss", "Pss_Anon", "Pss_File", "Pss_Shmem", "Private_Dirty", "Private_Clean", "Shared_Clean",
                "Anonymous", "Swap")
@@ -211,7 +220,7 @@ def main():
         time.sleep(args.settle)  # sleep-ok: --settle is the measured idle window before the RAM sample
         result.update(sample(proc.pid))
         d = result["daemon"]
-        print("TUI-IDLE " + json.dumps({"label": args.label, "workspaces": args.workspaces,
+        safe_print("TUI-IDLE " + json.dumps({"label": args.label, "workspaces": args.workspaces,
                                         "daemon_rss_mb": round(d.get("Rss", 0) / 1024, 1),
                                         "daemon_pss_mb": round(d.get("Pss", 0) / 1024, 1),
                                         "daemon_pss_anon_mb": round(d.get("Pss_Anon", 0) / 1024, 1),
@@ -221,15 +230,15 @@ def main():
                                         "arena_like_regions": result["maps"]["arena_like_regions"],
                                         "children": len(result["children"]),
                                         "children_pss_mb": round(result["children_pss_kb"] / 1024, 1)}), flush=True)
-        print("TUI-IDLE-THREADS " + json.dumps({"label": args.label, "threads": result["threads"]}), flush=True)
+        safe_print("TUI-IDLE-THREADS " + json.dumps({"label": args.label, "threads": result["threads"]}), flush=True)
         for m in result["maps"]["top_by_pss_kb"]:
-            print(f"TUI-IDLE-MAP {args.label} pss {m['Pss'] / 1024:8.1f} MB rss {m['Rss'] / 1024:8.1f} MB "
-                  f"dirty {m['Private_Dirty'] / 1024:8.1f} MB size {m['Size'] / 1024:9.1f} MB  {m['name']}", flush=True)
+            safe_print(f"TUI-IDLE-MAP {args.label} pss {m['Pss'] / 1024:8.1f} MB rss {m['Rss'] / 1024:8.1f} MB "
+                       f"dirty {m['Private_Dirty'] / 1024:8.1f} MB size {m['Size'] / 1024:9.1f} MB  {m['name']}", flush=True)
         for m in result["maps"]["top_anon_kb"]:
-            print(f"TUI-IDLE-ANON {args.label} rss {m['Rss'] / 1024:8.1f} MB size {m['Size'] / 1024:9.1f} MB "
-                  f"{m['perms']} {m['name']}", flush=True)
+            safe_print(f"TUI-IDLE-ANON {args.label} rss {m['Rss'] / 1024:8.1f} MB size {m['Size'] / 1024:9.1f} MB "
+                       f"{m['perms']} {m['name']}", flush=True)
         for p, k in result["children"].items():
-            print(f"TUI-IDLE-CHILD {args.label} pid {p} pss {k.get('Pss', 0) / 1024:.1f} MB  {k['cmd']}", flush=True)
+            safe_print(f"TUI-IDLE-CHILD {args.label} pid {p} pss {k.get('Pss', 0) / 1024:.1f} MB  {k['cmd']}", flush=True)
     finally:
         try:
             c = Tui(sock, timeout=60)

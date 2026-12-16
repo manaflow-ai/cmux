@@ -28,6 +28,15 @@ sys.path.insert(0, str(NEXT_SCRIPTS))
 import bench_memory as bm
 import bench_relaunch_reconnect as relaunch
 import idle_cost_load as load
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
 FORCED_REVEAL = "agent pane page did not report its first paint in sight; showing it"
@@ -406,7 +415,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
     binary = load.bundled_acpmux(str(bundle))
     local_command = [app.cli_path, "acp"]
     report["acpmux_version"] = fixture_cli([binary], local.env, source, "--version", timeout=15).strip()
-    print(f"workspace-open source={source} build={report['build']} {report['acpmux_version']}", flush=True)
+    safe_print(f"workspace-open source={source} build={report['build']} {report['acpmux_version']}", flush=True)
     with tempfile.TemporaryDirectory(prefix="wsopen-") as scratch:
         peer = load.PeerDaemon(str(bundle), scratch, fixture)
         attempted_connect = False
@@ -445,7 +454,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 focused, _ = focused_workspace(app)
                 probe = next(workspace for workspace in background_workspaces if workspace != focused)
                 select_native_frame(app, probe, (pid, bundle))
-                print("workspace-open native-frame preflight recorded one target workspace commit", flush=True)
+                safe_print("workspace-open native-frame preflight recorded one target workspace commit", flush=True)
                 for local_session, remote_session in sessions:
                     seed_history(local_command, local.env, source, local_session, rows)
                     seed_history(peer_command, peer.env, source, remote_session, rows)
@@ -552,13 +561,13 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
                         if native_frame:
-                            print(f"workspace-open pair={index} route={route} {sample['status']} "
-                                  f"native_commit_ms={sample['native_commit_ms']} app_cpu_ms={sample['app_cpu_ms']}",
-                                  flush=True)
+                            safe_print(f"workspace-open pair={index} route={route} {sample['status']} "
+                                       f"native_commit_ms={sample['native_commit_ms']} app_cpu_ms={sample['app_cpu_ms']}",
+                                       flush=True)
                         else:
-                            print(f"workspace-open pair={index} route={route} {sample['status']} "
-                                  f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
-                                  f"last_mark={sample.get('mark')}", flush=True)
+                            safe_print(f"workspace-open pair={index} route={route} {sample['status']} "
+                                       f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
+                                       f"last_mark={sample.get('mark')}", flush=True)
 
                     if relaunch_app:
                         if sample["status"] != "painted":
@@ -572,9 +581,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                                 diagnostics = list(handoffs.copy())
                                 report["relaunch"] = {"status": "invalid", "reason": str(error),
                                                       "daemon_handoff_log": diagnostics}
-                                print(f"workspace-open relaunch invalid: {error}", flush=True)
+                                safe_print(f"workspace-open relaunch invalid: {error}", flush=True)
                                 for message in diagnostics:
-                                    print(f"workspace-open relaunch daemon: {message}", flush=True)
+                                    safe_print(f"workspace-open relaunch daemon: {message}", flush=True)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
                         advancing = sum(old != new for old, new in zip(earlier, later))

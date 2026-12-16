@@ -33,6 +33,15 @@ import sys
 import tempfile
 import threading
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # (agent, event, timeout seconds as installed, the event's output contract)
 #   "object": stdout must be one JSON object (the command shape prints `{}` only when the helper fails)
@@ -168,13 +177,13 @@ def main(argv: list[str]) -> int:
         elif value:
             helpers.append((key, value))
     if not helpers:
-        print(__doc__, file=sys.stderr)
+        safe_print(__doc__, file=sys.stderr)
         return 2
     n = int(opts["n"])
     wanted = set(filter(None, opts["events"].split(",")))
     events = [e for e in EVENTS if not wanted or f"{e[0]}:{e[1]}" in wanted]
     cores = os.cpu_count() or 4
-    print(f"HOOK-DEADLINE-HOST cores={cores} helpers={','.join(l for l, _ in helpers)} n={n}", flush=True)
+    safe_print(f"HOOK-DEADLINE-HOST cores={cores} helpers={','.join(l for l, _ in helpers)} n={n}", flush=True)
     for load in opts["load"].split(","):
         spinners = []
         if load == "1":
@@ -191,7 +200,7 @@ def main(argv: list[str]) -> int:
                 daemon(sock, mode, stop)
                 held = hold_queues(helpers[0][1], sock, root, work) if mode == "held" else []
                 if mode == "held":
-                    print(f"HOOK-DEADLINE-HELD {len(held)} queue file(s)", flush=True)
+                    safe_print(f"HOOK-DEADLINE-HELD {len(held)} queue file(s)", flush=True)
                 try:
                     for agent, event, timeout, contract in events:
                         env = {"PATH": "/usr/bin:/bin", "HOME": root, "TMPDIR": root,
@@ -211,9 +220,9 @@ def main(argv: list[str]) -> int:
                         for label, _ in helpers:
                             s = samples[label]
                             over = sum(1 for v in s if v > timeout * 1000)
-                            print(f"HOOK-DEADLINE {label} {load} {mode} {agent} {event} n={len(s)} "
-                                  f"p50={statistics.median(s):.1f} p99={pct(s, 0.99):.1f} max={max(s):.1f} "
-                                  f"timeout={timeout * 1000} over={over} bad={bad[label]}", flush=True)
+                            safe_print(f"HOOK-DEADLINE {label} {load} {mode} {agent} {event} n={len(s)} "
+                                       f"p50={statistics.median(s):.1f} p99={pct(s, 0.99):.1f} max={max(s):.1f} "
+                                       f"timeout={timeout * 1000} over={over} bad={bad[label]}", flush=True)
                 finally:
                     for f in held:
                         f.close()

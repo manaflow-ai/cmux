@@ -34,6 +34,15 @@ existing one is kept aside and put back at the end.
   scripts/cmux-next/restart-to-update-migration.py --from BUILD [--to BUILD] [--out DIR] [--keep]
 """
 import argparse, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HOME = os.path.expanduser("~")
 # The NIGHTLY's identity is the product's, not this script's: it moved from com.cmuxterm.app.nightly.cmux-next ("cmux
@@ -481,7 +490,7 @@ def main():
                   "terminal": terminal_state(app, made),
                   "settings": {p: setting(p) for p in made["settings"]}}
         report["before"] = before
-        print("before:", json.dumps(before), flush=True)
+        safe_print("before:", json.dumps(before), flush=True)
         record("seeded two windows, a terminal and changed settings",
                len(before["topology_windows"]) >= 2 and bool(before["terminal"]["pid"]) and bool(made["settings"]),
                json.dumps(before))
@@ -501,7 +510,7 @@ def main():
         record("nothing installed or restarted before the click", bundle_build(app) == opts.from_build
                and bool(pids) and pids == launch_pids,
                f"bundle {bundle_build(app)}, app pids {launch_pids} at launch -> {pids} at the click")
-        print("at the click:", json.dumps(report["processes_at_click"]), flush=True)
+        safe_print("at the click:", json.dumps(report["processes_at_click"]), flush=True)
         steps_before = steps(work)
         clicked = time.time()
         report["clicked"] = clicked
@@ -534,7 +543,7 @@ def main():
                  "terminal": terminal_state(app, made),
                  "settings": {p: setting(p) for p in made["settings"]}}
         report["after"] = after
-        print("after:", json.dumps(after), flush=True)
+        safe_print("after:", json.dumps(after), flush=True)
         record("windows: as many, each showing the same workspace", after["topology_windows"] == before["topology_windows"] and bool(before["topology_windows"]),
                f"{before['topology_windows']} -> {after['topology_windows']}" + ("" if settled else " (never settled)"))
         record("workspaces kept by name", set(before["workspaces"]) <= set(after["workspaces"]) and bool(before["workspaces"]),
@@ -580,11 +589,11 @@ def main():
         report["processes_end"] = processes(app) if app else []
         report["crash_reports"] = keep_crash_reports(report.get("film_started", time.time() - 3600) - 60, opts.out)
         if report["crash_reports"]:
-            print("crash reports:", report["crash_reports"], flush=True)
+            safe_print("crash reports:", report["crash_reports"], flush=True)
         if failed:
             try:
                 tail = open(log, errors="replace").read().splitlines()[-120:]
-                print("app.log, last lines:\n" + "\n".join(tail), flush=True)
+                safe_print("app.log, last lines:\n" + "\n".join(tail), flush=True)
             except OSError:
                 pass
         report.update(results=results, ok=not failed, film=film if os.path.exists(film) else None)
@@ -594,9 +603,9 @@ def main():
             rpc("action.run", {"id": "quit", "args": {"endEverything": True}})
             pids = app_pids(app)
             if not wait(lambda: not any(run("kill", "-0", str(p)).returncode == 0 for p in pids), 90):
-                print(f"quit did not end {pids} within 90 s; not signalling them")
+                safe_print(f"quit did not end {pids} within 90 s; not signalling them")
             shutil.rmtree(work, ignore_errors=True)
-    print(json.dumps({"results": results, "ok": not failed}, indent=1))
+    safe_print(json.dumps({"results": results, "ok": not failed}, indent=1))
     sys.exit(1 if failed else 0)
 
 

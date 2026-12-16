@@ -58,6 +58,15 @@ import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_stable  # noqa: E402
 import in_tree_mode  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -275,7 +284,7 @@ try:
                     if refused and want_ic:
                         ic_refused = refused
                         skipped.append(f"{label}: Increase Contrast not settable ({refused})")
-                        print("skip", skipped[-1], flush=True)
+                        safe_print("skip", skipped[-1], flush=True)
                         continue
                     time.sleep(1.0)  # capture harness: the system glass and the pages repaint for the setting
                 rpc("debug.reduce_transparency", {"enabled": bool(scenario.get("rt"))})
@@ -300,7 +309,7 @@ try:
                 status = reply.get("status") or {}
                 if status.get("scale") is not None and abs(float(status["scale"]) - scale) > 0.01:
                     skipped.append(f"{label}: no {scale:g}x screen (window at {status['scale']}x)")
-                    print("skip", skipped[-1], flush=True)
+                    safe_print("skip", skipped[-1], flush=True)
                     continue
                 active = params["active"]
                 # Active: the window key at every capture of the cell (the measure's snapshots say so per renderer).
@@ -310,19 +319,19 @@ try:
                 if opts.activate and not real:
                     failures.append(f"{label}: the window is not {'key' if active else 'inactive'} (key={status.get('key')}, "
                                     f"app_active={status.get('app_active')})")
-                    print("error", failures[-1], flush=True)
+                    safe_print("error", failures[-1], flush=True)
                 if want_ic and status.get("increase_contrast") is not True:
                     # `defaults write` lands in the preferences, but no supported call tells the running system it
                     # changed (System Settings does that through a private path): the App and its Liquid Glass keep
                     # the old setting. Skipped with the reason, never passed; later Increase Contrast cells too.
                     ic_refused = "the Mac's setting changed, but the running App did not see it (no supported way to apply it from a script)"
                     skipped.append(f"{label}: Increase Contrast not applied ({ic_refused})")
-                    print("skip", skipped[-1], flush=True)
+                    safe_print("skip", skipped[-1], flush=True)
                     continue
                 results.append({"scenario": scenario, "appearance": appearance, "scale": scale, "reply": reply})
                 if reply.get("error") or not reply.get("cells"):
                     failures.append(f"{label}: {reply.get('error') or 'no cells'}")
-                    print("error", failures[-1], flush=True)
+                    safe_print("error", failures[-1], flush=True)
                     continue
                 # The Chromium column's capture is the window server's composite alone (`chromium_pages: false`): it
                 # must hold the page's child window, else that column shows only the App's glass and would pass blank.
@@ -330,7 +339,7 @@ try:
                 if shot and (shot.get("method") != "composited" or (shot.get("child_windows") or 0) < 1):
                     failures.append(f"{label}: the Chromium page is not in its capture (method {shot.get('method')}, "
                                     f"child windows {shot.get('child_windows')})")
-                    print("error", failures[-1], flush=True)
+                    safe_print("error", failures[-1], flush=True)
                     continue
                 gated = scenario.get("mode", "host") == "host"
                 worst = 0.0
@@ -359,8 +368,8 @@ try:
                                 and not passes(full, TEXT_TOLERANCE):
                             failures.append(f"{reply['stem']} {kind} {engine}: text mean {full.get('mean')} "
                                             f"p99 {full.get('p99')} (same smoothing on both sides)")
-                print(f"{reply['stem']}: worst glass mean {worst:.3f} rt={status.get('reduce_transparency')} "
-                      f"key={status.get('key')} host_glass={status.get('host_glass')}", flush=True)
+                safe_print(f"{reply['stem']}: worst glass mean {worst:.3f} rt={status.get('reduce_transparency')} "
+                           f"key={status.get('key')} host_glass={status.get('host_glass')}", flush=True)
             if opts.frames:
                 rpc("debug.reduce_transparency", {"enabled": False})
                 measure_frames(appearance, scale)

@@ -234,8 +234,8 @@ try:
     if not all(c["chat"] and c["prompts_sent"] for c in report["chats"]):
         sys.exit(f"an agent chat did not open: {report['chats']}")
     cef0 = rpc("debug.cef") or {}
-    print("cef", json.dumps({k: v for k, v in cef0.items() if k not in ("tracker",)})[:3000], flush=True)
-    print("cef_tracker", json.dumps(cef0.get("tracker"))[:1500], flush=True)
+    safe_print("cef", json.dumps({k: v for k, v in cef0.items() if k not in ("tracker",)})[:3000], flush=True)
+    safe_print("cef_tracker", json.dumps(cef0.get("tracker"))[:1500], flush=True)
     if os.environ.get("CEF_ONLY"):
         sys.exit(0)
     layers = rpc("debug.layers")
@@ -290,13 +290,13 @@ try:
     for mode, rnd in schedule:
         latencies = []
         movie = os.path.abspath(os.path.join(opts.out, f"feel-{mode}-{rnd}.mov"))
-        print("record", json.dumps(rpc("debug.motion", {"action": "record_start", "path": movie, "seconds": 40, "filter": "display"}))[:300], flush=True)
+        safe_print("record", json.dumps(rpc("debug.motion", {"action": "record_start", "path": movie, "seconds": 40, "filter": "display"}))[:300], flush=True)
         for _ in range(40):
             st = rpc("debug.motion", {"action": "record_read"}) or {}
             if "capturing" in json.dumps(st) or "error" in json.dumps(st):
                 break
             time.sleep(0.25)
-        print("read", json.dumps(st)[:300], flush=True)
+        safe_print("read", json.dumps(st)[:300], flush=True)
         time.sleep(0.5)
         rpc("debug.frames", {"action": "start"})
         tracker0 = (rpc("debug.cef") or {}).get("tracker") or {}
@@ -304,14 +304,14 @@ try:
         frames = rpc("debug.frames", {"action": "stop"})
         tracker1 = (rpc("debug.cef") or {}).get("tracker") or {}
         fence = {k: round(tracker1.get(k, 0) - tracker0.get(k, 0), 2) for k in tracker1 if k.startswith("fence") or k.startswith("commit") or k in ("detaches", "attaches", "geometry_posts")}
-        print("fence", mode, json.dumps(fence), flush=True)
+        safe_print("fence", mode, json.dumps(fence), flush=True)
         rpc("debug.motion", {"action": "record_stop"})
         for _ in range(40):
             st = rpc("debug.motion", {"action": "record_read"}) or {}
             if "written" in json.dumps(st) or "error" in json.dumps(st):
                 break
             time.sleep(0.25)
-        print("stopped", json.dumps(st)[:400], flush=True)
+        safe_print("stopped", json.dumps(st)[:400], flush=True)
         resized = all(d["before"] and d["after"] and (d["before"][2] != d["after"][2]) == (mode == "window")
                        and (mode == "window" or d["divider_before"] != d["divider_after"]) for d in drags)
         result = {"fence": fence, "mode": mode, "round": rnd, "drags": drags, "frames": frames, "resized_as_expected": resized,

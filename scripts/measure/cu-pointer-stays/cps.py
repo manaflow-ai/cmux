@@ -25,6 +25,15 @@ import sys
 import threading
 import time
 import uuid
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 D = sys.argv[1]
 OUT = os.path.join(D, "out")
@@ -219,7 +228,7 @@ def main():
     if screen.get("w") and screen.get("h"):
         PARK = (max(1010.0, float(screen["w"]) - 24.0), float(screen["h"]) - 24.0)
     note(phase="setup", what="screen", screen=screen, park=PARK)
-    print("CPS-SETUP screen %s park %s" % (json.dumps(screen), PARK), flush=True)
+    safe_print("CPS-SETUP screen %s park %s" % (json.dumps(screen), PARK), flush=True)
 
     worker = Worker()
     worker.ready.wait(90)
@@ -273,7 +282,7 @@ def main():
     # movie, and cpsprobe presses its Allow through Accessibility, which never moves the pointer; the
     # approval macOS then stores is saved next to the movie.
     allowed = allow_capture_prompt()
-    print("CPS-SETUP capture prompt %s" % json.dumps(allowed), flush=True)
+    safe_print("CPS-SETUP capture prompt %s" % json.dumps(allowed), flush=True)
     note(phase="capture-prompt", **allowed)
 
     video = os.path.join(OUT, "cps.mov")
@@ -317,7 +326,7 @@ def main():
             subprocess.run(["screencapture", "-C", "-x", os.path.join(OUT, "%s-%s.png" % (name, delivery))], timeout=30)
             line = "CPS %s %s moved_pt=%.2f landed=%s" % (name, delivery, moved, "true" if landed else "false")
             lines.append(line)
-            print(line, flush=True)
+            safe_print(line, flush=True)
             note(phase="gesture", tool=tool, variant=variant, delivery=delivery, args=args, parked=parked, base=[bx, by],
                  sample=sample, landed=landed, events=[" ".join(e) for e in events][:40], kinds=sorted(kinds),
                  call_s=round(call_s, 3), video_s=round(t_call - video_t0, 2), ok=resp.get("ok"), is_error=is_error,
@@ -339,7 +348,7 @@ def main():
         rec_err = ""
     vbytes = os.path.getsize(video) if os.path.exists(video) else 0
     note(phase="video", path=video, bytes=vbytes, rc=rec.returncode, stderr=rec_err)
-    print("CPS-SETUP video %d bytes rc %s %s" % (vbytes, rec.returncode, rec_err.strip().replace("\n", " | ")[:600]), flush=True)
+    safe_print("CPS-SETUP video %d bytes rc %s %s" % (vbytes, rec.returncode, rec_err.strip().replace("\n", " | ")[:600]), flush=True)
     with open(os.path.join(OUT, "cps.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     worker.stop()

@@ -249,6 +249,15 @@ SPEC.loader.exec_module(BENCH)  # it puts scripts/cmux-next on sys.path
 import bench_launch  # noqa: E402
 import in_tree_mode  # noqa: E402
 import tag_teardown  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 STRESS = BENCH.load("perf_stress_session", "perf-stress-session.py")
 BENCH.KEY["t"], BENCH.ACTIONS["t"] = 17, "newTab.default"
 MAKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf-bench", "session_real.py")
@@ -1372,9 +1381,9 @@ def activate(app, form):
             try:
                 opened = subprocess.run(["/usr/bin/open", app.app], capture_output=True, text=True, errors="replace", timeout=30)
                 if opened.returncode:
-                    print(f"PREFLIGHT activate: open exit {opened.returncode}: {opened.stderr.strip()[:200]}", flush=True)
+                    safe_print(f"PREFLIGHT activate: open exit {opened.returncode}: {opened.stderr.strip()[:200]}", flush=True)
             except (OSError, subprocess.SubprocessError, ValueError) as error:
-                print(f"PREFLIGHT activate: open did not run: {str(error)[:200]}", flush=True)
+                safe_print(f"PREFLIGHT activate: open did not run: {str(error)[:200]}", flush=True)
             by = "open" if STRESS.wait(lambda: focus().get("app_active"), 10, step=0.25) else "none"
     seen, front = focus(), front_app()  # the front app first: the list of instances is then new when a signal goes
     running = instances(app.binary)
@@ -1382,9 +1391,9 @@ def activate(app, form):
     inner = ([f"pids {listed(running)}"] if running is not None else []) + ([f"before the open: {listed(before)}"] if asked else [])
     line = (f"PREFLIGHT activate: by={by} app_active={str(bool(seen.get('app_active'))).lower()} key_window={seen.get('key_window') or 'none'} "
             f"front={front} instances={'not read' if running is None else len(running)}" + (f" ({'; '.join(inner)})" if inner else ""))
-    print(line, flush=True)
+    safe_print(line, flush=True)
     for pid, (parent, command) in (running or {}).items():
-        print(f"PREFLIGHT activate: instance pid {pid}: parent {parent}, command {command}", flush=True)
+        safe_print(f"PREFLIGHT activate: instance pid {pid}: parent {parent}, command {command}", flush=True)
     new = [pid for pid in (running or {}) if pid not in (before or {}) and pid != own] if asked else []
     if new:
         unproven = ("the list before the open was not read" if before is None
@@ -1400,10 +1409,10 @@ def activate(app, form):
                     why = str(error)[:80]
             ended.append(f"pid {pid} (parent {parent}, command {command}): SIGTERM {f'not sent ({why})' if why else 'sent'}")
         stop = f"a second instance of the app runs after the open; one SIGTERM to each one that launchd started: {'; '.join(ended)}; the run ends here"
-        print("PREFLIGHT activate: " + stop, flush=True)
+        safe_print("PREFLIGHT activate: " + stop, flush=True)
         raise SecondInstance(f"{line}: {stop}")
     if by == "none":
-        print("PREFLIGHT activate: debug.focus = " + json.dumps(seen, default=str)[:2000], flush=True)
+        safe_print("PREFLIGHT activate: debug.focus = " + json.dumps(seen, default=str)[:2000], flush=True)
         raise PreflightFailed(line)
     return line
 

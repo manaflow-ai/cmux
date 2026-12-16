@@ -16,6 +16,15 @@ netns and tc fail (cmux#77844, 2026-12-09). --selftest checks the daemon, the pr
 a second, before a build is spent.
 """
 import collections, importlib.util, os, socket, subprocess, sys, tempfile, threading, time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 RTT_MS = float(os.environ.get("RTT_MS", "75"))
 BW_MBIT = float(os.environ.get("BW_MBIT", "100"))
@@ -196,8 +205,8 @@ def bench(bench_path, argv):
 
     m.open = tracking_open
     m.make_remote, m.sh, m.lines = make_remote, sh, lines
-    print("latency-driver: remote behind a %g ms RTT, %g Mbit/s proxy" % (RTT_MS, BW_MBIT), file=sys.stderr,
-          flush=True)
+    safe_print("latency-driver: remote behind a %g ms RTT, %g Mbit/s proxy" % (RTT_MS, BW_MBIT), file=sys.stderr,
+               flush=True)
     sys.argv = [bench_path, *argv]
     try:
         m.main()

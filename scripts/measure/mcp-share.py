@@ -28,6 +28,15 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 
 def spec_key(spec: dict) -> str:
@@ -166,7 +175,7 @@ def main() -> int:
                 break
             time.sleep(0.1)
         if not sock.exists():
-            print(f"MCP-SHARE-ERR mode=on n={n} the daemon's pool socket never appeared", flush=True)
+            safe_print(f"MCP-SHARE-ERR mode=on n={n} the daemon's pool socket never appeared", flush=True)
             daemon.terminate()
             return 1
         shim = [a.acpmux, "mcp-shim", str(sock), key]

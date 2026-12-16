@@ -37,6 +37,15 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("tui_idle_ram", HERE / "tui-idle-ram.py")
@@ -188,7 +197,7 @@ def daemon_idle(label, bin_dir, settle, variant):
             if want == DETECTOR and not (bin_dir / DETECTOR).exists():
                 continue
             if want not in found:
-                print(f"FOLD-MISSING {label} {variant} {want}", flush=True)
+                safe_print(f"FOLD-MISSING {label} {variant} {want}", flush=True)
     finally:
         try:
             c = tui_idle.Tui(sock, timeout=30)
@@ -197,7 +206,7 @@ def daemon_idle(label, bin_dir, settle, variant):
                    generation=ident.get("generation") or ident.get("boot_generation") or "", end_terminals=True)
             c.close()
         except (OSError, RuntimeError, ValueError) as exc:
-            print(f"FOLD-NOTE {label}: shutdown-daemon: {exc}", flush=True)
+            safe_print(f"FOLD-NOTE {label}: shutdown-daemon: {exc}", flush=True)
         try:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:

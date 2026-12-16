@@ -71,6 +71,15 @@ import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
 from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True, help="the tagged app bundle")
@@ -467,9 +476,9 @@ def finish(result: str) -> None:
     evidence["result"] = result
     # The verdict names its failing check: every step above can be [ok] while a final check fails (run 48136781935
     # prod ended "app exited: exit 0", then exit 1 with no line saying why).
-    print(f"[{'ok' if result == 'pass' else 'FAIL'}] proof result: {result}", flush=True)
+    safe_print(f"[{'ok' if result == 'pass' else 'FAIL'}] proof result: {result}", flush=True)
     if result != "pass":
-        print(f"::error::cloud chat proof: {result}", flush=True)
+        safe_print(f"::error::cloud chat proof: {result}", flush=True)
     Path(args.evidence).parent.mkdir(parents=True, exist_ok=True)
     Path(args.evidence).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     sys.exit(0 if result == "pass" else 1)

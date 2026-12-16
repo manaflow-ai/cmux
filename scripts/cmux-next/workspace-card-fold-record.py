@@ -104,13 +104,13 @@ try:
     cli_env = dict(os.environ, CMUX_SOCKET_PATH=SOCKET, CMUX_TAG=opts.tag)
     for name in ("Fleet tools GCP grant",):
         made = subprocess.run([cli, "workspace", "create", "--name", name, "--json"], env=cli_env, capture_output=True, text=True, timeout=60)
-        print("workspace", name, made.returncode, (made.stdout or made.stderr)[:200], flush=True)
+        safe_print("workspace", name, made.returncode, (made.stdout or made.stderr)[:200], flush=True)
         time.sleep(1.0)
     row = wait(first_row, 60)
     if not row:
         raise SystemExit("no workspace row")
     title, point = row
-    print("row", title, point, flush=True)
+    safe_print("row", title, point, flush=True)
     off = (700, 500)
     rpc("debug.mouse", {"action": "move", "x": off[0], "y": off[1]})
     if not wait(lambda: card_showing(False), 10):
@@ -126,7 +126,7 @@ try:
             break
         last = now
         time.sleep(0.2)
-    print("card", json.dumps(rpc("debug.hover_cards") or {})[:400], flush=True)
+    safe_print("card", json.dumps(rpc("debug.hover_cards") or {})[:400], flush=True)
 
     presses = [(0.4, "Show details"), (1.6, "Hide details"), (2.8, "Show details"), (3.25, "Hide details")]
     total = 4.6
@@ -157,8 +157,8 @@ try:
         json.dump(report, f, indent=1)
     with open(os.path.join(opts.out, "presses.json"), "w") as f:
         json.dump({"row": title, "point": point, "presses": sent}, f, indent=1)
-    print("presses", sent, flush=True)
-    print("frames", len([n for n in os.listdir(opts.out) if n.startswith("frame-")]), "error", report.get("error"), flush=True)
+    safe_print("presses", sent, flush=True)
+    safe_print("frames", len([n for n in os.listdir(opts.out) if n.startswith("frame-")]), "error", report.get("error"), flush=True)
 finally:
     try:
         rpc("action.run", {"action": "quitEndSessions", "origin": "script"}, timeout=20)

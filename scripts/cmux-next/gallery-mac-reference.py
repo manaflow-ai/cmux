@@ -24,6 +24,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathlib import Path
 import desktop_goldens as goldens
 from state_wait import wait_stable, wait_until  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -195,7 +204,7 @@ def run_engine(engine, cases):
     try:
         if not wait_until(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"),
                           f"the tagged app ({engine})", timeout=120, interval=0.5, raise_on_timeout=False):
-            print(f"gallery-mac-reference: the tagged app did not come up for {engine}", flush=True)
+            safe_print(f"gallery-mac-reference: the tagged app did not come up for {engine}", flush=True)
             return None
         wait_until(lambda: any(w.get("panes") for w in (rpc("debug.surfaces") or {}).get("windows") or []),
                    "the first workspace's pane", timeout=30, interval=0.2, raise_on_timeout=False)
@@ -203,16 +212,16 @@ def run_engine(engine, cases):
         opened = cli("browser", "open", case_url(first))
         tab = re.search(r"\btab_id\s+(tab_[0-9a-f]+)", opened[1])
         if not tab:
-            print(f"gallery-mac-reference: browser open named no tab for {engine}: {opened[1][:300]}", flush=True)
+            safe_print(f"gallery-mac-reference: browser open named no tab for {engine}: {opened[1][:300]}", flush=True)
             return None
         TARGET[0] = tab.group(1)
         cli("browser", TARGET[0], "wait", "--load-state", "complete", "--timeout-ms", "30000", timeout=45)
-        print(f"{engine}: open {opened}; ua {cli('browser', 'page', 'eval', 'navigator.userAgent')[1][:200]}", flush=True)
+        safe_print(f"{engine}: open {opened}; ua {cli('browser', 'page', 'eval', 'navigator.userAgent')[1][:200]}", flush=True)
         for index, item in enumerate(cases):
             row = render(item, engine)
             rows.append(row)
-            print(f"[{engine} {index + 1}/{len(cases)}] {item['id']}: "
-                  f"{'ok' if row.get('screenshot') and not row.get('error') else row.get('error')}", flush=True)
+            safe_print(f"[{engine} {index + 1}/{len(cases)}] {item['id']}: "
+                       f"{'ok' if row.get('screenshot') and not row.get('error') else row.get('error')}", flush=True)
         return rows
     finally:
         app.terminate()
@@ -257,7 +266,7 @@ def main():
                    "input_keys": INPUT_KEYS or None}, handle, indent=1)
     server.shutdown()
     drawn = sum(1 for row in results if row.get("screenshot"))
-    print(f"gallery-mac-reference: {drawn}/{len(results)} screenshots", flush=True)
+    safe_print(f"gallery-mac-reference: {drawn}/{len(results)} screenshots", flush=True)
     # A run that drew nothing is not a reference, even when every app came up.
     return 0 if came_up and drawn else 1
 

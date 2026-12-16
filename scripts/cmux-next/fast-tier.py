@@ -51,6 +51,15 @@ import subprocess
 import sys
 import threading
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 KINDS = {"swift": ("package", "filter"), "cargo": ("path", "package"), "script": ("path",)}
 
@@ -370,7 +379,7 @@ def run_build(root, argv, cwd, what, log_lock):
     drain_left, drain_timer = None, None
     for output_line in proc.stdout:
         with log_lock:
-            print(f"[{what}] {output_line.rstrip()}", flush=True)
+            safe_print(f"[{what}] {output_line.rstrip()}", flush=True)
         if STALE_LOCK_HINT in output_line:
             refusals.append(output_line)
         if not stop_after_error:

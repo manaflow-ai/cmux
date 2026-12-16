@@ -72,6 +72,15 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import wait_stable  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 FAKE_AGENT = HERE.parent.parent / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py"
 MARK = re.compile(r"\b(HUB|DIRECT)-(\d+)\b")
 LEASE_S = 15.0
@@ -935,11 +944,11 @@ def main() -> int:
     os.umask(0o022)  # the daemon refuses a state directory under a group- or world-writable folder
     out = Path(a.out).resolve()
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        print(f"acpmux_disconnect_stress: --out {out} exists and is not empty; give a new directory", file=sys.stderr)
+        safe_print(f"acpmux_disconnect_stress: --out {out} exists and is not empty; give a new directory", file=sys.stderr)
         return 2
     out.mkdir(parents=True, exist_ok=True)
     if not FAKE_AGENT.exists():
-        print(f"acpmux_disconnect_stress: no stand-in agent at {FAKE_AGENT}", file=sys.stderr)
+        safe_print(f"acpmux_disconnect_stress: no stand-in agent at {FAKE_AGENT}", file=sys.stderr)
         return 4
     s = Stress(a, out)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s.hub))

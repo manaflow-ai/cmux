@@ -35,6 +35,15 @@ CuaDriver (never focus). Writes DIR/results.json. Exit 0: every check passed; 1:
 """
 import argparse, http.server, json, os, socket, subprocess, sys, threading, time
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CUA = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
@@ -520,10 +529,10 @@ try:
     RESULTS["in_tree"] = in_tree
     hib = hibernation()
     RESULTS["hibernation_at_start"] = {k: hib.get(k) for k in ("mode", "pressure", "neighbor_radius")}
-    print("in_tree=%s neighbor_radius=%s pressure=%s" % (in_tree, hib.get("neighbor_radius"), hib.get("pressure")), flush=True)
+    safe_print("in_tree=%s neighbor_radius=%s pressure=%s" % (in_tree, hib.get("neighbor_radius"), hib.get("pressure")), flush=True)
     setup_ok = bool(ready)
     if opts.in_tree and (in_tree == "on") != (opts.in_tree == "on"):
-        print("INCONCLUSIVE: the build runs with in_tree=%s, not %s" % (in_tree, opts.in_tree), flush=True)
+        safe_print("INCONCLUSIVE: the build runs with in_tree=%s, not %s" % (in_tree, opts.in_tree), flush=True)
         setup_ok = False
     first = current_workspace()
     action("workspace.newAtBottom")
@@ -564,7 +573,7 @@ try:
         # A new workspace starts with its own first tab: the opened tabs follow it, in the opened order.
         setup_ok = all(tabs.values()) and order[-len(expected):] == expected and all(o["ready"] and o["selected"] for o in RESULTS.get("opened", []))
         if not setup_ok:
-            print("INCONCLUSIVE: order %s (opened %s); each opened: %s" % (order, expected, RESULTS.get("opened")), flush=True)
+            safe_print("INCONCLUSIVE: order %s (opened %s); each opened: %s" % (order, expected, RESULTS.get("opened")), flush=True)
     check(setup_ok, "setup: the app answers, runs in the asked mode and opened %d tabs in order (in_tree=%s)" % (len(ROLES), in_tree))
     save()
     if not setup_ok:
@@ -582,7 +591,7 @@ try:
                                               "params": {"format": "jpeg", "quality": 70, "optimizeForSpeed": True}}, timeout=15)
         RESULTS["shown_picture"] = {"ms": round((time.monotonic() - asked) * 1000), "answered": "result" in pictured,
                                     "error": pictured.get("error")}
-        print("picture of the shown page: %s" % RESULTS["shown_picture"], flush=True)
+        safe_print("picture of the shown page: %s" % RESULTS["shown_picture"], flush=True)
         started = time.monotonic()
         need = {tabs["probe"], tabs["video"]}
         froze = {}
@@ -598,7 +607,7 @@ try:
         hib = hibernation()
         RESULTS["phases"]["freeze"] = {"froze_at_s": froze, "awake_neighbors": hib.get("awake_neighbors"),
                                       "exemptions": hib.get("exemptions"), "frozen": hib.get("frozen")}
-        print("froze at: %s; neighbors %s; exemptions %s" % (froze, hib.get("awake_neighbors"), hib.get("exemptions")), flush=True)
+        safe_print("froze at: %s; neighbors %s; exemptions %s" % (froze, hib.get("awake_neighbors"), hib.get("exemptions")), flush=True)
         time.sleep(2.0)  # sleep-ok: a freeze takes effect in the page a moment after the app sends it
         window = measure(tabs, "first-hide")
         RESULTS["phases"]["window"] = window
@@ -620,11 +629,11 @@ try:
         RESULTS["phases"]["window"]["pages"] = report
         cpu = window["cpu_by_role"]
         for role in tabs:
-            print("  %-7s fps %-6s cpu %-6s events %s states %s extras %s" % (
+            safe_print("  %-7s fps %-6s cpu %-6s events %s states %s extras %s" % (
                 role, report[role]["fps"], cpu[role]["cpu_percent"], report[role]["events"], report[role]["states"],
                 report[role]["extras"]), flush=True)
-        print("  app: %s%% CPU in all, by process kind %s" % (window["app_cpu_total"], window["app_cpu_by_kind"]), flush=True)
-        print("  renderers: %d busy (1%% CPU or more), %s%% CPU in all: %s" % (
+        safe_print("  app: %s%% CPU in all, by process kind %s" % (window["app_cpu_total"], window["app_cpu_by_kind"]), flush=True)
+        safe_print("  renderers: %d busy (1%% CPU or more), %s%% CPU in all: %s" % (
             window["renderers_busy"], window["renderer_cpu_total"],
             ", ".join("%s%s %s%%" % (r["pid"], "/" + r["role"] if r["role"] else "", r["cpu_percent"]) for r in window["renderers"][:12])), flush=True)
         probe = records["probe"]
@@ -636,7 +645,7 @@ try:
         RESULTS["phases"]["probe_show"] = {"visible_after_ms": round(visible[0] - shown_at) if visible else None, "frames_after_show": frames_after,
                                            "first_frame_after_ms": round(drew[0] - shown_at) if drew else None,
                                            "shots": [(b["asked_ms"], b["came_ms"]) for b in RESULTS.get("probe_show_burst") or []]}
-        print("probe show: visible after %s ms, first frame after %s ms, window pictures at %s ms" % (
+        safe_print("probe show: visible after %s ms, first frame after %s ms, window pictures at %s ms" % (
             RESULTS["phases"]["probe_show"]["visible_after_ms"], RESULTS["phases"]["probe_show"]["first_frame_after_ms"],
             [b["came_ms"] for b in RESULTS.get("probe_show_burst") or []]), flush=True)
         # The checks.
@@ -676,11 +685,11 @@ try:
                   "audio: the policy keeps a running Web Audio page awake (context %s, time %s -> %s)" % (
                       at[-1].get("state"), at[0].get("t"), at[-1].get("t")))
         else:
-            print("note audio: its context did not run (%s; start %s): not judged" % (at[-1] if at else None, (RESULTS.get("primed") or {}).get("audio")), flush=True)
+            safe_print("note audio: its context did not run (%s; start %s): not judged" % (at[-1] if at else None, (RESULTS.get("primed") or {}).get("audio")), flush=True)
         radius = (RESULTS.get("hibernation_at_start") or {}).get("neighbor_radius")
         for role in ("near1", "near2"):
             if not radius:
-                print("note %s: no neighbor wake on this host now (radius %s, pressure %s): not judged" % (
+                safe_print("note %s: no neighbor wake on this host now (radius %s, pressure %s): not judged" % (
                     role, radius, (RESULTS.get("hibernation_at_start") or {}).get("pressure")), flush=True)
                 continue
             # Not frozen, by the app or in the page. Its timers may still wake only every half minute or so: Chromium
@@ -729,11 +738,11 @@ try:
             again_record = record("probe")
             RESULTS["phases"]["probe_show2"] = dict(show_timing(again_record, shown2_at),
                                                     shots=[(b["asked_ms"], b["came_ms"]) for b in RESULTS["probe_show2_burst"]])
-            print("probe show 2: %s" % RESULTS["phases"]["probe_show2"], flush=True)
+            safe_print("probe show 2: %s" % RESULTS["phases"]["probe_show2"], flush=True)
             r2 = in_window(again_record, w0, w1)
             RESULTS["phases"]["rehide"] = {"froze_at_s": froze_again, "window": r2, "cpu_percent": cpu2, "seconds": round(seconds, 1)}
             RESULTS["shot_probe_rehidden_shown"] = shot("probe-rehidden-shown")
-            print("rehide: froze at %ss, %s frames/s, %s%% CPU, events %s" % (froze_again, r2["fps"], cpu2, r2["events"]), flush=True)
+            safe_print("rehide: froze at %ss, %s frames/s, %s%% CPU, events %s" % (froze_again, r2["fps"], cpu2, r2["events"]), flush=True)
             check(froze_again is not None and freezes_since(again_record, rehidden_at) and (r2["fps"] or 0) <= 1.0,
                   "probe, hidden a second time: frozen (at %ss; %s frames/s, %s%% CPU)" % (
                       froze_again, r2["fps"], cpu2))
@@ -757,7 +766,7 @@ try:
                                                paused_after_hide_ms=round(first_pause - first_hide) if first_pause and first_hide else None,
                                                played_after_show_ms=round(played_at - video_shown_at) if played_at else None,
                                                video_time=(vt[0], vt[-1]) if vt else None)
-        print("video: paused %s ms after its hide; shown again: %s" % (
+        safe_print("video: paused %s ms after its hide; shown again: %s" % (
             RESULTS["phases"]["video_show"]["paused_after_hide_ms"], RESULTS["phases"]["video_show"]), flush=True)
         check(played_at is not None and played_at - video_shown_at < 500 and len(vt) >= 2 and vt[-1] > vt[0],
               "video: shown again it plays (%s ms after the show; video time %s)" % (
@@ -773,7 +782,7 @@ try:
         cards = {names.get(int(x.get("tab", -1)), str(x.get("tab"))): {"card": x.get("card_thumbnail"), "leave": x.get("page_thumbnail")}
                  for x in hover.get("retargets") or []}
         RESULTS["hover_cards"] = {"cards": cards, "page_thumbnails": hover.get("page_thumbnails"), "error": hover.get("error")}
-        print("hover cards: page thumbnails held %s; per tab (card picture, leave picture): %s" % (
+        safe_print("hover cards: page thumbnails held %s; per tab (card picture, leave picture): %s" % (
             (hover.get("page_thumbnails") or {}).get("count"),
             ", ".join("%s %s/%s" % (r, (c["card"] or {}).get("present"), (c["leave"] or {}).get("present")) for r, c in cards.items())), flush=True)
         RESULTS["journal"] = [e for e in (rpc("debug.journal", {"last": 1500}).get("entries") or [])
@@ -782,7 +791,7 @@ try:
             c = (e.get("kind") or {}).get("content") or {}
             ev = c.get("event", "")
             if c.get("tab") in (tabs["probe"], tabs["video"]) and any(w in ev for w in ("preview", "picture", "frozen", "freeze", "thawed", "conceal")):
-                print("  journal %s %s" % ("probe" if c.get("tab") == tabs["probe"] else "video", ev[:160]), flush=True)
+                safe_print("  journal %s %s" % ("probe" if c.get("tab") == tabs["probe"] else "video", ev[:160]), flush=True)
         if any(not c["ok"] for c in RESULTS["checks"]):
             status = 1
 finally:

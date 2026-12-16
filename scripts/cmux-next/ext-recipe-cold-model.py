@@ -62,6 +62,15 @@ from pathlib import Path
 
 from ext_prompt_composer import check_composer
 from ext_prompt_palette import check_palette
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 RECIPES = ROOT / "skills" / "cmux-extension-author" / "recipes"
@@ -281,12 +290,12 @@ def main() -> int:
                         help="fail a page whose agent read source or guessed more than N times")
     args = parser.parse_args()
     if args.model_stub and not args.prompts:
-        print("ext-recipe-cold-model: --model-stub has answers for the prompts only (pass --prompts)", file=sys.stderr)
+        safe_print("ext-recipe-cold-model: --model-stub has answers for the prompts only (pass --prompts)", file=sys.stderr)
         return 2
 
     for tool in ("claude", "cmux"):
         if not shutil.which(tool):
-            print(f"ext-recipe-cold-model: {tool} is not on PATH", file=sys.stderr)
+            safe_print(f"ext-recipe-cold-model: {tool} is not on PATH", file=sys.stderr)
             return 2
     pages = sorted(p for p in (PROMPTS if args.prompts else RECIPES).glob("*.md") if p.stem != "README")
     if args.recipe:
@@ -295,7 +304,7 @@ def main() -> int:
         missing = wanted - {p.stem for p in pages}
         if missing:
             kind = "prompt" if args.prompts else "recipe"
-            print(f"ext-recipe-cold-model: no {kind} {', '.join(sorted(missing))}", file=sys.stderr)
+            safe_print(f"ext-recipe-cold-model: no {kind} {', '.join(sorted(missing))}", file=sys.stderr)
             return 2
 
     report = []
@@ -304,13 +313,13 @@ def main() -> int:
         try:
             expectation = page_check(text, args.prompts)
         except ValueError as error:
-            print(f"ext-recipe-cold-model: {page.name}: {error}", file=sys.stderr)
+            safe_print(f"ext-recipe-cold-model: {page.name}: {error}", file=sys.stderr)
             return 2
         folder = Path(tempfile.mkdtemp(prefix=f"cold-{page.stem}-"))
         if args.prompts:
             block = PROMPT_BLOCK.search(text)
             if not block:
-                print(f"ext-recipe-cold-model: {page.name} has no ```text prompt", file=sys.stderr)
+                safe_print(f"ext-recipe-cold-model: {page.name} has no ```text prompt", file=sys.stderr)
                 return 2
             prompt = block.group(1) + "\nDo not install packages. End with one line: done, or what stopped you.\n"
         else:
@@ -321,7 +330,7 @@ def main() -> int:
             try:
                 script = stub_script(page, prompt, folder)
             except ValueError as error:
-                print(f"ext-recipe-cold-model: {page.name}: {error}", file=sys.stderr)
+                safe_print(f"ext-recipe-cold-model: {page.name}: {error}", file=sys.stderr)
                 return 2
             stub, url, log = start_stub(script, work)
             token = "stub-" + secrets.token_hex(16)
@@ -355,11 +364,11 @@ def main() -> int:
         if not args.json:
             verdict = "pass" if row["passed"] else f"FAIL ({row['why']})"
             verdict += f"  {counts['wallSeconds']} s, {counts['sourceReads']} source reads, {counts['guesses']} guesses"
-            print(f"{page.stem}: {verdict}" + (f"  {folder}" if args.keep else ""))
+            safe_print(f"{page.stem}: {verdict}" + (f"  {folder}" if args.keep else ""))
             if not row["passed"]:
-                print(f"  errors: {row['errors']}\n  model: {said[-400:]}")
+                safe_print(f"  errors: {row['errors']}\n  model: {said[-400:]}")
     if args.json:
-        print(json.dumps(report, indent=2))
+        safe_print(json.dumps(report, indent=2))
     return 0 if all(r["passed"] for r in report) else 1
 
 

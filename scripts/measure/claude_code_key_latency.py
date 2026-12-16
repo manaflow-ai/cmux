@@ -37,6 +37,15 @@ CHATPERF_SECONDS = 60
 TUNABLES = [key for key in (sys.argv[16] if len(sys.argv) > 16 else "").split(",") if key]
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 KEY = "sk-ant-placeholder-keylat-no-credential"  # the stand-in route asks for none; Claude Code wants one set
 MODEL = "claude-haiku-5-5"  # a name only: the route answers every model alike
@@ -392,13 +401,13 @@ def report_samples(started: list[tuple[str, subprocess.Popen]]):
         try:
             text = Path(path).read_text(errors="replace")
         except OSError:
-            print(f"KEYLAT-SAMPLE {Path(path).name}: no report", flush=True)
+            safe_print(f"KEYLAT-SAMPLE {Path(path).name}: no report", flush=True)
             continue
         tail = text.split("Sort by top of stack", 1)
         rows = tail[1].split("Binary Images", 1)[0].splitlines()[1:] if len(tail) > 1 else []
         lines = [line.strip() for line in rows if line.strip() and not any(w in line for w in SAMPLE_WAITS)]
         for line in lines[:20]:
-            print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
+            safe_print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
 
 
 def start_chatperf(part: str):

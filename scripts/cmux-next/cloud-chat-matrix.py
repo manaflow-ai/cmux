@@ -1574,7 +1574,7 @@ def main(argv=None) -> int:
             matrix.sweep()  # a cancelled or crashed run still deletes the machines it made
         untrusted = matrix.forget_trust()  # before the fixtures go, while their paths still resolve
         if untrusted:
-            print(f"warning: trust left on {len(untrusted)} fixture folder(s): {', '.join(untrusted)}", file=sys.stderr)
+            safe_print(f"warning: trust left on {len(untrusted)} fixture folder(s): {', '.join(untrusted)}", file=sys.stderr)
         matrix.quit()
         if not args.keep_fixtures:
             shutil.rmtree(root, ignore_errors=True)

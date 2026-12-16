@@ -21,6 +21,15 @@ under the step's HOME, the cursor sat at 10,10, and every row of both arms read 
 can; TRH-VIDEO names it. Quits the app with its own quit; signals only the PID it started.
 """
 import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -120,7 +129,7 @@ try:
 
     wait(lambda: all(w.get("kind") == "main" for w in shown_windows()), 10)
     shown = shown_windows()
-    print(f"TRH-WINDOWS {o.arm} " + " ".join(f"{w.get('id')}:{w.get('kind')}" for w in shown), flush=True)
+    safe_print(f"TRH-WINDOWS {o.arm} " + " ".join(f"{w.get('id')}:{w.get('kind')}" for w in shown), flush=True)
     main = next((w for w in shown if w.get("kind") == "main"), None)
     if main is None:
         raise SystemExit(f"TRH-FAIL {o.arm} no main window in debug.window_list")
@@ -150,14 +159,14 @@ try:
         session = CuaSession()
         session.open()
     except Exception as error:  # noqa: BLE001 - posted moves still work without it
-        print(f"TRH-CUA {o.arm} none ({error})", flush=True)
+        safe_print(f"TRH-CUA {o.arm} none ({error})", flush=True)
         session = None
     scale = 2.0
     if session is not None:
         try:
             scale = float(session.tool("get_screen_size", {}).get("scale_factor") or 2.0)
         except Exception as error:  # noqa: BLE001
-            print(f"TRH-CUA {o.arm} get_screen_size failed ({error})", flush=True)
+            safe_print(f"TRH-CUA {o.arm} get_screen_size failed ({error})", flush=True)
 
     def cua_move(tx, ty):
         session.tool("move_cursor", {"scope": "desktop", "delivery_mode": "foreground",
@@ -173,7 +182,7 @@ try:
         try:
             cua_move(*park)
         except Exception as error:  # noqa: BLE001 - the hide check below names where the cursor is
-            print(f"TRH-CUA {o.arm} park move_cursor failed ({error})", flush=True)
+            safe_print(f"TRH-CUA {o.arm} park move_cursor failed ({error})", flush=True)
         rpc("debug.mouse", {"action": "hover", "x": ww / 2, "y": min(320, wh / 2)})
         time.sleep(0.3)
     rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
@@ -182,7 +191,7 @@ try:
         raise SystemExit(f"titlebar-hover-reveal: the sidebar did not hide (sidebar_hidden={c.get('sidebar_hidden')} "
                          f"band_presence={c.get('band_presence')} cursor={where()})")
     row_y = wh - (by + bh / 2)  # window-local, from the top
-    print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
+    safe_print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
     toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6
     content_x, content_y = ww / 2, min(320, wh / 2)
     path = [("content", content_x, content_y), ("lights_gap", bx - 4, row_y), ("toggle", toggle, row_y),
@@ -217,17 +226,17 @@ try:
         except Exception as error:  # noqa: BLE001
             why += f"; cua move_cursor failed ({error})"
     mode = "real-events" if real else "warp+debug-hover" if warped else "none"
-    print(f"TRH-MODE {o.arm} {mode} window_at={wx},{wy} scale={scale} target={start} ({why})", flush=True)
+    safe_print(f"TRH-MODE {o.arm} {mode} window_at={wx},{wy} scale={scale} target={start} ({why})", flush=True)
     if mode == "none":
-        print(f"TRH-FAIL {o.arm} the real cursor cannot be moved here ({why}): the reveal re-reads it, so a walk "
-              "would prove nothing", flush=True)
+        safe_print(f"TRH-FAIL {o.arm} the real cursor cannot be moved here ({why}): the reveal re-reads it, so a walk "
+                   "would prove nothing", flush=True)
         raise SystemExit(1)
 
     if session is not None:
         try:
             session.start(o.out)
         except Exception as error:  # noqa: BLE001 - a run with no recording still prints its steps
-            print(f"TRH-VIDEO {o.arm} none ({error})", flush=True)
+            safe_print(f"TRH-VIDEO {o.arm} none ({error})", flush=True)
             session.close()
             session = None
             if not real:
@@ -249,21 +258,21 @@ try:
         ok, at = landed(screen(x, y))
         if not ok:
             misses.append(name)
-            print(f"TRH-FAIL {o.arm} step {name}: cursor at {at}, not {screen(x, y)}", flush=True)
+            safe_print(f"TRH-FAIL {o.arm} step {name}: cursor at {at}, not {screen(x, y)}", flush=True)
         controls, buttons = chrome()
         row = {"arm": o.arm, "step": name, "x": round(x, 1), "y": round(y, 1), "cursor_ok": ok,
                "pointer_inside": buttons.get("pointer_inside"), "revealed": buttons.get("revealed"),
                "band_presence": round(controls.get("band_presence", -1), 3),
                "toggle_alpha": round(buttons.get("toggle_alpha", -1), 2), "back_alpha": round(buttons.get("back_alpha", -1), 2)}
         rows.append(row)
-        print("TRH-STEP " + " ".join(f"{k}={v}" for k, v in row.items()), flush=True)
+        safe_print("TRH-STEP " + " ".join(f"{k}={v}" for k, v in row.items()), flush=True)
     with open(os.path.join(o.out, "steps.json"), "w") as f:
         json.dump(rows, f, indent=1)
     if session is not None:
         try:
-            print(f"TRH-VIDEO {o.arm} {session.stop(o.out)}", flush=True)
+            safe_print(f"TRH-VIDEO {o.arm} {session.stop(o.out)}", flush=True)
         except Exception as error:  # noqa: BLE001
-            print(f"TRH-VIDEO {o.arm} none ({error})", flush=True)
+            safe_print(f"TRH-VIDEO {o.arm} none ({error})", flush=True)
     if misses:
         raise SystemExit(f"TRH-FAIL {o.arm} the cursor missed {len(misses)} stop(s): {' '.join(misses)}")
     # Every build reveals with the pointer on the toggle (the old one and the new one alike): a walk where it never did
