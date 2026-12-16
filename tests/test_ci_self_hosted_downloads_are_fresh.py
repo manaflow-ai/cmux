@@ -136,7 +136,7 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
     """The download-artifact steps of one job whose output directory can hold an earlier job's files."""
     found = []
     cleaned: list[tuple[str, str]] = []  # (directory under the workspace, the `if:` its checkout ran under)
-    may_fail: dict[str, str | None] = {}  # id of a cleaning checkout with continue-on-error -> its directory
+    may_fail: dict[str, str] = {}  # id of a cleaning checkout with continue-on-error -> its directory
     for step in job.get("steps") or []:
         if not isinstance(step, dict):
             continue
@@ -147,7 +147,10 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             if directory is None or not cleans(options):
                 continue
             if step.get("continue-on-error"):  # it may fail and leave the directory as it was
-                if step.get("id") and not condition(step):
+                # A retry keyed to this step's failure makes a conditional checkout safe too. If the condition
+                # skips the first checkout, its outcome is skipped and the retry does not run, so a download
+                # without a matching checkout still remains stale below.
+                if step.get("id"):
                     may_fail[str(step["id"])] = directory
             else:
                 when = condition(step)
@@ -330,6 +333,8 @@ class SelfHostedDownloads(unittest.TestCase):
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, wrong, download])})), 1)
         elsewhere = dict(retry, **{"with": {"path": "tooling"}})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, elsewhere, download])})), 1)
+        conditional_first = dict(first, **{"if": "steps.mirror.outputs.served != 'true'"})
+        self.assertEqual(problems({"w.yml": fixture(POOL, [conditional_first, retry, download])}), [])
 
     def test_a_one_shot_runner_is_not_held_to_it(self) -> None:
         for runs_on in ("ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404"):
