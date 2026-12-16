@@ -224,16 +224,58 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
     const tierOf = new Map<E, number>();
     let fuzzyRows: Set<number> | undefined;
+    const hasLevel = query.effort !== undefined || query.mode !== undefined || query.fast === true;
+    if (!hasLevel) {
+      if (this.named.ref !== words) {
+        const wordsKey = words.join("\u0000");
+        if (this.named.words !== wordsKey) this.named = { ref: words, words: wordsKey, byHarness: new Map() };
+        else this.named.ref = words;
+      }
+      const baseTier = new Map<E, number>();
+      let lastEntry: E | undefined;
+      let lastBase = 0;
+      let lastBest = Infinity;
+      for (let i = 0; i < matched.length; i += 1) {
+        const row = matched[i]!;
+        const holds = held === undefined || held[i] === 1;
+        if (!holds) (fuzzyRows ??= new Set()).add(row.at);
+        const entry = row.entry;
+        let base: number;
+        if (entry === lastEntry) {
+          base = lastBase;
+        } else {
+          const seenBase = baseTier.get(entry);
+          if (seenBase !== undefined) {
+            base = seenBase;
+            lastBest = tierOf.get(entry) ?? Infinity;
+          } else {
+            let named = this.named.byHarness.get(row.harness);
+            if (named === undefined) this.named.byHarness.set(row.harness, (named = namesHarness(row.harness, words)));
+            base = searchTier(named, "fits", this.own(entry));
+            baseTier.set(entry, base);
+            lastBest = Infinity;
+          }
+          lastEntry = entry;
+          lastBase = base;
+        }
+        const tier = base + (holds ? 0 : FUZZY_TIER);
+        if (tier < lastBest) {
+          lastBest = tier;
+          tierOf.set(entry, tier);
+        }
+      }
+    } else {
+      for (let i = 0; i < matched.length; i += 1) {
+        const row = matched[i]!;
+        const holds = held === undefined || held[i] === 1;
+        if (!holds) (fuzzyRows ??= new Set()).add(row.at);
+        const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
+        const was = tierOf.get(row.entry);
+        if (was === undefined || tier < was) tierOf.set(row.entry, tier);
+      }
+    }
     let firstTier: number | undefined;
     let multiTier = false;
-    for (let i = 0; i < matched.length; i += 1) {
-      const row = matched[i]!;
-      const holds = held === undefined || held[i] === 1;
-      if (!holds) (fuzzyRows ??= new Set()).add(row.at);
-      const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
-      const was = tierOf.get(row.entry);
-      if (was === undefined || tier < was) tierOf.set(row.entry, tier);
-    }
     for (const tier of tierOf.values()) {
       if (firstTier === undefined) firstTier = tier;
       else if (tier !== firstTier) {
