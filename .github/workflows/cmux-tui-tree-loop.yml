@@ -192,7 +192,7 @@ jobs:
           [[ "${WARM_INTEL:-1}" == "1" ]] && intel_args=(-f include_intel=true)
           out="$(GH_TOKEN="$DISPATCH_TOKEN" GH_TOKEN_SPARES="$pools" \
             gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
-            -f daemon_tests=false "${intel_args[@]}")"
+            -f daemon_tests=false ${intel_args[@]+"${intel_args[@]}"})"
           echo "$out"
           # gh prints the new run's URL when GitHub returns it; else look it up (pool only). A pool token's
           # dispatch is its App's [bot], not github-actions[bot].
