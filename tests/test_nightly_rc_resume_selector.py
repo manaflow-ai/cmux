@@ -230,6 +230,74 @@ class PreparedTransfer(unittest.TestCase):
     def recover(self):
         transfer.recover(self.args, self.responses.__getitem__, self.download)
 
+    def enable_cache(self):
+        ci = Path(transfer.__file__).parent / "ci"
+        with mock.patch.object(sys, "path", [str(ci), *sys.path]):
+            import node_product_cache as cache
+            import peer_product_source as peer
+        self.cache, self.peer = cache, peer
+        self.args.lan_cache = True
+        self.store = cache.Store(self.root / "cache")
+        env = mock.patch.dict("os.environ", RUNNER_NAME="cmux1-glaeda-1",
+                              CMUX_NODE_PRODUCT_CACHE_ROOT=str(self.store.root),
+                              CMUX_NODE_PRODUCT_CACHE_MAX_BYTES="512M")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_prepared_zip_seeds_and_reuses_same_mac_before_lan(self):
+        self.enable_cache()
+        self.args.archive = self.zip
+        self.recover()
+        self.args.archive = None
+        self.args.out = self.root / "second.tar.gz"
+        with mock.patch.object(self.peer, "lan_helper", side_effect=AssertionError("local hit expected")):
+            self.recover()
+        self.assertEqual(self.fetches, [])
+        self.assertEqual(self.args.out.read_bytes(), self.payload)
+
+    def test_prepared_zip_peer_hit_and_corrupt_peer_fallback(self):
+        self.enable_cache()
+
+        def peer_fetch(identity, destination, helper, *, timeout):
+            self.assertEqual((identity.producer_run_id, identity.producer_run_attempt, identity.source_revision,
+                              identity.artifact_id, identity.archive_digest),
+                             (77, 1, self.args.source, 79, self.args.zip_sha256))
+            self.assertLessEqual(timeout, 90)
+            destination.mkdir()
+            (destination / self.cache.ARCHIVE_NAME).write_bytes(data)
+            return {"hit": True}
+
+        with mock.patch.object(self.peer, "lan_helper", return_value=Path("/trusted")), \
+                mock.patch.object(self.peer, "lan_fetch_exact", side_effect=peer_fetch) as fetch:
+            data = self.zip.read_bytes()
+            self.recover()
+            self.assertEqual(self.fetches, [])
+            self.assertEqual(self.args.out.read_bytes(), self.payload)
+            self.args.out = self.root / "again.tar.gz"
+            data = b"!" * len(data)
+            with mock.patch.object(self.cache, "materialize_nightly", return_value=False):
+                self.recover()
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(self.fetches, ["actions/artifacts/79/zip"])
+            self.assertEqual(self.args.out.read_bytes(), self.payload)
+
+    def test_cache_follows_authorization_and_cannot_replace_the_inner_pin(self):
+        self.enable_cache()
+        with mock.patch.object(self.peer, "lan_helper", side_effect=AssertionError("metadata first")):
+            for key, value in (("attempt", 2), ("arch", "x86_64"), ("source", "b"*40),
+                               ("run", 42), ("zip_sha256", "b"*64)):
+                with self.subTest(key=key), mock.patch.object(self.args, key, value), self.assertRaises(ValueError):
+                    with mock.patch.dict(self.responses, {"actions/runs/42": self.run_record}):
+                        self.recover()
+        self.args.archive = self.zip
+        self.args.tar_sha256 = "c"*64
+        self.notice["message"] = self.notice["message"].replace(hashlib.sha256(self.payload).hexdigest(),
+                                                               self.args.tar_sha256)
+        with self.assertRaisesRegex(ValueError, "payload: SHA-256 mismatch"):
+            self.recover()
+        self.assertFalse(self.args.out.exists())
+        self.assertFalse(list(self.store.root.glob("objects/*/*")))
+
     def test_recovers_only_pinned_archive_from_successful_producer_of_failed_run(self):
         self.recover()
         self.assertEqual(self.fetches, ["actions/artifacts/79/zip"])
