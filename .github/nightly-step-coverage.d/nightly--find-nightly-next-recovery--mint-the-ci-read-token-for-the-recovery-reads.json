@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Mint the CI read token for the recovery reads",
+  "nightly_only": "mints a GitHub App token with actions and contents read only, for the recovery's run list, artifact download and compare reads; an empty token falls back to GITHUB_TOKEN"
+}

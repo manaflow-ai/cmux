@@ -3886,10 +3886,35 @@ jobs:
           SNAPSHOT_TOKEN: ${{ github.token }}
           OWNED_LABELS: mac-trusted-signing
         run: python3 scripts/ci/signing_runner.py owned
+      - name: Take a CI pool token over the routing App (recovery-read-token)
+        id: recovery-read-token-pool
+        if: &recovery-read-if github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env: *nightly-env-dup-2
+        run: *run-pick-pool-token
+      - name: Mint the CI read token for the recovery reads
+        id: recovery-read-token-mint
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.recovery-read-token-pool.outputs.token == '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-actions: read
+          permission-contents: read
+      - name: Routing read token (recovery-read-token)
+        id: recovery-read-token
+        if: *recovery-read-if
+        env:
+          POOL: ${{ steps.recovery-read-token-pool.outputs.token }}
+          MINT: ${{ steps.recovery-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: List newer pending nightly-next notarizations
         id: find
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.recovery-read-token.outputs.token || github.token }}
           CHANNEL_RELEASE_TAG: *release-tag
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
@@ -3910,7 +3935,7 @@ jobs:
         id: stage
         if: *found
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.recovery-read-token.outputs.token || github.token }}
           CANDIDATES: ${{ steps.find.outputs.candidates }}
           REQUIRED: *same-required-52
           CHANNEL: ${{ needs.decide.outputs.channel }}
