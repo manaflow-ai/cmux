@@ -1314,6 +1314,32 @@ class ReadbackTests(unittest.TestCase):
             self.assertIn("SHA-256", r2.upload_one(self.path))
         self.assertEqual(calls, 2)
 
+    def upload_proving(self, proof: dict) -> str:
+        def fake_run(args, *rest, **kwargs):
+            self.calls.append(args)
+            if "--proof-to" in args:
+                Path(args[args.index("--proof-to") + 1]).write_text(json.dumps(proof), encoding="utf-8")
+            if "--download-to" in args:
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        r2.WRITE_PROOFS.clear()
+        self.addCleanup(r2.WRITE_PROOFS.clear)
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")):
+            return r2.upload_one(self.path)
+
+    def test_a_write_r2_checked_byte_for_byte_is_not_read_back(self) -> None:
+        digest = hashlib.sha256(b"the built dmg").hexdigest()
+        line = self.upload_proving({"sha256": digest, "size": len(b"the built dmg"), "proof": "signed-parts"})
+        self.assertIn("R2 signed-parts proof", line)
+        self.assertFalse([args for args in self.calls if "--download-to" in args])
+
+    def test_a_proof_of_other_bytes_still_reads_back(self) -> None:
+        line = self.upload_proving({"sha256": "0" * 64, "size": len(b"the built dmg"), "proof": "signed-put"})
+        self.assertIn("R2 read-back", line)
+        self.assertEqual(len([args for args in self.calls if "--download-to" in args]), 1)
+
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):
             if "--download-to" in args:

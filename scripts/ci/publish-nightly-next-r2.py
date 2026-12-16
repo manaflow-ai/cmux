@@ -215,6 +215,18 @@ def verification_retry_delay() -> float:
     return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
+# key -> the uploader's --proof-to receipt: R2 checked the written bytes, so verify_upload need not read them back.
+WRITE_PROOFS: dict[str, dict] = {}
+
+
+def write_proof(proof_file: Path) -> dict | None:
+    try:
+        proof = json.loads(proof_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return proof if isinstance(proof, dict) else None
+
+
 def write_upload(path: Path) -> tuple[str, float, float]:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + path.name
     guard_key(key)
@@ -224,7 +236,13 @@ def write_upload(path: Path) -> tuple[str, float, float]:
         content_type = "application/json"
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
-    subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    with tempfile.TemporaryDirectory(prefix="nightly-next-r2-proof-") as scratch:
+        proof_file = Path(scratch) / "proof.json"
+        subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type)
+                       + ["--write-once", "--proof-to", str(proof_file)], check=True)
+        proof = write_proof(proof_file)
+    if proof is not None:
+        WRITE_PROOFS[key] = proof
     return key, started, time.monotonic()
 
 
@@ -235,6 +253,12 @@ def verify_upload(path: Path, key: str, started: float, written_at: float) -> st
     attempts = verification_attempts()
     delay = verification_retry_delay()
     storage_verified_at = None
+    how = "R2 read-back"
+    proof = WRITE_PROOFS.get(key)
+    if proof is not None and proof.get("sha256") == sha256 and proof.get("size") == size:
+        # The write itself proved these bytes (upload-r2-object.py _proved); reading 288 MB back through the
+        # runner's line only proves them again (run 49876653763: 39.5 s for the DMG, 41.5 s for one delta).
+        storage_verified_at, how = hashed_at, f"R2 {proof.get('proof')} proof"
     for attempt in range(1, attempts + 1):
         if storage_verified_at is None:
             try:
@@ -256,7 +280,7 @@ def verify_upload(path: Path, key: str, started: float, written_at: float) -> st
             finished = time.monotonic()
             return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
                     f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
-                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"{how} {storage_verified_at - hashed_at:.1f} s, "
                     f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
         if attempt == attempts:
             raise RuntimeError(f"{url} serves {served} bytes, expected {size}")

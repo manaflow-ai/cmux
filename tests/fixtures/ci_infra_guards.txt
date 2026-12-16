@@ -538,6 +538,7 @@ tests/test_nightly_builder.py
 tests/test_nightly_cargo_net_retry.py
 tests/test_nightly_cef_job_cache.py
 tests/test_nightly_component_fallbacks.py
+tests/test_nightly_computer_use_helper_gate.py
 tests/test_nightly_dedicated_mini.py
 tests/test_nightly_delivery_concurrency.py
 tests/test_nightly_deltas_sparse_checkout.py

@@ -406,7 +406,13 @@ def main() -> int:
              "from R2: files.cmux.com served a 31 MB binary at 4-35 KB/s to a publish job that keeps an "
              "earlier publication (run 40637082673).",
     )
+    parser.add_argument(
+        "--proof-to",
+        help="After a write that R2 checked byte for byte, write {sha256, size, proof} JSON to PATH. Nothing is "
+             "written when the write has no such proof, so the caller reads the object back as before.",
+    )
     args = parser.parse_args()
+    args.proof = None
     if args.download_to:
         return _download(args)
     if args.replace_sha256 and args.write_once:
@@ -495,13 +501,13 @@ def main() -> int:
         try:
             timing = _DmgPutTiming() if trace else None
             try:
-                return _upload_once(args, body, amz_date, body_digest, timing)
+                return _proved(args, _upload_once(args, body, amz_date, body_digest, timing), body_digest, len(body))
             finally:
                 if timing:
                     timing.report(args.key, attempt, len(body))
         except (urllib.error.HTTPError, OSError, http.client.HTTPException, DownloadDeadline) as error:
             if attempt == attempts or not _transient(error):
-                return _report_upload_error(args, error, amz_date, body_digest)
+                return _proved(args, _report_upload_error(args, error, amz_date, body_digest), body_digest, len(body))
             sys.stderr.write(
                 f"R2 upload of s3://{args.bucket}/{args.key} attempt {attempt} of {attempts} failed "
                 f"({error}); retrying in {retry_delay * attempt:g}s\n"
@@ -510,6 +516,19 @@ def main() -> int:
         except RuntimeError as error:
             return _report_upload_error(args, error, amz_date, body_digest)
     return 1
+
+
+def _proved(args: argparse.Namespace, code: int, body_digest: str, size: int) -> int:
+    """Write --proof-to when the write that returned 0 was checked against every byte.
+
+    A signed PUT carries x-amz-content-sha256 of its body, and R2 refuses a body that does not hash to it
+    (XAmzContentSHA256Mismatch). A multipart write signs each part the same way; its parts tile the body
+    1..N and each part's ETag equals its MD5. An object already present was read back whole and hashed.
+    """
+    if code == 0 and args.proof and getattr(args, "proof_to", None):
+        with open(args.proof_to, "w", encoding="utf-8") as handle:
+            json.dump({"sha256": body_digest, "size": size, "proof": args.proof}, handle)
+    return code
 
 
 class DownloadDeadline(Exception):
@@ -859,6 +878,7 @@ def _upload_multipart(
     view = memoryview(body)
     sent_lock = threading.Lock()
     cancel_event = threading.Event()
+    unmatched: set[int] = set()
     if timing:
         timing.phases.append(("send", time.monotonic()))
 
@@ -890,6 +910,8 @@ def _upload_multipart(
                     etag = resp.headers.get("ETag")
                 if not etag:
                     raise RuntimeError(f"R2 UploadPart {part_number} returned no ETag for {args.key}")
+                if etag.strip('"').lower() != hashlib.md5(part_slice).hexdigest():
+                    unmatched.add(part_number)
                 if timing:
                     elapsed = time.monotonic() - part_started
                     with sent_lock:
@@ -956,6 +978,8 @@ def _upload_multipart(
                     raise OSError(f"R2 CompleteMultipartUpload error: {code} {msg}".strip())
         completed = True
         print(f"Uploaded {args.file} to s3://{args.bucket}/{args.key} ({status})")
+        if not unmatched and [num for num, _ in parts] == list(range(1, len(ranges) + 1)):
+            args.proof = "signed-parts"
         return 0
     finally:
         if not completed:
@@ -970,6 +994,7 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
         expected_digest=body_digest,
     ):
         print(f"Already present with matching digest: s3://{args.bucket}/{args.key}")
+        args.proof = "read-back"
         return 0
 
     mp_cfg = _multipart_config(len(body))
@@ -995,6 +1020,7 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
     with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
         response.read()
         print(f"Uploaded {args.file} to s3://{args.bucket}/{args.key} ({response.status})")
+        args.proof = "signed-put"
         return 0
 
 
@@ -1010,6 +1036,7 @@ def _report_upload_error(args: argparse.Namespace, error: BaseException, amz_dat
                     expected_digest=body_digest,
                 ):
                     print(f"Already present with matching digest: s3://{args.bucket}/{args.key}")
+                    args.proof = "read-back"
                     return 0
             except (urllib.error.HTTPError, RuntimeError, OSError, http.client.HTTPException,
                     DownloadDeadline) as retry_error:

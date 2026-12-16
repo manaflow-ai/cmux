@@ -58,8 +58,9 @@ if [ -n "$host_bin" ]; then
   env "${phase_env[@]}" CMUX_NEXT_MOBILE_HOST_BIN="$host_bin" \
     CMUX_NEXT_REQUIRE_MOBILE_HOST=1 scripts/cmux-next/bundle-mobile-host.sh
 fi
-# The Screen Sharing helper is a part too: a failed build ships the nightly without it. The app's existing
-# in-process fallback serves a build that carries none, with its own permission identity, and says so as a stale part.
+# The Screen Sharing helper is a part too: a failed build does not stop this build, and says so as a stale part
+# (cmux#59422). Screen Sharing has an in-process fallback; Computer Use does not, so the nightly-next final
+# publication gate refuses an app without the helper (publish-require-computer-use-helper.sh), naming this step's log.
 # Its build output lives in this run's RUNNER_TEMP, so there is no earlier copy to fall back to.
 if python3 scripts/ci/background_build.py join --state "$state" screen-sharing-helper; then
   env "${phase_env[@]}" CMUX_NEXT_SCREEN_HELPER_BIN="${CMUX_NEXT_SCREEN_HELPER_PENDING_BIN:?}" \
