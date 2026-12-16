@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "build": "4992199176501",
+  "notes": "notes/4992199176501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85977,
+      "title": "Fix profanity preflight for merged base history",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85982,
+      "title": "measure: start the resize-feel chat in a folder of the run's own",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83003,
+      "title": "perf(acpmux): cache model search hot paths (ask-167650f3db)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83003/hv-038b202ced4e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85929,
+      "title": "bench baselines: record on the pull request bench's runner label, drop stale objects",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85976,
+      "title": "loop: a lease refusal returns the lease it named",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85963,
+      "title": "make-gif: an unreadable frame keeps its time; make-gif-mem checks still, partial and unreadable clips",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85980,
+      "title": "cueval scoreboard: score the tier file --suite names",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80003,
+      "title": "ci: coalesce the iOS fast verdict seed-due check per ref on push",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85094,
+      "title": "acpmux: cancel checkpoint folds during shutdown",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85965,
+      "title": "fix(app-try): preserve running copies when preparation fails",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85964,
+      "title": "pin-cmux-tui: a retried download resumes its partial file instead of restarting at zero",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85948,
+      "title": "nightly-next-one: keep the sealed checkpoint off the path to the feed",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85969,
+      "title": "measure: the force-quit proof turns off the DEV build reaper, as a shipped app has none",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85967,
+      "title": "ci: pool picker test reads both the glaeda and the plain label forms (RFD 0185)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85892,
+      "title": "iOS Chief: status-bar taps in quick succession no longer read page after page",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85755,
+      "title": "ci, pre-push: decide on CPU % busy, never a load average; ratchet load wording",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85957,
+      "title": "ci(ios): skip duplicate Mac FFI seed builds after a cache hit",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83484,
+      "title": "ci: execute pinned Webviews regression controls in disposable checkouts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85960,
+      "title": "Bound verification source observations and report timeouts accurately",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79925,
+      "title": "Make onboarding cloud and billing scope explicit",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79925/hv-e615af3b87d9-video.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85881,
+      "title": "cmux-tui: publish describe-api registry surface",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85945,
+      "title": "make-gif: skip unchanged frames and encode only the changed rectangle",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85949,
+      "title": "loop: a lease refusal for a lease gone since the check says so",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85951,
+      "title": "test(webviews): assert actual submenu hover-bridge overlap",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85882,
+      "title": "worktree-care tests: remove their short /tmp scratch folders on drop",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85887,
+      "title": "parity: drop a DEBUG-only test wrapper, name the CEF log and test keyring sites",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85771,
+      "title": "nightly: mint the retry dispatch token from the cmux bot App",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85908,
+      "title": "test(acpmux): plainUserHeight follows the char-count estimate and the parser fast path",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85928,
+      "title": "acpmux pick: a harness name no one knows is the caller's mistake, not the host's",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85914,
+      "title": "ci: check cmux-computer-use compiles for macOS at every landing head",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85938,
+      "title": "Keep nested checkouts and ignored regular files during worktree cleanup",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85940,
+      "title": "ios kit: start the fleet pool client without nohup, stop waiting when it is gone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71649,
+      "title": "perf(next): team publish runs FeedOwnerCall off main (RFD 0226)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71649/hv-bd9fff09f443-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85470,
+      "title": "release: build RCs from feat-cmux-next, no rc/* branch",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85943,
+      "title": "docs(nightly): why nightly-next-one keeps two serial Apple rounds",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85850,
+      "title": "iOS chat: fold every acpmux notice of more than one line to its line",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
