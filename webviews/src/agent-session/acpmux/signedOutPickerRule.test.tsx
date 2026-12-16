@@ -426,6 +426,18 @@ test("a signed-in harness that lists no models still says No models yet, with no
   expect(action(popup, /^Log In$/)).toBeUndefined();
 });
 
+// 2026-12-16: Antigravity's check answered no model while `agy` waited on macOS for its keychain,
+// and the tab read "No models yet" with nothing to press. A checked harness with no model offers
+// Refresh models, which checks it again.
+test("a signed-in harness whose check answered no model offers Refresh models beside No models yet", async () => {
+  const agy: Entry = { id: "antigravity", name: "Antigravity", family: "antigravity", kind: "acp", models: [] };
+  const { open } = await mountPicker({ entries: [claude, agy], signIn: { harnessAuth: { antigravity: "signedIn" } } });
+  const popup = await openTab(open, "Antigravity");
+  expect(popup.textContent).toContain("No models yet");
+  expect(action(popup, /^Refresh models$/)).toBeDefined();
+  expect(action(popup, /^Log In$/)).toBeUndefined();
+});
+
 test("a harness acpmux's health has not checked keeps No models yet: nothing says it is signed out", async () => {
   const muse: Entry = { id: "muse", name: "Muse Code", family: "muse", models: placeholder };
   const { open } = await mountPicker({ entries: [claude, muse], signIn: { harnessAuth: {} } });

@@ -92,6 +92,7 @@ use zeroize::Zeroizing;
 
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
+pub mod antigravity_home;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
@@ -360,7 +361,7 @@ impl Cli {
             .filter(|v| !v.is_empty())
     }
 
-    fn home(&self) -> PathBuf {
+    pub(crate) fn home(&self) -> PathBuf {
         self.var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default()
     }
 
@@ -417,7 +418,7 @@ impl Cli {
             email.contains('@').then(|| email.to_owned())
         };
         match agent {
-            Agent::Antigravity => antigravity_token_paths(self, &store)
+            Agent::Antigravity => antigravity_token_paths(&store)
                 .into_iter()
                 .find_map(|path| read(path, "id_token_email")),
             Agent::Gemini => read(store.join("google_accounts.json"), "active"),
@@ -1328,9 +1329,18 @@ pub async fn start_in_flow(
         Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
-    if agent == Agent::Antigravity && home.is_some() {
+    if agent == Agent::Antigravity && cli.var("GEMINI_HOME").is_some() {
         // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
         cmd.arg("--gemini-dir").arg(&store);
+    }
+    if agent == Agent::Antigravity && home.is_some() {
+        // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
+        // added account signs in from a private home, so its token lands in its own store
+        // (antigravity_home.rs) and the default login's is never replaced.
+        let private = antigravity_home::private_home(&store).map_err(|e| {
+            LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
+        })?;
+        cmd.env("HOME", private);
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
@@ -1673,10 +1683,10 @@ pub fn cancel(login_id: &str) -> bool {
 }
 
 /// The CLI's own logout (the Mac's Settings `signOutLine`): `codex logout`, `claude auth
-/// logout`. None for an agent this does not sign out.
+/// logout`, `grok logout`, `cursor-agent logout`. None for an agent this does not sign out.
 pub fn logout_args(agent: Agent) -> Option<&'static [&'static str]> {
     match agent {
-        Agent::Codex => Some(&["logout"]),
+        Agent::Codex | Agent::Grok | Agent::Cursor => Some(&["logout"]),
         Agent::Claude => Some(&["auth", "logout"]),
         _ => None,
     }
@@ -1688,6 +1698,21 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// Signs `agent` out with its CLI's own logout, in `home` (its home variable set) or where the
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
+    if agent == Agent::Gemini {
+        // Gemini CLI has no logout command: its Google sign-in is `oauth_creds.json`. A
+        // GEMINI_API_KEY in its `.env` and its settings stay.
+        let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
+        let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
+        if let Some(id) = running {
+            end(&id);
+        }
+        return match crate::home_fs::remove_file(store.join("oauth_creds.json")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(LoginError::new(reason::FAILED, "Could not disconnect Gemini CLI"))
+            }
+            _ => Ok(()),
+        };
+    }
     if agent == Agent::Antigravity {
         let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
         let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
@@ -1695,14 +1720,7 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
             end(&id);
         }
         // Disconnect only OAuth. The machine-wide logout also clears a shared Gemini key.
-        let paths = match home {
-            Some(_) => vec![
-                store.join("antigravity-acp/acp_token.json"),
-                store.join("antigravity-cli/antigravity-oauth-token"),
-            ],
-            None => antigravity_token_paths(cli, &store),
-        };
-        for path in paths {
+        for path in antigravity_token_paths(&store) {
             if let Err(e) = crate::home_fs::remove_file(path)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
@@ -1732,15 +1750,21 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
     if let Some(id) = running {
         end(&id);
     }
+    run_logout(&cli, args, agent.name()).await
+}
+
+/// Runs `cli`'s logout `args` (no stdin, its env scrubbed as [`Cli::command`] does, killed with
+/// what it started after [`LOGOUT_WAIT`]); `name` names the CLI in the error.
+pub async fn run_logout(cli: &Cli, args: &[&str], name: &str) -> Result<(), LoginError> {
     let cmd = cli.command(args, &std::env::temp_dir());
     match crate::complete::run::run(cmd, None, LOGOUT_WAIT).await {
         Ok(out) if out.success => Ok(()),
-        Ok(_) => Err(LoginError::new(reason::FAILED, format!("{} logout failed", agent.name()))),
+        Ok(_) => Err(LoginError::new(reason::FAILED, format!("{name} logout failed"))),
         Err(crate::complete::run::RunError::Timeout) => {
-            Err(LoginError::new(reason::FAILED, format!("{} logout did not finish", agent.name())))
+            Err(LoginError::new(reason::FAILED, format!("{name} logout did not finish")))
         }
         Err(crate::complete::run::RunError::Spawn(e)) => {
-            Err(LoginError::new(reason::CLI_MISSING, format!("start {}: {e}", agent.name())))
+            Err(LoginError::new(reason::CLI_MISSING, format!("start {name}: {e}")))
         }
     }
 }

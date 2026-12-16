@@ -1144,12 +1144,16 @@ class Worker:
         self.swift_reach = ""  # serve --swift-reach CMD: the standby Mac's `shoot`, run when no Mac pulls
         self.mirror = MIRROR if (MIRROR / "objects").is_dir() else None
         self.publisher = Publisher(self)
-        # The pictures go to pr-media too when this host has a broker client and a writer lane-gh accepts for a PR's
-        # media (a session's name; tools/lane-gh lease_for_write). The systemd worker has neither, and the broker
-        # fences a PR's media to its branch's lease, so there it stays off and the message carries the pixel diff.
+        # The pictures go to pr-media, and the PR's UI preview section (post_section), when this worker delivers
+        # (serve --send: a test's worker writes outbox/ and calls nothing) and this host has a broker client. Neither
+        # write needs a session: the broker takes `media` (no force) for any open PR after its privacy check, and
+        # `pr_edit ui_preview_section` from any client; lane-gh names a session-less caller vm-shell for exactly these
+        # two (cmux-infra tools/service_identity.py vm_shell_ui_preview_writer). Before this, both were gated on a
+        # session name the systemd worker never has, and 0 of its 356 looks in 36 h reached a PR.
         self.lane_gh_bin = shutil.which("lane-gh") or ""
-        named = any((os.environ.get(k) or "").strip() for k in ("ACPMUX_SESSION_NAME", "LANE_GH_SERVICE"))
-        self.media_on = bool(self.lane_gh_bin) and named and os.environ.get("UI_PREVIEW_MEDIA", "1") != "0"
+        delivers = bool(self.lane_gh_bin) and bool(send)
+        self.media_on = delivers and os.environ.get("UI_PREVIEW_MEDIA", "1") != "0"
+        self.section_on = self.media_on and os.environ.get("UI_PREVIEW_SECTION", "1") != "0"
         self.newest: dict[str, tuple[float, str]] = {}  # branch -> (received, head) of its newest queued request
         self.newest_lock = threading.Lock()
         self.galleries_lock = threading.Lock()
@@ -2216,6 +2220,7 @@ class Worker:
         pushed, posted = parse_ts(receipt.get("pushed_at")), parse_ts(receipt.get("posted_at"))
         if pushed and posted:
             receipt["push_to_post_s"] = round((posted - pushed).total_seconds(), 3)
+        self.post_section(req, receipt)
         self.write_receipt(receipt)
         return receipt
 
@@ -2354,6 +2359,9 @@ class Worker:
                 receipt["error"] = error_excerpt("; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x))
         except Exception as err:
             log(f"{head}: swift follow-up: {type(err).__name__}: {err}")
+        with self.receipt_lock:
+            receipt["swift_late"] = []  # shot or failed: the section no longer says they are coming
+        self.post_section(req, receipt)
         self.write_receipt(receipt)
 
     def scene_rows(self, token: str, pairs) -> list[dict]:
@@ -2444,10 +2452,45 @@ class Worker:
         if errors:
             receipt["media_error"] = "; ".join(errors)[:300]
 
+    def post_section(self, req: dict, receipt: dict) -> None:
+        """The look onto its PR's body: the marked UI preview section (section_text), replaced at each head by the
+        broker's pr_edit ui_preview_section (cmuxterm-hq lane-gh-broker parts/49-calls-ui-preview.py), which writes
+        only between the markers, only at the live head, only with this PR's own media links. Leo, 2026-12-16: "i need
+        you guys to all be able to do renderings ... they aren't being automatically done". A look that shot nothing
+        writes its reason there too, so a PR never just lacks pictures. receipt["section_posted_at"], or
+        ["section_error"] saying why not. Detector: tests/test_ui_preview_worker.py PrSectionTests."""
+        if not self.section_on or not req.get("branch"):
+            return
+        try:
+            number = receipt.get("media_pr") or self.open_pr(req["branch"])
+            if not number:
+                receipt["section_error"] = f"no open PR for {req['branch']}"
+                return
+            text = section_text(req, list(receipt.get("scenes") or []), receipt)
+            args = {"number": number, "head_sha": req["head_sha"], "ui_preview_section": text}
+            self.lane_gh(["call", "pr_edit", CMUX_REPO, "-"], json.dumps(args))
+            receipt["section_pr"] = number
+            receipt["section_posted_at"] = utc_now()
+            receipt.pop("section_error", None)
+        except LookError as err:
+            receipt["section_error"] = str(err)[:300]
+
+    def post_refusal_section(self, req: dict, receipt: dict) -> None:
+        """post_section for a request refused before any look (needs an app build, no scene), off the follow loop."""
+        self.post_section(req, receipt)
+        self.write_receipt(receipt)
+
     def open_pr(self, branch: str) -> int | None:
         query = {"path": "pulls", "query": {"head": f"{CMUX_REPO.split('/')[0]}:{branch}", "state": "open",
                                              "per_page": 1}}
-        out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        try:
+            out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        except LookError as err:
+            # lane-gh's --field 0.number on the empty list GitHub answers for a branch with no open PR exits 1 "the
+            # data is a list of 0"; that is no PR, not a failed write (2026-12-16 receipts kept it as section_error).
+            if "list of 0" in str(err):
+                return None
+            raise
         return int(out) if out.isdigit() else None
 
     def lane_gh(self, argv: list[str], stdin: str) -> str:
@@ -2635,6 +2678,73 @@ def prune_transforms(folder: Path, cap_mb: int = TRANSFORM_CACHE_MB) -> int:
     return removed
 
 
+# The PR body's UI preview section is public text: no fleet host, address or local path. The broker's public-text
+# check refuses a section that names one (section_error then says so); these keep a look's own error from tripping it.
+SECTION_HOST_RE = re.compile(r"\b(?:cmuxs-[\w.-]+|cmux\d+|gcp-[\w-]+|aws-[\w-]+|datapacket-\d+|ovh-\d+|scw-[\w-]+"
+                             r"|owned-[\w-]+|ultra\d*|[\w-]+\.local|[\w.-]+\.ts\.net)\b"
+                             r"|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b", re.I)
+SECTION_PATH_RE = re.compile(r"(?:/(?:Users|home|srv|cache|tmp|private|var|opt)/|~/)[^\s,;)]*")
+SECTION_OWNER = "`scripts/cmux-next/ui-preview-worker.py` (RFD 0285)"
+
+
+def public_text(text) -> str:
+    """TEXT with fleet hosts, addresses and local paths taken out, for the PR's section."""
+    text = SECTION_PATH_RE.sub("<path>", str(text or ""))
+    return SECTION_HOST_RE.sub("a preview host", text)[:600]
+
+
+def scene_label(s: dict) -> str:
+    look = f", {s['appearance']}" if s.get("appearance") else ""
+    return f"{s['kind']} {s['scene']}{look}"
+
+
+def section_text(req: dict, scenes: list[dict], receipt: dict) -> str:
+    """The PR's UI preview section for REQ's look (post_section): each changed scene's before and after, full width,
+    one per line, caption above (never a table); the unchanged ones by name; why anything was not pictured, and
+    whose it is."""
+    head, base = req["head_sha"][:12], str(req.get("base_sha") or "")[:12]
+    lines = ["## UI preview", "",
+             f"Pictured automatically at `{head}`" + (f" against base `{base}`" if base else "")
+             + f" by {SECTION_OWNER}. Each push replaces this section.", ""]
+    shown, unchanged, unuploaded = [], [], []
+    for s in scenes:
+        if s.get("changed", True) is False:
+            unchanged.append(scene_label(s))
+        elif s.get("after_public") or s.get("before_public"):
+            shown.append(s)
+        elif s.get("before") or s.get("after"):
+            unuploaded.append(scene_label(s))
+    for s in shown:
+        mark = " (new)" if s.get("before_absent") else " (removed)" if s.get("after_absent") else ""
+        for side in ("before", "after"):
+            url = s.get(f"{side}_public")
+            if url:
+                lines += [f"**{scene_label(s)}{mark}: {side}**", "", f"![{scene_label(s)} {side}]({url})", ""]
+        if s.get("diff"):
+            lines += [f"Changed: {public_text(diff_text(s['diff']))}", ""]
+    if unchanged:
+        lines += [f"No visible change: {', '.join(unchanged)}.", ""]
+    if unuploaded:
+        why = public_text(receipt.get("media_error") or "the upload failed")
+        lines += [f"Shot but not uploaded: {', '.join(unuploaded)} ({why}).", ""]
+    late = receipt.get("swift_late") or []
+    if late:
+        lines += [f"Swift scenes still shooting: {', '.join(late)}. This section updates when they finish.", ""]
+    error = receipt.get("error")
+    if error:
+        lead = "Not pictured" if not shown else "Partly"
+        lines += [f"{lead}: {public_text(error)}", ""]
+        if "needs an app build" in error:
+            lines += ["These files change the app itself, which the resident worker pictures without building. A DEV "
+                      "build of this head shows them.", ""]
+    if not shown and not unchanged and not unuploaded and not error and not late:
+        lines += ["No scene was shot for this push.", ""]
+    plan_ = receipt.get("plan") or {}
+    if plan_.get("web"):
+        lines += ["Try it live with no build: `cmux app try .` from this branch's checkout.", ""]
+    return "\n".join(lines).strip() + "\n"
+
+
 def needs_build_reason(planned: dict) -> str:
     files = planned["needs_build"]
     more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -2788,7 +2898,10 @@ def enqueue(worker: "Worker", jobs: "queue.Queue", req: dict) -> threading.Threa
     received = time.monotonic()
     why = skip_reason(plan(req["ui_files"]))
     if why:
-        worker.refuse(req, why, received)
+        receipt = worker.refuse(req, why, received)
+        if worker.section_on:
+            threading.Thread(target=worker.post_refusal_section, args=(req, receipt), daemon=True,
+                             name=f"section-{req['head_sha'][:8]}").start()
         return None
     worker.note_queued(req, received)
     jobs.put((req, received))
@@ -2938,6 +3051,49 @@ def follow(worker: "Worker", jobs: "queue.Queue", call=lane_gh_call) -> None:
                 seq_file.write_text(f"{after}\n")
 
 
+REQUEST_FIELDS = ("repo", "head_sha", "base_sha", "branch", "pushed_at", "ui_files", "recipient", "recipient_host")
+
+
+def resume_interrupted(worker: "Worker", jobs: "queue.Queue", now: dt.datetime | None = None) -> list[str]:
+    """At serve start, each of this host's own receipts a stopped worker left started-only (started_at, no stages,
+    neither posted_at nor error) is looked at again, or closed with a named error when it cannot be: the head shas
+    re-queued or closed.
+
+    A look writes its started receipt first and its final one after; follow-seq had already moved past the request,
+    so a worker stopped mid-look (a restart, a deploy, a SIGTERM) left it answered by no one, with no post and no
+    error: 77 of 357 receipts in 36 h (2026-12-15/16), each worker restart taking the looks in flight with it."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        rows = json.loads(worker.receipts_path.read_text()).get("receipts") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    done = []
+    for row in rows:
+        if not isinstance(row, dict) or answered(row) or row.get("stages") is not None or not row.get("started_at"):
+            continue
+        req = dict({k: row.get(k) for k in REQUEST_FIELDS}, schema=SCHEMA_REQUEST)
+        if row.get("synthetic"):
+            req["synthetic"] = True
+        stopped = f"the worker stopped mid-look (started {row['started_at']})"
+        pushed = parse_ts(req.get("pushed_at"))
+        age = (now - pushed).total_seconds() if pushed else None
+        try:
+            check_request(req)
+        except LookError as err:
+            worker.refuse(req, f"{stopped} and the request cannot be taken again: {err}")
+        else:
+            if req.get("synthetic"):
+                worker.refuse(req, f"{stopped}: a synthetic request is not looked at again")
+            elif age is None or age > REPLAY_MAX_S:
+                worker.refuse(req, f"{stopped} and its push is {int(age or 0)} s old, past REPLAY_MAX_S "
+                                   f"({REPLAY_MAX_S} s): not looked at again this late")
+            else:
+                log(f"resume: {req['head_sha'][:12]} ({req.get('branch')}): {stopped}; looked at again")
+                enqueue(worker, jobs, req)
+        done.append(str(req.get("head_sha") or ""))
+    return done
+
+
 def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
     worker.drop_old_web_shots()
@@ -2952,6 +3108,7 @@ def command_serve(args) -> int:
     jobs: queue.Queue = queue.Queue()
     worker.start_prewarm()
     if args.follow:
+        resume_interrupted(worker, jobs)
         threading.Thread(target=follow, args=(worker, jobs), name="follow", daemon=True).start()
         if worker.swift_scenes_here() and not args.no_warm:
             threading.Thread(target=worker.warm_bases, args=(jobs,), name="warm-base", daemon=True).start()
