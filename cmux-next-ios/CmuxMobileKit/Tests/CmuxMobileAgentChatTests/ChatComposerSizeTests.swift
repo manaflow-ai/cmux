@@ -4,8 +4,7 @@ import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
 
-/// Render the shipping card inside the same height proposal as the transcript
-/// dock. A screenshot alone misses the field running past a card's corners.
+/// Measure the shipping card with the same height proposal as the transcript dock.
 @MainActor
 @Suite(.serialized) struct ChatComposerSizeTests {
     // Include a narrow split, compact phones, the Duo cover and both inner orientations.
@@ -20,7 +19,7 @@ import UIKit
         for width in Self.widths {
             for scenario in ["composer-collapsed", "composer-draft", "composer-plan-mode", "composer-codex",
                              "composer-attachments", "context-full", "working", "queue-draft"] {
-                try capture(scenario, width: width)
+                try checkLayout(scenario, width: width)
             }
         }
     }
@@ -28,12 +27,12 @@ import UIKit
     @Test func dynamicTypeAndRightToLeft() throws {
         for size in Self.categories {
             for scenario in ["composer-draft", "composer-attachments"] {
-                try capture(scenario, width: 375, category: size)
+                try checkLayout(scenario, width: 375, category: size)
             }
         }
         for width in [CGFloat(320), 466, 669] {
             for size in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-                try capture("composer-codex", width: width, category: size, rtl: true)
+                try checkLayout("composer-codex", width: width, category: size, rtl: true)
             }
         }
     }
@@ -41,12 +40,12 @@ import UIKit
     @Test func longDraftScrollsInsideShortCard() throws {
         for width in [CGFloat(320), 375, 466, 669, 951] {
             for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-                try capture("composer-draft", width: width, category: category, long: true)
+                try checkLayout("composer-draft", width: width, category: category, long: true)
             }
         }
     }
 
-    private func capture(_ id: String, width: CGFloat, category: UIContentSizeCategory = .large,
+    private func checkLayout(_ id: String, width: CGFloat, category: UIContentSizeCategory = .large,
                          rtl: Bool = false, long: Bool = false) throws {
         let scene = try #require(AgentChatGalleryScenario.named(id))
         let store = AgentChatStore(source: GallerySession(scenario: scene))
@@ -74,7 +73,7 @@ import UIKit
         parent.addChild(host)
         parent.view.addSubview(host.view)
         host.didMove(toParent: parent)
-        window.makeKeyAndVisible()
+        window.isHidden = false
         defer { window.isHidden = true }
         for style in [UIUserInterfaceStyle.light, .dark] {
             window.overrideUserInterfaceStyle = style
@@ -86,14 +85,13 @@ import UIKit
             }
             host.view.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
             host.view.layoutIfNeeded()
-            CATransaction.flush()
+            #expect(size.height <= room + 25, "\(id) used \(size.height) pt including vertical padding")
             #expect(size.width <= width + 1, "\(id) used \(size.width) of \(width)")
             let look = style == .light ? "light" : "dark"
             let suffix = rtl ? "-rtl" : (long ? "-long" : "")
             let name = "\(id)-w\(Int(width))-s\(Self.categories.firstIndex(of: category) ?? 3)\(suffix)-\(look)"
-            let field = editor(in: host.view)
             if !message.isEmpty {
-                let editor = try #require(field)
+                let editor = try #require(editor(in: host.view))
                 let traits = UITraitCollection(preferredContentSizeCategory: category)
                 let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
                 #expect(editor.font?.pointSize == body.pointSize, "\(name) body text size")
@@ -103,16 +101,6 @@ import UIKit
                 #expect(frame.minY >= 0, "\(name) field \(frame)")
                 if long { #expect(editor.textOverflows, "\(name) should scroll") }
             }
-            let rect = host.view.bounds
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 2
-            format.opaque = true
-            let shot = UIGraphicsImageRenderer(bounds: rect, format: format).image { context in
-                host.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
-            }
-            let data = try #require(shot.pngData())
-            #expect(data.count > 1_000, "Empty render for \(name)")
-            Attachment.record(data, named: name + ".png")
         }
     }
 

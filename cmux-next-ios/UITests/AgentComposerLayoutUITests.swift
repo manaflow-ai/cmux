@@ -93,11 +93,20 @@ final class AgentComposerLayoutUITests: XCTestCase {
         XCTAssertFalse(name.isEmpty)
         XCTAssertNotEqual(name, second.value as? String)
         capture(app, "dark-ax5-files")
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        checkControls(app)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
+        capture(app, "dark-ax5-files-editing")
         first.tap()
         let removed = remove.matching(NSPredicate(format: "value == %@", name)).firstMatch
         XCTAssertTrue(removed.waitForNonExistence(timeout: 5))
         XCTAssertEqual(remove.count, 1)
         XCTAssertNotEqual(remove.firstMatch.value as? String, name)
+        XCTAssertTrue(keyboard.exists)
         XCTAssertEqual(field.value as? String, draft)
         capture(app, "dark-ax5-file")
     }
