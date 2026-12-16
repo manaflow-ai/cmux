@@ -1082,6 +1082,9 @@ impl Hub {
             peer: None,
             // What its harness spent and holds, as the last read found it (`usage_view.rs`).
             usage_stats: self.usage_stats_of(session, &m),
+            // Collated shell reads are recorded by short-lived shim processes, so this reads the
+            // durable per-machine ledger and attributes only this session's rows.
+            collate_cost: crate::collate::session_cost(&m.id),
             // A detail/attach read seeds this lazily; census rows never scan journals.
             time_breakdown: match (with_tools, change_row) {
                 (false, _) => None,

@@ -8,6 +8,8 @@ use serde_json::json;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
+use crate::protocol::session::CollateCost;
+
 /// The shared state's directory: per user, shared by every acpmux home of that user.
 pub fn state_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ACPMUX_COLLATE_DIR").filter(|d| !d.is_empty()) {
@@ -86,6 +88,62 @@ pub fn record(dir: &Path, row: Value) {
     {
         let _ = f.write_all(line.as_bytes());
     }
+}
+
+/// Aggregates one session's ledger rows for its status and session-info views. Collate helpers
+/// run as short-lived child processes, so this reads the durable ledger instead of relying on a
+/// process-local counter. A row can be half-written while a command exits, therefore malformed
+/// lines are ignored and the next status read picks them up.
+pub fn session_cost(session_id: &str) -> Option<CollateCost> {
+    let dir = state_dir()?;
+    let mut rows = Vec::new();
+    for name in ["ledger.1.jsonl", "ledger.jsonl"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(name)) else { continue };
+        rows.extend(text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()));
+    }
+    session_cost_from_rows(&rows, session_id)
+}
+
+/// Aggregates rows for a session. Kept separate from the filesystem read so callers and tests can
+/// use the exact ledger semantics without changing process-global environment variables.
+pub fn session_cost_from_rows(rows: &[Value], session_id: &str) -> Option<CollateCost> {
+    let mut cost = CollateCost {
+        requested: 0,
+        executed: 0,
+        shared: 0,
+        cached: 0,
+        unshared: 0,
+        duplicate_intents_saved: 0,
+        wait_ms: 0,
+        run_ms: 0,
+    };
+    for row in
+        rows.iter().filter(|row| row.get("session").and_then(Value::as_str) == Some(session_id))
+    {
+        cost.requested += 1;
+        cost.wait_ms =
+            cost.wait_ms.saturating_add(row.get("waitMs").and_then(Value::as_u64).unwrap_or(0));
+        cost.run_ms =
+            cost.run_ms.saturating_add(row.get("runMs").and_then(Value::as_u64).unwrap_or(0));
+        match row.get("outcome").and_then(Value::as_str).unwrap_or_default() {
+            "shared" => {
+                cost.shared += 1;
+                cost.duplicate_intents_saved += 1;
+            }
+            "cached" => {
+                cost.cached += 1;
+                cost.duplicate_intents_saved += 1;
+            }
+            "unshared" => {
+                cost.unshared += 1;
+                cost.executed += 1;
+            }
+            // `ran` and `revalidated` both performed this caller's read. Keep unknown outcomes
+            // fail-open as executed, matching `stats_of`'s accounting.
+            _ => cost.executed += 1,
+        }
+    }
+    (cost.requested > 0).then_some(cost)
 }
 
 /// One shared result: what the call printed and how it ended, and when it ran.

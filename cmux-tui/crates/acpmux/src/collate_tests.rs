@@ -415,6 +415,33 @@ fn a_ttl_of_zero_shares_only_a_run_in_flight() {
 }
 
 #[test]
+fn session_cost_counts_saved_duplicate_intents_and_durations() {
+    let rows = vec![
+        json!({"session": "s", "kind": "fetch", "outcome": "ran", "waitMs": 2, "runMs": 11}),
+        json!({"session": "s", "kind": "history", "outcome": "shared", "waitMs": 7}),
+        json!({"session": "s", "kind": "history", "outcome": "cached", "waitMs": 1}),
+        json!({"session": "s", "kind": "history", "outcome": "unshared", "waitMs": 3, "runMs": 5}),
+        json!({"session": "other", "kind": "fetch", "outcome": "ran", "waitMs": 100, "runMs": 100}),
+    ];
+    let cost = session_cost_from_rows(&rows, "s").expect("session rows");
+    assert_eq!(cost.requested, 4);
+    assert_eq!(cost.executed, 2);
+    assert_eq!(cost.shared, 1);
+    assert_eq!(cost.cached, 1);
+    assert_eq!(cost.unshared, 1);
+    assert_eq!(cost.duplicate_intents_saved, 2);
+    assert_eq!(cost.wait_ms, 13);
+    assert_eq!(cost.run_ms, 16);
+}
+
+#[test]
+fn session_cost_is_absent_without_rows() {
+    assert!(
+        session_cost_from_rows(&[json!({"session": "other", "outcome": "ran"})], "s").is_none()
+    );
+}
+
+#[test]
 fn the_scan_budget_holds_its_slots() {
     let dir = tempfile::tempdir().unwrap();
     let (a, _) = take_slot(dir.path(), 2, Duration::from_millis(10));

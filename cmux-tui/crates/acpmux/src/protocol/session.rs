@@ -409,6 +409,12 @@ pub struct SessionSummary {
     /// are found, for any other harness, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_stats: Option<UsageStats>,
+    /// Collated shell reads attributed to this session on this machine. The daemon derives this
+    /// from the collate ledger, so it remains visible when the shell helper ran in another
+    /// process. Absent until the session has made a collated read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
+    pub collate_cost: Option<CollateCost>,
     /// Incremental wall-time and token attribution for the chat. This is seeded by a detail or
     /// attach read and omitted from census rows until then (`hub/time_breakdown.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,6 +429,22 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default)]
     pub composer_status: Option<super::composer_status::ComposerStatus>,
+}
+
+/// The machine work a session requested through the collate shims. Shared and cached requests
+/// avoid duplicate work. Wait and run times are sums of the ledger rows and are milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(transform = require_all)]
+pub struct CollateCost {
+    pub requested: u64,
+    pub executed: u64,
+    pub shared: u64,
+    pub cached: u64,
+    pub unshared: u64,
+    pub duplicate_intents_saved: u64,
+    pub wait_ms: u64,
+    pub run_ms: u64,
 }
 
 /// The bounded diagnosis shown beside a looping chat. The daemon emits one event when this
