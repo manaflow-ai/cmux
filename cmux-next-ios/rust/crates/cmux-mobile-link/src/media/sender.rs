@@ -69,10 +69,25 @@ const KEYFRAME_INTERVAL_MAX_US: u64 = 2_000_000;
 /// [`CAP_PROBE`] after [`CAP_CLEAR_US`] with next to no loss, so a cap taken
 /// in a loss burst that was not the stream's doing (a radio glitch) does not
 /// stay. [`CAP_CLEAR_US`] is long enough for the path to answer a raise: one
-/// that makes the feedback delay grow by [`CAP_PROBE_DELAY_US`] (a queue is
+/// that makes the path's delay grow by [`CAP_PROBE_DELAY_US`] (a queue is
 /// filling) is taken back, and each raise the path answers that way, or with
 /// loss, doubles the wait, up to [`CAP_CLEAR_MAX_US`]: a slow link is probed
 /// rarely and gently.
+///
+/// The delay that says "a queue is filling" is the least one a feedback
+/// showed in the last two windows, not the smoothed newest one. A frame as
+/// large as a keyframe takes the link half a second to carry at 1.5 Mbit/s:
+/// its last packets wait behind its first, and the smoothed delay reads that
+/// wait at the end of every burst. A capped lane that sent only such frames
+/// (pair check M4, rep 3: one every 2 s at a cap of 371 kbit/s) read 700 ms
+/// against a base of 514 ms learned while frames still flowed, called it a
+/// queue in every window and never probed, with two thirds of the link free.
+/// A burst's first packets wait behind nothing of the lane's own; a queue
+/// that stands makes every packet wait, the first ones too.
+///
+/// The controller needs the same delay for its outage rule (silence longer
+/// than four round trips is a path that went away): see
+/// [`CongestionController::on_path_rtt`].
 const CAP_WINDOW_US: u64 = 500_000;
 const CAP_WINDOW_PACKETS: u64 = 8;
 const CAP_WINDOW_SAMPLES: u32 = 4;
@@ -185,12 +200,16 @@ pub struct SenderCore {
     cap_strikes: u8,
     /// Since when the capped lane has lost next to nothing, how long that
     /// must last before the cap is raised, the cap before the last raise
-    /// (until the path answered it) and the least feedback delay seen under
-    /// the cap.
+    /// (until the path answered it) and the least path delay seen under the
+    /// cap.
     cap_clear_since_us: Option<u64>,
     cap_clear_need_us: u64,
     cap_raised_from: Option<u64>,
     cap_base_delay_us: Option<u64>,
+    /// The least delay a feedback showed in the cap's current window and in
+    /// the one before it.
+    cap_delay_us: Option<u64>,
+    cap_delay_before_us: Option<u64>,
     /// The mean size of a sent packet (the feedback names packets, not bytes).
     packet_bytes: f64,
 }
@@ -237,6 +256,8 @@ impl SenderCore {
             cap_clear_need_us: CAP_CLEAR_US,
             cap_raised_from: None,
             cap_base_delay_us: None,
+            cap_delay_us: None,
+            cap_delay_before_us: None,
             packet_bytes: 0.0,
         }
     }
@@ -257,17 +278,29 @@ impl SenderCore {
         self.cap_clear_since_us = None;
         self.cap_clear_need_us = CAP_CLEAR_US;
         self.cap_raised_from = None;
+        self.forget_cap_delay();
+    }
+
+    /// The delays seen so far are a queue's (a full one, or one that drains
+    /// from here), not the path's.
+    fn forget_cap_delay(&mut self) {
         self.cap_base_delay_us = None;
+        self.cap_delay_us = None;
+        self.cap_delay_before_us = None;
     }
 
     /// One feedback, for the delivery cap (see [`CAP_LOSS`]): the packets it
     /// reports as arrived and, when the loss meter settled some, the share of
     /// those lost on the path. (A feedback's own "not received" marks are no
     /// measure: one that reports a late copy lists every packet since as not
-    /// received, although earlier feedback reported them.)
-    fn on_delivery(&mut self, arrived: u64, settled_loss: Option<f64>, now_us: u64) {
+    /// received, although earlier feedback reported them.) `delay_us`: how
+    /// long ago the newest packet it reports as arrived was sent.
+    fn on_delivery(&mut self, arrived: u64, settled_loss: Option<f64>, delay_us: Option<u64>, now_us: u64) {
         let started = *self.cap_window_us.get_or_insert(now_us);
         self.cap_arrived += arrived;
+        if let Some(delay) = delay_us {
+            self.cap_delay_us = Some(self.cap_delay_us.map_or(delay, |least| least.min(delay)));
+        }
         if let Some(loss) = settled_loss {
             self.cap_loss_sum += loss;
             self.cap_loss_samples += 1;
@@ -285,6 +318,21 @@ impl SenderCore {
         self.cap_arrived = 0;
         self.cap_loss_sum = 0.0;
         self.cap_loss_samples = 0;
+        // The path's delay now: what the packets that waited least waited.
+        let window_delay_us = self.cap_delay_us.take();
+        let path_delay_us = match (window_delay_us, self.cap_delay_before_us) {
+            (Some(now), Some(before)) => now.min(before),
+            (now, before) => now.or(before).unwrap_or(self.feedback_delay_us),
+        };
+        self.cap_delay_before_us = window_delay_us;
+        // The controller's outage rule (silence longer than four round trips)
+        // needs the path's round trip as it is now: the lane's path gets longer
+        // with no path change (the phone's link, a shaper), and one large frame
+        // a second on a 300 ms path judged by the fast path's 5 ms is an outage
+        // at every frame, which freezes the controller's target for good.
+        if window_delay_us.is_some() {
+            self.cc.on_path_rtt(path_delay_us);
+        }
         self.cap_strikes = if loss >= CAP_LOSS { self.cap_strikes.saturating_add(1) } else { 0 };
         if self.cap_strikes >= CAP_STRIKES {
             let cap = ((CAP_SHARE * delivered_bps) as u64).max(self.config.cc.min_bps);
@@ -298,15 +346,14 @@ impl SenderCore {
             self.cap_bps = Some(cap);
             self.cap_clear_since_us = None;
             // A full queue's delay is not the path's.
-            self.cap_base_delay_us = None;
+            self.forget_cap_delay();
             return;
         }
         let Some(cap) = self.cap_bps else { return };
         // The path's delay with no queue of ours: the least seen under the cap.
-        let base_delay_us =
-            self.cap_base_delay_us.map_or(self.feedback_delay_us, |d| d.min(self.feedback_delay_us));
+        let base_delay_us = self.cap_base_delay_us.map_or(path_delay_us, |d| d.min(path_delay_us));
         self.cap_base_delay_us = Some(base_delay_us);
-        let queueing = self.feedback_delay_us > base_delay_us + CAP_PROBE_DELAY_US;
+        let queueing = path_delay_us > base_delay_us + CAP_PROBE_DELAY_US;
         if queueing && let Some(before) = self.cap_raised_from.take() {
             // The raise is filling a queue: take it back before the path drops
             // anything, to under what arrives (resends ride on top of the cap).
@@ -315,7 +362,7 @@ impl SenderCore {
             self.cap_clear_need_us = (2 * self.cap_clear_need_us).min(CAP_CLEAR_MAX_US);
             self.cap_clear_since_us = None;
             // The queue drains from here; a path that got longer is the new base.
-            self.cap_base_delay_us = None;
+            self.forget_cap_delay();
         } else if self.cc.target_bps() <= cap {
             // The controller is at or under what the path delivers: it leads again.
             self.drop_cap();
@@ -542,7 +589,7 @@ impl SenderCore {
             }
         }
         let settled = self.loss_meter.on_arrivals(arrivals.iter().map(|a| a.transport_seq), now_us);
-        self.on_delivery(arrivals.len() as u64, settled, now_us);
+        self.on_delivery(arrivals.len() as u64, settled, newest_delay, now_us);
         if let Some(lost) = settled {
             self.loss = 0.8 * self.loss + 0.2 * lost;
         }
