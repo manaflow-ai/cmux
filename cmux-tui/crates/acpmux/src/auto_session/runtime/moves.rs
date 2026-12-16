@@ -17,7 +17,9 @@
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::cloud::AutoCloudError;
 use cmux_auto_session::holder::{CopyState, Event, Side, State};
-use cmux_auto_session::wire::{ErrorCode, MoveRefusal, MoveRequest, MoveTo, SessionView};
+use cmux_auto_session::wire::{
+    ErrorCode, LaunchCheckRequest, MoveRefusal, MoveRequest, MoveTo, SessionView,
+};
 use serde_json::json;
 
 use super::chats::auto;
@@ -286,7 +288,34 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         request: MoveRequest,
         reply: Reply,
     ) {
-        let result = answered(self.cloud.move_(&id, &request)).await;
+        let ready = self.session(&id).map(|session| {
+            session.read_meta(|meta| LaunchCheckRequest {
+                harness: meta.harness.clone(),
+                cwd: meta.cwd.clone(),
+            })
+        });
+        let result = match ready {
+            Some(requested) => match tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                self.cloud.ready(&id, &requested),
+            )
+            .await
+            {
+                Ok(Ok(check)) if check.ready => answered(self.cloud.move_(&id, &request)).await,
+                Ok(Ok(check)) => Err(AutoCloudError::http(
+                    409,
+                    "auto.launch_not_ready",
+                    if check.words.is_empty() {
+                        "the target machine cannot launch this chat"
+                    } else {
+                        &check.words
+                    },
+                )),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(AutoCloudError::transport("the launch check did not answer in time")),
+            },
+            None => Err(AutoCloudError::http(404, "not_found", "no session")),
+        };
         self.tell(Command::Moved { id, to, leave, result, reply });
     }
 }

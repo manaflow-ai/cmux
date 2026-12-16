@@ -32,6 +32,7 @@
 //! | `inbox_ack` | `session`, `body` | `POST :id/inbox/ack` |
 //! | `assignment_ack` | `session`, `body` | `POST :id/assignment/ack` |
 //! | `move` | `session`, `body` (`{to, device?}`) | `POST :id/move` |
+//! | `ready` | `session`, `body` (`{harness, cwd}`) | `POST :id/ready` |
 //! | `keep` | `session`, `body` (`{keepInCloud}`) | `POST :id/keep` |
 //!
 //! `move` and `keep` are the chat's own agent moving it while this machine
@@ -51,6 +52,7 @@
 //! A chat's content (events, chunks, messages) is never in a journal line:
 //! [`note_for`] names the call, the chat and the outcome only.
 
+use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -117,12 +119,14 @@ pub enum Kind {
     AssignmentAck,
     /// The holder asks the store to move the chat it holds (`to: local`).
     Move,
+    /// The target machine answers whether it can launch a chat before handoff freeze.
+    Ready,
     /// The holder sets whether the chat it holds is kept in the Cloud.
     Keep,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Machine,
         Kind::Assignments,
         Kind::Get,
@@ -139,6 +143,7 @@ impl Kind {
         Kind::InboxAck,
         Kind::AssignmentAck,
         Kind::Move,
+        Kind::Ready,
         Kind::Keep,
     ];
 
@@ -161,6 +166,7 @@ impl Kind {
             Kind::InboxAck => "inbox_ack",
             Kind::AssignmentAck => "assignment_ack",
             Kind::Move => "move",
+            Kind::Ready => "ready",
             Kind::Keep => "keep",
         }
     }
@@ -186,6 +192,7 @@ impl Kind {
             Kind::InboxAck => ("POST", "/inbox/ack"),
             Kind::AssignmentAck => ("POST", "/assignment/ack"),
             Kind::Move => ("POST", "/move"),
+            Kind::Ready => ("POST", "/ready"),
             Kind::Keep => ("POST", "/keep"),
         }
     }
@@ -401,6 +408,15 @@ impl Call {
                 }
                 call.writer = Some((holder.to_owned(), epoch));
                 call.bytes = bytes;
+            }
+            Kind::Ready => {
+                let body = v.field("body");
+                let harness = body.field("harness").as_str().filter(|h| !h.is_empty());
+                let cwd = body.field("cwd").as_str();
+                if harness.is_none() || cwd.is_none_or(|cwd| !Path::new(cwd).is_absolute()) {
+                    return Err("body must name a harness and absolute folder".to_owned());
+                }
+                call.body = Some(body.clone());
             }
             _ => {}
         }

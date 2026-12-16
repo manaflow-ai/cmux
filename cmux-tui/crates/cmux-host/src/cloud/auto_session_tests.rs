@@ -175,6 +175,11 @@ fn calls() -> Vec<(Call, &'static str, String)> {
         (Call::write(Kind::InboxAck, "as_1", ack), "POST", at("/inbox/ack")),
         (Call::write(Kind::AssignmentAck, "as_1", fence()), "POST", at("/assignment/ack")),
         (Call::write(Kind::Move, "as_1", json!({ "to": "local" })), "POST", at("/move")),
+        (
+            Call::write(Kind::Ready, "as_1", json!({ "harness": "codex", "cwd": "/work" })),
+            "POST",
+            at("/ready"),
+        ),
         (Call::write(Kind::Keep, "as_1", json!({ "keepInCloud": false })), "POST", at("/keep")),
     ]
 }
@@ -377,6 +382,10 @@ fn calls_are_checked_before_they_reach_the_api() {
         json!({ "call": "move", "session": "as_1" }),
         json!({ "call": "move", "session": "as_1", "body": { "to": "mars" } }),
         json!({ "call": "move", "session": "as_1", "body": { "to": "local", "device": "vm:a" } }),
+        json!({ "call": "ready", "session": "as_1" }),
+        json!({ "call": "ready", "session": "as_1", "body": "text" }),
+        json!({ "call": "ready", "session": "as_1", "body": { "cwd": "/work" } }),
+        json!({ "call": "ready", "session": "as_1", "body": { "harness": "codex", "cwd": "relative" } }),
         json!({ "call": "keep", "session": "as_1", "body": { "keepInCloud": "yes" } }),
         json!({ "call": "events", "session": "as_1", "after": -1 }),
         json!({ "call": "events", "session": "as_1", "after": 1, "limit": 0 }),
