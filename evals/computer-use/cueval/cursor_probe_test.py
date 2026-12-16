@@ -81,6 +81,23 @@ class CursorProbeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cp.kite_pixels(png(10, 10, BG), png(11, 10, BG))
 
+    def glide_frames(self, at):
+        return [png(260, 60, with_kite(BG, (x, 20)) if x is not None else BG) for x in at]
+
+    def test_a_glide_shows_the_kite_between_the_ends_and_ends_at_the_target(self):
+        base = png(260, 60, with_kite(BG, (20, 20)))
+        g = cp.glide(base, self.glide_frames([20, 70, 140, 210, 220, 220]), 20 / 260, 220 / 260, 30 / 260)
+        self.assertEqual((g["between"], g["backward"], g["ends_at_target"]), (2, 0, True), g)
+
+    def test_a_jump_or_a_cursor_that_never_arrives_fails(self):
+        base = png(260, 60, with_kite(BG, (20, 20)))
+        jump = cp.glide(base, self.glide_frames([20, 20, 220, 220]), 20 / 260, 220 / 260, 30 / 260)
+        self.assertEqual((jump["between"], jump["ends_at_target"]), (0, True), jump)
+        stuck = cp.glide(base, self.glide_frames([20, 20, 20]), 20 / 260, 220 / 260, 30 / 260)
+        self.assertEqual((stuck["kite_frames"], stuck["ends_at_target"]), (0, False), stuck)
+        back = cp.glide(base, self.glide_frames([150, 60, 220]), 20 / 260, 220 / 260, 30 / 260)
+        self.assertEqual(back["backward"], 1, back)
+
 
 class ThrashTest(unittest.TestCase):
     def test_thrash_sums_every_fight(self):
