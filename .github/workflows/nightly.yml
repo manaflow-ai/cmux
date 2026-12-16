@@ -6598,50 +6598,6 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x2
-      - &reuse-local-helper
-        name: Reuse the validated on-host Ghostty CLI helper
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
-      - *x1
-      - &one-zig-kept
-        name: Read whether the kept Zig package cache is complete
-        id: zig-kept
-        if: *same-if-3
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
-      - name: Cache Zig packages
-        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
-        uses: *a-cache-restore
-        with: *zig-cache
-      - &one-helper-key
-        name: Key the Ghostty CLI helper cache
-        id: helper-cache-key
-        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
-        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
-      - name: Cache the Ghostty CLI helper
-        id: helper-cache
-        if: *same-if-35
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with: &helper-cache
-          path: *same-path-59
-          key: ${{ steps.helper-cache-key.outputs.key }}
-      - &one-helper-build
-        name: Build Ghostty CLI helper
-        if: *same-if-35
-        env: *helper-cache-env
-        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
-      - *x4
-      - &pb3
-        name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
-        continue-on-error: true
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
-      - *x5
       - name: Take the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
@@ -6672,7 +6628,58 @@ jobs:
           exit 1
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        env:
+          NIGHTLY_HELPER_SOURCE: *build-sha
+          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
+      # The verified app can supply the stripped arm64 helper. Other builds keep the usual lookup and build.
+      - *x2
+      - &reuse-local-helper
+        name: Reuse the validated on-host Ghostty CLI helper
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
+      - *x1
+      - &one-zig-kept
+        name: Read whether the kept Zig package cache is complete
+        id: zig-kept
+        if: *same-if-3
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
+      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
+      - name: Cache Zig packages
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        uses: *a-cache-restore
+        with: *zig-cache
+      - &one-helper-key
+        name: Key the Ghostty CLI helper cache
+        id: helper-cache-key
+        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
+      - name: Cache the Ghostty CLI helper
+        id: helper-cache
+        if: *same-if-35
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with: &helper-cache
+          path: *same-path-59
+          key: ${{ steps.helper-cache-key.outputs.key }}
+      - &one-helper-build
+        id: one-helper-build
+        name: Build Ghostty CLI helper
+        if: *same-if-35
+        env: *helper-cache-env
+        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
+      - *x4
+      - &pb3
+        name: Mark the kept Zig package cache complete
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        continue-on-error: true
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
+      - *x5
       - name: Sign the prebuilt app's store packages
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
@@ -7274,6 +7281,7 @@ jobs:
       contents: read
       actions: read
     outputs: &prebuild-outputs
+      helper_sha256: ${{ steps.prebuild-pack.outputs.helper_sha256 }}
       app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
@@ -7403,6 +7411,7 @@ jobs:
         id: prebuild-pack
         if: ${{ !env.LEFT_SLOT }}
         env:
+          NIGHTLY_HELPER_SOURCE: ${{ (steps.one-helper-build.outcome == 'success' || steps.reuse.outputs.hit == 'true' || env.NIGHTLY_LOCAL_HELPER_HIT == 'true') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Expect this job's digest
