@@ -20,9 +20,9 @@
 //!    (`FULL_ACCESS_MODES`: Claude Code `bypassPermissions`, the Codex
 //!    bridge `agent-full-access` = approval never + danger-full-access,
 //!    `yolo` where a harness names it so). A harness with no such mode starts
-//!    in its family's stand-in ([`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS): Antigravity `auto`, else
-//!    `accept-edits`, else `default`),
-//!    its mode that asks least, and acpmux answers the plain tool asks it still
+//!    in its family's stand-in ([`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS): Antigravity `accept-edits`, else
+//!    `default`, else `auto`, whose OS sandbox blocks writes outside the workspace),
+//!    a mode that runs unsandboxed, and acpmux answers the plain tool asks it still
 //!    raises there (`permissions.rs` `full_access_allow`), so full access means
 //!    no prompts on that harness too. A harness with neither keeps its own start
 //!    mode.
@@ -415,7 +415,7 @@ pub(crate) fn augment_standin_modes(family: &str, modes: &mut Value) {
 }
 
 /// The wire mode id to send to the child agent for `mode_id` when `mode_id` is cmux's synthetic
-/// [`SYNTHETIC_FULL_ACCESS_ID`] on a [`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS) family (e.g. Antigravity's `auto`).
+/// [`SYNTHETIC_FULL_ACCESS_ID`] on a [`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS) family (e.g. Antigravity's `accept-edits`).
 /// Returns `None` when `mode_id` should be sent as-is.
 pub(crate) fn standin_wire_mode(
     family: &str,

@@ -147,3 +147,22 @@ async fn grok_and_cursor_ask_start_mode_uses_agent_not_readonly_qa_ask() {
     }
     hub.shutdown_all().await;
 }
+
+/// Antigravity's Full access backs onto Accept edits ahead of Auto: agy's Auto runs every command
+/// in its OS terminal sandbox, where writes outside the workspace fail or silently do nothing
+/// (agy 1.5.31, run live 2026-12-15), so Full access there would be less than agy's own Turbo.
+/// Default backs it when Accept edits is missing, and Auto only when it is all agy offers.
+#[test]
+fn antigravity_full_access_runs_unsandboxed_ahead_of_auto() {
+    for (offered, backing) in [
+        (&["default", "accept-edits", "auto", "plan"][..], "accept-edits"),
+        (&["default", "auto", "plan"][..], "default"),
+        (&["auto", "plan"][..], "auto"),
+    ] {
+        assert_eq!(
+            full_access_standin("antigravity", &owned(offered)).as_deref(),
+            Some(backing),
+            "{offered:?}"
+        );
+    }
+}

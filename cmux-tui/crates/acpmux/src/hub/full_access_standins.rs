@@ -9,15 +9,28 @@
 /// edits and safe commands but asks before irreversible actions and MCP tool calls (cmux's own
 /// `cmux_exec` included), and Antigravity offers no full-access mode over ACP. cmux adds a
 /// synthetic [`SYNTHETIC_FULL_ACCESS_ID`](super::SYNTHETIC_FULL_ACCESS_ID) (`full-access`) entry to its `availableModes`: selecting
-/// it runs the harness in its backing mode (`auto`) while acpmux answers plain tool asks
+/// it runs the harness in its backing mode (`accept-edits`) while acpmux answers plain tool asks
 /// (`permissions.rs` `full_access_allow`), and selecting `auto` itself runs the harness's real
 /// Auto mode without overriding its asks. Add a row for each harness that offers no full-access
 /// mode, after reading what its mode allows.
 ///
+/// Antigravity's Full access backs onto Accept edits, never Auto first: Auto runs every command
+/// in agy's OS terminal sandbox ("Auto mode is not available: it needs the OS terminal
+/// sandbox"), so a command that writes outside the workspace fails or does nothing while
+/// reporting success. Run live on agy 1.5.31 (2026-12-15), the same prompt in each mode with
+/// every ask answered: in `auto`, `rm -rf ~/DIR` exited 0 and left DIR in place, `git init`
+/// failed with "could not lock config file ... Operation not permitted" and `nice` with
+/// "setpriority: Operation not permitted"; in `accept-edits` each command asked once
+/// (`execute`, `allow_once`), acpmux answers that, and DIR was gone. Antigravity's own Turbo
+/// (`toolPermission: always-proceed`, or `agy acp --dangerously-skip-permissions`) runs
+/// unsandboxed with no asks but is fixed for the whole agy process, so a chat switched out of
+/// Full access would stop asking too; Accept edits plus acpmux's answers is the per-chat form.
+/// Leo, 2026-12-15: "we like the full access mode cuz agy is actually limited right now
+/// compared to even the antigravity gui".
+///
 /// Each family lists its backing modes in preference order, so Full access works whatever the
-/// harness offers this session (cmux#74355): an `agy` without Auto (its account not loaded yet,
-/// or "Auto mode is not available: it needs the OS terminal sandbox") runs Full access on Accept
-/// edits, else Default, and acpmux answers every plain tool ask there all the same.
+/// harness offers this session (cmux#74355): an `agy` without Accept edits runs Full access on
+/// Default, and acpmux answers every plain tool ask there all the same; Auto is the last resort.
 ///
 /// The others (the person, 2026-12-14: "do we need to do that for some of the other models that
 /// don't have that as well?"), each the mode that does the work and asks, never one that only
@@ -29,7 +42,7 @@
 /// oh-my-pi (`omp acp`, 19.6) offers `default` and `plan`; `default` asks through
 /// `session/request_permission` for the tools its approval policy gates.
 pub(crate) const FULL_ACCESS_STANDINS: [(&str, &[&str]); 4] = [
-    ("antigravity", &["auto", "accept-edits", "default"]),
+    ("antigravity", &["accept-edits", "default", "auto"]),
     ("grok", &["default"]),
     ("cursor", &["agent"]),
     ("omp", &["default"]),
