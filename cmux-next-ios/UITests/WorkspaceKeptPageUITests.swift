@@ -25,8 +25,8 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         app.launch()
         let page = app.descendants(matching: .any)["workspace.ws-cmux"]
         XCTAssertTrue(page.waitForExistence(timeout: 40), "the workspace opened")
-        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "its chat's composer is up")
+        let field = composerField(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "its chat's composer is up\n\(app.debugDescription)")
 
         // A draft the kept page must still hold when it shows again.
         field.tap()
@@ -49,8 +49,8 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         row.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 3), "the row shows the page again")
         XCTAssertTrue(gone(list), "over the list")
-        let again = app.descendants(matching: .any)["chat.composer.field"].firstMatch
-        XCTAssertTrue(again.waitForExistence(timeout: 3))
+        let again = composerField(app)
+        XCTAssertTrue(again.waitForExistence(timeout: 5), "the composer again")
         XCTAssertTrue(((again.value as? String) ?? "").contains("kept"), "its draft is still in its composer: \(String(describing: again.value))")
         XCTAssertTrue(systemBack(app).waitForExistence(timeout: 3), "pushed again: the system Back in its bar")
 
@@ -67,6 +67,16 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         XCTAssertFalse(page.exists)
         row.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 3), "and the row the page again")
+    }
+
+    /// The chat's composer field, opened first when it shows collapsed.
+    @MainActor
+    private func composerField(_ app: XCUIApplication) -> XCUIElement {
+        let field = app.textViews["chat.composer.field"]
+        if field.waitForExistence(timeout: 3) { return field }
+        let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"]
+        if collapsed.waitForExistence(timeout: 30), collapsed.isHittable { collapsed.tap() }
+        return field
     }
 
     /// The navigation bar's Back (the system's: the bar's first button on a pushed page).
