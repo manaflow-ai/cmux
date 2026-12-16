@@ -55,7 +55,7 @@ final class FeedInstallPrincipal {
     /// returns the owner's reply; an owner error is `FeedServiceError.owner`. The daemon's
     /// `cloud.owner.op` (``FeedOwnerCall``) sends it, so the install token never goes through Swift
     /// HTTP; a 401 drops the token so the next call mints a new one.
-    func call(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+    func call(_ path: String, _ body: consuming [String: Any]) async throws -> [String: Any] {
         guard let route = FeedOwnerCall.Route(path: path) else { throw FeedServiceError.badReply }
         let token = try await identity.installToken()
         if let install = Self.install(ofToken: token) { installID = install }
