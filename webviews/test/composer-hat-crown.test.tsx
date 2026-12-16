@@ -401,6 +401,55 @@ describe("Leading Pair composer crown", () => {
       await act(async () => root.unmount());
     }
   });
+  test("the summary bar never draws the done check while the chat's own turn still runs (cmux#85070)", async () => {
+    // The person's bar read "1 subagent finished, 5 subagents stopped" with the done check while the
+    // main agent was still working: every subagent had ended, so the bar read the whole run as over.
+    const ended = [
+      makeAgent("done", "Review the diff", { state: "completed", endedAt: now - 5_000 }),
+      ...Array.from({ length: 5 }, (_, idx) =>
+        makeAgent(`cut${idx}`, `Audit part ${idx}`, {
+          state: idx % 2 === 0 ? "disconnected" : "cancelled",
+          endedAt: now - 4_000 + idx,
+        }),
+      ),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    const render = (working: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(ended, [], [], working),
+            finished: finishedTrayItems(ended, []),
+            working,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await render(true);
+      const bar = () => host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar().querySelector(".acpmux-crown__name")?.textContent).toBe(
+        "1 subagent finished, 5 subagents stopped",
+      );
+      // The turn runs: the bar says so, never done.
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(false);
+      expect(bar().getAttribute("data-status")).toBe("running");
+
+      // The turn ended: now the run is over and the check shows.
+      await render(false);
+      expect(bar().querySelector("[data-done-check]")).not.toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(true);
+      expect(bar().getAttribute("data-status")).toBe("done");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   test("crown bar trailing controls and divider align with the composer action column tokens", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
