@@ -3253,14 +3253,21 @@ jobs:
         run: |
           set -euo pipefail
           # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
+          # A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.
           ws="${GITHUB_WORKSPACE:?}"
-          [ "$ws" = "$PWD" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ] || exit 1
-          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          t="$RUNNER_TEMP/signing-inputs/inputs.tar"
-          [ "$DOWNLOADED" = success ] && [ -n "$WANT_SHA256" ] || exit 1
+          if [[ "$ws" != /* || ! "$ws" -ef . || . -ef / || ! -d "${HOME:?}" || . -ef "$HOME" ]]; then
+            echo "::error::Refusing signer cleanup (workspace=$ws, cwd=$(pwd -P))"
+            exit 1
+          fi
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          t="${RUNNER_TEMP:?}/signing-inputs/inputs.tar"
+          if [[ "$DOWNLOADED" != success || -z "$WANT_SHA256" || ! -f "$t" ]]; then
+            echo "::error::Missing signing inputs or expected digest (download=$DOWNLOADED, archive=$t)"
+            exit 1
+          fi
           got="$(shasum -a 256 "$t" | cut -d' ' -f1)"
           [ "$got" = "$WANT_SHA256" ] || { echo "::error::Signing input digest mismatch"; exit 1; }
-          tar -xf "$t" -C "$ws"
+          tar -xf "$t"
       - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
       - name: Refuse stray processes before the manual signing reservation
@@ -3423,7 +3430,8 @@ jobs:
           overwrite: true
       - &x66
         name: Delete signing keychain before runtime checks
-        if: always()
+        # These steps are also used by nightly-next-one, which has its own checkout.
+        if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || steps.signer-scripts.outcome == 'success')
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
@@ -3513,7 +3521,7 @@ jobs:
         run: *nightly-notarize-dmg
       - &x69
         name: Delete signing keychain after the DMG signature
-        if: always()
+        if: *admitted-keychain-cleanup
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Prepare pending notarization recovery artifact
         id: prepare-notarization-recovery
@@ -3665,7 +3673,7 @@ jobs:
           overwrite: true
       - &x72
         name: Cleanup keychain
-        if: always()
+        if: *admitted-keychain-cleanup
         run: |
           ./scripts/ci/signing-keychain.sh delete \
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true

@@ -18,6 +18,70 @@ DMG = "cmux-nightly-next-macos-arm64"
 BYTES = b"fixture of the signed and stapled app and final disk image"
 
 
+class SigningInputs(unittest.TestCase):
+    """Replay the no-checkout signer step in disposable runner directories."""
+
+    @classmethod
+    def setUpClass(cls):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        steps = jobs["build-sign-notarize-nightly"]["steps"]
+        cls.admit = next(step["run"] for step in steps if step.get("id") == "signer-scripts")
+        cls.cleanup = [step["if"] for step in steps if "signing-keychain.sh delete" in step.get("run", "")]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.ws = root / "volume" / "cmux" / "cmux"
+        self.ws.mkdir(parents=True)
+        (root / "_work").symlink_to(root / "volume", target_is_directory=True)
+        self.alias = root / "_work" / "cmux" / "cmux"
+        self.stale = self.ws / ".stale"
+        self.stale.touch()
+        self.tar = root / "signing-inputs" / "inputs.tar"
+        self.tar.parent.mkdir()
+        (root / "script").write_text("verified")
+        subprocess.run(["tar", "-cf", self.tar, "script"], cwd=root, check=True)
+        self.env = dict(PATH=os.environ["PATH"], HOME=str(root), GITHUB_WORKSPACE=str(self.alias),
+                        RUNNER_TEMP=str(root), DOWNLOADED="success",
+                        WANT_SHA256=hashlib.sha256(self.tar.read_bytes()).hexdigest())
+
+    def run_step(self, **env):
+        return subprocess.run(["bash", "-c", self.admit], cwd=self.ws, env=dict(self.env, **env),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_volume_alias_cleans_only_workspace_and_extracts_verified_pack(self):
+        outside = self.ws.parent / "keep"
+        outside.touch()
+        (self.ws / "link").symlink_to(outside)
+        result = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue(outside.exists())
+        self.assertFalse(self.stale.exists())
+        self.assertEqual((self.ws / "script").read_text(), "verified")
+
+    def test_foreign_workspace_and_home_alias_leave_files_untouched(self):
+        for env in (dict(GITHUB_WORKSPACE=str(self.ws.parent)),
+                    dict(HOME=str(self.alias), GITHUB_WORKSPACE=str(self.ws))):
+            self.assertNotEqual(self.run_step(**env).returncode, 0)
+            self.assertTrue(self.stale.exists())
+
+    def test_cleanup_only_runs_admitted_scripts_on_the_no_checkout_signer(self):
+        self.assertEqual(self.cleanup, [
+            "always() && (github.job == 'nightly-next-one' || steps.signer-scripts.outcome == 'success')"
+        ] * 3)
+
+    def test_no_old_scripts_or_extraction_after_failed_input_checks(self):
+        for env in (dict(DOWNLOADED="failure"), dict(WANT_SHA256=""), dict(WANT_SHA256="0" * 64)):
+            self.stale.touch()
+            result = self.run_step(**env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.stale.exists())
+            self.assertFalse((self.ws / "script").exists())
+        self.tar.unlink()
+        self.assertNotEqual(self.run_step().returncode, 0)
+
+
 class SignedCheckpoint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
