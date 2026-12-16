@@ -41,7 +41,7 @@ import UIKit
                    "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         store.sync([tab], active: tab.id, layout: Self.layout) { _ in AnyView(Card(counter: counter)) }
         try await until(10) { store.renders >= 1 }
@@ -73,7 +73,7 @@ import UIKit
         // The kept wait is behind the developer switch `tabs.hiddenPause` (off by default).
         UserDefaults.standard.set(TabsKitDevSwitch.on, forKey: TabsKitDevSwitch.hiddenPauseKey)
         defer { UserDefaults.standard.removeObject(forKey: TabsKitDevSwitch.hiddenPauseKey) }
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let onScreen = TabsKitTab(id: "reading", kind: "agent", title: "Reading", address: .placeholder("Reading"))
         var streaming = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let make: @MainActor (TabsKitTab) -> AnyView = { _ in AnyView(Card(counter: Counter())) }
@@ -105,7 +105,7 @@ import UIKit
     /// after the tab is left.
     @Test func theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let other = TabsKitTab(id: "other", kind: "agent", title: "Other", address: .placeholder("Other"))
         let make: @MainActor (TabsKitTab) -> AnyView = { tab in

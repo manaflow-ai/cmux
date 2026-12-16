@@ -105,9 +105,12 @@ import SwiftUI
     /// under its rise, or between two letters typed, is a stall the person feels).
     @ObservationIgnored private var keyboardUp = false
     @ObservationIgnored private var keyboardWatch: [any NSObjectProtocol] = []
+    private let notifications: NotificationCenter
 
-    init() {
-        let center = NotificationCenter.default
+    /// `notifications` is the keyboard's center; a test passes its own, so another test's keyboard
+    /// shown on the shared center (a terminal's, with no hide after it) holds none of these stills.
+    init(notifications center: NotificationCenter = .default) {
+        notifications = center
         keyboardWatch = [
             center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.keyboardUp = true }
@@ -128,7 +131,7 @@ import SwiftUI
     }
 
     isolated deinit {
-        for token in keyboardWatch { NotificationCenter.default.removeObserver(token) }
+        for token in keyboardWatch { notifications.removeObserver(token) }
     }
 
     private func holdOff(_ time: CFTimeInterval) {
