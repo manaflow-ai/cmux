@@ -67,7 +67,7 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
 
         // Close: the field's own close button; the rows go back where they were.
         let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel' OR label ==[c] 'Close' OR identifier ==[c] 'Cancel'")).firstMatch
-        XCTAssertTrue(close.exists, "the search's close button\n\(app.debugDescription)")
+        XCTAssertTrue(close.waitForExistence(timeout: 3), "the search's close button\n\(app.debugDescription)")
         let closeMark = drawnLast(app)
         close.tap()
         settle(2)

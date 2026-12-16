@@ -251,8 +251,12 @@ final class WorkspacesCollectionView: UICollectionView {
         didLayout?()
     }
 
+    /// The list joined or left a window (its keyboard inset is measured again).
+    var onWindowChange: (() -> Void)?
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        onWindowChange?()
         guard window != nil else { return }
         var responder: UIResponder? = self
         while let next = responder?.next {
@@ -651,6 +655,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         collectionView = view
         observeKeyboard()
+        view.onWindowChange = { [weak self] in self?.remeasureBottomInset() }
         listPlace.attach(to: view)
         listPlace.pageOfRow = { [weak self] row in self?.actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size }
         listPlace.ask = { [weak self] pages in self?.showPages(pages) }
@@ -815,15 +820,33 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
-    /// The docked keyboard's height over the list's bottom, less the list's own bottom safe area (the
-    /// tab bar, which the keyboard covers); 0 with none (hidden, or floating on an iPad).
+    /// The docked keyboard's height over the list's bottom, less what UIKit already adds to the list's
+    /// bottom inset (the tab bar's safe area, which the keyboard covers), as the Feed measures it; 0 with
+    /// none (hidden, or floating on an iPad).
     private func keyboardOverlap(_ list: UIScrollView) -> CGFloat {
         guard let end = keyboardEnd, let window = list.window else { return 0 }
         let frame = window.convert(end, from: window.screen.coordinateSpace)
         guard frame.height > 0, frame.minY < window.bounds.maxY - 0.5, frame.maxY >= window.bounds.maxY - 1 else { return 0 }
         let listBottom = list.convert(list.bounds, to: window).maxY
-        return max(0, listBottom - frame.minY - list.safeAreaInsets.bottom)
+        let system = list.adjustedContentInset.bottom - list.contentInset.bottom
+        return max(0, listBottom - frame.minY - system)
     }
+
+    /// The safe area changed (a rotation, the list back in a window): the bottom inset is measured
+    /// again at the end of the run-loop turn, once the new safe area is in.
+    private func remeasureBottomInset() {
+        guard !bottomInsetScheduled else { return }
+        bottomInsetScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.bottomInsetScheduled = false
+                self.applyBottomInset()
+            }
+        }
+    }
+
+    private var bottomInsetScheduled = false
 
     private func applyBottomInset() {
         guard let list = collectionView else { return }
@@ -2980,6 +3003,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
+        remeasureBottomInset()
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
