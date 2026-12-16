@@ -9,7 +9,6 @@ tests/test_build_metrics.py
 tests/test_car_guards.py
 tests/test_cargo_lock_local_versions.py
 tests/test_cargo_locks_explain.py
-tests/test_cargo_test_verdict.py
 tests/test_cas_replay_workflow.py
 tests/test_check_classical_crypto.py
 tests/test_check_paths.py
@@ -27,7 +26,6 @@ tests/test_ci_app_input_digest.py
 tests/test_ci_app_pointer_shadow_budget.py
 tests/test_ci_app_store_shelf_cargo_cache.py
 tests/test_ci_backend_push_scope.py
-tests/test_ci_billing_lane.py
 tests/test_ci_build_class.py
 tests/test_ci_build_result.py
 tests/test_ci_cargo_lock_members.py
@@ -74,13 +72,11 @@ tests/test_ci_job_inputs.py
 tests/test_ci_kit_test_width.py
 tests/test_ci_light_jobs_pool_mirror_checkout.py
 tests/test_ci_linux_guard_routing.py
-tests/test_ci_macos_stubs.py
 tests/test_ci_macos_xcode_selection.py
 tests/test_ci_media_module_cache_stamp.py
 tests/test_ci_merge_main.py
 tests/test_ci_need_secret_runs_no_docker.py
 tests/test_ci_nightly_cmux_tui_client_download.py
-tests/test_ci_nightly_interaction_latency.py
 tests/test_ci_nightly_push_throttle.py
 tests/test_ci_nightly_shelf_warm_target.py
 tests/test_ci_nightly_source.py
@@ -144,7 +140,6 @@ tests/test_ci_workflow_path_filter_parity.py
 tests/test_ci_workflow_run_api_budget.py
 tests/test_classic_api_guard.py
 tests/test_clippy_base_seed_due.py
-tests/test_cloud_ops_served_by_platform.py
 tests/test_cmux_linux_archive.py
 tests/test_cmux_machine_channel.py
 tests/test_cmux_next_app_ffi_pin_scope.py
@@ -167,7 +162,6 @@ tests/test_cmux_next_web_base_push.py
 tests/test_cmux_patch_bundle.py
 tests/test_cmux_tui_daemon_tests_gate.py
 tests/test_cmux_tui_feat_publish_order.py
-tests/test_cmux_tui_headless_debug_workflow.py
 tests/test_cmux_tui_point_channel.py
 tests/test_cmux_tui_release_profile.py
 tests/test_cmux_tui_republish_same_commit.py
@@ -184,7 +178,6 @@ tests/test_fast_gates_lanes.py
 tests/test_fast_gates_sparse_covers_check_inputs.py
 tests/test_fast_tier_cargo_replay.py
 tests/test_feat_ci_guard_group.py
-tests/test_format_post_edit.py
 tests/test_gallery_select.py
 tests/test_generated_files_guard.py
 tests/test_generated_merge.py
@@ -196,7 +189,6 @@ tests/test_head_tier.py
 tests/test_hot_verify_plan_web_routes.py
 tests/test_human_prs_normal_ci.py
 tests/test_indexnow_notification.py
-tests/test_install_git_hooks.py
 tests/test_intent_familiar_warning.py
 tests/test_invalidation_cases.py
 tests/test_ios_app_package_paths.py
@@ -215,7 +207,6 @@ tests/test_ios_link_ffi_sh.py
 tests/test_ios_only_files_stay_guarded.py
 tests/test_ios_pair_mac_dd.py
 tests/test_ios_placeholder_bounds.py
-tests/test_ios_rust_merge_compile.py
 tests/test_ios_sim_compile_groups.py
 tests/test_ios_sim_runtime.py
 tests/test_ios_upload_batching.py
@@ -247,7 +238,6 @@ tests/test_nightly_next_retry_guard.py
 tests/test_nightly_next_web_bundles_gate.py
 tests/test_nightly_pr_build.py
 tests/test_nightly_promotion_admission.py
-tests/test_nightly_speed.py
 tests/test_nightly_spm_artifact_preflight.py
 tests/test_nightly_trusted_routing.py
 tests/test_nightly_version.py
@@ -267,7 +257,6 @@ tests/test_pr_red_checks_comment.py
 tests/test_prefetch_sparse_checkout.py
 tests/test_prepush_fast_tier.py
 tests/test_publish_cmux_tui_tree.py
-tests/test_react_doctor_gate.py
 tests/test_react_shard_receipt.py
 tests/test_rebuild_mirror.py
 tests/test_refuse_stray_processes.py
@@ -294,7 +283,6 @@ tests/test_tailnet_build_delivery.py
 tests/test_tailnet_go.py
 tests/test_tap_test_health.py
 tests/test_test_reds.py
-tests/test_tui_publish_workflow_security.py
 tests/test_ui_review_advisory.py
 tests/test_user_visible_defaults.py
 tests/test_warm_verdict_worker.py
@@ -305,9 +293,6 @@ tests/test_web_complexity_trusted_workflow.py
 tests/test_web_green_marker.py
 tests/test_web_lint_prepush.py
 tests/test_web_ota_pointer_hybrid.py
-tests/test_web_validation.py
 tests/test_webviews_no_duplicate_import_names.py
 tests/test_webviews_test_history.py
-tests/test_webviews_tests_new_reds.py
-tests/test_webviews_tests_per_file.py
 tests/test_whats_new_clips.py
