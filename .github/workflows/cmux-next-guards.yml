@@ -461,6 +461,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # check-pinned-assets.sh diffs git trees for *.pin.json/cef-manifest.json and calls scripts/cmux-next/
+          # verifiers; skipping the rest of the tree avoids downloading ~700 MiB of unrelated files.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/ci/
+            /.gitmodules
 
       - name: Resolve the previous revision
         id: base
@@ -1653,6 +1661,19 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # ios_placeholder_bounds.py scans only iOS app sources, design/placeholders.json, and UITests;
+          # skipping unrelated paths and verify media cuts the checkout from ~721 MiB to ~18 MiB.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /tests/test_ios_placeholder_bounds.py
+            /cmux-next-ios/App/
+            /cmux-next-ios/CmuxMobileKit/Sources/
+            /cmux-next-ios/NotificationContent/
+            /cmux-next-ios/design/
+            /cmux-next-ios/UITests/
+            /.gitmodules
 
       - name: Every iOS placeholder has a listed bound (ios-placeholder-bounds)
         timeout-minutes: 5

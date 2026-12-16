@@ -112,12 +112,44 @@ impl LiveIndex {
     pub fn new(list: Vec<LiveWorkspace>) -> Self {
         let mut at: HashMap<String, HashMap<String, usize>> = HashMap::new();
         for (index, live) in list.iter().enumerate() {
-            at.entry(live.session_id.clone())
-                .or_default()
-                .entry(live.workspace_id.clone())
-                .or_insert(index);
+            let inner = if let Some(inner) = at.get_mut(&live.session_id) {
+                inner
+            } else {
+                at.entry(live.session_id.clone()).or_default()
+            };
+            if !inner.contains_key(&live.workspace_id) {
+                inner.insert(live.workspace_id.clone(), index);
+            }
         }
         LiveIndex { list, at }
+    }
+
+    /// Appends one workspace whose `(session_id, workspace_id)` is not yet indexed, returning its index.
+    pub(super) fn push_unique(&mut self, live: LiveWorkspace) -> usize {
+        let index = self.list.len();
+        let inner = if let Some(inner) = self.at.get_mut(&live.session_id) {
+            inner
+        } else {
+            self.at.entry(live.session_id.clone()).or_default()
+        };
+        inner.insert(live.workspace_id.clone(), index);
+        self.list.push(live);
+        index
+    }
+
+    /// Pops the last workspace when its recorded index is the tail (unique key), returning `(index, live)`.
+    pub(super) fn pop_unique(&mut self) -> Option<(usize, LiveWorkspace)> {
+        let index = self.list.len().checked_sub(1)?;
+        let live = self.list.pop()?;
+        if let Some(inner) = self.at.get_mut(&live.session_id) {
+            if inner.get(&live.workspace_id).copied() == Some(index) {
+                inner.remove(&live.workspace_id);
+            }
+            if inner.is_empty() {
+                self.at.remove(&live.session_id);
+            }
+        }
+        Some((index, live))
     }
 
     pub fn list(&self) -> &[LiveWorkspace] {
@@ -394,14 +426,20 @@ pub(super) fn unplaced_by_session<'a>(
     live: &'a [LiveWorkspace],
 ) -> Vec<(String, Vec<&'a LiveWorkspace>)> {
     let mut unplaced: Vec<(String, Vec<&LiveWorkspace>)> = Vec::new();
+    let mut by_session: HashMap<&'a str, usize> = HashMap::new();
     for live in live {
         let reference = WorkspaceRef::new(&live.session_id, &live.workspace_id);
         if doc.workspace_item(&reference).is_some() {
             continue;
         }
-        match unplaced.iter_mut().find(|(session, _)| *session == live.session_id) {
-            Some((_, list)) => list.push(live),
-            None => unplaced.push((live.session_id.clone(), vec![live])),
+        if let Some(&idx) = by_session.get(live.session_id.as_str()) {
+            if let Some((_, list)) = unplaced.get_mut(idx) {
+                list.push(live);
+            }
+        } else {
+            let idx = unplaced.len();
+            by_session.insert(live.session_id.as_str(), idx);
+            unplaced.push((live.session_id.clone(), vec![live]));
         }
     }
     unplaced

@@ -87,7 +87,7 @@ def shipped_app(app: str | None) -> bool:
             return plistlib.load(handle).get("CFBundleIdentifier") in SHIPPED_APP_IDS
     except (OSError, ValueError):
         return False
-from app_launch_env import launch_env  # noqa: E402
+from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 
 AGENTS = ("claude", "codex")
 WORKSPACES = ("empty", "small-repo", "monorepo", "private-remote", "submodules", "lfs", "dirty",
@@ -589,7 +589,8 @@ def git_state(folder: Path) -> dict | None:
             "changed": len(status.splitlines())}
 
 
-def launch_argv(app: str, socket: str, credentials_file: str | None, backend: str, config: str) -> list[str]:
+def launch_argv(app: str, socket: str, credentials_file: str | None, backend: str, config: str,
+                chief_home: str) -> list[str]:
     """The `open` command that starts --app on its own socket and its own cmux.json, as cloud-chat-proof.py
     does. The socket goes only as CMUX_NEXT_SOCKET_PATH: CMUX_SOCKET_PATH marks another cmux, and the app
     then strips the CMUX_NEXT_* knobs, this socket included, so it never answered on it (CI run 42833136507).
@@ -600,6 +601,8 @@ def launch_argv(app: str, socket: str, credentials_file: str | None, backend: st
             # A NIGHTLY's SingleInstanceGuard otherwise hands off to the copy already running and exits
             # before binding the socket (proof run 45821171663).
             "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
+    # Its own Chief home, never the runner account's (app_launch_env.own_chief_args).
+    argv += own_chief_args(chief_home)
     if credentials_file:
         argv += ["--env", f"CMUX_AUTH_CREDENTIALS_FILE={Path(credentials_file).resolve()}",
                  "--env", "CMUX_DEV_AUTH_PROFILE=agent", "--env", "CMUX_DEV_AUTH_REPLACE_SESSION=1"]
@@ -708,6 +711,8 @@ class Matrix:
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []
         self.config_dir = None
+        # The launched app's own Chief home (app_launch_env.own_chief_args), removed after the quit.
+        self.chief_home = None
         if args.app:
             socket = f"/tmp/cmux-debug-{args.tag}.sock"
             self.config_dir = Path(tempfile.mkdtemp(prefix="cmux-matrix-config-"))
@@ -844,8 +849,9 @@ class Matrix:
                 return f"import codex chatgpt connection: {imported.get('error_code')}: {clean(imported['error'], 300)}"
             self.env["ACPMUX_HOME"] = imported["home"]
         if args.app:
+            self.chief_home = scratch_chief_home()
             launch = launch_argv(args.app, self.env["CMUX_NEXT_SOCKET_PATH"], args.credentials_file,
-                                 args.cloud_backend, str(self.config))
+                                 args.cloud_backend, str(self.config), self.chief_home)
             if self.env.get("ACPMUX_HOME"):
                 launch[launch.index("--args") - 1:launch.index("--args") - 1] = ["--env", f"ACPMUX_HOME={self.env['ACPMUX_HOME']}"]
             self.launcher = subprocess.Popen(launch, env=launch_env(self.env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -935,6 +941,9 @@ class Matrix:
         if self.config_dir is not None:
             shutil.rmtree(self.config_dir, ignore_errors=True)
             self.config_dir = None
+        if self.chief_home is not None:
+            shutil.rmtree(self.chief_home, ignore_errors=True)
+            self.chief_home = None
 
     def trust(self, folder: Path) -> str:
         """Trusts a fixture this run made, as a person does on this Mac before a Cloud start: a start from a folder

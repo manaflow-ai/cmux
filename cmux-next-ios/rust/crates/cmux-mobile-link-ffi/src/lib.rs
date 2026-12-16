@@ -25,6 +25,7 @@ mod relay_cold_open;
 
 mod chat_split;
 mod chief_order;
+mod personal_rows;
 mod repair_notes;
 
 mod send_outbox;
@@ -44,6 +45,7 @@ pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use relay_cache_route::{RelayCacheRoute, relay_cache_route};
 pub use relay_cold_open::{RelayColdOpen, RelayColdOpenCall};
+pub use personal_rows::{PersonalRowsFollower, PersonalRowsStep, personal_rows_follower};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };
