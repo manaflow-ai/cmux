@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49692851182",
+  "recorded_at": "2026-12-16T01:38:23Z",
+  "reason": "cmux-tui fef9f702277c changes the image's cmux-tui (pinned 2d4c29a7c18e)",
+  "dry_run": false,
+  "cmux_tui": "fef9f702277c4effccdda6d7e493ce840d7cad55",
+  "fixes": [
+    {
+      "sha": "6a4be0c19ae71837c8350e3a41daba2b2d293a48",
+      "mergedAt": "2026-12-16T01:04:14Z",
+      "subject": "acpmux tests: credential_restart reads the agent's token by digest (#85055)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T01:38:23Z",
+    "snapshot_id": "sh-50e35db1ca174cdb8a8a42ddb27690a6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49692851182): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "652623c142e0306ce65844a93b64c3dca0282763",
+    "image": "cloud-native-auto-fef9f702-49692851182-1",
+    "revision": "ci-49692851182-1",
+    "at": "2026-12-16T01:38:23Z"
+  },
+  "rolled_back": false
+}
