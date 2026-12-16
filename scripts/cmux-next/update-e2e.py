@@ -749,6 +749,8 @@ def main():
         offered = items[0]["build"] if items else "no eligible build"
         if offered != opts.exact_to_build:
             raise SystemExit(f"[FAIL] requested exact build {opts.exact_to_build}, but the feed offers {offered}")
+        if not opts.from_build and len(items) == 1:
+            raise SystemExit(f"[FAIL] the feed only offers {offered}; pass --from with an older published build")
     before = snapshot()
     work = tempfile.mkdtemp(prefix="cmux-update-e2e-")
     config = os.path.join(work, "cmux.json")

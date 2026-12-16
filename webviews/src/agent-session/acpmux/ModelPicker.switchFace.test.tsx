@@ -5,7 +5,8 @@
 import { expect, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { modelFace, providerMark } from "./chipFace";
+import { AGENT_BRANDS } from "../shared/agentBrand";
+import { harnessFace, modelFace, providerMark } from "./chipFace";
 import { ModelPicker } from "./ModelPicker";
 import type { ModelPickerProps } from "./modelPickerLayout";
 
@@ -64,4 +65,66 @@ test("a harness still set up first draws its own name", () => {
     switching: { harness: "gemini", name: "Installing Gemini CLI…" },
   });
   expect(html).toContain("Installing Gemini CLI…");
+});
+
+test("Antigravity composer pill draws each selected model's own pure brand icon", () => {
+  const antigravityCatalog: ModelPickerProps["catalog"] = [
+    ...catalog,
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      pickable: true,
+      models: [
+        model("gemini-3.1-pro", "Gemini 3.1 Pro"),
+        model("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
+        model("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
+      ],
+    },
+  ];
+  const antigravityPath = AGENT_BRANDS.antigravity.paths[0]!.d;
+
+  const geminiHtml = chip({
+    ...base,
+    catalog: antigravityCatalog,
+    harness: "antigravity",
+    model: "gemini-3.1-pro",
+    label: "Gemini 3.1 Pro",
+    face: modelFace("gemini-3.1-pro", "Gemini 3.1 Pro", "antigravity"),
+  });
+  expect(geminiHtml).toContain(AGENT_BRANDS.gemini.paths[0]!.d);
+  expect(geminiHtml).not.toContain(antigravityPath);
+
+  const claudeHtml = chip({
+    ...base,
+    catalog: antigravityCatalog,
+    harness: "antigravity",
+    model: "claude-sonnet-4-6",
+    label: "Claude Sonnet 4.6 (Thinking)",
+    face: modelFace("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", "antigravity"),
+  });
+  expect(claudeHtml).toContain(AGENT_BRANDS.claude.paths[0]!.d);
+  expect(claudeHtml).not.toContain(antigravityPath);
+  expect(claudeHtml).toContain("Sonnet 4.6 (Thinking)");
+
+  const openaiHtml = chip({
+    ...base,
+    catalog: antigravityCatalog,
+    harness: "antigravity",
+    model: "gpt-oss-120b-medium",
+    label: "GPT-OSS 120B (Medium)",
+    face: modelFace("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)", "antigravity"),
+  });
+  expect(openaiHtml).toContain(AGENT_BRANDS.openai.paths[0]!.d);
+  expect(openaiHtml).not.toContain(antigravityPath);
+
+  // Harness-only / switching faces keep the Antigravity icon.
+  const harnessOnlyHtml = chip({
+    ...base,
+    catalog: antigravityCatalog,
+    harness: "antigravity",
+    model: undefined,
+    label: "Antigravity",
+    face: harnessFace("antigravity", "Antigravity"),
+  });
+  expect(harnessOnlyHtml).toContain(antigravityPath);
 });

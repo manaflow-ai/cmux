@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func idsAreFoldedBeforeMatching() {
-        for id in ["bypassPermissions", "agent-full-access", "danger-full-access", "yolo", "Auto Approve"] {
+        for id in ["bypassPermissions", "agent-full-access", "danger-full-access", "yolo", "Auto Approve", "allowAll"] {
             #expect(ACPMode.isFullAccess(id), "\(id)")
         }
         for id in ["default", "agent", "ask", "read-only", "plan", "acceptEdits", "full-auto"] {

@@ -73,7 +73,9 @@ function isFrameVisibleInViewport(element: HTMLIFrameElement): boolean {
 function parseRenderAction(data: Record<string, unknown>): RenderActionPayload | undefined {
   if (data.action === "run-command" && typeof data.command === "string" && data.command.trim().length > 0) {
     const cwd = typeof data.cwd === "string" && data.cwd.length > 0 ? data.cwd : undefined;
-    return cwd ? { action: "run-command", command: data.command, cwd } : { action: "run-command", command: data.command };
+    return cwd
+      ? { action: "run-command", command: data.command, cwd }
+      : { action: "run-command", command: data.command };
   }
   if (data.action === "open-url" && typeof data.url === "string" && data.url.trim().length > 0) {
     return { action: "open-url", url: data.url };
@@ -97,13 +99,14 @@ function createActionToken(): string {
 /// and the message carries this mount's private capability `actionToken`.
 export function useRenderFrame(
   html: string,
-  options?: { onAction?: (payload: RenderActionPayload) => Promise<void> },
+  options?: { onAction?: (payload: RenderActionPayload) => Promise<void>; measureHeight?: boolean },
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
   const onActionRef = useRef(options?.onAction);
   onActionRef.current = options?.onAction;
   const actionsEnabled = Boolean(options?.onAction);
+  const measureHeight = options?.measureHeight !== false;
   const actionPending = useRef(false);
 
   useEffect(() => {
@@ -127,16 +130,22 @@ export function useRenderFrame(
             css: renderFrameCSS(),
             actionsEnabled,
             ...(actionToken ? { actionToken } : {}),
+            ...(measureHeight ? {} : { measureHeight: false }),
           },
           "*",
         );
       } else if (
+        measureHeight &&
         message.type === "cmux-render-size" &&
         typeof message.height === "number" &&
         Number.isFinite(message.height)
       ) {
         if (actionPending.current) return;
-        setHeight(Math.min(EXPANDED_MAX_HEIGHT, Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height))));
+        const clamped = Math.min(
+          EXPANDED_MAX_HEIGHT,
+          Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height)),
+        );
+        setHeight((prev) => (prev === clamped ? prev : clamped));
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
         if (!handler || !actionToken || message.token !== actionToken || actionPending.current) return;
@@ -153,6 +162,6 @@ export function useRenderFrame(
     };
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
-  }, [html, actionsEnabled]);
+  }, [html, actionsEnabled, measureHeight]);
   return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
 }

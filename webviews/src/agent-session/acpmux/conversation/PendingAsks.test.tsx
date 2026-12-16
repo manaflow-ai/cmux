@@ -10,6 +10,7 @@ import type { AcpmuxRow } from "../model";
 import { nextStepAsk } from "./nextStepAsk";
 import { foldMotion } from "./fold";
 import { PendingAsks, useLeavingAsks, withLeaving } from "./PendingAsks";
+import { NextStepCard } from "./NextStepCard";
 import {
   answeredAsks,
   askKey,
@@ -17,6 +18,7 @@ import {
   dismissAsk,
   dismissedAsks,
   resetAnswerClaims,
+  setAnswerState,
   shownAsks,
   withAnswered,
   subscribeAnswers,
@@ -465,4 +467,32 @@ test("Type your answer's send arrow keeps its own look on ui/Button: off the tab
   expect(send().disabled).toBe(false);
   await act(async () => send().click());
   expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nthe box"]);
+});
+
+test("a reused question card follows its new answer key and keeps keyless answers local", async () => {
+  const sent: string[] = [];
+  const onAnswer = (text: string) => (sent.push(text), Promise.resolve());
+  const view = (answerKey?: string) => (
+    <NextStepCard ask={asked.nextStep!.ask} answerKey={answerKey} onAnswer={onAnswer} />
+  );
+  const container = await render(view("first"));
+  const options = () => container.querySelectorAll(".acpmux-next-step__answer");
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("first", { sent: "Box" }));
+  expect(options()).toHaveLength(0);
+
+  await act(async () => root!.render(view("second")));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("first", { failed: true }));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("second", { sending: "Inline" }));
+  expect(options()).toHaveLength(0);
+
+  await act(async () => root!.render(view()));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("second", {}));
+  expect(options()).toHaveLength(2);
+  await act(async () => named(container, "Inline").click());
+  expect(sent).toEqual(["> Which look should ship?\n\nInline"]);
+  expect(options()).toHaveLength(0);
 });

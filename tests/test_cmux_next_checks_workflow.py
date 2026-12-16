@@ -61,6 +61,14 @@ _process_gone_spec = _git_fixture_importlib.spec_from_file_location("process_gon
 process_gone = _git_fixture_importlib.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
+# The push's DEV landing compile, split out of WORKFLOW for its size.
+LANDING_WORKFLOW = WORKFLOW.with_name("cmux-next-dev-landing.yml")
+
+
+def next_jobs() -> dict:
+    """cmux-next.yml's jobs and the landing jobs split out of it."""
+    return {**load_yaml(inline_steps(LANDING_WORKFLOW.read_text(encoding="utf-8")))["jobs"],
+            **load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]}
 
 
 def runs_on_text(job: dict) -> str | None:
@@ -1850,7 +1858,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         return condition == self.CHECKOUT_FAILED or condition.startswith("${{ " + self.CHECKOUT_FAILED + " && ")
 
     def test_every_submodule_free_checkout_on_an_owned_runner_resets_submodules(self):
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        jobs = next_jobs()
         checked = []
         for job_id, job in jobs.items():
             if not can_run_on_owned_runner(job):
@@ -1915,7 +1923,7 @@ class SupersededCommitIsNotRed(unittest.TestCase):
     """
 
     def jobs(self) -> dict:
-        return load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        return next_jobs()
 
     def test_every_tree_fetching_job_runs_only_on_a_ready_tree(self):
         fetching = {
@@ -2266,7 +2274,7 @@ class MacFastTierFollowsTheRoute(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_seed_derived_data import evaluate
+        from gha_expr_eval import evaluate
         self.evaluate = evaluate
         self.jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 
@@ -2530,7 +2538,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]
-                self.assertIn("(!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '')", step["if"])
+                self.assertIn("(!(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || steps.cef.outputs.dir != '')", step["if"])
 
     def test_a_hit_skips_every_step_that_builds_or_tests(self):
         for job in self.JOBS:
@@ -2670,7 +2678,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # The Mac pool: owned minis, Blacksmith and hosted Macs differ in Reduce Motion/Transparency.
         pool = next(line for line in self.steps("fast-tier")[index_of(
             self.steps("fast-tier"), lambda s: s.get("id") == "reuse-key")]["run"].splitlines() if '"pool=' in line)
-        for needle in ("'-glaeda'", "'blacksmith-'", "'github-hosted'"):
+        for needle in ("'self-hosted'", "'blacksmith-'", "'github-hosted'"):
             self.assertIn(needle, pool)
 
 
@@ -2705,7 +2713,7 @@ class GuiJobsStartFromTheSeed(unittest.TestCase):
                 self.assertLess(restore, replay, names)
                 self.assertLess(replay, build, names)
                 key_id, restore_id = steps[key]["id"], steps[restore]["id"]
-                self.assertIn("!contains(runner.name, '-glaeda')", steps[key]["if"], "owned Macs keep their own build")
+                self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", steps[key]["if"], "owned Macs keep their own build")
                 if REUSE_GUARD in steps[link].get("if", ""):
                     self.assertIn(REUSE_GUARD, steps[key]["if"])
                 cache = steps[restore]
@@ -2752,7 +2760,7 @@ class FastTierStartsWarm(unittest.TestCase):
                 self.assertEqual(restore["with"]["backend"], "r2")
                 self.assertEqual(restore.get("env", {}).get("CI_CACHE_R2_PUBLIC_URL"), NEXT_PUBLIC_URL)
                 self.assertIs(restore.get("continue-on-error"), True)
-        self.assertIn("!contains(runner.name, '-glaeda')", key_step.get("if", ""))
+        self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", key_step.get("if", ""))
         # Only the pass record (JobsReuseAPassOnTheSameInputs) is saved, never a build.
         self.assertEqual([s.get("name") for s in steps if is_cache_save(s)], [])
         self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -3324,7 +3332,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
         context["github.event_name"] = "pull_request"
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(one_runs_on(job), context), "mac-std")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
@@ -3357,16 +3365,18 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
-                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
-                # It takes the owned pool's light slice (#78407), a literal label.
+                # path_route runs GitHub-hosted ubuntu-24.04 on pull_request (like pr-router.yml in #80333) so PRs
+                # never queue behind the shared cmux-linux pool, and keeps cmux-linux on non-PR events; it reads no
+                # vendor overflow variable.
                 own = "cmux-linux"
+                pr_own = "ubuntu-24.04" if name == "path_route" else own
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = own if name == "path_route" else "overflow-linux"
+                want = pr_own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), pr_own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
@@ -5047,6 +5057,7 @@ esac
         text = text.replace("env.CMUX_FAST_TIER_FLEET", "'report'")
         text = re.sub(r"\bsteps\.[\w-]+\.outputs\.[\w-]+", "''", text)
         text = re.sub(r"\bsteps\.[\w-]+\.outcome", "'skipped'", text)
+        text = text.replace("runner.environment", "'self-hosted'")
         text = text.replace("runner.name", repr(runner))
         text = text.replace("success()", "true").replace("failure()", "False")
         self.assertNotRegex(text, r"\b(env|steps|runner|job|matrix)\.", "a context this check does not model")

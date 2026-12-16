@@ -427,7 +427,7 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
+fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
     let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
@@ -1131,7 +1131,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
     let argv = vec![codex.to_string_lossy().into_owned(), "app-server".to_owned()];
     let names = |cwd: Option<&std::path::Path>| {
         let codex = cwd.map(|cwd| super::CodexLaunch { cwd, argv: &argv, answer: None });
-        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex)
+        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex, None)
             .as_array()
             .unwrap()
             .iter()
@@ -1377,7 +1377,7 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&answer) };
     let tools = super::AgentTools::default();
     let _ = tools.clone().without_cmux_beside_an_http_entry(launch, &env);
-    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch));
+    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch), None);
     assert!(super::person_entry_env(&servers, launch, &env, "s-1").is_some());
     let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");

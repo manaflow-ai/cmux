@@ -53,4 +53,31 @@ import Testing
         await Fixture.settle { pages.value == 1 }
         #expect(pages.value == 1)
     }
+
+    @Test func chiefAddsOneConversationTabToTheEmptyDock() async throws {
+        let store = DaemonStore()
+        store.apply(snapshot: DaemonTree(workspaceRevision: 10, workspaces: [Fixture.workspace(1), Fixture.workspace(2, panes: false)]))
+        let repair = EmptyWorkspaceRepair(store: store, create: { _ in Issue.record("unexpected terminal"); return nil },
+                                          close: { _ in Issue.record("unexpected close") }, cause: { _ in .tabClosed },
+                                          canCreate: { true }, epoch: { 1 }, isLive: { true })
+        let key = WorkspaceKey(rawValue: "ws-2")
+        repair.keepsEmpty = { $0 == key }
+        let dock = try #require(store.workspace(key: key))
+        let calls = Count(), focused = Count()
+        repair.createConversation = { request in
+            calls.value += 1
+            #expect(request.workspace == dock.handle && request.pane == nil)
+            #expect(request.conversation == "conv_chief" && request.agentSession == nil && request.page == nil)
+            #expect(request.mutationID != nil)
+            return SurfaceID(rawValue: 901)
+        }
+        for _ in 0..<2 {
+            repair.createFirstTab(key, conversation: "conv_chief") { surface in
+                #expect(surface == SurfaceID(rawValue: 901))
+                focused.value += 1
+            }
+        }
+        await Fixture.settle { focused.value == 1 }
+        #expect(calls.value == 1 && focused.value == 1)
+    }
 }

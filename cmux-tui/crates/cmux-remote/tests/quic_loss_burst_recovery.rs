@@ -80,23 +80,30 @@ impl Rng {
     }
 }
 
+/// Owns both relay tasks for one transfer. Dropping the JoinSet aborts them on every exit path.
+struct Relay {
+    addr: SocketAddr,
+    _tasks: tokio::task::JoinSet<()>,
+}
+
 /// A UDP relay between one client and `server`: ONE_WAY delay each way, LOSS during the window.
-async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> SocketAddr {
+async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> Relay {
     let sock = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
     let addr = sock.local_addr().unwrap();
     let client: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
     // One FIFO per direction keeps order: every datagram waits the same ONE_WAY.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Instant, SocketAddr, Vec<u8>)>();
+    let mut tasks = tokio::task::JoinSet::new();
     {
         let sock = sock.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             while let Some((due, to, buf)) = rx.recv().await {
                 tokio::time::sleep_until(due).await;
                 let _ = sock.send_to(&buf, to).await;
             }
         });
     }
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut rng = Rng(seed | 1);
         let mut buf = vec![0u8; 65536];
         loop {
@@ -121,7 +128,28 @@ async fn spawn_relay(server: SocketAddr, loss: Arc<LossWindow>, seed: u64) -> So
             }
         }
     });
-    addr
+    Relay { addr, _tasks: tasks }
+}
+
+#[tokio::test]
+async fn loss_burst_relay_releases_its_state_when_dropped() {
+    let weak = {
+        let loss = Arc::new(LossWindow {
+            start_nanos: AtomicU64::new(u64::MAX),
+            epoch: Instant::now(),
+            lossy: false,
+        });
+        let weak = Arc::downgrade(&loss);
+        let _relay = spawn_relay((Ipv4Addr::LOCALHOST, 0).into(), loss, 1).await;
+        weak
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while weak.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dropping the relay releases the receive task's state");
 }
 
 struct Run {
@@ -148,7 +176,9 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
     });
     let relay = spawn_relay(server_addr, loss.clone(), seed).await;
 
-    let serving = tokio::spawn(async move {
+    // Like the relay, the server task belongs to this transfer, including early errors.
+    let mut serving = tokio::task::JoinSet::new();
+    serving.spawn(async move {
         let conn = server.accept().await.ok_or("no incoming")?.await.map_err(|e| e.to_string())?;
         let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
         let mut ask = [0u8; 1];
@@ -169,7 +199,7 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
         noq::Endpoint::client((Ipv4Addr::LOCALHOST, 0).into()).map_err(|e| e.to_string())?;
     client.set_default_client_config(client_config);
     let conn = client
-        .connect(relay, "localhost")
+        .connect(relay.addr, "localhost")
         .map_err(|e| e.to_string())?
         .await
         .map_err(|e| e.to_string())?;
@@ -195,7 +225,6 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
         return Err(format!("short read: {got} of {BYTES} (seed {seed})"));
     }
     conn.close(0u32.into(), b"done");
-    drop(serving);
     client.wait_idle().await;
     Ok(Run { total, progress })
 }
@@ -340,11 +369,7 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
     }
     results.totals.sort();
     results.recoveries.sort();
-    let within_2x = results
-        .recoveries
-        .iter()
-        .filter(|r| **r <= clean_median * 2)
-        .count();
+    let within_2x = results.recoveries.iter().filter(|r| **r <= clean_median * 2).count();
     if let (Some((total_p50, total_p99, total_max)), Some((rec_p50, rec_p99, rec_max))) =
         (sample_stats(&results.totals), sample_stats(&results.recoveries))
     {
@@ -358,7 +383,9 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
             results.failures.len(),
         );
     } else {
-        eprintln!("loss-burst recovery: no completed transfers out of {runs}; no sample percentiles");
+        eprintln!(
+            "loss-burst recovery: no completed transfers out of {runs}; no sample percentiles"
+        );
     }
     assert!(
         results.failures.is_empty(),

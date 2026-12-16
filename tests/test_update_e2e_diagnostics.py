@@ -170,6 +170,14 @@ class PublishMidRunTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, f"feed offers {self.PUBLISHED}"):
                 replay.main()
 
+    def test_exact_receipt_with_one_item_requires_an_explicit_older_build(self):
+        with patch.object(replay.opts, "exact_to_build", self.RECORDED), \
+                patch.object(replay, "preflight"), \
+                patch.object(replay, "feed_items", return_value=self.feed(self.RECORDED)), \
+                patch.object(replay, "snapshot", side_effect=AssertionError("setup began")):
+            with self.assertRaisesRegex(SystemExit, "pass --from with an older published build"):
+                replay.main()
+
     def test_no_update_still_fails(self):
         ok, row = self.check(self.START, self.START, self.feed(self.PUBLISHED, self.RECORDED))
         self.assertFalse(ok)

@@ -14,7 +14,7 @@
     {"wait": 2.0},
     {"shot": "annotation-reply"},
     {"look": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "timeout": 10}, "name": "Wait for the paragraph"},
-    {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "count": 3}, "name": "Select the paragraph"},
+    {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads", "nth": 1}, "count": 3}, "name": "Select the paragraph"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}, "name": "Wait for Add to chat"},
     {"wait": 1.0},
     {"shot": "annotation-selected"},
