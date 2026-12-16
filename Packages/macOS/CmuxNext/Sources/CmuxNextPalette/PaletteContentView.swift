@@ -434,7 +434,9 @@ final class PaletteContentView: NSView {
                 view.layer?.sublayerTransform = CATransform3DIdentity
                 view.alphaValue = 1
             }
-            guard let layer = view.layer, Motion.overlays.canAnimate(in: view) else { return }
+            // A detached menu has no presentation surface to advance an AppKit animation. It must remain fully
+            // visible until its window exists, while Motion still handles screenless windows and motion settings.
+            guard let layer = view.layer, view.window != nil, Motion.overlays.canAnimate(in: view) else { return }
             Motion.overlays.set(layer, "opacity", to: NSNumber(value: Float(1)), fade: .fadeIn,
                                 from: NSNumber(value: onScreen ?? 0))
             Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity),
