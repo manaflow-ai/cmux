@@ -166,3 +166,96 @@ async fn signed_out_github_copilot_and_native_copilot_refuse_before_spawning_and
         "expected reprobe after copilot config.json write: {changed:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn signed_out_remaining_harnesses_refuse_probe_before_spawning_and_reprobe_on_login() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let ran = home.path().join("ran");
+    let clean_env = json!({
+        "HOME": home.path(),
+        "XDG_CONFIG_HOME": home.path().join(".config"),
+        "XDG_DATA_HOME": home.path().join(".local/share"),
+        "KIRO_API_KEY": "",
+        "GROK_API_KEY": "",
+        "XAI_API_KEY": "",
+        "GROK_BUILD_API_KEY": "",
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_OAUTH_TOKEN": "",
+        "ANTHROPIC_BASE_URL": "",
+        "OPENAI_API_KEY": "",
+        "GEMINI_API_KEY": "",
+        "GOOGLE_API_KEY": "",
+        "OPENROUTER_API_KEY": "",
+        "OPENAI_BASE_URL": "",
+        "OMP_AUTH_BROKER": "",
+        "PI_CODING_AGENT_DIR": "",
+        "GITHUB_TOKEN": "",
+        "COPILOT_GITHUB_TOKEN": "",
+        "AWS_ACCESS_KEY_ID": "",
+        "AWS_PROFILE": "",
+        "AWS_BEARER_TOKEN_BEDROCK": "",
+        "GOOGLE_CLOUD_PROJECT": "",
+        "GOOGLE_APPLICATION_CREDENTIALS": "",
+    });
+    // Explicitly cleared Gemini account triggers SignedOut refusal before spawning.
+    let gemini_accounts = home.path().join(".gemini/google_accounts.json");
+    std::fs::create_dir_all(gemini_accounts.parent().unwrap()).unwrap();
+    std::fs::write(&gemini_accounts, r#"{"active": null, "old": ["a@example.com"]}"#).unwrap();
+
+    for (id, bin_name, family, args) in [
+        ("omp", "omp", "omp", vec!["acp"]),
+        ("kiro", "kiro-cli", "kiro", vec!["acp"]),
+        ("pi", "pi-acp", "pi", vec![]),
+        ("grok", "grok", "grok", vec!["agent", "stdio"]),
+        ("gemini", "gemini", "gemini", vec!["--experimental-acp"]),
+    ] {
+        let bin = home.path().join(bin_name);
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\ntouch {ran:?}\n\
+                 echo 'the {id} host ended before it could serve this request' >&2\nexit 1\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut argv = vec![bin.display().to_string()];
+        argv.extend(args.into_iter().map(str::to_owned));
+        let hub = hub_for(id, json!({"argv": argv, "family": family, "env": clean_env}));
+        let profile = hub.config.read().await.harnesses[id].clone();
+        let Err(refused) = hub.probe_one(id, &profile).await else {
+            panic!("signed-out {id} must refuse before spawning");
+        };
+        let message = refused.to_string();
+        assert!(crate::recovery::probe_wants_sign_in(&message), "{id}: {message}");
+        assert!(!ran.exists(), "signed-out {id} should not spawn {bin_name}");
+    }
+
+    // Writing Kiro's data.sqlite3 triggers a fingerprint change for immediate re-probe.
+    let kiro_bin = home.path().join("kiro-cli");
+    let kiro_hub =
+        hub_for("kiro", json!({"argv": [kiro_bin, "acp"], "family": "kiro", "env": clean_env}));
+    let kiro_profile = kiro_hub.config.read().await.harnesses["kiro"].clone();
+    assert!(kiro_hub.probe_one("kiro", &kiro_profile).await.is_err());
+    assert!(kiro_hub.changed_acp_fingerprints().await.is_empty());
+    let kiro_db = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support/kiro-cli/data.sqlite3")
+    } else {
+        home.path().join(".local/share/kiro-cli/data.sqlite3")
+    };
+    std::fs::create_dir_all(kiro_db.parent().unwrap()).unwrap();
+    let conn = rusqlite::Connection::open(&kiro_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);\
+         INSERT INTO auth_kv (key, value) VALUES ('kirocli:social:token', '{\"access\":\"x\"}');",
+    )
+    .unwrap();
+    drop(conn);
+    let changed = kiro_hub.changed_acp_fingerprints().await;
+    assert!(
+        changed.contains("kiro"),
+        "expected reprobe after kiro data.sqlite3 write: {changed:?}"
+    );
+}

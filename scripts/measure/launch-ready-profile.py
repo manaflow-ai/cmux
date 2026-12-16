@@ -81,16 +81,39 @@ def sample_pid(byid, process, thread):
     return pids.pop() if len(pids) == 1 else None
 
 
+STACK_COLUMNS = ("backtrace", "tagged-backtrace", "kperf-bt")
+
+
 def sample_backtrace(byid, row):
-    """The first populated stack, resolving both the column and the backtrace it wraps."""
-    for tag in ("backtrace", "tagged-backtrace", "kperf-bt"):
+    """Find the first populated stack, whether the column wraps a backtrace or holds frames itself."""
+    for tag in STACK_COLUMNS:
         column = resolve(byid, row.find(tag))
         if column is None:
             continue
-        stack = column if tag == "backtrace" else resolve(byid, column.find("backtrace"))
-        if stack is not None and stack.find("frame") is not None:
-            return stack
+        if tag != "backtrace":
+            nested = resolve(byid, column.find("backtrace"))
+            if nested is not None and nested.find("frame") is not None:
+                return nested
+        if column.find("frame") is not None:
+            return column
     return None
+
+
+def missing_stack_shape(byid, row):
+    """Describe the missing frames without logging attributes, text or other processes' data."""
+    for tag in STACK_COLUMNS:
+        column = resolve(byid, row.find(tag))
+        if column is None:
+            continue
+        path = [tag]
+        stack = column if tag == "backtrace" else resolve(byid, column.find("backtrace"))
+        if stack is None:
+            stack = column
+        elif tag != "backtrace":
+            path.append("backtrace")
+        path.append(stack[0].tag if len(stack) else "empty")
+        return "/".join(path)
+    return "absent"
 
 
 def parse(xml, pid, counts=None):
@@ -98,13 +121,14 @@ def parse(xml, pid, counts=None):
 
     Returns (samples, others, images): samples as (ns, weight, [(frame, binary, address), leaf first]) sorted by time,
     others as (ns, weight, process), images as {binary: {"load": address, "uuid": UUID}}.
-    Stack columns follow the same export formats as scripts/cmux-next/launch_time_profile.py.
+    A running sample with a measured weight but no stack has an empty frame list.
     """
     root = ET.fromstring(xml)
     byid = {e.get("id"): e for e in root.iter() if e.get("id") is not None}
     samples, others, images = [], [], {}
-    rows = pid_rows = main_rows = timed_main_rows = 0
+    rows = pid_rows = main_rows = timed_main_rows = unattributed = 0
     missing_columns = collections.Counter()
+    missing_stacks = collections.Counter()
     for row in root.iter("row"):
         rows += 1
         thread = resolve(byid, row.find("thread"))
@@ -121,7 +145,8 @@ def parse(xml, pid, counts=None):
         if time is None or not (time.text or "").isdigit():
             continue
         weight = resolve(byid, row.find("weight"))
-        w = int(weight.text) if weight is not None and (weight.text or "").isdigit() else 1_000_000
+        measured = int(weight.text) if weight is not None and (weight.text or "").isdigit() else None
+        w = measured if measured is not None else 1_000_000
         if not main:
             if not matches and process is not None and f"({pid})" not in process.get("fmt", ""):
                 others.append((int(time.text), w, process.get("fmt", "?")))
@@ -129,9 +154,15 @@ def parse(xml, pid, counts=None):
         timed_main_rows += 1
         backtrace = sample_backtrace(byid, row)
         if backtrace is None:
-            # The report omits the all-process trace. Retain column names only, never row values.
+            # A missing stack loses attribution, not the recorded time. Never infer a
+            # duration from the default interval or count a blocked thread as running.
             if counts is not None:
                 missing_columns.update(child.tag for child in row)
+                missing_stacks[missing_stack_shape(byid, row)] += 1
+            state = resolve(byid, row.find("thread-state"))
+            if state is not None and state.text == "Running" and measured:
+                samples.append((int(time.text), measured, []))
+                unattributed += 1
             continue
         frames = []
         for frame in backtrace.findall("frame"):
@@ -145,9 +176,12 @@ def parse(xml, pid, counts=None):
             samples.append((int(time.text), w, frames))
     if counts is not None:
         counts.update(rows=rows, pid_rows=pid_rows, main_rows=main_rows, timed_main_rows=timed_main_rows,
-                      stacks=len(samples))
-        if not samples and missing_columns:
+                      stacks=len(samples) - unattributed)
+        if unattributed:
+            counts["unattributed"] = unattributed
+        if not counts["stacks"] and missing_columns:
             counts["columns"] = ",".join(f"{tag}:{n}" for tag, n in missing_columns.most_common(16))
+            counts["stack_shapes"] = ",".join(f"{tag}:{n}" for tag, n in missing_stacks.most_common(8))
     samples.sort(key=lambda s: s[0])
     return samples, others, images
 
@@ -304,7 +338,7 @@ def report(side, samples, t0, marks, on_screen, committed, others=()):
     phase = collections.Counter()
     span_self, span_incl = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
     selfw, incl, binary = collections.Counter(), collections.Counter(), collections.Counter()
-    total = 0
+    total = unattributed = 0
     for ns, w, frames in samples:
         ms = (ns - t0) / 1e6
         if ms > window:
@@ -314,15 +348,21 @@ def report(side, samples, t0, marks, on_screen, committed, others=()):
             if ms <= end:
                 key = f"{a}..{b}"
                 phase[key] += w
-                span_self[key][frames[0][0]] += w
+                if frames:
+                    span_self[key][frames[0][0]] += w
                 for name in {f[0] for f in frames}:
                     span_incl[key][name] += w
                 break
+        if not frames:
+            unattributed += w
+            continue
         selfw[frames[0][0]] += w
         binary[frames[0][1]] += w
         for name in {f[0] for f in frames}:
             incl[name] += w
     print(f"LR-PROFILE {side} total {total / 1e6:.1f} ms sampled on the main thread, 0..{window:.0f} ms")
+    if unattributed:
+        print(f"LR-PROFILE {side} unattributed {unattributed / 1e6:.1f} ms sampled without a stack")
     for (a, start), (b, end) in spans:
         print(f"LR-PROFILE {side} phase {a}..{b} {phase[f'{a}..{b}'] / 1e6:.1f} ms of {end - start:.0f} ms wall")
     # first_window_flushed follows window.flush_done, and the external window observation can land anywhere.
@@ -358,7 +398,7 @@ def report(side, samples, t0, marks, on_screen, committed, others=()):
     if main_start is not None:
         premain = collections.Counter()
         for ns, w, frames in samples:
-            if (ns - t0) / 1e6 <= main_start:
+            if frames and (ns - t0) / 1e6 <= main_start:
                 premain[f"{frames[0][0]} ({frames[0][1]})"] += w
         for name, w in premain.most_common(15):
             print(f"LR-PROFILE {side} premain {w / 1e6:7.1f} ms {name[:150]}")
@@ -430,10 +470,12 @@ def main():
                          capture_output=True, check=True, timeout=600).stdout
     counts = {}
     samples, others, images = parse(xml, pid, counts)
-    if not samples:
+    if not counts["stacks"]:
         detail = " ".join(f"{key}={value}" for key, value in counts.items())
-        print(f"LR-PROFILE {side} no main-thread samples for pid {pid} {detail}")
-        sys.exit(0)
+        missing = "stacks" if samples else "samples"
+        print(f"LR-PROFILE {side} no main-thread {missing} for pid {pid} {detail}")
+        if not samples:
+            sys.exit(0)
     t0, aligned = samples[0][0], "first main-thread sample"
     # The process start on the trace's clock: the trace's start date (the TOC) against the probe's sysctl start. A
     # thread that waits before main has no samples, so the first sample alone would hide that wait.

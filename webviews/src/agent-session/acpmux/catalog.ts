@@ -1,5 +1,6 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect, useState } from "react";
+import { HARNESS_CATALOG_STORAGE_KEY } from "./catalogKey";
 import { picksOwnModel } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
@@ -35,12 +36,6 @@ export function createPaneQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 }
 
-/// v2: entries carry `refusalConfirmed`. A v1 catalog (an older build's) cannot tell a sign-in
-/// refusal from a transient probe failure, so it is not read at all: drawing it as stored would
-/// replay a timeout's Unavailable, and as checking would hide a sign-in refusal. The first pane
-/// after the upgrade fetches, as it does after every launch (the store lasts one app session).
-const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v2";
-
 /// The last catalog the pane fetched, kept per viewer so the model picker opens with real data
 /// before acpmux answers (stale-while-revalidate: the query refetches it in the background).
 /// Each harness keeps its own models: a fetch whose model probe has not finished for a harness
@@ -63,7 +58,7 @@ export class HarnessCatalogCache {
     if (this.loaded) return this.memory;
     this.loaded = true;
     try {
-      const value = JSON.parse(this.storage()?.getItem(CATALOG_KEY) ?? "null") as {
+      const value = JSON.parse(this.storage()?.getItem(HARNESS_CATALOG_STORAGE_KEY) ?? "null") as {
         catalog?: unknown;
         at?: unknown;
       } | null;
@@ -94,7 +89,7 @@ export class HarnessCatalogCache {
       );
     this.memory = { catalog: merged, at };
     try {
-      this.storage()?.setItem(CATALOG_KEY, JSON.stringify(this.memory));
+      this.storage()?.setItem(HARNESS_CATALOG_STORAGE_KEY, JSON.stringify(this.memory));
     } catch {
       // Private windows and blocked storage keep the catalog for this page only.
     }
