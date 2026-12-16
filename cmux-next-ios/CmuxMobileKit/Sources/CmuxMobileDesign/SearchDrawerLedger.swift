@@ -5,7 +5,7 @@ import UIKit
 /// pull-down search list's rows and its search field were drawn, every frame, read as the
 /// accessibility value of one element on the window, `search.ledger`:
 ///
-/// `frames=N trace=MS,ROWS,FIELD,OFFSET,TOP,LIST,DRAWN,PARENT,SAFE;...`
+/// `frames=N trace=MS,ROWS,FIELD,OFFSET,TOP,LIST,DRAWN,PARENT,SAFE,BOTTOM;...`
 ///
 /// - `MS`: ms since the readout started.
 /// - `ROWS`: the window y of the list's content top (its first row or header), as drawn
@@ -13,7 +13,9 @@ import UIKit
 /// - `FIELD`: the window y of the search field's bottom, as drawn; -1 with no field.
 /// - `OFFSET`, `TOP`: the list's `contentOffset.y` and `adjustedContentInset.top` (the model values).
 /// - `LIST`, `DRAWN`, `PARENT`: the window y of the list's frame top (model, then as drawn) and of its
-///   superview's top as drawn; `SAFE`: the list's `safeAreaInsets.top`.
+///   superview's top as drawn; `SAFE`: the list's `safeAreaInsets.top`; `BOTTOM`: how far above the
+///   window's bottom the list's content can end (the list's own bottom there, plus its bottom inset):
+///   at least the keyboard's height while it is up, so no row stays under it.
 ///
 /// Only frames where something moved are kept, the last 240. XCUITest's own reads wait for the app to
 /// go idle, so they never see a jump that lasts a third of a second and comes back; this does.
@@ -83,7 +85,8 @@ final class SearchDrawerLedger {
             superTop = Int(layer.convert(CGPoint(x: 0, y: layer.bounds.minY), to: windowLayer).y.rounded())
         }
         let values = [Int(listTop.rounded()), field, Int(scroll.contentOffset.y.rounded()), Int(scroll.adjustedContentInset.top.rounded()),
-                      Int(modelTop.rounded()), Int(drawnTop.rounded()), superTop, Int(scroll.safeAreaInsets.top.rounded())]
+                      Int(modelTop.rounded()), Int(drawnTop.rounded()), superTop, Int(scroll.safeAreaInsets.top.rounded()),
+                      Int((window.bounds.maxY - scroll.convert(scroll.bounds, to: window).maxY + scroll.adjustedContentInset.bottom).rounded())]
         guard values != last else { return }
         last = values
         count += 1

@@ -7,8 +7,8 @@ import XCTest
 ///
 /// Opening (and closing) the search moves the rows only with the field: in every frame drawn on the
 /// way (the app's DEBUG readout, `SearchDrawerLedger`), the rows' gap under the field stays between
-/// its rest before and its rest after. Light and dark; each moment is attached, the run's video is
-/// the frame-by-frame proof.
+/// its rest before and its rest after. With the keyboard up, the list's bottom inset keeps its last
+/// rows above it. Light and dark; each moment is attached, the run's video is the frame-by-frame proof.
 final class WorkspacesSearchOpenShiftUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -56,6 +56,14 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         let opening = drawn(app, since: openMark)
         add(XCTAttachment(string: "open \(look) ledger: \(opening.map(\.text).joined(separator: ";"))"))
         checkFrames(opening, before: rest(app, before: openMark), "\(look): opening search")
+        // The keyboard covers the window's bottom: the list's last rows can still scroll up above it.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.exists, "\(look): the keyboard is up for the search\n\(app.debugDescription)")
+        if keyboard.exists, let open = opening.last, open.more.count >= 5 {
+            let covered = app.windows.firstMatch.frame.maxY - keyboard.frame.minY
+            XCTAssertGreaterThanOrEqual(CGFloat(open.more[4]), covered - 1,
+                                        "\(look): the list's content ends \(open.more[4]) pt above the window's bottom, under the keyboard (\(covered) pt)")
+        }
 
         // Close: the field's own close button; the rows go back where they were.
         let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel' OR label ==[c] 'Close' OR identifier ==[c] 'Cancel'")).firstMatch
