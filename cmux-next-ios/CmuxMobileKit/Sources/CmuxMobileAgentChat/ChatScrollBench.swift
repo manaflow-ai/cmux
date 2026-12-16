@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileMarkdown
 import CmuxMobileSupport
 import Darwin
 import Foundation
@@ -98,10 +99,10 @@ final class ChatScrollBench: NSObject {
     static func isLongBody(_ row: ChatRow) -> Bool {
         switch row.kind {
         case .prompt(let text, _, _, _): return text.utf8.count > 1_500
-        case .incoming(let incoming, _, _): return incoming.isNotice && incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
+        case .incoming(let incoming, _, _): return ChatLongFold.foldsLine(incoming)
         case .steer(let message):
             guard let incoming = message.incoming else { return message.text.utf8.count > 1_500 }
-            return incoming.isNotice && incoming.messages.count == 1 && ChatLongFold.folds(incoming.messages[0].text)
+            return ChatLongFold.foldsLine(incoming)
         case .block(_, let block):
             switch block.kind {
             case .paragraph(let text), .quote(let text): return text.utf8.count > 3_000
@@ -138,6 +139,8 @@ final class ChatScrollBench: NSObject {
         let bench = ChatScrollBench(port: port)
         current = bench
         ChatFrameSampler.startIfRequested()
+        // Labels the window shows before their text is set (a long message's pieces, `fillsNearWindow`).
+        NativeMarkdownView.onBlank = { ChatPerfSignal.count("chat.blankLabels", Double($0)) }
         bench.begin()
     }
 

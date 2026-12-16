@@ -5,7 +5,7 @@ name: RC Intel launch under Rosetta
 on:
   workflow_dispatch:
   push:
-    branches: [run/rc-rosetta-49401538246]
+    branches: [lane/run/rc-rosetta-49401538246]
 
 permissions:
   actions: read
