@@ -60,8 +60,9 @@ class MainActivity : ComponentActivity() {
         val start = intent.getStringExtra("screen")
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Cmux.bg, surface = Cmux.bg, primary = Cmux.accent)) {
-                var signedIn by remember { mutableStateOf(start != null && start != "onboarding") }
-                if (!signedIn) Onboarding { signedIn = true } else Shell(start)
+                // The parity shell owns the authentication and navigation state. Keep the old
+                // mock screens below as a reference fixture for screenshot comparisons.
+                ParityApp(start)
             }
         }
     }
