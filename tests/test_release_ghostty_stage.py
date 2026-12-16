@@ -1,0 +1,91 @@
+"""Offline replay of the release helper handoff, including the real workflow fallback."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("stage", ROOT / "scripts/cmux-next/release_ghostty_stage.py")
+stage = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(stage)
+
+
+def steps(workflow, job):
+    doc = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())
+    return {step.get("name"): step for step in doc["jobs"][job]["steps"]}
+
+
+class ReleaseGhosttyStage(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        old = Path.cwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(directory.name)
+        env = patch.dict(os.environ, GITHUB_REF="refs/heads/rc/v2.0.0-latest",
+                         GITHUB_SHA="a" * 40, GITHUB_REPOSITORY="manaflow-ai/cmux")
+        env.start()
+        self.addCleanup(env.stop)
+        self.inputs = dict(ghostty="cb1ef709", zig="0.16.0", zig_sha256="compiler", sdk="27.2",
+                           xcode="27B52", recipe="ReleaseFast", archs="arm64 x86_64", format="unstripped")
+        stage.SOURCE.parent.mkdir()
+        stage.SOURCE.write_bytes(b"unstripped universal")
+        with patch.object(stage, "check_slices"):
+            stage.prepare(self.inputs)
+        stage.BUNDLE.write_bytes(b"bundle")
+        os.environ["GITHUB_SHA"] = "b" * 40  # unrelated app commit
+
+    def test_same_inputs_require_verified_producer_and_exact_bytes(self):
+        with patch.object(stage, "check_slices"), patch.object(stage, "command") as verify:
+            stage.restore(self.inputs)
+            args = verify.call_args.args
+            for value in ("--bundle", "manaflow-ai/cmux/.github/workflows/nightly.yml",
+                          "refs/heads/rc/v2.0.0-latest", "a" * 40):
+                self.assertIn(value, args)
+        self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
+
+    def test_mismatches_never_install(self):
+        with patch.object(stage, "check_slices"), patch.object(stage, "command"):
+            for field in self.inputs:
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    stage.restore({**self.inputs, field: "changed"})
+            stage.BINARY.write_bytes(b"stripped")
+            with self.assertRaises(ValueError):
+                stage.restore(self.inputs)
+        self.assertFalse(stage.DEST.exists())
+
+    def test_missing_provenance_or_slice_is_a_miss(self):
+        for failure in ("command", "check_slices"):
+            with self.subTest(failure=failure), patch.object(stage, "command") as gh, \
+                    patch.object(stage, "check_slices") as slices:
+                (gh if failure == "command" else slices).side_effect = ValueError("invalid")
+                with self.assertRaises(ValueError):
+                    stage.restore(self.inputs)
+                self.assertFalse(stage.DEST.exists())
+
+    def test_stage_before_strip_and_build_once_on_miss(self):
+        nightly = steps("nightly", "build-nightly-ghostty-cli-helper")
+        names = list(nightly)
+        self.assertLess(names.index("Stage the unstripped RC helper"), names.index("Strip the Ghostty CLI helper"))
+        release = steps("release", "build-ghostty-cli-helper")
+        self.assertNotIn("restore-keys", release["Restore the exact RC helper"]["with"])
+        build = release["Build universal Ghostty CLI helper"]
+        Path("scripts").mkdir()
+        for name, body in [("scripts/build-ghostty-cli-helper.sh", 'echo build; touch "$3"'),
+                           ("lipo", 'echo "$3"')]:
+            Path(name).write_text("#!/bin/sh\n" + body + "\n")
+            Path(name).chmod(0o755)
+        for hit in ("true", "false", ""):
+            result = subprocess.check_output(["bash", "-c", build["run"]], text=True,
+                                             env={**os.environ, "PATH": f"{Path.cwd()}:{os.environ['PATH']}",
+                                                  "VERIFIED_HELPER": hit})
+            self.assertEqual(result.splitlines(), ([] if hit == "true" else ["build"]) + ["arm64", "x86_64"])
+
+
+if __name__ == "__main__":
+    unittest.main()
