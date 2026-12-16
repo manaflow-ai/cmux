@@ -28,26 +28,25 @@ final class RemoteLayerAccessibility {
         var nodes: [RemoteLayerMessage.AccessibilityNode] = []
         var elements: [Int: NSObject] = [:]
         let origin = window.convertToScreen(content.convert(content.bounds, to: nil))
-        func visit(_ element: NSObject, parent: Int) {
+        func visit(_ object: NSObject, parent: Int) {
             guard nodes.count < Self.maxNodes else { return }
-            let ax = element as? any NSAccessibilityProtocol
-            let ignored = (element as? NSView)?.isHiddenOrHasHiddenAncestor == true || ax?.isAccessibilityElement() == false
+            let element = RemoteLayerAXElement(object)
+            let ignored = (object as? NSView)?.isHiddenOrHasHiddenAncestor == true || element?.isElement == false
             var id = parent
-            if !ignored, let ax {
+            if !ignored, let element {
                 id = nodes.count
-                let frame = ax.accessibilityFrame()
+                let frame = element.frame
                 var actions: [RemoteLayerMessage.AccessibilityVerb] = []
-                if element.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) { actions.append(.press) }
-                if element.responds(to: #selector(NSAccessibilityStepper.accessibilityPerformIncrement)) { actions += [.increment, .decrement] }
-                if element is NSView, (element as? NSView)?.acceptsFirstResponder == true { actions.append(.focus) }
-                nodes.append(.init(id: id, parent: parent, role: ax.accessibilityRole()?.rawValue ?? "AXUnknown",
-                                   subrole: ax.accessibilitySubrole()?.rawValue ?? "", label: Self.label(of: ax),
-                                   value: Self.value(of: ax), help: ax.accessibilityHelp() ?? "",
+                if object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) { actions.append(.press) }
+                if object.responds(to: #selector(NSAccessibilityStepper.accessibilityPerformIncrement)) { actions += [.increment, .decrement] }
+                if object is NSView, (object as? NSView)?.acceptsFirstResponder == true { actions.append(.focus) }
+                nodes.append(.init(id: id, parent: parent, role: element.role ?? "AXUnknown", subrole: element.subrole ?? "",
+                                   label: element.label, value: element.value, help: element.help ?? "",
                                    x: frame.minX - origin.minX, y: origin.maxY - frame.maxY, width: frame.width, height: frame.height,
-                                   enabled: ax.isAccessibilityEnabled(), focused: ax.isAccessibilityFocused(), actions: actions))
-                elements[id] = element
+                                   enabled: element.isEnabled, focused: element.isFocused, actions: actions))
+                elements[id] = object
             }
-            let children = (ax?.accessibilityChildren() as? [NSObject]) ?? (element as? NSView)?.subviews ?? []
+            let children = element?.children ?? (object as? NSView)?.subviews ?? []
             for child in children { visit(child, parent: id) }
         }
         visit(content, parent: -1)
@@ -55,15 +54,101 @@ final class RemoteLayerAccessibility {
         return nodes
     }
 
-    private static func label(of ax: any NSAccessibilityProtocol) -> String {
-        if let label = ax.accessibilityLabel(), !label.isEmpty { return label }
-        if let title = ax.accessibilityTitle(), !title.isEmpty { return title }
-        if let placeholder = ax.accessibilityPlaceholderValue(), !placeholder.isEmpty { return placeholder }
-        return ""
+    func perform(_ action: RemoteLayerMessage.AccessibilityAction) {
+        guard let object = elements[action.id] else { return }
+        switch action.verb {
+        case .press:
+            if let button = object as? NSButton { button.performClick(nil) } else { RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityButton.accessibilityPerformPress)) }
+        case .focus:
+            if let view = object as? NSView { window.makeFirstResponder(view) } else { RemoteLayerAXElement(object)?.focus() }
+        case .increment:
+            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformIncrement))
+        case .decrement:
+            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformDecrement))
+        }
     }
 
-    private static func value(of ax: any NSAccessibilityProtocol) -> String {
-        switch ax.accessibilityValue() {
+    /// Asks AppKit and SwiftUI for their accessibility elements, as an assistive app's `AXEnhancedUserInterface` does
+    /// (VoiceOver sets it on the app it reads). Without it an `NSHostingView` has no accessibility children in its own
+    /// process: the tree cmux mirrors, and `cmux helper tree` prints, was one empty group for every SwiftUI helper.
+    static func enableClientAccessibility(_ app: NSApplication) {
+        // crash-allow: NSApplication implements accessibilitySetValue:forAttribute: (AppKit's NSAccessibility methods);
+        // asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        guard app.responds(to: setter) else { return }
+        _ = app.perform(setter, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+    }
+}
+
+/// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;
+/// SwiftUI's nodes (`SwiftUI.AccessibilityNode`, every SwiftUI control but a text field) implement the same methods
+/// without declaring it, so a cast to the protocol missed them all. Those are read by key-value coding of the same
+/// methods, each only when the object implements it.
+@MainActor
+struct RemoteLayerAXElement {
+    let object: NSObject
+    private let typed: (any NSAccessibilityProtocol)?
+
+    init?(_ object: NSObject) {
+        typed = object as? any NSAccessibilityProtocol
+        guard typed != nil || object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole)) else { return nil }
+        self.object = object
+    }
+
+    /// The method's result, boxed as key-value coding boxes it, or nil when the object does not implement it.
+    private func read(_ selector: Selector) -> Any? {
+        guard object.responds(to: selector) else { return nil }
+        // crash-allow: key-value coding of a getter the object implements (checked just above) does not raise
+        return object.value(forKey: NSStringFromSelector(selector))
+    }
+
+    var isElement: Bool {
+        if let typed { return typed.isAccessibilityElement() }
+        return read(#selector(NSAccessibilityProtocol.isAccessibilityElement)) as? Bool ?? false
+    }
+    var role: String? {
+        if let typed { return typed.accessibilityRole()?.rawValue }
+        return read(#selector(NSAccessibilityProtocol.accessibilityRole)) as? String
+    }
+    var subrole: String? {
+        if let typed { return typed.accessibilitySubrole()?.rawValue }
+        return read(#selector(NSAccessibilityProtocol.accessibilitySubrole)) as? String
+    }
+    var help: String? {
+        if let typed { return typed.accessibilityHelp() }
+        return read(#selector(NSAccessibilityProtocol.accessibilityHelp)) as? String
+    }
+    var frame: NSRect {
+        if let typed { return typed.accessibilityFrame() }
+        return (read(#selector(NSAccessibilityElementProtocol.accessibilityFrame)) as? NSValue)?.rectValue ?? .zero
+    }
+    var isEnabled: Bool {
+        if let typed { return typed.isAccessibilityEnabled() }
+        return read(#selector(NSAccessibilityProtocol.isAccessibilityEnabled)) as? Bool ?? true
+    }
+    var isFocused: Bool {
+        if let typed { return typed.isAccessibilityFocused() }
+        return read(#selector(NSAccessibilityProtocol.isAccessibilityFocused)) as? Bool ?? false
+    }
+    var children: [NSObject]? {
+        if let typed { return typed.accessibilityChildren() as? [NSObject] }
+        return read(#selector(NSAccessibilityProtocol.accessibilityChildren)) as? [NSObject]
+    }
+
+    /// Its label, else its title, else its placeholder.
+    var label: String {
+        let candidates: [String?] = if let typed {
+            [typed.accessibilityLabel(), typed.accessibilityTitle(), typed.accessibilityPlaceholderValue()]
+        } else {
+            [read(#selector(NSAccessibilityProtocol.accessibilityLabel)) as? String, read(#selector(NSAccessibilityProtocol.accessibilityTitle)) as? String,
+             read(#selector(NSAccessibilityProtocol.accessibilityPlaceholderValue)) as? String]
+        }
+        return candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    var value: String {
+        let raw: Any? = if let typed { typed.accessibilityValue() } else { read(#selector(NSAccessibilityProtocol.accessibilityValue)) }
+        return switch raw {
         case let string as String: string
         case let number as NSNumber: number.stringValue
         case let attributed as NSAttributedString: attributed.string
@@ -71,18 +156,18 @@ final class RemoteLayerAccessibility {
         }
     }
 
-    func perform(_ action: RemoteLayerMessage.AccessibilityAction) {
-        guard let element = elements[action.id] else { return }
-        let ax = element as? any NSAccessibilityProtocol
-        switch action.verb {
-        case .press:
-            if let button = element as? NSButton { button.performClick(nil) } else { _ = ax?.accessibilityPerformPress() }
-        case .focus:
-            if let view = element as? NSView { window.makeFirstResponder(view) } else { ax?.setAccessibilityFocused(true) }
-        case .increment:
-            _ = ax?.accessibilityPerformIncrement()
-        case .decrement:
-            _ = ax?.accessibilityPerformDecrement()
+    /// Runs an action method (`accessibilityPerformPress` and the like) when the object implements it.
+    func perform(_ selector: Selector) {
+        guard object.responds(to: selector) else { return }
+        _ = object.perform(selector)
+    }
+
+    func focus() {
+        if let typed {
+            typed.setAccessibilityFocused(true)
+        } else if object.responds(to: #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))) {
+            // crash-allow: key-value coding of a setter the object implements (checked just above) does not raise
+            object.setValue(true, forKey: "accessibilityFocused")
         }
     }
 }
