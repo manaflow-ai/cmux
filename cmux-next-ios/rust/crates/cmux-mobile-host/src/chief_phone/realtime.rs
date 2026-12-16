@@ -156,7 +156,7 @@ pub async fn run(
                                 "type": "function_call_output", "call_id": call_id, "output": answer}})).await;
                         });
                     }
-                    "error" => tracing::warn!(target: "chief_phone", "realtime error: {}", event.get("error").unwrap_or(&Value::Null)),
+                    "error" => tracing::warn!(target: "chief_phone", "realtime error: {}", event.get("error").unwrap_or(&serde_json::Value::Null)),
                     _ => {}
                 }
             }

@@ -247,11 +247,12 @@ async fn the_idle_limit_and_the_maximum_end_the_call_with_a_hangup() {
 
 #[tokio::test(start_paused = true)]
 async fn a_slow_chief_gets_progress_phrases() {
-    let mut call = start_call(&["build status"], vec![vec!["All green."]], Duration::from_secs(8), limits());
+    let mut call = start_call(&["build status"], vec![vec!["All green."]], Duration::from_secs(12), limits());
     call.carrier.send(r#"{"event":"start","start":{"streamSid":"MZ1"}}"#.into()).await.unwrap();
     call.until("mark").await;
     call.say_line().await;
-    // Greeting, "One moment." (1.5 s), "Chief is looking that up." (6 s later), then the reply.
+    // Greeting, "One moment." (1.5 s), "Chief is looking that up." (6 s after "One moment." finished
+    // playing, about 8 s), then the reply at 12 s, before a third phrase would be due (about 14.5 s).
     for _ in 0..3 {
         call.until("mark").await;
     }
