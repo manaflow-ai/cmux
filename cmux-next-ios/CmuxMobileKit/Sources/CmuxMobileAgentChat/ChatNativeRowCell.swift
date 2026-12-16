@@ -692,6 +692,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     #endif
     private var showAllAction: () -> Void = {}
     private var copiedReset: Task<Void, Never>?
+    /// The pieces whose text is not set yet (`fillPieces`), and their text.
+    private var unfilled: [Int: NSAttributedString] = [:]
+    private var fillLink: CADisplayLink?
     /// Where Copy writes (`.general`; a test hands in a named one: a hostless test has no general pasteboard).
     var pasteboard: UIPasteboard = .general
 
@@ -747,6 +750,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
             scroll.addSubview(label)
             bodies.append(label)
         }
+        unfilled = [:]
         for (index, label) in bodies.enumerated() {
             guard index < layout.pieces.count else {
                 label.isHidden = true
@@ -755,10 +759,17 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
             }
             let piece = layout.pieces[index]
             label.isHidden = false
-            label.attributedText = piece.text
             label.frame = piece.frame.offsetBy(dx: 16, dy: 4)
             label.isAccessibilityElement = index == 0
+            if index == 0 || layout.pieces.count <= 2 {
+                label.attributedText = piece.text
+            } else {
+                // Set by `fillPieces`: the ones in view now, the rest a frame at a time.
+                label.attributedText = nil
+                unfilled[index] = piece.text
+            }
         }
+        fillPieces(all: false)
         let body = bodies.first ?? UILabel()
         scroll.contentSize = CGSize(width: layout.bodySize.width + 32, height: 4 + layout.bodySize.height + 16)
         scroll.contentOffset = .zero
@@ -781,6 +792,63 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         setNeedsLayout()
     }
 
+    /// A long card's code labels, drawn at the commit after their text is set: all of a 420-line card's (7
+    /// labels, 9,000 pt) were 36 ms of the frame a Show all tapped (the chat bench's expand pass). The pieces
+    /// in view (and a screen around them) get their text now, the rest one a frame, nearest first, so no frame
+    /// draws much more than the screen shows. `all`: every one now (tests).
+    private func fillPieces(all: Bool, tick: Bool = false) {
+        guard !unfilled.isEmpty else {
+            stopFilling()
+            return
+        }
+        let shown = visibleCodeRect()
+        let near = shown.map { $0.insetBy(dx: 0, dy: -max($0.height, 400)) }
+        for index in unfilled.keys.sorted() where all || near.map({ bodies[index].frame.intersects($0) }) == true {
+            bodies[index].attributedText = unfilled.removeValue(forKey: index)
+        }
+        // A frame of the link: one more, the nearest to what shows (the top when the card is in no window).
+        if tick {
+            let center = shown?.midY ?? 0
+            if let next = unfilled.keys.min(by: { abs(bodies[$0].frame.midY - center) < abs(bodies[$1].frame.midY - center) }) {
+                bodies[next].attributedText = unfilled.removeValue(forKey: next)
+            }
+        }
+        if unfilled.isEmpty { stopFilling() } else if fillLink == nil { startFilling() }
+    }
+
+    /// The part of the code's scroll content the window shows (nil: the card is in no window).
+    private func visibleCodeRect() -> CGRect? {
+        guard let window else { return nil }
+        let shown = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
+        guard !shown.isNull, !shown.isEmpty else { return CGRect(x: 0, y: scroll.contentOffset.y, width: 1, height: 0) }
+        return window.convert(shown, to: scroll)
+    }
+
+    private func startFilling() {
+        let link = CADisplayLink(target: ChatCodeFillTarget(self), selector: #selector(ChatCodeFillTarget.tick))
+        link.add(to: .main, forMode: .common)
+        fillLink = link
+    }
+
+    private func stopFilling() {
+        fillLink?.invalidate()
+        fillLink = nil
+    }
+
+    fileprivate func fillTick() { fillPieces(all: false, tick: true) }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopFilling() } else if !unfilled.isEmpty { fillPieces(all: false) }
+    }
+
+    #if DEBUG
+    /// Every piece's text set now (tests).
+    func fillAllPieces() { fillPieces(all: true) }
+    /// Pieces still waiting for their text (tests).
+    var unfilledPieces: Int { unfilled.count }
+    #endif
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let width = bounds.width
@@ -796,6 +864,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         capFade.frame = CGRect(x: 0, y: 0, width: width, height: 48)
         showAll.frame = CGRect(x: 0, y: 48, width: width, height: 40)
         updateFade()
+        // Its place is known now: the pieces in view get their text before this frame commits.
+        if !unfilled.isEmpty { fillPieces(all: false) }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { updateFade() }
@@ -858,6 +928,13 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     #endif
 
     @objc private func showAllTapped() { showAllAction() }
+}
+
+/// `ChatCodeCardView`'s display link target, held weakly so the link never keeps the card.
+private final class ChatCodeFillTarget: NSObject {
+    weak var card: ChatCodeCardView?
+    init(_ card: ChatCodeCardView) { self.card = card }
+    @MainActor @objc func tick() { card?.fillTick() }
 }
 
 /// `MarkdownTableView` in UIKit: the grid in a horizontal scroll area with a trailing fade.

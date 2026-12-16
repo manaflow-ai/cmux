@@ -507,25 +507,28 @@ final class AppReviewGateUITests: XCTestCase {
         // stops trying after two misses that cost time and relaunches, as
         // the walk did before.
         var misses = 0
-        // The switch the last tap flipped, if it was one: flipping it back
-        // is a way back.
+        // The switch the last tap flipped, if it was one, and its value before: flipping it back
+        // is a way back, and the walk never leaves one flipped when the app goes away.
         var flipped: XCUIElement?
+        var flippedFrom: String?
         var dead: [String] = []
         var disabledWithoutReason: [String] = []
         for (offset, control) in controls.prefix(limit).enumerated() {
             if offset > 0 {
                 let back = misses < 2 ? returnToStart(start, in: app, skip: skip, flipBack: flipped) : nil
-                flipped = nil
                 if back == true {
                     returned += 1
                     misses = 0
                 } else {
                     if back == false { misses += 1 }
+                    unflip(flipped, to: flippedFrom, in: app)
                     app.terminate()
                     app = reach()
                     start = startPoint(app)
                     launches += 1
                 }
+                flipped = nil
+                flippedFrom = nil
             }
             let target = resolve(control, in: app)
             guard target.exists else { continue }
@@ -543,8 +546,12 @@ final class AppReviewGateUITests: XCTestCase {
             if target.isSelected { continue }
             scrollClearOfTabBar(target, in: app)
             let before = signature(app)
+            let valueBefore = target.value as? String
             tapLikeAPerson(target, type: control.type)
-            if control.type == .switch { flipped = target }
+            if control.type == .switch {
+                flipped = target
+                flippedFrom = valueBefore
+            }
             // A link that opens Safari can take several seconds on a cold
             // simulator; only a control that stays dead pays the full wait.
             let changed = waitForChange(from: before, in: app, timeout: 10)
@@ -557,6 +564,7 @@ final class AppReviewGateUITests: XCTestCase {
             gateNote("walk-\(screen)-truncated", "\(screen) has \(controls.count) controls; the walk tapped the first \(limit)")
         }
         print("WALK-STATS \(screen): \(min(controls.count, limit)) controls, \(launches) launches, \(returned) back without a relaunch")
+        unflip(flipped, to: flippedFrom, in: app)
         app.terminate()
         if !disabledWithoutReason.isEmpty {
             // A disabled control with no stated reason reads as broken to a
@@ -567,6 +575,29 @@ final class AppReviewGateUITests: XCTestCase {
             add(note)
         }
         return dead
+    }
+
+    /// The app saves a switch's choice, so a switch the walk flipped and left would carry into
+    /// every later launch, in this test and the ones after it. Require Face ID is the Privacy
+    /// page's last control since Settings became a page per section (#84827): the walk flipped
+    /// it on, the app went away before any way back, and each later signed-in launch opened
+    /// behind the app lock, so Workspaces and Settings did not open on tap, a provider's
+    /// sign-in did not show the shell and the composer took no keyboard focus (iPhone and iPad,
+    /// 7 blockers in run 49824289109). Before the app goes away, the walk sets the switch back
+    /// to the value it found, as a person trying a switch would.
+    @MainActor
+    private func unflip(_ flipped: XCUIElement?, to value: String?, in app: XCUIApplication) {
+        guard let flipped, let value, app.state == .runningForeground, flipped.exists,
+              (flipped.value as? String) != value else { return }
+        if !flipped.isHittable { scrollClearOfTabBar(flipped, in: app) }
+        guard flipped.isHittable else { return }
+        tapLikeAPerson(flipped, type: .switch)
+        let deadline = Date().addingTimeInterval(5)
+        while (flipped.value as? String) != value, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertEqual(flipped.value as? String, value,
+                       "the walk must set \(flipped.identifier) back to \(value) before the app goes away; on screen: \(onScreen(app))")
     }
 
     /// A person flips a switch by its knob. A SwiftUI toggle row's switch

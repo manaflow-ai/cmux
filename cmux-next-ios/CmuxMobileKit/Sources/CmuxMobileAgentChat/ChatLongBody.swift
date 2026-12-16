@@ -1,6 +1,8 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileMarkdown
 import SwiftUI
+import UIKit
 
 /// A notice's body that folds when it is long (`ChatLongFold`): acpmux's bookkeeping ("Background command
 /// finished …" with its output). An agent's own messages never fold (`AgentIncoming.isNotice`). Short bodies draw as they are. Folded, the head's first lines fade out over a
@@ -29,11 +31,19 @@ struct ChatLongBody: View {
             let level = self.level
             let shown = ChatLongFold.shown(text, level: level)
             VStack(alignment: .leading, spacing: 6) {
-                // One body whatever the level, its text swapped with no animation: two bodies cross-faded,
-                // and the one going drew over the rows below at its old size (verifier 001, P1). The
-                // transcript grows or shrinks the row (`toggleDisclosure`); the body never leaves it.
-                MarkdownView(markdown: shown.text, margin: 0)
-                .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
+                // Its text swapped with no animation: two bodies cross-faded, and the one going drew over the
+                // rows below at its old size (verifier 001, P1). The transcript grows or shrinks the row
+                // (`toggleDisclosure`).
+                if level > 0, ChatNativeMarkdownBody.draws(shown.text, code: true) {
+                    // Open, a notice (its command's output, kilobytes of it, as a code block) draws in UIKit
+                    // labels and the transcript's code card, laid out off the main thread (`NoticeFoldLine` warms
+                    // it): as SwiftUI `Text` and `CodeCard`, their layout and the selection's text layout were the
+                    // open's 60 to 80 ms frame. The card shows the chunk whole: Show more opens the next one.
+                    ChatNativeMarkdownBody(text: shown.text, drawsCode: true)
+                } else {
+                    MarkdownView(markdown: shown.text, margin: 0)
+                        .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
+                }
                 foldRow(level: level, shown: shown)
             }
             .clipped()
@@ -132,9 +142,13 @@ struct ChatLongBody: View {
 struct NoticeFoldLine: View {
     let summary: ChatLongFold.Summary
     let rowID: String
+    /// The whole notice: what a tap opens, laid out ahead of the tap (`ChatNativeMarkdownBody.warm`).
+    var text: String = ""
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var hold
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.sizeCategory) private var sizeCategory
+    @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
 
     var body: some View {
         Button {
@@ -170,6 +184,13 @@ struct NoticeFoldLine: View {
         .buttonStyle(.cmuxPressFill)
         .padding(.vertical, -6)
         .transaction { $0.animation = nil }
+        // The card a tap opens draws its body inside 14 pt sides (`AgentIncomingCard.card`): its first chunk is
+        // laid out at that width while the line rests on screen.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            guard !text.isEmpty else { return }
+            ChatNativeMarkdownBody.warm(ChatLongFold.shown(text, level: 1).text, width: width - 28,
+                                        category: UIContentSizeCategory(sizeCategory), code: true, wrapCode: wrapCode)
+        }
         .accessibilityLabel(summary.title)
         .accessibilityValue("Collapsed, \(Self.lines(summary.lines))")
         .accessibilityHint("Shows the whole notice")

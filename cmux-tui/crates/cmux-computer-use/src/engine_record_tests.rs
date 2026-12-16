@@ -227,14 +227,24 @@ fn denied_apps_are_out_of_every_frame_as_in_a_display_screenshot() {
 #[test]
 fn an_app_denied_during_a_recording_leaves_the_frames_after_it() {
     let d = Arc::new(FakeDesktop::standard());
-    let e = engine(d, PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() });
+    let e = engine(d.clone(), PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() });
+    // Waits on frames captured, not on the clock: under a loaded test host
+    // 400 ms held two frames, both before the denial (fleet Linux, 2026-12-16).
+    let captured = || *d.captures.lock().unwrap();
+    let frames_after = |from: u32, n: u32| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while captured() < from + n {
+            assert!(Instant::now() < deadline, "only {} frames captured", captured() - from);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
     let started = e.call(&ctx(), "record", &json!({"action": "start", "fps": 30}));
     assert!(!started.is_error, "{:?}", started.body);
-    std::thread::sleep(Duration::from_millis(150));
+    frames_after(0, 3);
     let mut config = e.config();
     config.denied_apps.push("com.1password.1password".into());
     e.set_config(config);
-    std::thread::sleep(Duration::from_millis(250));
+    frames_after(captured(), 4);
     let out = e.call(&ctx(), "record", &json!({"action": "stop"}));
     let blacks: Vec<u32> =
         track(&out).samples.iter().map(|s| synthetic::stats(&s.data).unwrap().painted).collect();

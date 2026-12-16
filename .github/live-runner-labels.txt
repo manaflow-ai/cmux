@@ -57,6 +57,7 @@ mac-gateway
 mac-gui
 mac-ios-sim
 mac-nightly
+mac-nightly-only
 mac-std
 mac-trusted-signing
 macos-15

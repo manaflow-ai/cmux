@@ -61,6 +61,9 @@ pub const OPEN_BOUND: Duration = Duration::from_secs(5);
 /// the relay took 7-10 s while other routes took 0.03 s; the home owner's circuits rode the
 /// relay and the standby's ran direct, and pings through the forward went unanswered in 3 s.
 pub const SLOW_OPEN: Duration = Duration::from_secs(1);
+/// Failed checks in a row (45 s) before the next check has the daemon cut its kept circuit to the
+/// owner and dial a new one: a circuit whose far end vanished unclosed left every ping unanswered.
+pub const REDIAL_AFTER_MISSES: u32 = 3;
 /// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
 /// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
 pub const UNSERVED_HOLD: Duration = Duration::from_secs(600);
@@ -92,6 +95,9 @@ pub struct OwnerRecord {
     /// Repos a call through this owner was answered "no store" for, and when (unix seconds).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos_unserved: BTreeMap<String, u64>,
+    /// Failed checks and opens in a row; a good check clears it.
+    #[serde(skip)]
+    pub misses: u32,
 }
 
 impl OwnerRecord {
@@ -138,6 +144,7 @@ impl Owners {
                     carried: 0,
                     repos_unready: old.map(|r| r.repos_unready.clone()).unwrap_or_default(),
                     repos_unserved: old.map(|r| r.repos_unserved.clone()).unwrap_or_default(),
+                    misses: 0,
                 }
             })
             .collect();
@@ -197,11 +204,23 @@ impl Owners {
                 r.healthy = Some(true);
                 r.rtt_ms = Some(u64::try_from(rtt.as_millis()).unwrap_or(u64::MAX));
                 r.error = None;
+                r.misses = 0;
             }
             Err(why) => {
                 r.healthy = Some(false);
                 r.error = Some(why);
+                r.misses = r.misses.saturating_add(1);
             }
+        }
+    }
+
+    pub fn needs_redial(&self, owner: &str) -> bool {
+        self.lock().iter().any(|r| r.owner == owner && r.misses >= REDIAL_AFTER_MISSES)
+    }
+
+    pub fn note_redial(&self, owner: &str) {
+        if let Some(r) = self.lock().iter_mut().find(|r| r.owner == owner) {
+            r.misses = 0;
         }
     }
 
@@ -436,7 +455,14 @@ fn healthy_socket(socket: &Path, owners: &Owners) -> Option<PathBuf> {
 /// One progress check of every owner, at once, then the records written.
 pub async fn check_all(owners: &Owners, daemon: &Path) {
     let names = owners.records().into_iter().map(|r| r.owner).collect::<Vec<_>>();
-    let checks = names.iter().map(|o| async move { (o, check_ping(o, daemon).await) });
+    let checks = names.iter().map(|o| async move {
+        let fresh = owners.needs_redial(o);
+        if fresh {
+            eprintln!("broker-forward: {o} failed {REDIAL_AFTER_MISSES} checks in a row; this check dials a new circuit");
+            owners.note_redial(o);
+        }
+        (o, check_ping_with(o, daemon, fresh).await)
+    });
     for (owner, verdict) in futures::future::join_all(checks).await {
         match verdict {
             Ok((rtt, unready)) => {
@@ -463,9 +489,18 @@ pub async fn check_ping(
     owner: &str,
     daemon: &Path,
 ) -> Result<(Duration, BTreeMap<String, String>), String> {
+    check_ping_with(owner, daemon, false).await
+}
+
+pub async fn check_ping_with(
+    owner: &str,
+    daemon: &Path,
+    fresh: bool,
+) -> Result<(Duration, BTreeMap<String, String>), String> {
     let started = Instant::now();
     let ping = async {
-        let mut pipe = open_pipe(owner, daemon, &[]).await.map_err(|e| format!("{e:#}"))?;
+        let mut pipe =
+            open_pipe_with(owner, daemon, &[], fresh).await.map_err(|e| format!("{e:#}"))?;
         pipe.write_all(b"{\"op\":\"ping\",\"check_push\":false}\n")
             .await
             .map_err(|e| format!("send the ping: {e}"))?;
@@ -891,6 +926,16 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+    open_pipe_with(owner, daemon, early, false).await
+}
+
+/// [`open_pipe`]; `fresh` has the daemon cut its kept circuit to `owner` first (`fresh: true`).
+pub(crate) async fn open_pipe_with(
+    owner: &str,
+    daemon: &Path,
+    early: &[u8],
+    fresh: bool,
+) -> Result<UnixStream> {
     if let Some(path) = direct_owner(owner) {
         return open_direct(path, early).await;
     }
@@ -903,6 +948,9 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
     let mut params = json!({"machine": owner, "service": "lane-gh-broker"});
     if !early.is_empty() {
         params["early"] = early.len().into();
+    }
+    if let (true, Some(object)) = (fresh, params.as_object_mut()) {
+        object.insert("fresh".to_owned(), true.into());
     }
     let request = Message::request(1, method::MUX_REMOTE_PIPE, params);
     // One write: the request line and its early bytes reach the daemon together.
