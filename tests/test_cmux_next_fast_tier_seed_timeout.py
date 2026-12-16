@@ -19,6 +19,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-fast-tier-seed.yml"
 # A cold seed's fast tier ran 26.5 min and was not done; checkout, the save and the prune add about 10.
 MIN_SEED_MINUTES = 45
@@ -32,8 +34,8 @@ def check(ok: bool, message: str) -> None:
 
 def main() -> int:
     doc = yaml.safe_load(WORKFLOW.read_text())
-    jobs = doc["jobs"]
-    pools = json.loads(jobs["due"]["env"]["SEED_POOLS"])
+    jobs = workflow_jobs.jobs(doc)
+    pools = json.loads(workflow_jobs.effective_env(doc, jobs["due"])["SEED_POOLS"])
     check(len(pools) >= 3, f"expected the three seed pools, got {[p.get('pool') for p in pools]}")
     for pool in pools:
         check(int(pool["timeout"]) >= MIN_SEED_MINUTES,

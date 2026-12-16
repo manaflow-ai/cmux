@@ -24,6 +24,7 @@ Run: python3 tests/test_cmux_tui_superseded_gate.py
 
 from __future__ import annotations
 
+import sys
 import re
 import unittest
 from pathlib import Path
@@ -31,6 +32,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 SCRIPT = "scripts/ci/cmux_tui_superseded_push.py"
 # Refs the superseded check never supersedes: they skip the gate.
@@ -109,7 +112,7 @@ class SupersededGateTest(unittest.TestCase):
         gate, preflight = all_jobs["push-gate"], all_jobs["tree-preflight"]
         # The one Linux label (scripts/ci/one_linux_label.py), never GitHub-hosted for an own-branch push (its
         # queue waited hours on 2026-11-18).
-        self.assertEqual(gate["runs-on"],
+        self.assertEqual(workflow_jobs.single_runs_on(gate),
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
                          "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == "

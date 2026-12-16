@@ -3393,15 +3393,15 @@ class IOSRouting(unittest.TestCase):
         # the matrix's runs_on serves that job alone, so its lane may take the sim-first label.
         # The matrix itself now takes a per-run simulator grant (CI v2), so no job of it reads a pick.
         workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
-        self.assertIn("cmux-sim-1", str(workflow["jobs"]["ios"]["runs-on"]))
+        self.assertIn("cmux-sim-1", workflow_jobs.runs_on(workflow_jobs.jobs(workflow)["ios"]))
         self.assertIn("phone-cells", ios_pool.SIM_FIRST_LANES)
         # The kit workflow's runs_on serves only kit-tests, a simulator-step job: its lane may take the label.
         kit = yaml.safe_load((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         kit_pick = next(step for step in kit["jobs"]["runner"]["steps"] if step.get("id") == "pool")
         self.assertIn("--lane kit", kit_pick["run"])
         self.assertIn("kit", ios_pool.SIM_FIRST_LANES)
-        kit_readers = [name for name, job in kit["jobs"].items()
-                       if "needs.runner.outputs.runs_on" in str(job.get("runs-on", ""))]
+        kit_readers = [name for name, job in workflow_jobs.jobs(kit).items()
+                       if "needs.runner.outputs.runs_on" in workflow_jobs.runs_on(job)]
         self.assertEqual(kit_readers, ["kit-tests"])
 
     def test_review_gate_picks_in_plan_from_the_gate_copy_and_budgets_every_leg(self):
@@ -3423,8 +3423,8 @@ class IOSRouting(unittest.TestCase):
         self.assertIn("--queue-rounds 0", pick["run"])
         self.assertIn("FALLBACK_RUNS_ON", pick["env"])
         self.assertNotIn("review-gate", ios_pool.SIM_FIRST_LANES)
-        readers = [name for name, job in workflow["jobs"].items()
-                   if "needs.plan.outputs.runs_on" in str(job.get("runs-on", ""))]
+        readers = [name for name, job in workflow_jobs.jobs(workflow).items()
+                   if "needs.plan.outputs.runs_on" in workflow_jobs.runs_on(job)]
         self.assertEqual(readers, ["reviewer-path"])
         self.assertEqual((ios_pool.run_jobs("review-gate", device_family=""),
                           ios_pool.sim_jobs("review-gate", "")), (2, 2))

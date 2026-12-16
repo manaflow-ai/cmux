@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 import yaml  # noqa: E402
 
@@ -40,7 +41,7 @@ SHARED = ("glaeda-side-std-xcode-26.6", "")
 
 
 def sign_route() -> str:
-    runs_on = str(JOBS["sign"]["runs-on"])
+    runs_on = workflow_jobs.single_runs_on(JOBS["sign"])
     runs_on = re.sub(r"github\.repository_owner != 'manaflow-ai' && '[^']*' \|\|", "", runs_on)
     return runs_on.strip().removeprefix("${{").removesuffix("}}").strip()
 

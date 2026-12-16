@@ -46,6 +46,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
+import workflow_jobs  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -2257,7 +2258,7 @@ class SetupTest(unittest.TestCase):
     def test_every_post_merge_batch_job_runs_its_alone_steps_on_red(self) -> None:
         for job in ("linux", "mac", "ios"):
             text = (ROOT / f".github/workflows/cmux-next-pr-pipeline-{job}-batch.yml").read_text()
-            self.assertEqual(yaml.safe_load(text)["jobs"][job]["env"]["CI_RUN_ALONE_ON_RED"], "1", job)
+            self.assertEqual(workflow_jobs.effective_env(None, workflow_jobs.jobs(text)[job])["CI_RUN_ALONE_ON_RED"], "1", job)
         self.assertNotIn("ALONE_ON_RED", (ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         with mock.patch.dict(os.environ, {"CI_RUN_ALONE_ON_RED": "1"}), \
                 mock.patch.object(ci_steps, "run_job", return_value=0) as run:
@@ -2346,10 +2347,9 @@ class SetupTest(unittest.TestCase):
     def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
         # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
         # no verdict (jobs 141198680755, 141246839536).
-        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
-        job = wf["jobs"]["linux"]
+        job = workflow_jobs.jobs(ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml")["linux"]
         run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
-        self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(workflow_jobs.effective_env(None, job)["CI_RUN_ALONE_ON_RED"], "1")
         self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
         self.assertIn("CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))", run["run"])
         m = re.search(r"\|\| '(\d+)' \}\}$", run["env"]["CI_ALONE_BUDGET_MINUTES"])
@@ -2650,7 +2650,7 @@ class PipelineTest(unittest.TestCase):
                 # The mac and ios jobs run on a Mac (MacJobTest and IosJobTest hold their labels); every other
                 # job on linux's, except web-browser's overflow (test_the_pipeline_job_runs_on_the_persistent_pool).
                 if name not in ("mac", "ios"):
-                    self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
+                    self.assertEqual(workflow_jobs.single_runs_on(job), PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
@@ -3139,9 +3139,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(steps["ci-artifact-transport"].needs, ())
 
     def test_the_pipeline_job_runs_on_the_persistent_pool(self) -> None:
-        wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
-        self.assertEqual(wf["jobs"]["linux"]["runs-on"], PIPELINE_LINUX_RUNS_ON)
-        self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON)
+        jobs = workflow_jobs.jobs(ROOT / ".github/workflows/pr-pipeline.yml")
+        self.assertEqual(workflow_jobs.single_runs_on(jobs["linux"]), PIPELINE_LINUX_RUNS_ON)
+        self.assertEqual(workflow_jobs.single_runs_on(jobs["web-browser"]), PIPELINE_WEB_BROWSER_RUNS_ON)
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
@@ -3183,9 +3183,9 @@ class MacJobTest(unittest.TestCase):
     )
 
     def test_it_runs_on_an_owned_mac_and_a_fork_on_a_github_hosted_runner(self) -> None:
-        wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        mac = workflow_jobs.jobs(ROOT / ".github/workflows/pr-pipeline.yml")["mac"]
         self.assertEqual(
-            wf["jobs"]["mac"]["runs-on"],
+            workflow_jobs.single_runs_on(mac),
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "'cmux-mac' }}")
@@ -3288,7 +3288,7 @@ class MacJobTest(unittest.TestCase):
         self.assertEqual(linux["outputs"]["mac_fallback"], "${{ steps.run.outputs.mac_fallback }}")
         self.assertEqual(fb["needs"], "linux")
         self.assertEqual(fb["if"], "${{ !cancelled() && needs.linux.outputs.mac_fallback != '' }}")
-        self.assertEqual(fb["runs-on"], wf["jobs"]["mac"]["runs-on"])
+        self.assertEqual(workflow_jobs.single_runs_on(fb), workflow_jobs.single_runs_on(workflow_jobs.jobs(wf)["mac"]))
         run = fb["steps"][-1]["run"]
         self.assertIn('swift build --configuration debug --target "$target"', run)
         self.assertIn("fleet fallback", run)
@@ -3804,17 +3804,17 @@ class IosJobTest(unittest.TestCase):
         return yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
 
     def test_it_runs_on_a_controller_grant_and_a_fork_on_a_github_hosted_runner(self) -> None:
-        jobs = self.wf()["jobs"]
-        self.assertEqual(jobs["ios-macos"]["runs-on"], jobs["mac"]["runs-on"])
+        jobs = workflow_jobs.jobs(self.wf())
+        self.assertEqual(workflow_jobs.single_runs_on(jobs["ios-macos"]), workflow_jobs.single_runs_on(jobs["mac"]))
         self.assertNotIn("ios-runner", jobs)
         self.assertNotIn("needs", jobs["ios"])
         self.assertEqual(
-            jobs["ios"]["runs-on"],
+            workflow_jobs.single_runs_on(jobs["ios"]),
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}")
         # The fast verdict still has its picker (tests/test_ci_ios_fast_verdict.py).
-        self.assertIn("needs.ios-fast-runner.outputs.runs_on", jobs["ios-fast"]["runs-on"])
+        self.assertIn("needs.ios-fast-runner.outputs.runs_on", workflow_jobs.single_runs_on(jobs["ios-fast"]))
         steps = jobs["ios-fast-runner"]["steps"]
         pick = next(s for s in steps if s.get("id") == "pool")
         self.assertIn('--lane pipeline', pick["run"])

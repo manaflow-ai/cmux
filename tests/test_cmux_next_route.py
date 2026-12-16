@@ -19,6 +19,8 @@ from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 from cmux_next_push_attribution import (MAX_COMMENTED_PRS, failed_jobs, bisect_history, last_green,
@@ -2482,7 +2484,7 @@ class HotAwareWorkflows(unittest.TestCase):
         # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
         # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
         self.assertEqual(
-            guards["jobs"]["tooling-tests"]["runs-on"],
+            workflow_jobs.single_runs_on(guards["jobs"]["tooling-tests"]),
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
             "github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",

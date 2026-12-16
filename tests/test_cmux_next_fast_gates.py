@@ -143,9 +143,10 @@ class WorkflowShape(unittest.TestCase):
                     continue
                 callers.append((path.name, name))
                 with self.subTest(workflow=path.name, job=name):
-                    self.assertEqual(caller.get("secrets"), {
+                    resolved = workflow_jobs.resolve(caller)
+                    self.assertEqual((resolved.inherits_secrets, resolved.passed_secrets), (False, {
                         secret: "${{ secrets." + secret + " }}" for secret in secrets
-                    })
+                    }))
         self.assertTrue(callers)
 
     def test_every_run_step_parses_as_bash(self):
@@ -185,7 +186,7 @@ class WorkflowShape(unittest.TestCase):
             # 1, else cmux-linux; no overflow switch and no vendor label (cmux#79871 moved it off the hosted gate switch
             # of cmux#77433). tests/test_ci_namespace_overflow_read.py OWNED_GATE_JOBS holds the same tail.
             if key == "post":
-                runs_on = str(each.get("runs-on"))
+                runs_on = workflow_jobs.single_runs_on(each)
                 self.assertTrue(runs_on.endswith("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}"),
                                 runs_on)
                 for vendor in ("CI_GATE_LINUX", "CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-"):
@@ -195,9 +196,10 @@ class WorkflowShape(unittest.TestCase):
             # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
             # holds its exact tail.
             if key == "compile-ts":
-                self.assertTrue(str(each.get("runs-on")).endswith(
+                compile_ts = workflow_jobs.single_runs_on(each)
+                self.assertTrue(compile_ts.endswith(
                     "|| vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || "
-                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), each.get("runs-on"))
+                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), compile_ts)
                 continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
@@ -2634,7 +2636,10 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         for workflow_path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             jobs = (yaml.safe_load(workflow_path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
             for job_id, job in jobs.items():
-                if not isinstance(job, dict) or not MAC_RUNS_ON.search(str(job.get("runs-on", ""))):
+                if not isinstance(job, dict):
+                    continue
+                cells = workflow_jobs.runs_on_cells(job)  # None: a matrix nothing resolves, checked as a Mac job
+                if cells is not None and not any(MAC_RUNS_ON.search(cell) for cell in cells):
                     continue
                 for step in job.get("steps") or []:
                     run = step.get("run") if isinstance(step, dict) else None

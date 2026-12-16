@@ -18,6 +18,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -26,6 +27,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 WORKFLOWS = ROOT / ".github/workflows"
 PR_EVENTS = {"pull_request", "pull_request_target", "merge_group"}
 DISPATCH = re.compile(r"gh workflow run|/dispatches\b")
@@ -83,7 +87,7 @@ def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
                 run = step.get("run") or ""
                 if not DISPATCH.search(run):
                     continue
-                env = {**(doc.get("env") or {}), **(job.get("env") or {}), **(step.get("env") or {})}
+                env = workflow_jobs.effective_env(doc, job, step)
                 values = " ".join(str(v) for v in env.values())
                 if SPARE_KEYS & set(env) or SECOND_IDENTITY.search(values):
                     continue

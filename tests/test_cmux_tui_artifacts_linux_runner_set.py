@@ -203,7 +203,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             with self.subTest(job=job):
                 arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
                        else NIGHTLY_JIT_ARM if job in NIGHTLY_JIT_JOBS else "")
-                self.assertEqual(jobs[job]["runs-on"].replace(OVERFLOW_READ, ""),
+                self.assertEqual(workflow_jobs.single_runs_on(jobs[job]).replace(OVERFLOW_READ, ""),
                                  "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm + "'cmux-linux' }}")
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
@@ -215,7 +215,8 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
         pin = "inputs.nightly_runner && 'cmux-need-xl' || "
-        for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
+        for expr, arm in ((workflow_jobs.single_runs_on(jobs["plan-build"]), pin),
+                          (workflow_jobs.single_runs_on(jobs["package"]), pin),
                           (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
                 self.assertEqual(expr.replace(OVERFLOW_READ, ""), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
@@ -310,10 +311,12 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         self.assertEqual({name for _, name, _ in routes}, pinned - set(HOSTED_GATE_JOBS))
         own = len(routes)
         request = "cmux-tui-tree-request.yml"
-        jobs = yaml.load((WORKFLOW.parent / request).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        routes.extend((request, name, job["runs-on"]) for name, job in jobs.items()
-                      if "vars.LINUX_RUNNER" in str(job.get("runs-on", ""))
-                      or str(job.get("runs-on", "")).rstrip().endswith(ONE_LABEL_TAIL))
+        for name, job in workflow_jobs.jobs(WORKFLOW.parent / request).items():
+            cells = workflow_jobs.runs_on_cells(job)
+            if cells is None:
+                raise AssertionError(f"{request}#{name}: runs-on has a matrix value nothing resolves")
+            routes.extend((request, name, runs_on) for runs_on in cells
+                          if "vars.LINUX_RUNNER" in runs_on or runs_on.rstrip().endswith(ONE_LABEL_TAIL))
         self.assertGreater(len(routes), own, "the tree request's routes are read too")
         nightly = {"event": "'push'", "ref": "'refs/heads/feat-cmux-next'", "attempt": "1"}
         cases = (

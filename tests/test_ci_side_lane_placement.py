@@ -1014,11 +1014,12 @@ class LightSpillRoute(unittest.TestCase):
         for name in SPILL:
             with self.subTest(name=name):
                 job = jobs[name]
-                self.assertEqual(evaluate(job["runs-on"], context()), LIGHT_SIDE)
-                self.assertEqual(evaluate(job["env"]["CMUX_NEXT_RUNNER"], context()), LIGHT_SIDE)
+                route = runs_on_route(job, name)
+                self.assertEqual(evaluate(route, context()), LIGHT_SIDE)
+                self.assertEqual(evaluate(job_env(job)["CMUX_NEXT_RUNNER"], context()), LIGHT_SIDE)
                 # A fork never takes an owned runner; a re-run never reads attempt 1's idle light runner.
-                self.assertEqual(evaluate(job["runs-on"], context(fork=True)), FORK_MAC)
-                self.assertNotEqual(evaluate(job["runs-on"], context("2")), LIGHT_SIDE)
+                self.assertEqual(evaluate(route, context(fork=True)), FORK_MAC)
+                self.assertNotEqual(evaluate(route, context("2")), LIGHT_SIDE)
 
 
 # The cmux-next.yml Mac jobs .github/runners.json `light_fit` measured to fit a 16 GiB light mini.
@@ -1128,7 +1129,7 @@ class LightRerunRoute(unittest.TestCase):
                                   r"' ([a-z-]+) '\)")
         readers = {name for name, job in jobs.items()
                    if isinstance(job, dict) and any(match == name for match in rerun_clause.findall(
-                       str(job.get("runs-on") or "")))}
+                       workflow_jobs.runs_on(job)))}
         self.assertEqual(readers, measured)
 
 
@@ -1841,7 +1842,8 @@ class CmuxNextWiring(unittest.TestCase):
     PLACEMENT = "macos-placement"
 
     def workflow(self) -> dict:
-        return yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text(encoding="utf-8"))
+        # Each job a Job, carrying the workflow env its steps start from (job_env).
+        return workflow_jobs.document(WORKFLOWS / "cmux-next.yml")
 
     def context(self, attempt: str = "1", fallback_jobs: str | None = "", runner: str = "",
                 fork: bool = False,

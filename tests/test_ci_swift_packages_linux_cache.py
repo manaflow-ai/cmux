@@ -11,6 +11,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/swift-linux-packages.yml"
 JOB = "swift-linux-packages"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -101,7 +103,7 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
 
     def test_shared_sparse_checkout_bootstraps_without_an_overlay(self):
         """A missing overlay must leave the checkout's toolchain and dependency usable."""
-        job = load_yaml(WORKFLOW)["jobs"][JOB]
+        job = workflow_jobs.jobs(load_yaml(WORKFLOW))[JOB]
         toolchain = next(s["run"] for s in job["steps"] if s.get("name") == "Swift 6.2 toolchain")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -118,7 +120,7 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
             git("add", ".")
             tree = git("write-tree")
             git("config", "core.sparseCheckout", "true")
-            (root / ".git/info/sparse-checkout").write_text(job["env"]["SHARED_SPARSE_CHECKOUT"])
+            (root / ".git/info/sparse-checkout").write_text(workflow_jobs.effective_env(None, job)["SHARED_SPARSE_CHECKOUT"])
             git("read-tree", "--reset", "-u", tree)
             self.assertFalse((root / "excluded").exists())
 
@@ -351,10 +353,11 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         self.assertIn("needs.fallback-plan.outputs.needed == '1'", mac["if"])
         # #70818 (linux-pickers-gone): our runs wait on cmux-linux and hand each row to the build fleet as a Mac
         # step; no repository variable moves the job back to a Mac runner.
-        self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'cmux-linux' }}"), mac["runs-on"])
+        mac_route = workflow_jobs.single_runs_on(mac)
+        self.assertTrue(mac_route.rstrip().endswith("|| 'cmux-linux' }}"), mac_route)
         # #78319: no overflow switch either; the job's work is the tailnet-only controller, which an overflow VM
         # cannot reach (run 48241880444).
-        self.assertNotIn("CI_OVERFLOW_LINUX", mac["runs-on"])
+        self.assertNotIn("CI_OVERFLOW_LINUX", mac_route)
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])

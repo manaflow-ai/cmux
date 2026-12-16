@@ -64,8 +64,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 import owned_pool_sources as sources  # noqa: E402
+import workflow_jobs  # noqa: E402
 import workflow_twins  # noqa: E402  (main and feat-cmux-next copies of one workflow agree)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -619,12 +621,16 @@ def twin_jobs(text: str) -> dict[str, tuple[str, bool]]:
     import yaml  # noqa: PLC0415
     document = yaml.safe_load(text) or {}
     jobs = document.get("jobs") if isinstance(document, dict) else None
+    if not isinstance(jobs, dict) or not jobs:
+        return {}
     found = {}
-    for name, job in (jobs or {}).items():
-        if isinstance(job, dict):
-            runs_on = job.get("runs-on")
-            found[str(name)] = (json.dumps(runs_on, sort_keys=True) if not isinstance(runs_on, str)
-                                else " ".join(runs_on.split()), "job_token_floor.py" in yaml.safe_dump(job))
+    for name, job in workflow_jobs.jobs(document).items():
+        # Where the job runs: each matrix cell's runs-on (whitespace folded); a matrix nothing resolves compares by
+        # its runs-on items as written, so two copies still differ when one changes it.
+        cells = workflow_jobs.runs_on_cells(job)
+        route = (json.dumps([" ".join(cell.split()) for cell in cells]) if cells is not None
+                 else json.dumps(workflow_jobs.runs_on_items(job), sort_keys=True))
+        found[str(name)] = (route, "job_token_floor.py" in yaml.safe_dump(job))
     return found
 
 

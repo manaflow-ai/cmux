@@ -11,12 +11,15 @@ declares it under `on.workflow_call.secrets`, the caller passes GLAEDA_ROUTE_APP
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 KEY = "GLAEDA_ROUTE_APP_KEY"
 
@@ -61,8 +64,8 @@ def misses() -> list[str]:
                 continue
             if Path(uses).name not in callees:
                 continue
-            secrets = job.get("secrets")
-            if secrets == "inherit" or (isinstance(secrets, dict) and KEY in secrets):
+            resolved = workflow_jobs.resolve(job)
+            if resolved.inherits_secrets or KEY in resolved.passed_secrets:
                 continue
             ref = f"{path.name}:{name}"
             if ref not in ALLOWED:

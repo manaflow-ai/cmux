@@ -112,10 +112,10 @@ class WorkflowTests(unittest.TestCase):
         place_env = {s.get("id"): s for s in job["steps"]}["place"]["env"]
         self.assertEqual(place_env["NIGHTLY_LABEL"],
                          "${{ vars.CI_DEV_COMPILE_NIGHTLY_RUNNER || 'mac-nightly' }}")
-        runs_on = self.jobs["cmux-scheme-compile"]["runs-on"]
+        runs_on = workflow_jobs.single_runs_on(self.jobs["cmux-scheme-compile"])
         self.assertIn("needs.dev-daily-place.outputs.runs_on != '' && fromJSON(needs.dev-daily-place.outputs.runs_on)", runs_on)
         self.assertNotIn("github.run_attempt == 1 && needs.dev-daily-place", runs_on)
-        env_runner = self.jobs["cmux-scheme-compile"]["env"]["CMUX_NEXT_RUNNER"]
+        env_runner = workflow_jobs.effective_env(None, self.jobs["cmux-scheme-compile"])["CMUX_NEXT_RUNNER"]
         self.assertNotIn("github.run_attempt == 1 && needs.dev-daily-place", env_runner)
         # Only when the compile runs: its own tree condition, word for word.
         compile_if = self.jobs["cmux-scheme-compile"]["if"]

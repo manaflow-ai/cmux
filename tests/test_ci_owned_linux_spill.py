@@ -21,6 +21,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 import owned_linux_spill as spill  # noqa: E402
 import runner_vocabulary as vocabulary  # noqa: E402
 
@@ -34,9 +36,11 @@ FORK = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 
 
 def release(job: dict) -> bool:
-    environment = job.get("environment")
-    environment = str((environment.get("name") if isinstance(environment, dict) else environment) or "")
-    return bool(RELEASE_SECRET.search(yaml.safe_dump(job)) or RELEASE_ENVIRONMENT.search(environment)
+    # Every name the environment can resolve to (casefolded), and what nothing resolves (an expression), both
+    # searched: an environment that may be a release one counts as one.
+    names, unresolved = workflow_jobs.environment_values(job)
+    return bool(RELEASE_SECRET.search(yaml.safe_dump(job))
+                or any(RELEASE_ENVIRONMENT.search(name) for name in names | unresolved)
                 or spill.keeps_owned(job))
 
 
@@ -95,29 +99,42 @@ def routed_elsewhere(workflow: str, job_id: str, runs_on: str, label: str) -> bo
 def protected_environment(job: dict) -> bool:
     """A job behind a protected environment (`environment:` with a name) holds that environment's secrets: they stay on
     owned runners on every attempt (app-quota-reading.yml read, ci-bot; its runs-on says owned-only)."""
-    environment = job.get("environment")
-    name = environment.get("name") if isinstance(environment, dict) else environment
-    return bool(str(name or "").strip()) and "${{" not in str(name)
+    names, unresolved = workflow_jobs.environment_values(job)
+    return any(name.strip() for name in names) and not unresolved
+
+
+def route_cells(name: str, job_id: str, job: dict) -> list[str]:
+    """The job's runs-on per matrix cell (workflow_jobs.runs_on_cells). A matrix nothing resolves fails the guard
+    unless workflow_jobs.UNRESOLVED_MATRICES names why, so no cell goes unread."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        if workflow_jobs.audited_matrix(name, job_id) is None:
+            raise AssertionError(f"{name} {job_id}: runs-on {workflow_jobs.runs_on(job)!r} has a matrix value "
+                                 "nothing resolves; name why in workflow_jobs.UNRESOLVED_MATRICES")
+        return []
+    return cells
 
 
 def pull_request_jobs():
+    """(workflow, job id, job, the workflow's events, runs-on per matrix cell) for each job of a rescued workflow."""
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text())
+        document = workflow_jobs.document(path)
         if not isinstance(document, dict):
             continue
         events = events_of(document)
         if not events & RESCUED_EVENTS:
             continue
-        for job_id, job in (document.get("jobs") or {}).items():
-            if isinstance(job, dict) and isinstance(job.get("runs-on"), str):
-                yield path.name, job_id, job, events
+        for job_id, job in workflow_jobs.jobs(document).items():
+            cells = route_cells(path.name, job_id, job)
+            if cells:
+                yield path.name, job_id, job, events, cells
 
 
 class OwnedLinuxSpill(unittest.TestCase):
     def test_every_one_job_owned_linux_label_spills_on_a_re_run(self) -> None:
-        offenders = [f"{name} {job_id}: {left}" for name, job_id, job, events in pull_request_jobs()
-                     if (left := [label for label in spill.unguarded(job["runs-on"])
-                                  if not routed_elsewhere(name, job_id, job["runs-on"], label)])
+        offenders = [f"{name} {job_id}: {left}" for name, job_id, job, events, cells in pull_request_jobs()
+                     if (left := sorted({label for cell in cells for label in spill.unguarded(cell)
+                                         if not routed_elsewhere(name, job_id, cell, label)}))
                      and not release(job) and not holds_secret(job, events)]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL)")
 
@@ -128,19 +145,19 @@ class OwnedLinuxSpill(unittest.TestCase):
         # use their linux runners". Every non-release job on the label now names it on attempt 1 only.
         offenders = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            document = yaml.safe_load(path.read_text())
+            document = workflow_jobs.document(path)
             if not isinstance(document, dict):
                 continue
-            for job_id, job in (document.get("jobs") or {}).items():
-                runs_on = job.get("runs-on") if isinstance(job, dict) else None
-                if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
+            for job_id, job in workflow_jobs.jobs(document).items():
+                cells = route_cells(path.name, job_id, job)
+                if (any("cmux-need-secret" in spill.unguarded(cell) for cell in cells) and not release(job)
                         and not protected_environment(job) and not holds_secret(job, events_of(document))):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
 
     def test_release_jobs_keep_their_key_label(self) -> None:
-        spilled = [f"{name} {job_id}" for name, job_id, job, _ in pull_request_jobs()
-                   if release(job) and spill.NAMESPACE_LABEL.search(job["runs-on"])]
+        spilled = [f"{name} {job_id}" for name, job_id, job, _, cells in pull_request_jobs()
+                   if release(job) and any(spill.NAMESPACE_LABEL.search(cell) for cell in cells)]
         self.assertEqual(spilled, [])
 
     def test_the_class_and_the_rung(self) -> None:

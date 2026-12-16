@@ -12,9 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-fast-tier-seed.yml"
 FAILURES: list[str] = []
 
@@ -36,8 +37,8 @@ def window(retry: str, inputs: str, now: int) -> str:
 
 
 def main() -> int:
-    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    due = doc["jobs"]["due"]
+    doc = workflow_jobs.document(WORKFLOW)
+    due = workflow_jobs.jobs(doc)["due"]
     steps = {s.get("id"): s for s in due["steps"] if s.get("id")}
     run = steps["due"]["run"]
     check('retry="${RETRY_MINUTES:-60}"' in run and "window=${inputs:-any}-" in run,
@@ -49,7 +50,7 @@ def main() -> int:
     check("steps.tried.outputs.cache-hit != 'true'" in claim["if"], "only an unclaimed window claims")
     check(due["outputs"]["pools"] == "${{ steps.tried.outputs.cache-hit != 'true' && steps.due.outputs.pools || '[]' }}",
           "a claimed window must give the seed job no pools")
-    check(due["env"]["RETRY_MINUTES"] == "${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}", "RETRY_MINUTES reads its var")
+    check(workflow_jobs.effective_env(doc, due).get("RETRY_MINUTES") == "${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}", "RETRY_MINUTES reads its var")
 
     t = 1_764_000_000
     check(window("", "abc", t) == f"window=abc-{t // 3600}", "default window is 60 minutes")

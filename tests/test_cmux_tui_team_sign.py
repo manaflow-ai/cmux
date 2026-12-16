@@ -30,6 +30,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts/ci/cmux_tui_team_sign.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-team-signed.yml"
 ARTIFACTS = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
@@ -250,7 +252,7 @@ class TeamSignedWorkflow(unittest.TestCase):
 
     def test_it_signs_only_on_nightly_next_with_the_nightlys_environment(self):
         self.assertIn("refs/heads/nightly-next", self.jobs["plan"]["if"])
-        self.assertEqual(self.jobs["sign"]["environment"], "release-next")
+        self.assertEqual(workflow_jobs.environment_spec(self.jobs["sign"]), {"name": "release-next"})
         self.assertEqual(self.jobs["sign"]["needs"], "plan")
 
     def test_only_the_sign_jobs_hold_the_signing_secrets_and_they_delete_their_keychain(self):
@@ -268,7 +270,7 @@ class TeamSignedWorkflow(unittest.TestCase):
             self.assertLess(create, delete)
             self.assertEqual(steps[delete].get("if"), "always()")
             self.assertNotIn("env", self.jobs[name])
-            self.assertEqual(self.jobs[name]["environment"], "release-next")
+            self.assertEqual(workflow_jobs.environment_spec(self.jobs[name]), {"name": "release-next"})
 
     def test_the_helper_is_built_without_secrets_and_signed_as_data(self):
         build = self.jobs["build-helper"]

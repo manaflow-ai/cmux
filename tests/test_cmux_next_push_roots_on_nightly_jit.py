@@ -20,7 +20,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
 # dev-landing-place runs in cmux-next-dev-landing.yml, split out of cmux-next.yml for its size.
@@ -36,30 +39,38 @@ POOL_ROOTS = ("push-head-preflight", "macos-placement", "app-compile-placement",
 EPHEMERAL_ROOTS = ("compile-status", "compile-status-handoff")
 
 
+def routes(job) -> list[str]:
+    """Every runs-on the job can take, matrix expanded; a matrix nothing resolves fails the read instead of passing."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        raise workflow_jobs.UnresolvedRunsOn(f"runs-on {workflow_jobs.runs_on(job)!r}: a matrix value cannot be resolved")
+    return cells
+
+
 class PushRootsOnControlJit(unittest.TestCase):
     def setUp(self) -> None:
-        def jobs(path: Path) -> dict:
-            return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        self.jobs = {**jobs(LANDING), **jobs(WORKFLOW)}
+        self.jobs = dict(workflow_jobs.jobs(LANDING))
+        self.jobs.update(workflow_jobs.jobs(WORKFLOW))
 
     def test_each_root_takes_its_label_first_on_a_push_attempt_1(self) -> None:
         for names, arm in ((POOL_ROOTS, POOL_ARM), (EPHEMERAL_ROOTS, ARM)):
             for name in names:
                 with self.subTest(job=name):
-                    head = self.jobs[name]["runs-on"].removeprefix("${{ ").removeprefix(FORK)
+                    head = workflow_jobs.single_runs_on(self.jobs[name]).removeprefix("${{ ").removeprefix(FORK)
                     self.assertTrue(head.startswith(arm), f"{name}: the push arm comes before any pool")
 
     def test_only_the_ephemeral_roots_name_the_jit_label_and_only_on_a_push_attempt_1(self) -> None:
         for name, job in self.jobs.items():
-            runs_on = str(job.get("runs-on", ""))
             with self.subTest(job=name):
-                self.assertEqual(runs_on.count(JIT_LABEL), runs_on.count(ARM))
-                self.assertEqual(runs_on.count(ARM), 1 if name in EPHEMERAL_ROOTS else 0)
+                for runs_on in routes(job):
+                    self.assertEqual(runs_on.count(JIT_LABEL), runs_on.count(ARM))
+                    self.assertEqual(runs_on.count(ARM), 1 if name in EPHEMERAL_ROOTS else 0)
 
     def test_no_job_takes_the_nightly_jit_label(self) -> None:
         for name, job in self.jobs.items():
             with self.subTest(job=name):
-                self.assertNotIn("cmux-need-secret-nightly", str(job.get("runs-on", "")))
+                for runs_on in routes(job):
+                    self.assertNotIn("cmux-need-secret-nightly", runs_on)
 
 
 if __name__ == "__main__":

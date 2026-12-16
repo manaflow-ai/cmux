@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runs_on_values as rv  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -93,9 +94,10 @@ def workflow_sets(directory: Path = WORKFLOWS) -> dict[frozenset[str], list[str]
     for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
         doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
         for job_id, job in ((doc.get("jobs") or {}) if isinstance(doc, dict) else {}).items():
-            if not isinstance(job, dict) or "runs-on" not in job:
+            items = workflow_jobs.runs_on_items(job) if isinstance(job, dict) else []
+            if not items:
                 continue
-            for labels in job_sets(job["runs-on"]):
+            for labels in job_sets(items):
                 if len(labels) >= 2:
                     out.setdefault(labels, []).append(f"{path.name} {job_id}")
     return out
