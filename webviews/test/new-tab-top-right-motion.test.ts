@@ -11,7 +11,7 @@ const pane = readFileSync(join(SRC, "pane/PaneBody.tsx"), "utf8");
 
 test("New Tab opts out of the leftward consolidated top-right motion", () => {
   expect(header).toContain("newTab = false");
-  expect(header).toContain("topRightLayout !== \"row\" &&");
+  expect(header).toContain('topRightLayout !== "row" &&');
   expect(header).toContain("!newTab &&");
   expect(pane).toContain("<ChatHeaderTools");
   expect(pane).toContain("newTab={showNewTab}");
