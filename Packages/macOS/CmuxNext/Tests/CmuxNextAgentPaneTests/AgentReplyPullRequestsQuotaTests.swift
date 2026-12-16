@@ -153,15 +153,17 @@ struct AgentReplyPullRequestsQuotaTests {
 
     /// The before-and-after number for the quota work. Before: every stale hover was its own full
     /// read, and merged and closed pull requests went stale every minute like open ones — 15
-    /// registrations at one read each plus 15 rounds of 10 hover reads, 165 calls. After: one
-    /// batched read to start, then one probe a minute for the 16 open links (29), and a full read
-    /// only for the three that changed — 33 calls, a fifth of the old.
+    /// registrations at six reads each (a full read asks for five) plus 15 rounds of 10 hover
+    /// reads, 240 calls. After: the ten cards opened before the first read landed read their own
+    /// links at once (10) while the prefetch reads the other 20 (4), then one probe a minute for the
+    /// 16 open links (29), and a full read only for the three that changed — 46 calls, under a
+    /// fifth of the old.
     @Test func aChatsCallsBeforeAndAfter() async {
         let before = await Self.simulateChat(.legacy)
         let after = await Self.simulateChat(.current)
-        #expect(before == .init(reads: 165, probes: 0, views: 0))
-        #expect(after == .init(reads: 4, probes: 29, views: 0))
-        #expect(after.total * 5 == before.total)
+        #expect(before == .init(reads: 240, probes: 0, views: 0))
+        #expect(after == .init(reads: 17, probes: 29, views: 0))
+        #expect(after.total * 5 < before.total)
     }
 
     // MARK: - Freshness and the probe

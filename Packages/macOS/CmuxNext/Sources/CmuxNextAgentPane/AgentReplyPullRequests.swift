@@ -261,21 +261,24 @@ public final class AgentReplyPullRequests {
 
     /// The full reads of `urls`, ``AgentChatPullRequestReader/readBatchSize`` at a time, one after
     /// another (the quota is spent at a pace), each batch recorded as it lands so the first cards
-    /// fill in seconds. On the background lane a link a card took meanwhile is left to the card.
+    /// fill in seconds. On the background lane a link a card took meanwhile is left to the card,
+    /// and the next batch is made of the links still left, so a taken link costs no call.
     private func readFully(_ urls: [URL], lane: AgentChatPullRequestReader.Lane) async {
         let size = AgentChatPullRequestReader.readBatchSize
-        for start in stride(from: 0, to: urls.count, by: size) {
-            let mine = { (url: URL) in lane == .card || self.queued.contains(url) }
-            let batch = urls[start..<min(start + size, urls.count)].filter(mine)
-            guard !batch.isEmpty else { continue }
+        var left = urls
+        // Each pass reads up to `size` of the links left, so this many passes read them all.
+        for _ in stride(from: 0, to: urls.count, by: size) {
+            left = left.filter { lane == .card || self.queued.contains($0) }
+            guard !left.isEmpty else { return }
+            let batch = Array(left.prefix(size))
             let began = now.date()
             // A probe or the batch before may have brought the budget under the floor: the links
             // left wait for it to refill, counted as tried (review of #37571).
             guard budget.allows(background: false, at: began) else {
-                let left = urls[start...].filter(mine)
                 left.forEach { queued.remove($0) }
                 return absorb([:], for: left, began: began)
             }
+            left.removeFirst(batch.count)
             batch.forEach { queued.remove($0) }
             let read = await reader.readBatch(urls: batch.map(\.absoluteString), lane: lane)
             note(read.rate)
