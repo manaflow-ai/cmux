@@ -506,18 +506,6 @@ def sha256(path: Path) -> str:
 GITHUB_RELEASE_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+/[^/]+)$")
 
 
-def fleet_release_proxy(environ=os.environ) -> str:
-    """The release route of the controller this host names privately (environment, worker env, fleet client,
-    registry), or "": never the public listener, so a host outside the fleet goes straight to GitHub."""
-    with contextlib.suppress(Exception):
-        import fleet_config
-        controller = (fleet_config.from_env(environ) or fleet_config.from_worker_env()
-                      or fleet_config.from_client(environ) or fleet_config.from_registry(environ)).rstrip("/")
-        if controller:
-            return f"{controller}/v1/github-release"
-    return ""
-
-
 def release_proxy_url(url: str, environ=os.environ) -> str | None:
     """The fleet controller's copy of a GitHub release asset, or None.
 
@@ -525,13 +513,8 @@ def release_proxy_url(url: str, environ=os.environ) -> str | None:
     its worker sets CMUX_CI_GITHUB_RELEASE_PROXY to the controller's release route, which downloads
     https://github.com/OWNER/NAME/releases/download/TAG/FILE once with its own read token and caches it
     (cmuxterm-hq build-fleet/cmd/controller/github_release_proxy.go). The checksum is still checked here.
-    A step that leaves the variable unset (the nightly's Release build) reads the same route from the fleet
-    controller its host already names (fleet_config.py), so a new CCmuxAppFFI zip comes from that cache before
-    GitHub: a slow GitHub download held the nightly's compile for minutes. GitHub stays the fallback.
     """
-    named = environ.get("CMUX_CI_GITHUB_RELEASE_PROXY")  # set but empty, or "off": no proxy
-    proxy = fleet_release_proxy(environ) if named is None else named.strip().rstrip("/")
-    proxy = "" if proxy == "off" else proxy
+    proxy = environ.get("CMUX_CI_GITHUB_RELEASE_PROXY", "").strip().rstrip("/")
     match = GITHUB_RELEASE_URL.match(url)
     if not proxy or not match:
         return None
