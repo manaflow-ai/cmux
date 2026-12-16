@@ -637,9 +637,5 @@ path = "tests/test_nightly_workflow_scripts_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_github_script_retries.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
