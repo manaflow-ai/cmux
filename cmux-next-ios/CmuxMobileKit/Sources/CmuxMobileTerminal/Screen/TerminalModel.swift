@@ -233,6 +233,65 @@ public final class TerminalModel {
     /// Set by the controller.
     weak var controller: TerminalViewController?
 
+    /// The page's session starts (its first layout): from here a link that is not up counts as
+    /// down for the page's line (``connectionLine``). Before, the gates ran from the model's
+    /// making, which for a terminal not opened in this launch is its grid card's: opened from the
+    /// grid more than the grace later, its page said "Connecting to …" with Retry in the first
+    /// frames of the zoom, before it had asked the Mac for anything (2026-12-15).
+    func pageSessionStarts() {
+        quietStatus.update(down: !connectionState.isAttached)
+        linkGrace.update(down: !connectionState.isAttached)
+    }
+
+    // MARK: The card's text over the page (`TerminalCardTextHold`)
+
+    /// The Mac's screen as text, as this terminal's grid card showed it, while the page made as
+    /// that card opened stands in for its rows with it: the page's cover draws it where the grown
+    /// card left it (`TerminalPageCover`) and the card goes on drawing it, whatever the link says.
+    /// Nil once a frame with the Mac's rows is on screen, or after ``TerminalCardTextHold/cap``.
+    public private(set) var heldCardText: String?
+    @ObservationIgnored private var cardTextHold = TerminalCardTextHold()
+    @ObservationIgnored private var cardTextCap: Task<Void, Never>?
+    @ObservationIgnored private var cardTextSettle: Task<Void, Never>?
+
+    /// The page's controller is made. `openedFromGrid`: as its card opens from the tab grid.
+    func pageMade(openedFromGrid: Bool) {
+        let card = TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: snapshot != nil,
+                                              screenText: cardScreenText, screenTextIsNewer: cardScreenTextIsNewer)
+        guard cardTextHold.begin(openedFromGrid: openedFromGrid, card: card), let text = cardScreenText else { return }
+        heldCardText = text
+        cardTextSettle?.cancel()
+        cardTextSettle = nil
+        cardTextCap?.cancel()
+        // A bounded wait on the clock, not a sync: a link that brings no rows gives the page back.
+        cardTextCap = Task { [weak self] in
+            do { try await ContinuousClock().sleep(for: .seconds(TerminalCardTextHold.cap)) } catch { return }
+            self?.cardTextHoldTakes(.capPassed)
+        }
+    }
+
+    /// The terminal put a frame on screen (every frame: nothing unless the text is held).
+    func framePresented() {
+        guard heldCardText != nil else { return }
+        cardTextHoldTakes(.framePresented)
+        // The first frame after the rows: the next one ends the hold, or a short bounded wait
+        // on the clock when the screen draws no other (`TerminalCardTextHold.settle`).
+        guard cardTextHold.awaitsNextFrame, cardTextSettle == nil else { return }
+        cardTextSettle = Task { [weak self] in
+            do { try await ContinuousClock().sleep(for: .seconds(TerminalCardTextHold.settle)) } catch { return }
+            self?.cardTextHoldTakes(.settled)
+        }
+    }
+
+    private func cardTextHoldTakes(_ event: TerminalCardTextHold.Event) {
+        guard cardTextHold.take(event) else { return }
+        cardTextCap?.cancel()
+        cardTextCap = nil
+        cardTextSettle?.cancel()
+        cardTextSettle = nil
+        heldCardText = nil
+    }
+
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
                 quietStatus: QuietStatusGate = QuietStatusGate(),
                 linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
@@ -243,8 +302,8 @@ public final class TerminalModel {
         self.title = title
         self.programName = session.programName
         self.connectionState = session.connectionState
-        quietStatus.update(down: !session.connectionState.isAttached)
-        linkGrace.update(down: !session.connectionState.isAttached)
+        // The outage's gates wait for the page's session (`pageSessionStarts`): a model is made
+        // for a grid card too, long before any page of it reaches for the Mac.
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
@@ -312,6 +371,7 @@ public final class TerminalModel {
         if connectionState.isAttached {
             drewLiveOutput = true
             if coldFrame != nil { coldFrame = nil }
+            cardTextHoldTakes(.rowsPlaced)
         }
         lastDrawnOutput = CACurrentMediaTime()
         saveFrameSoon()
@@ -325,6 +385,7 @@ public final class TerminalModel {
     /// left the cached frame over the live surface until the next output.
     func mirrorPlaced() {
         if connectionState.isAttached, coldFrame != nil { coldFrame = nil }
+        if connectionState.isAttached { cardTextHoldTakes(.rowsPlaced) }
     }
 
     /// Saves the page's frame (for the next cold launch) at most every few

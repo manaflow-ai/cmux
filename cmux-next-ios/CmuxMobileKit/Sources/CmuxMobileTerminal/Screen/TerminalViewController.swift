@@ -1038,6 +1038,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         view.setNeedsLayout()
     }
 
+    /// The tab grid's card shape (its height over its width): the card's text held over the page
+    /// shows the rows the card showed (`TerminalCardTextHold`).
+    func setCardAspect(_ aspect: CGFloat) {
+        if coverLayout.cardAspect != aspect { coverLayout.cardAspect = aspect }
+    }
+
     /// Top of the content area (under the navigation bar or the status bar).
     private var chromeTop: CGFloat {
         chrome == .embedded ? embeddedInsets.top : view.safeAreaInsets.top
@@ -1480,10 +1486,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if coverLayout.topInset != chromeTop { coverLayout.topInset = chromeTop }
+        // The page's side insets as its grid card has them (leading and trailing).
+        let mirrored = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let sides = mirrored ? (embeddedInsets.right, embeddedInsets.left) : (embeddedInsets.left, embeddedInsets.right)
+        if coverLayout.leading != sides.0 { coverLayout.leading = sides.0 }
+        if coverLayout.trailing != sides.1 { coverLayout.trailing = sides.1 }
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
         if !started, surface.surface != nil, cell.height > 0 {
             started = true
+            model.pageSessionStarts()
             model.session.start { [weak self] event in self?.sessionEvent(event) }
         }
     }
@@ -2811,6 +2823,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// last report, the last request), and the best match places it.
     private func surfacePresented() {
         latencyMeter.framePresented()
+        // The card's text held over the page goes with the first frame of the Mac's rows.
+        model.framePresented()
         #if DEBUG
         if TerminalLatencyTrace.shared.isTraced(model.session) { TerminalLatencyTrace.hit(.present) }
         #endif

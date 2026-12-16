@@ -253,8 +253,22 @@ import UIKit
     // TerminalCardScreenText is a view of the iOS-only TerminalTabPage.swift.
     @Test func aFrozenPreviewDrawsTextAtThePagesFontSize() {
         // A 120-column Mac screen on a 430-point page: the grid's fit is 5 points, the page's 12.
-        #expect(abs(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false) - 418.0 / 72) < 0.01)
+        let fit = TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false)
+        #expect(abs(fit - 418.0 / (120 * TerminalCardScreenText.cellWidth)) < 0.01)
         #expect(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: true) >= 9)
+    }
+
+    /// The Mac's widest row fits the card: every column of it, drawn in the card's font, is inside
+    /// the card's 6 pt sides. With the cell taken as 0.6 em a full row ran a column or two past the
+    /// right edge and was cut there (2026-12-15).
+    @Test func theMacsWidestRowFitsTheCard() {
+        let cards: [(CGFloat, Int)] = [(402, 80), (402, 132), (430, 100), (744, 200)]
+        for (width, columns) in cards {
+            let size = TerminalCardScreenText.fontSize(width: width, columns: columns, pageFont: false)
+            let row = String(repeating: "0", count: columns) as NSString
+            let drawn = row.size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width
+            #expect(drawn <= width - 12 + 0.5 || size == 5, "\(columns) columns at \(size) pt are \(drawn) wide on a \(width) pt card")
+        }
     }
     #endif
 }

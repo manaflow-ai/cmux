@@ -128,10 +128,42 @@ import UIKit
         let other = makeHost()
         other.zoomDock(.gridOpens)
         other.zoomDock(.gridCovered)
+        // The grid is forgotten once the update that covered it is over (a turn of the main queue).
+        await Task { @MainActor in }.value
         let otherHome = TerminalPageHome(host: other)
         other.claimPage(otherHome)
         other.controller.loadViewIfNeeded()
         #expect(other.controller.dockView.alpha == 1, "a page made with no grid on screen has its dock")
+    }
+
+    /// The zoom landed on this tab's card: the page is made in the update that says a page covers
+    /// the grid, and that can be heard first. It is still the page of a card opened from the
+    /// grid: no dock in the landing's frame, its card's text over its rows, and the dock fading in.
+    @Test func aPageMadeAsTheGridIsCoveredIsItsCardOpened() async {
+        await TerminalScreenTestLock.acquire()
+        defer { TerminalScreenTestLock.release() }
+        let host = makeHost()
+        host.model.cardScreenText = "demo % ls"
+        host.zoomDock(.gridOpens)
+        host.zoomDock(.headsToPage)
+        host.zoomDock(.gridCovered)
+        let home = TerminalPageHome(host: host)
+        host.claimPage(home)
+        home.loadViewIfNeeded()
+        host.controller.loadViewIfNeeded()
+        let dock = host.controller.dockView
+        #expect(dock.alpha == 0, "no dock in the frame the page takes its card's place")
+        #expect(host.model.heldCardText == "demo % ls", "the card's text stays over the page")
+        let window = await show(home) { dock.alpha == 1 }
+        defer { window.isHidden = true }
+        #expect(dock.alpha == 1, "the dock came in with the page")
+
+        // A page made any other way holds no text.
+        let plain = makeHost()
+        plain.model.cardScreenText = "demo % ls"
+        let plainHome = TerminalPageHome(host: plain)
+        plain.claimPage(plainHome)
+        #expect(plain.model.heldCardText == nil)
     }
 
     /// The first still of a launch finds its image context made: the warm-up draws through it.

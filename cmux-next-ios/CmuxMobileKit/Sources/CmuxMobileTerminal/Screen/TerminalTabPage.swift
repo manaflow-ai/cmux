@@ -15,6 +15,9 @@ public final class TerminalTabHost {
         // Made while the tab grid has the screen: its dock comes in as a fade once the page is
         // shown, as a page made before does (`TerminalZoomDock`).
         if self.madeForGrid { controller.zoomDock(.gridOpens) }
+        // And it stands in for its rows with the text its card showed, until it has drawn them
+        // (`TerminalCardTextHold`).
+        self.model.pageMade(openedFromGrid: self.madeForGrid)
         if let place = self.handedPlace {
             self.handedPlace = nil
             controller.restoreScrollPlace(place)
@@ -27,6 +30,8 @@ public final class TerminalTabHost {
     private var handedPlace: TerminalScrollPlace?
     /// The tab grid has the screen and no page of this tab was made yet.
     private var madeForGrid = false
+    /// Counts the zoom's events heard: a later one overrules a forgetting still owed (`zoomDock`).
+    private var zoomEvents = 0
     /// The pages that show the controller (`SharedContentHomes`).
     private var pageHomes = SharedContentHomes<TerminalPageHome>()
     /// A turn of the main queue is asked for to settle the page's input (`settleInputAfterPass`).
@@ -156,11 +161,25 @@ public final class TerminalTabHost {
     /// only ever shown as a grid card has no page, and makes none here: it remembers that the
     /// grid has the screen for the page it may make as its card is opened.
     public func zoomDock(_ event: TerminalZoomDock.Event) {
+        zoomEvents += 1
         guard controllerMade else {
             var dock = TerminalZoomDock()
             if madeForGrid { _ = dock.take(.gridOpens) }
             // A zoom that heads to a page leaves it: the page is made as that zoom lands.
             if event != .headsToPage { _ = dock.take(event) }
+            if event == .gridCovered, madeForGrid {
+                // The page that covers the grid can be this tab's own, made in the update that
+                // says so (the zoom landed on its card): heard before the page is made, this
+                // gave it its dock whole in the landing's frame and none of its card's text. So
+                // the grid is forgotten a turn of the main queue later, when that update is over;
+                // a page made by then hears it there, and its dock fades in.
+                let heard = zoomEvents
+                Task { @MainActor [weak self] in
+                    guard let self, self.zoomEvents == heard else { return }
+                    if self.controllerMade { self.controller.zoomDock(.gridCovered) } else { self.madeForGrid = false }
+                }
+                return
+            }
             madeForGrid = dock.away
             return
         }
@@ -186,7 +205,13 @@ public struct TerminalTabPage: View {
     /// A live page beside the active one (a warm neighbour of the horizontal tabs).
     let isNeighbour: Bool
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isCovered: Bool = false, isNeighbour: Bool = false) {
+    /// The tab grid's card shape, its height over its width (TabsKit's `tabsKitCardAspect`): the
+    /// text a card opened from the grid showed is held over the page as the card laid it out.
+    let cardAspect: CGFloat
+
+    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isCovered: Bool = false, isNeighbour: Bool = false,
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect) {
+        self.cardAspect = cardAspect
         self.host = host
         self.insets = insets
         self.isInteractive = isInteractive
@@ -196,7 +221,7 @@ public struct TerminalTabPage: View {
 
     public var body: some View {
         @Bindable var model = host.model
-        EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
+        EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive, cardAspect: cardAspect)
             // Zoomed into the grid or mid-swipe, the page is a picture: its
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
@@ -294,16 +319,26 @@ public struct TerminalTabCard: View {
     @MainActor
     public static func anchorOffset(model: TerminalModel, insets: EdgeInsets, pageWidth: CGFloat, visibleHeight: CGFloat) -> CGFloat {
         guard pageWidth > 0, visibleHeight > 0, let image = model.snapshot else { return 0 }
-        let started = model.controller?.started == true
-        switch TerminalCardContent.choose(sessionStarted: started,
-                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                          hasSnapshot: true, screenText: model.cardScreenText,
-                                          screenTextIsNewer: model.cardScreenTextIsNewer) {
+        switch chosen(model) {
         case .snapshot, .savedFrame:
             return crop(model: model, image: image, insets: insets, width: pageWidth, aspect: visibleHeight / pageWidth).anchorOffset
         default:
             return 0
         }
+    }
+
+    /// What the card shows of `model` now. While the page holds the card's text over its rows
+    /// (`TerminalCardTextHold`) the card is that text too: the card that stood in for the page
+    /// dissolves into it as the zoom lands, and a card that turned to "connecting" in those
+    /// frames (its page's session had just started) showed the skeleton or an old frame instead.
+    @MainActor
+    private static func chosen(_ model: TerminalModel) -> TerminalCardContent {
+        if model.heldCardText != nil { return .screenText }
+        let started = model.controller?.started == true
+        return TerminalCardContent.choose(sessionStarted: started,
+                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
+                                          hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
+                                          screenTextIsNewer: model.cardScreenTextIsNewer)
     }
 
     private var cardContent: some View {
@@ -312,17 +347,15 @@ public struct TerminalTabCard: View {
                 // The page's ground (`pageBackground`, which the top bar's band paints too).
                 Color(uiColor: model.pageBackground)
                 let started = model.controller?.started == true
-                let chosen = TerminalCardContent.choose(sessionStarted: started,
-                                                        connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                                        hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
-                                                        screenTextIsNewer: model.cardScreenTextIsNewer)
+                let held = model.heldCardText
+                let chosen = Self.chosen(model)
                 let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
                                            leading: insets.leading, trailing: insets.trailing)
                 case .screenText:
-                    TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
+                    TerminalCardScreenText(text: held ?? model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
                                            cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
@@ -388,11 +421,19 @@ struct TerminalCardScreenText: View {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
 
+    /// A cell's width over the font size, of the font the rows are drawn in: measured, since the
+    /// system's monospaced cell is wider than the 0.6 em assumed before (about 0.62), which put
+    /// the last column or two of a full-width row past the card's right edge (2026-12-15).
+    static let cellWidth: CGFloat = {
+        let font = UIFont.monospacedSystemFont(ofSize: 100, weight: .regular)
+        return max(0.6, ("0" as NSString).size(withAttributes: [.font: font]).width / 100)
+    }()
+
     /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
-    /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
+    /// `columns` across `width` (``cellWidth``), between 5 and 13.
     static func fontSize(width: CGFloat, columns: Int, pageFont: Bool) -> CGFloat {
         if pageFont { return CGFloat(CmuxMobilePreferences.terminalFontSize()) }
-        return min(13, max(5, (width - 12) / (CGFloat(max(40, columns)) * 0.6)))
+        return min(13, max(5, (width - 12) / (CGFloat(max(40, columns)) * cellWidth)))
     }
 
     var body: some View {
@@ -423,6 +464,7 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
     let host: TerminalTabHost
     let insets: EdgeInsets
     let isInteractive: Bool
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
 
     func makeUIViewController(context: Context) -> TerminalPageHome {
         // The same controller comes back when the tab is shown again, and a page being
@@ -438,6 +480,7 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // The side insets too (iPhone Duo's vertical bar): the rows, the grid the phone claims and
         // the composer keep between them. The hosted controller has no safe area of its own.
         controller.setEmbeddedInsets(UIEdgeInsets(insets, layoutDirection: context.environment.layoutDirection))
+        controller.setCardAspect(cardAspect)
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took

@@ -103,9 +103,15 @@ public struct TerminalConnectingView: View {
     }
 }
 
-/// Where the page's cover goes: under the status bar area (the skeleton's first line).
+/// Where the page's cover goes: under the status bar area (the skeleton's first line), and what
+/// places the card's text held over the page as its grid card placed it (`TerminalCardTextHold`).
 @MainActor @Observable final class TerminalCoverLayout {
     var topInset: CGFloat = 0
+    /// The page's side insets (iPhone Duo's Workspaces list and side strip).
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+    /// The tab grid's card shape, its height over its width.
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
 }
 
 /// The page's cover (``TerminalConnectingView``) as the controller places it: in the page,
@@ -136,6 +142,37 @@ struct TerminalPageCover: View {
     }
 
     var body: some View {
+        // The card's place, read here: the page's first layout sets it after the cover is first
+        // drawn, and a read inside the geometry reader below did not draw the text again (it
+        // stayed at the page's top edge, 2026-12-15).
+        let top = layout.topInset, leading = layout.leading, trailing = layout.trailing, aspect = layout.cardAspect
+        let ground = model.pageBackground
+        ZStack(alignment: .top) {
+            waiting
+            // A card opened from the tab grid that showed the Mac's screen as text: the same text,
+            // laid out as the card stood in for the page (page-size, anchored at its top), over
+            // whatever the page shows while it waits, until a frame with the Mac's rows is on
+            // screen (`TerminalCardTextHold`). It takes no touches, as the whole cover takes none.
+            if let text = model.heldCardText {
+                GeometryReader { proxy in
+                    ZStack(alignment: .top) {
+                        // The page's ground, as on the card: the terminal behind has no rows yet.
+                        Color(uiColor: ground)
+                        TerminalCardScreenText(text: text, topInset: top, width: proxy.size.width,
+                                               cardAspect: aspect, leading: leading, trailing: trailing)
+                    }
+                }
+                .accessibilityHidden(true)
+                .environment(\.colorScheme, .dark)
+                // It dissolves into the rows, as the grown card dissolves into the page.
+                .transition(.opacity)
+            }
+        }
+        // The dissolve only: a cut with Reduce Motion (`unlessReduceMotion`).
+        .animation(Animation.easeOut(duration: TerminalCardTextHold.dissolve).unlessReduceMotion, value: model.heldCardText == nil)
+    }
+
+    @ViewBuilder private var waiting: some View {
         // One view from connecting to live (R2-5): a tab back from the warm set or a cold
         // restore shows its last frame at once; once attached the frame stays until the live
         // rows are drawn, then goes in one frame: a cut, never a fade over live rows at other

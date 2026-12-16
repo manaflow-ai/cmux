@@ -455,6 +455,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.setAppActive(appActive)
         model.setAppObscured(appObscured)
         let host = TerminalTabHost(model: model)
+        // Made for a card while the grid shows (its tab had no host as the grid opened): the page
+        // made as that card opens fades its dock in and keeps its card's text until its rows are
+        // drawn, as one whose host was there when the grid opened (`overviewWillAppear(inactive:)`).
+        if gridHasScreen { host.zoomDock(.gridOpens) }
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
         if live != nil, let place = scrollPlaces.removeValue(forKey: tab.id) { host.restoreScrollPlace(place) }
@@ -857,7 +861,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // Their pages' docks go too: a card opened from the grid lands on a page whose dock
         // fades in, not one that has it whole in the landing's frame (`TerminalZoomDock`).
         for tab in tabs { hosts[tab.id]?.zoomDock(.gridOpens) }
+        gridHasScreen = true
     }
+
+    /// The tab grid has the screen (from `overviewWillAppear` until a page covers it).
+    private var gridHasScreen = false
 
     // MARK: Cards while the grid shows (full verify D6, T-TABS-01)
 
@@ -874,6 +882,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         liveRefreshTask?.cancel()
         liveRefreshTask = nil
         gridTabs = visible ? tabs : nil
+        gridHasScreen = visible
         wakeLiveRefresh()
         // A page covers the grid: every page has its dock (`TerminalZoomDock`).
         if !visible { for host in hosts.values { host.zoomDock(.gridCovered) } }
@@ -1081,9 +1090,12 @@ struct TerminalTabSlotPage: View {
     let isInteractive: Bool
     var isCovered = false
     var isNeighbour = false
+    /// The grid card's shape: the page holds its card's text as the card laid it out (`TerminalCardTextHold`).
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive, isCovered: isCovered, isNeighbour: isNeighbour)
+        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive, isCovered: isCovered, isNeighbour: isNeighbour,
+                        cardAspect: cardAspect)
             .id(ObjectIdentifier(slot.host))
     }
 }
