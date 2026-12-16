@@ -28,12 +28,20 @@ its own test: it can only match bytes cmux-infra already merged.
       Exit 1, naming each changed tests/ or scripts/ci file ci-stable owns with other bytes and not staged (the
       overlay would replace it), and the exact one-line staging step. `cmux-ci test` runs it on the pull request's
       diff. --pr defaults to $CMUX_PR_NUMBER or $PR_NUMBER.
-  staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
+  staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--from-checkout DIR [--rev REV]
+                        [--base-ref REF]] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
       (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch lane/stage-cmux-N-HEAD8,
       pushes and opens the cmux-infra pull request. That PR is the review. The version is the file in GitHub's merge
       of the head onto the base branch (what the land gate runs) when that merge is current, else the head's bytes;
       either way the commit it was made against is recorded beside it (X.base).
+      --from-checkout DIR reads the versions from a local cmux checkout instead of GitHub: the tests REV (default
+      HEAD) changes against its merge base with REF (default origin/feat-cmux-next), that merge base recorded as X.base.
+      Why: the pre-push CI-copy guard (leo-workspace tools/git-hooks/ci_copy_guard.py) refuses a push of an unstaged
+      guarded-test edit, so the pull request never carries the edit that `stage --pr N` reads from GitHub. cmux#84099
+      (2026-12-15) could not push its tests/test_ci_runner_set.py edit, and its land gates ran feat-cmux-next's copy
+      against its moved runs-on. Staging the local bytes is no wider: the staged copy is reviewed in the cmux-infra
+      pull request either way, and the land gate keeps the tree's copy only when it is those exact bytes (RFD 0284).
   staged_tests.py promote --cmux DIR [--infra DIR]
       Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop every staged
       copy of X with those bytes; other pull requests' copies of X stay.
@@ -618,6 +626,35 @@ def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str
     return head, base, out
 
 
+def local_test_versions(cmux: Path, rev: str = "HEAD", base_ref: str = "origin/feat-cmux-next",
+                        infra: Path | None = None) -> tuple[str, str, dict[str, bytes]]:
+    """(rev's commit, its merge base with BASE_REF, the tests/ files rev changes against that merge base and their bytes
+    at rev): pr_test_versions for a local cmux checkout whose edit is not pushed yet. With INFRA, only tests cmux/tests
+    carries with other bytes."""
+    def out(*args: str) -> bytes:
+        p = run_bounded(["git", "-C", str(cmux), *args], capture_output=True, timeout=120,
+                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if p.returncode:
+            raise SystemExit(f"staged_tests: git {' '.join(args)} in {cmux}: {p.stderr.decode(errors='replace').strip()[-400:]}")
+        return p.stdout
+    head = out("rev-parse", "--verify", f"{rev}^{{commit}}").decode().strip()
+    base = out("merge-base", base_ref, head).decode().strip()
+    if not FULL_SHA.fullmatch(head) or not FULL_SHA.fullmatch(base):
+        raise SystemExit(f"staged_tests: {cmux}: no commit for {rev} or no merge base with {base_ref}")
+    names = out("diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", base, head, "--", "tests").decode()
+    versions = {}
+    for name in sorted(n for n in names.split("\0") if n):
+        if "__pycache__" in name:
+            continue
+        data = out("cat-file", "blob", f"{head}:{name}")
+        if infra is not None:
+            guarded = infra / "cmux" / name
+            if not guarded.is_file() or guarded.read_bytes() == data:
+                continue
+        versions[name] = data
+    return head, base, versions
+
+
 def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None, base: str | None = None) -> list[str]:
     """Write each guarded test (one cmux/tests carries) whose PR bytes differ from it to cmux/staged/tests.
     Several pull requests may edit the same test: with PR, bytes already staged for it are left alone, a path with no
@@ -712,6 +749,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repo", default="manaflow-ai/cmux")
     s.add_argument("--infra", type=Path, default=Path("."))
     s.add_argument("--open", action="store_true")
+    s.add_argument("--from-checkout", type=Path,
+                   help="a local cmux checkout whose unpushed test edits to stage (the CI-copy guard refuses the push)")
+    s.add_argument("--rev", default="HEAD", help="with --from-checkout: the commit to stage (default HEAD)")
+    s.add_argument("--base-ref", default="origin/feat-cmux-next",
+                   help="with --from-checkout: the base branch ref the merge base is taken with")
     p = sub.add_parser("promote")
     p.add_argument("--cmux", type=Path, required=True)
     p.add_argument("--infra", type=Path, default=Path("."))
@@ -745,7 +787,10 @@ def main(argv: list[str] | None = None) -> int:
         done = promote(infra, a.cmux.resolve())
         print(f"staged_tests: promoted {len(done)}: {done}")
         return 0
-    head, base, versions = pr_test_versions(a.repo, a.pr, infra)
+    if a.from_checkout is not None:
+        head, base, versions = local_test_versions(a.from_checkout.resolve(), a.rev, a.base_ref, infra)
+    else:
+        head, base, versions = pr_test_versions(a.repo, a.pr, infra)
     wrote = stage(infra, versions, a.pr, base)
     if not wrote:
         print(f"staged_tests: {a.repo}#{a.pr} changes no guarded test to new bytes; nothing to stage")

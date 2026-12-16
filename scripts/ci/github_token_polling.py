@@ -329,7 +329,14 @@ def _runs(text: str) -> list[list[str]]:
     """Every command the shell TEXT may run, program first (tests/shell_invocations.py may_run_nested): through
     wrappers (`env`, `timeout`, `command`, `nice`, `sudo` ...), a path (`/usr/bin/gh`), a shell's -c text, eval and
     substitutions. [] stands for content the reader cannot read, which may run anything."""
-    return may_run_nested(text)
+    return [list(words) for words in _cached_runs(text)]
+
+
+@lru_cache(maxsize=256)
+def _cached_runs(text: str) -> tuple[tuple[str, ...], ...]:
+    # API, sleep, helper and script-path queries parse the same source. Cache
+    # commands only: callers still decide with their own environment and URL names.
+    return tuple(tuple(words) for words in may_run_nested(text))
 
 
 def _program(word: str) -> str:

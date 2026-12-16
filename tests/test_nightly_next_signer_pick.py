@@ -1289,5 +1289,36 @@ class LiveRunnersForAPinTests(unittest.TestCase):
         self.assertIn("permission-organization-self-hosted-runners: read", step)
 
 
+class SwappingHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD swap_pct: a signer at 91% swap is not pinned and not the hedge (run 49706277659: a
+    signer's gate held its listener off at swap 91% and nightly-next-one waited 9 min for it)."""
+
+    load = OverloadedHostTests.load
+
+    def test_swap_over_the_ceiling_is_swapping(self):
+        raw = self.load(a={"swap_pct": 91.6}, b={"swap_pct": 12.0}, c={"free_gb": 100.0}, d={"swap_pct": "lots"})
+        self.assertEqual(pick_mod.swapping_hosts(raw, NOW), {"a"})
+        for stale in (self.load(minutes_ago=31, a={"swap_pct": 99.0}), "", "{", None):
+            self.assertEqual(pick_mod.swapping_hosts(stale, NOW), frozenset())
+        self.assertLess(pick_mod.SWAP_CEILING_PCT, 90.0)  # under the runner gate's own 90% ceiling
+
+    def test_the_pick_and_the_hedge_leave_a_swapping_host_for_the_next_idle_signer(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        swap = self.load(**{first: {"load1": 3, "cores": 30, "swap_pct": 91.0}})
+        (host, _, why), (hedge_host, _, hedge_why) = pick_mod.evaluate_all(
+            env(NIGHTLY_NEXT_SIGNER_LOAD=swap), get=Api([], {}), now=NOW)
+        self.assertEqual(host, second, why)  # the swapping host is not pinned, though it is first in the order
+        self.assertNotEqual(hedge_host, first, hedge_why)  # and never the hedge
+        (host, _, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # no reading: unchanged
+        self.assertEqual(host, first, why)
+
+    def test_a_swapping_host_is_not_the_hedge_when_the_other_is_the_pick(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        runners = [runner(f"{first}-{POOL}", busy=True), runner(f"{second}-{POOL}")]
+        swap = self.load(**{first: {"swap_pct": 91.0}})
+        _, hedge = pick_mod.evaluate_all(env(runners, NIGHTLY_NEXT_SIGNER_LOAD=swap), get=Api([], {}), now=NOW)
+        self.assertNotEqual(hedge[0], first, hedge[2])
+
+
 if __name__ == "__main__":
     unittest.main()

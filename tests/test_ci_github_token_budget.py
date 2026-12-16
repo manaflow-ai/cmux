@@ -28,6 +28,38 @@ def spends(step: dict, job: dict | None = None, workflow: dict | None = None, sc
 
 
 class StepDetection(unittest.TestCase):
+    def test_shell_queries_share_commands_but_not_mutable_results(self):
+        from unittest import mock
+        import github_token_polling as poll
+
+        text = 'gh api repos/guard-runtime/example; sleep 3; bash scripts/ci/example.sh'
+        with mock.patch.object(poll, "may_run_nested", wraps=poll.may_run_nested) as parse:
+            first = poll._runs(text)
+            expected = [words[:] for words in first]
+            first[0].clear()
+            first.clear()
+            self.assertTrue(poll.shell_api(text))
+            self.assertTrue(poll.shell_sleeps(text))
+            self.assertEqual(poll.script_paths(text), ["scripts/ci/example.sh"])
+            self.assertEqual(poll._runs(text), expected)
+            self.assertEqual(parse.call_count, 1)
+            changed = text.replace('gh api', 'echo api').replace('sleep 3', 'echo 3')
+            self.assertFalse(poll.shell_api(changed))
+            self.assertFalse(poll.shell_sleeps(changed))
+            self.assertEqual(parse.call_count, 2)
+
+    def test_shared_commands_keep_unknowns_and_callers_url_scope(self):
+        import github_token_polling as poll
+
+        text = 'curl "$GUARD_RUNTIME_ENDPOINT"'
+        self.assertTrue(poll.shell_api(text, poll.api_url_pattern({"GUARD_RUNTIME_ENDPOINT"})))
+        self.assertFalse(poll.shell_api(text, poll.api_url_pattern(set())))
+        self.assertTrue(poll.shell_api(text, poll.api_url_pattern({"GUARD_RUNTIME_ENDPOINT"})))
+        unreadable = "bash -c \"$GUARD_RUNTIME_COMMAND\""
+        self.assertIn([], poll._runs(unreadable))
+        self.assertTrue(poll.shell_api(unreadable))
+        self.assertTrue(poll.shell_sleeps(unreadable))
+
     def test_shared_shell_lexing_reuses_only_exact_text_and_returns_fresh_lists(self):
         _cached_shell_words.cache_clear()
         self.addCleanup(_cached_shell_words.cache_clear)

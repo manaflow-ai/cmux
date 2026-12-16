@@ -160,6 +160,19 @@ def _flagged(raw: str | None, now: dt.datetime | None, test: Callable[[Mapping[s
     return frozenset(out)
 
 
+# SWAP_CEILING_PCT: a signer whose swap is at or over this share of its swap total comes after every other one, like an
+# overloaded one, and never takes the hedge. Evidence (2026-12-16, run 49706277659): the pick pinned an idle signer at
+# 03:28:58Z; its runner gate stopped the idle listener at 03:29:06Z (memory pressure) and held it off while swap read
+# 17.4 of 19.0 GiB (91%, over the gate's own 90% ceiling: "no job starts here, urgent or pinned ones included"), so
+# nightly-next-one waited 9 min for a runner that was not listening. Written by fleet_disk_report as
+# hosts.<host>.swap_pct; a host without it demotes for nothing.
+SWAP_CEILING_PCT = 85.0
+
+
+def swapping_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    return _flagged(raw, now, lambda r: float(r["swap_pct"]) >= SWAP_CEILING_PCT)
+
+
 def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
     return _flagged(raw, now, lambda r: float(r["load1"]) > float(r["cores"]) > 0)
 
@@ -979,6 +992,10 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         low_disk = low_disk_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
+        swapping = swapping_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if swapping:
+            print(f"nightly-next signer pick: swap at or over {SWAP_CEILING_PCT:g}%, picked last and never the hedge: "
+                  + ", ".join(sorted(swapping)))
         warm, fast = recent_product_hosts(recent, now_dt)
         corrupt = corrupt_workspace_hosts(corrupt_recent, [str(r.get("name") or "") for r in runners], now_dt)
         if corrupt:
@@ -993,11 +1010,11 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             print(f"::warning title=nightly signer-contention::{line}")
         long_drains = long_drain_runners(runners, holders, builds)
         live = [*holders, *builds]
-        chosen = pick(runners, live, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm, fast=fast,
+        chosen = pick(runners, live, set(sick) | set(overloaded) | set(low_disk) | set(swapping), pending, warm=warm, fast=fast,
                       long_drains=long_drains)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
-        return chosen, hedge(runners, live, chosen[0], sick)
+        return chosen, hedge(runners, live, chosen[0], set(sick) | set(swapping))
     except Exception as error:  # noqa: BLE001 - never fail the job: the label alone is the routing before this
         why = f"pick failed ({type(error).__name__}: {str(error)[:200]}); the signer label alone, as before"
         print(f"::warning title=nightly-next signer pick::{why}")

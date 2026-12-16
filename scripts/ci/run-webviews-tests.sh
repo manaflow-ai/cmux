@@ -641,7 +641,17 @@ echo "running $count webviews test files${shard_note}, $pool_note ($serial dev s
 # and servers it lends, and why). About 950 files launched a Chromium of their own and 750 started and warmed a dev
 # server of their own. The broker starts a server when none is idle and stops them all with the run; 0 turns it
 # off, and a URL names a broker already running. Each file still runs in its own process.
-if [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ -z "${CMUX_WEB_TEST_SHARED_SERVERS:-}" ] &&
+# The browser lane is on where requireBrowserLane.ts runs browser files: in CI (CI=true; GitHub Actions sets no
+# CMUX_BROWSER_TESTS) or with CMUX_BROWSER_TESTS=1, and not in a fleet step without it, nor on a Mac outside GitHub
+# Actions (no Playwright on Macs, above). CMUX_BROWSER_TESTS alone missed every PR CI shard.
+browser_lane_on=""
+if [ "${CMUX_BROWSER_TESTS:-}" = 1 ] || { [ "${CI:-}" = true ] && [ -z "${CMUX_CI_STEP_KEY:-}" ]; }; then
+  browser_lane_on=1
+fi
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "$(uname -s)" = Darwin ]; then
+  browser_lane_on=""
+fi
+if [ -n "$browser_lane_on" ] && [ -z "${CMUX_WEB_TEST_SHARED_SERVERS:-}" ] &&
   [ -f test/support/sharedServers.serve.ts ] && { [ -s "$results/browser" ] || [ -s "$results/serial" ]; }; then
   bun test/support/sharedServers.serve.ts > "$results/shared-servers.out" 2> "$results/shared-servers.log" < /dev/null &
   shared_servers_pid=$!

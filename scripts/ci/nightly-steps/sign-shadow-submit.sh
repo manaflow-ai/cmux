@@ -20,14 +20,20 @@ if ! [[ -x "$client" ]]; then
   echo "::warning title=signer shadow::fleet client missing ($client); skipping"
   exit 0
 fi
-# Hash in bounded chunks. The fleet client independently checks this digest before upload.
-digest="$(python3 -I -c '
+# Use the same digest as the prepared-app annotation. The fleet client independently checks it
+# against the archive before upload, so an intervening change fails closed. Older call sites without
+# the handoff still hash the file here.
+digest="${CMUX_NIGHTLY_PREPARED_APP_SHA256:-}"
+if [[ -z "$digest" ]]; then
+  digest="$(python3 -I -c '
 import hashlib, sys
 digest = hashlib.sha256()
 for block in iter(lambda: sys.stdin.buffer.read(1024 * 1024), b""):
     digest.update(block)
 print(digest.hexdigest())
 ' < "$app")"
+fi
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid prepared app digest" >&2; exit 1; }
 started=$(date +%s)
 "$client" artifact-put --sha256 "$digest" --lane "$lane" "$app"
 echo "signer shadow: uploaded sha256:$digest in $(( $(date +%s) - started )) s"

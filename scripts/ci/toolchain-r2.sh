@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# toolchain-r2.sh restore|seed node VERSION | bun VERSION | rust [TOOLCHAIN_FILE]
+# toolchain-r2.sh restore|seed node VERSION | bun VERSION | go VERSION | rust [TOOLCHAIN_FILE]
 # toolchain-r2.sh key rust [TOOLCHAIN_FILE] prints namespace/key without contacting the cache.
 #
-# The pinned Node, Bun and Rust toolchains, kept in the CI cache bucket (r2-cache.sh) so a Freestyle runner
+# The pinned Node, Bun, Go and Rust toolchains, kept in the CI cache bucket (r2-cache.sh) so a Freestyle runner
 # installs them from the bucket instead of nodejs.org, github.com and static.rust-lang.org. Same shape as
-# zig-tarball-r2.sh. Node and Bun also restore on macOS (the nightly Macs), Rust on Linux only.
+# zig-tarball-r2.sh. Node, Bun and Go also restore on macOS (the nightly Macs), Rust on Linux only.
 #
 # Why: Freestyle runners read those hosts at about 0.3-1 MB/s. Over 24 h on 2026-11-23 the measured install
 # steps took (p50 / p90 s): Setup Node 190 / 697, Setup Bun 96 / 580, Set up pinned Rust 522 / 1357,
@@ -16,12 +16,12 @@
 #   TOOLCHAIN_R2_ALL=1 runs anywhere) that lacks
 #   the exact version, and puts it where the real installer looks first, so the installer then downloads
 #   nothing: node in RUNNER_TOOL_CACHE/node/VERSION/ARCH (actions/setup-node), bun at ~/.bun/bin/bun
-#   (oven-sh/setup-bun), rust in RUSTUP_HOME/toolchains (rustup toolchain install). Node and Bun archives are
+#   (oven-sh/setup-bun), go in RUNNER_TOOL_CACHE/go/VERSION/ARCH (actions/setup-go), rust in RUSTUP_HOME/toolchains (rustup toolchain install). Node, Bun and Go archives are
 #   the upstream ones and must match scripts/ci/toolchain-archives.sha256; the Rust toolchain must run and
 #   report the pinned version. Every error is a miss and exits 0: the upstream installer still runs and
 #   still works.
-# seed: when the bucket has no copy, download from upstream (node and bun: checked against the pins file),
-#   and save with the bucket's write credentials. `seed all` seeds every Node and Bun pin, each into its own
+# seed: when the bucket has no copy, download from upstream (node, bun and go: checked against the pins file),
+#   and save with the bucket's write credentials. `seed all` seeds every Node, Bun and Go pin, each into its own
 #   platform's namespace (macOS-ARM64 for a darwin-arm64 archive: verified bytes, nothing runs them, so the
 #   Linux seeder fills the Macs' keys too), and this runner's Rust.
 # TOOLCHAIN_R2_RUST_TARGETS optionally sets the space-separated extra Rust targets for both seed and restore.
@@ -41,9 +41,9 @@ if [[ "$mode" == key && "$kind" != rust ]]; then
   echo "usage: toolchain-r2.sh key rust [TOOLCHAIN_FILE]" >&2
   exit 2
 fi
-if [[ "$mode" != restore && "$mode" != seed && "$mode" != key ]] || [[ "$kind" != node && "$kind" != bun && "$kind" != rust && "$kind" != all ]] \
-    || { [[ "$kind" == node || "$kind" == bun ]] && [[ -z "$version" ]]; }; then
-  echo "usage: toolchain-r2.sh restore|seed node VERSION | bun VERSION | rust [TOOLCHAIN_FILE]; key rust [TOOLCHAIN_FILE]" >&2
+if [[ "$mode" != restore && "$mode" != seed && "$mode" != key ]] || [[ "$kind" != node && "$kind" != bun && "$kind" != go && "$kind" != rust && "$kind" != all ]] \
+    || { [[ "$kind" == node || "$kind" == bun || "$kind" == go ]] && [[ -z "$version" ]]; }; then
+  echo "usage: toolchain-r2.sh restore|seed node VERSION | bun VERSION | go VERSION | rust [TOOLCHAIN_FILE]; key rust [TOOLCHAIN_FILE]" >&2
   exit 2
 fi
 [[ "$kind" == all && "$mode" == seed ]] || [[ "$kind" != all ]] || { echo "toolchain-r2: all is for seed" >&2; exit 2; }
@@ -138,8 +138,8 @@ case "$(uname -s)" in
   *) say "Linux and macOS only"; exit 0 ;;
 esac
 case "$(uname -m)" in
-  x86_64) node_arch=x64 bun_arch=x64 triple=x86_64-unknown-linux-gnu ;;
-  aarch64 | arm64) node_arch=arm64 bun_arch=aarch64 triple=aarch64-unknown-linux-gnu ;;
+  x86_64) node_arch=x64 bun_arch=x64 go_arch=amd64 triple=x86_64-unknown-linux-gnu ;;
+  aarch64 | arm64) node_arch=arm64 bun_arch=aarch64 go_arch=arm64 triple=aarch64-unknown-linux-gnu ;;
   *) say "unsupported arch $(uname -m)"; exit 0 ;;
 esac
 if [[ "$plat" == darwin && "$kind" == rust ]]; then say "Rust is Linux only"; exit 0; fi
@@ -169,17 +169,21 @@ need_write() {
 }
 
 archive_name() { # KIND VERSION: this runner's archive
-  if [[ "$1" == node ]]; then echo "node-v$2-$plat-$node_arch.tar.gz"; else echo "bun-v$2-$plat-$bun_arch.zip"; fi
+  case "$1" in
+    node) echo "node-v$2-$plat-$node_arch.tar.gz" ;;
+    bun) echo "bun-v$2-$plat-$bun_arch.zip" ;;
+    go) echo "go$2.$plat-$go_arch.tar.gz" ;;
+  esac
 }
 archive_key() { # ARCHIVE-NAME -> key; the pin's prefix moves the key when the pin moves
   echo "toolchain-$1-$(pin_of "$1" | cut -c1-16)"
 }
 archive_namespace() { # ARCHIVE-NAME -> the r2-cache.sh namespace (RUNNER_OS-RUNNER_ARCH) of the platform it is for
   case "$1" in
-    *-linux-x64.*) echo Linux-X64 ;;
-    *-linux-arm64.* | *-linux-aarch64.*) echo Linux-ARM64 ;;
-    *-darwin-x64.*) echo macOS-X64 ;;
-    *-darwin-arm64.* | *-darwin-aarch64.*) echo macOS-ARM64 ;;
+    *-linux-x64.* | go*.linux-amd64.*) echo Linux-X64 ;;
+    *-linux-arm64.* | *-linux-aarch64.* | go*.linux-arm64.*) echo Linux-ARM64 ;;
+    *-darwin-x64.* | go*.darwin-amd64.*) echo macOS-X64 ;;
+    *-darwin-arm64.* | *-darwin-aarch64.* | go*.darwin-arm64.*) echo macOS-ARM64 ;;
     *) return 1 ;;
   esac
 }
@@ -187,6 +191,7 @@ upstream_url() { # ARCHIVE-NAME
   local v="${1#*-v}"; v="${v%%-*}"
   case "$1" in
     node-v*) echo "https://nodejs.org/dist/v$v/$1" ;;
+    go*.tar.gz) echo "https://go.dev/dl/$1" ;;
     bun-v*) echo "https://github.com/oven-sh/bun/releases/download/bun-v$v/bun-${1#bun-v"$v"-}" ;;
   esac
 }
@@ -239,6 +244,41 @@ restore_node() {
     say "the copy of $name did not unpack to node v$ver; setup-node downloads it"
   fi
   rm -rf "$stage"
+}
+
+restore_go() {
+  local ver="$version" name tool stage work
+  # setup-go accepts version ranges; the cache accepts only an exact checked-in archive pin.
+  [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "Go version is not an exact pin; setup-go downloads it"; return 0; }
+  [[ -n "${RUNNER_TOOL_CACHE:-}" ]] || { say "no RUNNER_TOOL_CACHE"; return 0; }
+  tool="$RUNNER_TOOL_CACHE/go/$ver/$node_arch"
+  if [[ -f "$tool.complete" ]]; then say "Go $ver is in the tool cache"; return 0; fi
+  if [[ -e "$tool" || -L "$tool" ]]; then say "Go $ver has an incomplete cache entry; leaving it to setup-go"; return 0; fi
+  name="$(archive_name go "$ver")"
+  [[ -n "$(pin_of "$name")" ]] || { say "no pin for $name; setup-go downloads it"; return 0; }
+  work="$(mktemp -d)"; scratch+=("$work")
+  restore_archive "$name" "$work" || return 0
+  mkdir -p "$(dirname "$tool")" || return 0
+  stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
+  if tar -xzf "$work/$name" -C "$stage" --strip-components=1 &&
+      [[ "$(GOTOOLCHAIN=local GOROOT="$stage" "$stage/bin/go" version 2>/dev/null)" == "go version go$ver $plat/$go_arch" ]]; then
+    # Each runner's tool cache is local to that runner. If an installer filled the path meanwhile,
+    # leave it in place; a checked archive should never overwrite the other install.
+    if python3 -I - "$stage" "$tool" <<'PYINSTALL'
+import os, sys
+stage, dest = sys.argv[1:]
+if os.path.lexists(dest):
+    raise SystemExit(1)
+os.rename(stage, dest)
+PYINSTALL
+    then
+      touch "$tool.complete" && say "Go $ver restored into $tool"
+    else
+      say "Go cache entry appeared during restoration; leaving it to setup-go"
+    fi
+  else
+    say "the copy of $name did not unpack to Go $ver for $plat/$go_arch; setup-go downloads it"
+  fi
 }
 
 restore_archive() { # NAME WORKDIR: fills WORKDIR/NAME with the bucket's copy when it matches its pin
@@ -337,7 +377,7 @@ restore_rust() {
 }
 
 restore_one() {
-  case "$kind" in node) restore_node ;; bun) restore_bun ;; rust) restore_rust ;; esac
+  case "$kind" in node) restore_node ;; bun) restore_bun ;; go) restore_go ;; rust) restore_rust ;; esac
 }
 
 seed_archive() { # ARCHIVE-NAME
@@ -394,13 +434,13 @@ fi
 [[ -n "$url" ]] || { echo "toolchain-r2: seed needs TOOLCHAIN_R2_URL (the bucket's public URL)" >&2; exit 2; }
 need_write
 case "$kind" in
-  node | bun) seed_archive "$(archive_name "$kind" "$version")" ;;
+  node | bun | go) seed_archive "$(archive_name "$kind" "$version")" ;;
   rust) seed_rust ;;
   all)
     status=0
     while read -r _ name; do
       case "$name" in
-        node-v*.tar.gz | bun-v*.zip) seed_archive "$name" || status=1 ;;
+        node-v*.tar.gz | bun-v*.zip | go*.darwin-*.tar.gz | go*.linux-*.tar.gz) seed_archive "$name" || status=1 ;;
       esac
     done < <(grep -v '^#' "$pins")
     seed_rust || status=1
