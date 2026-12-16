@@ -152,7 +152,9 @@ final class ComposerTourUITests: UIStateCaptureCase {
             if picker.midY > plus.minY, picker.midY < plus.maxY {
                 XCTAssertLessThanOrEqual(plus.maxX, picker.minX + 0.5, "\(name): the picker after +, not over it")
             } else {
-                XCTAssertLessThanOrEqual(picker.maxY, plus.minY + 0.5, "\(name): the picker's own row is over the controls")
+                // The picker's 44 pt target pulls in 5 pt above and below (`.padding(.vertical, -5)`
+                // in ChatComposer's pickerMenu), so hit frames may touch by that much; its words never do.
+                XCTAssertLessThanOrEqual(picker.maxY, plus.minY + 5.5, "\(name): the picker's own row is over the controls")
             }
             if picker.midY > send.minY, picker.midY < send.maxY {
                 XCTAssertLessThanOrEqual(picker.maxX, send.minX + 0.5, "\(name): the picker before Send, not under it")
