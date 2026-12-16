@@ -7,7 +7,9 @@ import XCTest
 ///
 /// Each test walks one case in the agent chat's composer or the terminal's, over the demo's
 /// in-process link at a set rate (`ThrottledUploadLink`: the app's own `LinkUpload`, real byte
-/// progress, no Mac). Frames are attachments named `upload~~<case>~~<step>`; each case's start and
+/// progress, no Mac), each upload held halfway until the test lets it land
+/// (`CMUX_MOBILE_DEMO_UPLOAD_HOLD`), so the uploading phases are read while they surely run. Send is the
+/// arrow in its disabled look meanwhile, no spinner (Aziz, 2026-12-15). Frames are attachments named `upload~~<case>~~<step>`; each case's start and
 /// end are text attachments `uploadclip~~<case>~~start|end`, whose timestamps cut the run's video.
 final class UploadProgressUITests: XCTestCase {
     enum Surface: String { case gui, terminal }
@@ -89,6 +91,7 @@ final class UploadProgressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] = item.rate
         app.launchEnvironment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] = surface == .gui ? "Here is what I see" : "cat"
         if let fail = item.fail { app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_FAIL"] = fail }
+        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_HOLD"] = "1"
         if surface == .terminal { app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "uploads" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", surface == .gui ? "disclosure-chat" : "ws-terminal-composer"]
@@ -115,7 +118,11 @@ final class UploadProgressUITests: XCTestCase {
             XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 10), "\(id): the ring shows while it uploads")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, id, "1-uploading")
-            XCTAssertFalse(send.isEnabled, "\(id): Send waits for the uploads")
+            // One read: the button is Send, off, saying why it waits (no progress label of its own).
+            let now = try send.snapshot()
+            XCTAssertFalse(now.isEnabled, "\(id): Send waits for the uploads")
+            XCTAssertEqual(now.label, "Send", "\(id): the button stays Send while it waits")
+            XCTAssertEqual(now.value as? String, "Waiting for attachments to upload", "\(id): it says why it waits")
             let strip = thumbs.firstMatch.frame
             Thread.sleep(forTimeInterval: 1.2)
             shot(app, id, "2-uploading-later")
@@ -146,6 +153,7 @@ final class UploadProgressUITests: XCTestCase {
             shot(app, id, "4-retrying")
         }
         // Every upload lands: the check settles, the chip clears, Send lights up.
+        TerminalSendPlainFillUITests.releaseUploads()
         let ready = NSPredicate(format: "isEnabled == true")
         expectation(for: ready, evaluatedWith: send)
         waitForExpectations(timeout: 90)
