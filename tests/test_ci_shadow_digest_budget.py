@@ -15,6 +15,7 @@ Checks:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -66,6 +67,44 @@ def stage_script(into: Path) -> None:
 
 
 class ShadowDigestBudget(unittest.TestCase):
+    def test_input_plan_precedes_publication_and_keeps_the_skip_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            stage_script(work)
+            git("init", "-q", cwd=work)
+            git("commit", "--allow-empty", "-qm", "first", cwd=work)
+            first = git("rev-parse", "HEAD", cwd=work)
+            git("commit", "--allow-empty", "-qm", "head", cwd=work)
+            head = git("rev-parse", "HEAD", cwd=work)
+            stub = work / "scripts/ci/app_input_digest.py"
+            stub.write_text("import os, sys\nwith open('calls','a') as f: print(sys.argv[-1],file=f)\n"
+                            "if os.environ['FAIL'] == 'yes': sys.exit(1)\n"
+                            "print(('a' if sys.argv[-1] == os.environ['HEAD_SHA'] else 'b') * 64)\n")
+            for published, fail, event, force, calls, action, skip in [
+                (head, "no", "push", "false", 1, "check_published_artifact", True),
+                (head, "no", "push", "true", 1, "check_published_artifact", False),
+                (head, "no", "workflow_dispatch", "false", 1, "check_published_artifact", False),
+                (head, "yes", "push", "false", 1, "resolve_inputs", False),
+                (first, "no", "push", "false", 2, "locate_head_artifact", False),
+                ("", "no", "push", "false", 1, "locate_head_artifact", False),
+            ]:
+                with self.subTest(published=published, fail=fail, event=event):
+                    (work / "calls").write_text("")
+                    env = dict(git_env(), GITHUB_REF="refs/heads/nightly-next", HEAD_SHA=head,
+                               PUBLISHED_SHA=published, FAIL=fail, EVENT_NAME=event, SKIP_UNCHANGED_APP="on",
+                               GITHUB_OUTPUT=str(work / "output"), GITHUB_STEP_SUMMARY=str(work / "summary"),
+                               FORCE=force, RUNNER_TEMP=tmp)
+                    result = subprocess.run(["bash", str(work / SCRIPT.relative_to(ROOT))], cwd=work, env=env,
+                                            capture_output=True, text=True, timeout=15, check=True)
+                    record, = [json.loads(line.split(": ", 1)[1]) for line in result.stdout.splitlines()
+                               if line.startswith("nightly-input-plan: ")]
+                    self.assertEqual(len((work / "calls").read_text().splitlines()), calls)
+                    self.assertEqual((record["head"], record["next"], record["skip_unchanged"]), (head, action, skip))
+                    self.assertEqual(record["app_input_digest"], None if fail == "yes" else "a" * 64)
+                    self.assertEqual(record["published_sha"], published or None)
+                    self.assertEqual((work / "output").read_text().splitlines()[-1],
+                                     "skip_unchanged=" + str(skip).lower())
+
     def test_budget_fits_the_step_timeout(self) -> None:
         budget, minutes = default_budget(), step_timeout_minutes()
         self.assertLessEqual(budget + MARGIN_S, minutes * 60,

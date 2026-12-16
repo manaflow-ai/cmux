@@ -12,6 +12,7 @@ It writes, all under <prefix>shadow/ (NIGHTLY_NEXT_R2_PREFIX + "shadow/"):
   shadow/appcast.xml             the picked build's item (copied from the real feed when the real
                                  feed still lists that commit, else an unsigned stub item)
   shadow/compare/<run>.json      one comparison row: the shadow pick vs the build this run published
+  shadow/attempts/<run>/<attempt>.json  first observation of each Actions attempt (write once)
   shadow/latest.json             the newest row
 Reads only git and the artifact store: zero GitHub API calls. It cannot fail or change a publish:
 every error is logged and the exit code is 0.
@@ -246,6 +247,22 @@ def store_put(environ, key: str, body: bytes, content_type: str) -> None:
                         "--cache-control", "no-cache"], check=True, timeout=TIMEOUT)
 
 
+def record_attempt(environ, base: str, row: dict) -> None:
+    """Retain the first comparison per Actions attempt, even after a later rerun replaces compare/<run>."""
+    attempt = environ.get("GITHUB_RUN_ATTEMPT", "")
+    run_id = row["run_id"]
+    if not (re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,8}", attempt)
+            and environ.get("GITHUB_RUN_ID") == run_id):
+        return
+    # Reuse the manifest writer's prefix guard and conditional create. Only
+    # the existing shadow outputs above are required from this job.
+    from app_build_manifest import put_if_absent
+    key = f"{base}attempts/{run_id}/{attempt}.json"
+    body = (json.dumps(dict(row, run_attempt=int(attempt)), sort_keys=True) + "\n").encode()
+    outcome = put_if_absent(key, body, {k: environ[k] for k in ("NIGHTLY_NEXT_R2_BUCKET", "R2_ENDPOINT")})
+    log(f"attempt {key}: {outcome}")
+
+
 def run(environ, dry_run: bool) -> dict:
     prefix = environ.get("NIGHTLY_NEXT_R2_PREFIX", "nightly-next/")
     if not prefix.startswith("nightly-next/"):
@@ -276,6 +293,10 @@ def run(environ, dry_run: bool) -> dict:
     if shadow is not None:
         store_put(environ, f"{base}{feed_name}", shadow_feed(shadow, real_feed), "application/xml")
     log(f"wrote {base}compare/{run_id}.json, {base}latest.json" + (f", {base}{feed_name}" if shadow else ""))
+    try:
+        record_attempt(environ, base, row)
+    except Exception as error:
+        log(f"attempt history unavailable: {type(error).__name__}")
     return row
 
 

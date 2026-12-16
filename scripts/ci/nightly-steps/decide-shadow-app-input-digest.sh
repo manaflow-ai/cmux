@@ -52,6 +52,12 @@ missing_ci_blobs() {
 }
 
 if [[ -n "$head_sha" ]]; then
+  # Share one digest only for the exact same immutable commit. A failed
+  # calculation must leave reuse unknown even when both SHAs match.
+  same_commit=false
+  if [[ "$head_sha" =~ ^[0-9a-f]{40}$ && "$head_sha" == "$published" ]]; then
+    same_commit=true
+  fi
   revs=("$head_sha")
   if [[ -n "$published" ]] && ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$published^{commit}" 2>/dev/null; then
     # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
@@ -59,14 +65,14 @@ if [[ -n "$head_sha" ]]; then
     [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
     bounded 30 git fetch --no-recurse-submodules --no-tags --quiet ${depth[@]+"${depth[@]}"} --filter=blob:none origin "$published" >/dev/null 2>&1 || true
   fi
-  [[ -n "$published" ]] && revs+=("$published")
+  [[ -n "$published" && "$same_commit" == false ]] && revs+=("$published")
   # One batched fetch of the blobs the digest reads, the way git's own on-demand fetch asks for them.
   blobs="$(missing_ci_blobs "${revs[@]}")"
   if [[ -n "$blobs" ]]; then
     echo "shadow digest: fetching $(wc -l < <(printf '%s\n' "$blobs") | tr -d ' ') missing CI blobs in one go" >&2
     printf '%s\n' "$blobs" | bounded 40 git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --filter=blob:none origin --stdin >/dev/null 2>&1 || true
   fi
-  if [[ -n "$published" ]]; then
+  if [[ -n "$published" && "$same_commit" == false ]]; then
     # Compute candidate and last-published digests concurrently under the shared budget.
     work_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/shadow-digest.XXXXXX")"
     trap 'rm -rf "$work_dir"' EXIT
@@ -80,6 +86,9 @@ if [[ -n "$head_sha" ]]; then
   else
     digest="$(bounded 60 python3 scripts/ci/app_input_digest.py --ref "$head_sha" 2>/dev/null)" || digest=unknown
     [[ -n "$digest" ]] || digest=unknown
+    if [[ "$same_commit" == true && "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+      published_digest="$digest"
+    fi
   fi
   if [[ "$digest" != unknown && -n "$published_digest" ]]; then
     if [[ "$digest" == "$published_digest" ]]; then reuse=true; else reuse=false; fi
@@ -107,5 +116,24 @@ fi
   echo "- skip_unchanged (no build, no publish): \`$skip\`"
   echo "- took $SECONDS s of a $budget s budget"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+# One log receipt before the build, even if later steps fail or skip.
+# Keep unvalidated values out of JSON. This record never controls the job.
+if [[ "${GITHUB_REF:-}" == refs/heads/nightly-next && "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  prior=null
+  requested=null
+  previous=null
+  next=resolve_inputs
+  [[ "$published" =~ ^[0-9a-f]{40}$ ]] && prior="\"$published\""
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] && requested="\"$digest\""
+  [[ "$published_digest" =~ ^[0-9a-f]{64}$ ]] && previous="\"$published_digest\""
+  if [[ "$requested" != null ]]; then
+    next=locate_head_artifact
+    if [[ "$prior" != null && "$requested" == "$previous" ]]; then
+      next=check_published_artifact
+    fi
+  fi
+  printf 'nightly-input-plan: {"schema":1,"mode":"observe","head":"%s","app_input_digest":%s,"published_sha":%s,"published_digest":%s,"next":"%s","skip_unchanged":%s}\n' \
+    "$head_sha" "$requested" "$prior" "$previous" "$next" "$skip"
+fi
 echo "app_input_digest=$digest would_reuse=$reuse skip_unchanged=$skip (${SECONDS} s)"
 exit 0
