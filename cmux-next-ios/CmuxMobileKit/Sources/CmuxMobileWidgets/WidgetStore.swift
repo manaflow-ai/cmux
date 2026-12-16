@@ -110,7 +110,19 @@ public final class WidgetStore: Sendable {
         comparablePrevious.takenAt = next.takenAt
         guard comparablePrevious != next else { return false }
         blobs.write(Self.snapshotKey, try? Self.encoder.encode(next))
+        // The app's own data is newer than any Mac slice taken before it (WidgetPushSync).
+        var push = pushState()
+        push.liveAt = next.takenAt
+        setPushState(push)
         return true
+    }
+
+    /// Writes a snapshot the widget extension merged Mac slices into, with the state that
+    /// says which slices it holds (WidgetPushSync). The app's `write(snapshot:)` stays the
+    /// only writer of `liveAt`.
+    func write(merged snapshot: CmuxWidgetSnapshot, push: WidgetPushState) {
+        blobs.write(Self.snapshotKey, try? Self.encoder.encode(snapshot))
+        setPushState(push)
     }
 
     public func record(answer: CmuxWidgetSnapshot.Answer, for prompt: String) {
@@ -122,6 +134,55 @@ public final class WidgetStore: Sendable {
             snapshot.answers = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
         }
         blobs.write(Self.snapshotKey, try? Self.encoder.encode(snapshot))
+    }
+
+    // MARK: Widget push (PROTOCOL.md "Widget push")
+
+    static let pushReadKeyKey = "push.read-key"
+    static let pushEndpointKey = "push.endpoint"
+    static let pushStateKey = "push.state"
+    static let pushTokenKey = "push.widget-token"
+
+    /// The 32-byte key the widget extension reads this phone's slices with, made the first time
+    /// `create` asks. The Worker keeps only its SHA-256 (`readKeyHash`).
+    public func pushReadKey(create: Bool) -> Data? {
+        if let key = blobs.read(Self.pushReadKeyKey), key.count == WidgetPushReadKey.length { return key }
+        guard create, let made = WidgetPushReadKey.generate() else { return nil }
+        blobs.write(Self.pushReadKeyKey, made)
+        return blobs.read(Self.pushReadKeyKey) == made ? made : nil
+    }
+
+    /// Where the extension fetches: written by the app once the Worker accepted the registration.
+    public func pushEndpoint() -> WidgetPushEndpoint? {
+        blobs.read(Self.pushEndpointKey).flatMap { try? Self.decoder.decode(WidgetPushEndpoint.self, from: $0) }
+    }
+
+    public func setPushEndpoint(_ endpoint: WidgetPushEndpoint?) {
+        blobs.write(Self.pushEndpointKey, endpoint.flatMap { try? Self.encoder.encode($0) })
+    }
+
+    public func pushState() -> WidgetPushState {
+        blobs.read(Self.pushStateKey).flatMap { try? Self.decoder.decode(WidgetPushState.self, from: $0) } ?? WidgetPushState()
+    }
+
+    func setPushState(_ state: WidgetPushState) {
+        blobs.write(Self.pushStateKey, try? Self.encoder.encode(state))
+    }
+
+    /// The widget push token WidgetKit last gave the extension (hex), so the app can tell it changed.
+    public func widgetPushToken() -> String? {
+        blobs.read(Self.pushTokenKey).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public func setWidgetPushToken(_ hex: String?) {
+        blobs.write(Self.pushTokenKey, hex.map { Data($0.utf8) })
+    }
+
+    /// Sign-out: the extension stops fetching, and the next account gets a new read key.
+    public func clearPush() {
+        for key in [Self.pushReadKeyKey, Self.pushEndpointKey, Self.pushStateKey, Self.pushTokenKey] {
+            blobs.write(key, nil)
+        }
     }
 
     // MARK: Asks

@@ -75,6 +75,7 @@ pub mod timeline;
 pub mod traffic;
 pub mod upload;
 mod upload_resume;
+pub mod widget_push;
 
 mod side_completion;
 mod workspace_cache;

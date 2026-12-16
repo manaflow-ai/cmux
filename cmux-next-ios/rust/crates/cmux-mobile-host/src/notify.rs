@@ -79,6 +79,8 @@ pub struct Classifier {
     previews: HashMap<String, String>,
     /// Where each session's tab is (the daemon's tree, kept by the terminal watcher).
     places: Option<Arc<Places>>,
+    /// The widget sender's feed: every acpmux row and ask this classifier reads (`widget_push.rs`).
+    widgets: Option<Arc<crate::widget_push::Feed>>,
 }
 
 #[derive(Debug)]
@@ -226,8 +228,17 @@ impl Classifier {
         Self { places: Some(places), ..Self::default() }
     }
 
+    /// This classifier also feeding the widget sender what it reads.
+    pub fn with_widgets(mut self, widgets: Option<Arc<crate::widget_push::Feed>>) -> Self {
+        self.widgets = widgets;
+        self
+    }
+
     /// Sessions from the `_acpmux/watch` result or a later page of its list: labels only, no events.
     pub fn load(&mut self, watch_result: &Value) {
+        if let Some(widgets) = &self.widgets {
+            widgets.acpmux_sessions(watch_result);
+        }
         for session in watch_result.get("sessions").and_then(Value::as_array).into_iter().flatten() {
             if let Some((id, label)) = session_label(session) {
                 self.sessions.insert(id, label);
@@ -255,6 +266,9 @@ impl Classifier {
 
     /// `handle` at `now` (the clock of `TURN_WINDOW`).
     pub fn handle_at(&mut self, message: &Value, now: Instant) -> Option<NotifyEvent> {
+        if let Some(widgets) = &self.widgets {
+            widgets.acpmux_message(message);
+        }
         let params = message.get("params")?;
         match message.get("method")?.as_str()? {
             "_acpmux/permission_pending" => {
@@ -465,6 +479,8 @@ pub struct Reporter {
     /// send task, immediately before the HTTP request, so an OFF transition
     /// cannot race the token or sealing awaits.
     session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    /// The widget sender's feed: every event goes to the widgets, wanted by a phone or not.
+    widgets: Option<Arc<crate::widget_push::Feed>>,
 }
 
 impl Reporter {
@@ -477,7 +493,19 @@ impl Reporter {
             wants: Arc::default(),
             sealer: None,
             session_exposure: None,
+            widgets: None,
         }
+    }
+
+    /// Feeding `widgets` every event and the daemon's tree (`widget_push.rs`).
+    pub fn with_widgets(mut self, widgets: Option<Arc<crate::widget_push::Feed>>) -> Self {
+        self.widgets = widgets;
+        self
+    }
+
+    /// The widget sender's feed, when widget push is on.
+    pub fn widgets(&self) -> Option<&Arc<crate::widget_push::Feed>> {
+        self.widgets.as_ref()
     }
 
     /// Sending a dev build's `x-cmux-build-space` on every notify.
@@ -508,6 +536,9 @@ impl Reporter {
 
     /// Sends one event in the background.
     pub fn send(&self, event: NotifyEvent) {
+        if let Some(widgets) = &self.widgets {
+            widgets.note(&event);
+        }
         if !self.wants(&event.kind) {
             return tracing::debug!(kind = event.kind, "push skipped: no phone wants it");
         }
@@ -571,7 +602,7 @@ fn batches_follow(lead: &serde_json::Value) -> bool {
 /// Terminal program and native harness notifications remain a Mac-wide
 /// surface. Their trusted classifier supplies a daemon notification ID and
 /// excludes conversation tabs before reporting; acpmux events need a chat ID.
-fn exposure_allows(state: &crate::control::SessionExposure, event: &NotifyEvent) -> bool {
+pub(crate) fn exposure_allows(state: &crate::control::SessionExposure, event: &NotifyEvent) -> bool {
     if !state.available {
         return false;
     }
@@ -591,7 +622,7 @@ fn exposure_allows(state: &crate::control::SessionExposure, event: &NotifyEvent)
 }
 
 /// Runs until the process stops: watch acpmux and the daemon's notifications, report events, reconnect.
-#[allow(clippy::too_many_arguments)] // the service, this Mac and its token, and the three sources it watches
+#[allow(clippy::too_many_arguments)] // the service, this Mac and its token, the three sources it watches, the widgets
 pub async fn run(
     base_url: String,
     build_space: Option<cmux_mobile_link::BuildSpace>,
@@ -601,17 +632,19 @@ pub async fn run(
     daemon_socket: Option<std::path::PathBuf>,
     sealer: Option<Arc<crate::sealed_notify::Sealer>>,
     session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    widgets: Option<Arc<crate::widget_push::Feed>>,
 ) {
     let reporter = Reporter::new(base_url, device_id, tokens)
         .with_build_space(build_space)
         .with_sealer(sealer)
-        .with_session_exposure(session_exposure.clone());
+        .with_session_exposure(session_exposure.clone())
+        .with_widgets(widgets.clone());
     let places = Arc::new(Places::default());
     if let Some(socket) = daemon_socket {
         tokio::spawn(crate::notify_terminal::run(socket, Arc::clone(&places), reporter.clone()));
     }
     tokio::spawn(crate::needs_you::run(reporter.clone()));
-    let mut classifier = Classifier::with_places(places);
+    let mut classifier = Classifier::with_places(places).with_widgets(widgets);
     let mut backoff = Duration::from_secs(2);
     loop {
         match watch_once(&reporter, &acpmux, &mut classifier, session_exposure.clone()).await {

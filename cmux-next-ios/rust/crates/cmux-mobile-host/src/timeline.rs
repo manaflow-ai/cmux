@@ -364,7 +364,17 @@ impl Timeline {
 /// `2026-12-10T07:44:02.123Z` from Unix milliseconds (civil-from-days, no dependency).
 fn iso8601(millis: u128) -> String {
     let millis = u64::try_from(millis).unwrap_or(0);
-    let (secs, ms) = (millis / 1000, millis % 1000);
+    format!("{}.{:03}Z", civil_time(millis / 1000), millis % 1000)
+}
+
+/// `2026-12-10T07:44:02Z` from Unix seconds: what Swift's `.iso8601` date strategy reads
+/// (it refuses fractional seconds), for the widget slice (`widget_push.rs`).
+pub(crate) fn iso8601_seconds(secs: u64) -> String {
+    format!("{}Z", civil_time(secs))
+}
+
+/// `2026-12-10T07:44:02` (UTC) from Unix seconds.
+fn civil_time(secs: u64) -> String {
     let (days, rem) = (secs / 86_400, secs % 86_400);
     let (hour, minute, second) = (rem / 3600, rem % 3600 / 60, rem % 60);
     // Howard Hinnant's civil_from_days, for days since 1970-01-01 (never negative here).
@@ -377,7 +387,7 @@ fn iso8601(millis: u128) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{ms:03}Z")
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}")
 }
 
 /// The app channel of this host, from its state folder's bundle id (the

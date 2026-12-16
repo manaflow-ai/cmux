@@ -1,6 +1,6 @@
 import { importPKCS8, SignJWT } from "jose"
 import type { Env } from "./env.ts"
-import { PUSH_KINDS, type PushKind, type PushRegistration } from "./store.ts"
+import { PUSH_KINDS, type PushKind, type PushRegistration, type WidgetToken } from "./store.ts"
 
 /**
  * APNs for Feed-worthy agent events (PROTOCOL.md `POST /v1/devices/:deviceId/notify`). A deployed Worker's
@@ -30,7 +30,7 @@ export const apnsConfig = (env: Env): ApnsConfig | null =>
 export const signingConfig = (config: ApnsConfig, environment: PushRegistration["environment"]): ApnsConfig =>
   environment !== "production" && config.sandbox ? { keyP8: config.sandbox.keyP8, keyId: config.sandbox.keyId, teamId: config.teamId } : config
 
-const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number) => {
+const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<Pick<PushRegistration, "environment">>, now: number) => {
   const tokens = new Map<PushRegistration["environment"], string>()
   for (const t of targets) if (!tokens.has(t.environment)) tokens.set(t.environment, await providerToken(signingConfig(config, t.environment), now))
   return tokens
@@ -703,13 +703,13 @@ export const APNS_IN_FLIGHT = 6
  * that environment and topic not yet started are not sent: SKIPPED stands in for each, and the skips are logged
  * once. Results keep the targets' order.
  */
-export const sendEachApns = async <R extends { readonly status: number; readonly reason?: string }>(
-  targets: ReadonlyArray<PushRegistration>,
-  send: (target: PushRegistration) => Promise<R>,
-  skipped: (target: PushRegistration, by: R) => R,
+export const sendEachApns = async <R extends { readonly status: number; readonly reason?: string }, T extends Pick<PushRegistration, "environment" | "topic"> = PushRegistration>(
+  targets: ReadonlyArray<T>,
+  send: (target: T) => Promise<R>,
+  skipped: (target: T, by: R) => R,
   what: string
 ): Promise<Array<R>> => {
-  const group = (t: PushRegistration) => `${t.environment} ${t.topic}`
+  const group = (t: T) => `${t.environment} ${t.topic}`
   const groups = new Map<string, Array<number>>()
   targets.forEach((t, i) => {
     const g = groups.get(group(t))
@@ -807,5 +807,67 @@ export const sendApns = async (
     },
     (t, by) => ({ token: t.token, environment: t.environment, outcome: "skipped", status: by.status, ...(by.reason ? { reason: by.reason } : {}) }),
     "notify"
+  )
+}
+
+/**
+ * WidgetKit pushes (PROTOCOL.md "Widget push"): no data, only "the content changed", so the widget extension fetches
+ * its sealed slices. Sent to the app's topic with `.push-type.widgets`; priority 10 for a change that needs the
+ * person, else 5 (Apple's budget for widget pushes is per day, and 5 spends less of it).
+ */
+export const WIDGET_PUSH_PAYLOAD = '{"aps":{"content-changed":true}}'
+
+export const widgetApnsRequest = (target: WidgetToken, token: string, urgent: boolean, now: number): Request => {
+  const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
+  return new Request(`https://${host}/3/device/${target.token}`, {
+    method: "POST",
+    headers: {
+      authorization: `bearer ${token}`,
+      "apns-topic": `${target.topic}.push-type.widgets`,
+      "apns-push-type": "widgets",
+      "apns-priority": urgent ? "10" : "5",
+      // A newer push supersedes this one; an hour-old "changed" is still worth a refresh, a day-old one is not.
+      "apns-expiration": String(Math.floor((now + 3600_000) / 1000)),
+      "content-type": "application/json"
+    },
+    body: WIDGET_PUSH_PAYLOAD
+  })
+}
+
+export interface WidgetPushResult {
+  readonly deviceId: string
+  readonly token: string
+  readonly environment: PushRegistration["environment"]
+  readonly outcome: ApnsOutcome | "skipped"
+  readonly status: number
+  readonly reason?: string
+}
+
+/** Sends one widget push to every target (sendEachApns' concurrency and key- or topic-level skips); never throws. */
+export const sendWidgetPushes = async (
+  config: ApnsConfig,
+  targets: ReadonlyArray<WidgetToken>,
+  urgent: boolean,
+  now: number,
+  fetcher: typeof fetch = fetch
+): Promise<Array<WidgetPushResult>> => {
+  if (targets.length === 0) return []
+  const tokens = await tokensByEnvironment(config, targets, now)
+  const base = (t: WidgetToken) => ({ deviceId: t.deviceId, token: t.token, environment: t.environment })
+  return sendEachApns<WidgetPushResult, WidgetToken>(
+    targets,
+    async (t) => {
+      try {
+        const res = await fetcher(widgetApnsRequest(t, tokens.get(t.environment)!, urgent, now))
+        const body = res.status === 200 ? undefined : ((await res.json().catch(() => ({}))) as { reason?: unknown } | null)?.reason
+        const reason = typeof body === "string" ? body : undefined
+        if (res.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken")) forgetProviderToken(signingConfig(config, t.environment))
+        return { ...base(t), outcome: classifyApns(res.status, reason), status: res.status, ...(reason ? { reason } : {}) }
+      } catch (err) {
+        return { ...base(t), outcome: "failed" as const, status: 0, reason: String(err).slice(0, 120) }
+      }
+    },
+    (t, by) => ({ ...base(t), outcome: "skipped", status: by.status, ...(by.reason ? { reason: by.reason } : {}) }),
+    "widget"
   )
 }

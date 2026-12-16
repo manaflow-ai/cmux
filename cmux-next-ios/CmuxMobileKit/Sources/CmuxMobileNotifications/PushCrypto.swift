@@ -42,6 +42,11 @@ public struct PushSeal: Sendable {
         joined("cmux-mobile-push-seal-v1", [mac, phone, eventId])
     }
 
+    /// The context a widget slice for `phone` is sealed under (PROTOCOL.md "Widget push"; seq in decimal).
+    public static func widgetContext(mac: String, phone: String, seq: UInt64) -> Data {
+        joined("cmux-mobile-widget-seal-v1", [mac, phone, String(seq)])
+    }
+
     /// The context a mailbox reply to `mac` is sealed under.
     public static func replyContext(mac: String, phone: String, replyId: String) -> Data {
         joined("cmux-mobile-reply-seal-v1", [mac, phone, replyId])

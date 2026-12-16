@@ -3524,6 +3524,70 @@ caller's `?deviceId=`; both devices must be the caller's own, and the source a M
 - `POST .../ack?deviceId=<viewer>&stream=<s>` with `{through: {epoch, seq}}` drains the viewer's held deltas
   through that position: `{drained}`.
 
+## Widget push (`widget-push-v1`, behind `WIDGET_PUSH`; added 2026-12-15, off by default)
+
+Home Screen agent widgets follow the Mac while the app is closed. A WidgetKit push carries no data
+(`{"aps": {"content-changed": true}}`), so the Mac seals a widget slice for each phone, the Worker keeps
+the newest ciphertext and wakes the widgets, and the widget extension fetches and opens it. The Worker and
+APNs see ids, sizes and ciphertext only.
+
+### The slice (Mac → phone, sealed)
+
+Plaintext, UTF-8 JSON, dates ISO 8601 (Swift `.iso8601`):
+`{"v": 1, "mac": "<mac device id>", "macName": "<name the phone shows>", "seq": <u64 ms since epoch,
+increasing per Mac>, "takenAt": "<date>", "workspaces": [Workspace], "agents": [Agent],
+"notifications": [Notification]}`. The element shapes are `CmuxWidgetSnapshot.Workspace`, `.Agent` and
+`.Notification` (`CmuxMobileWidgets/WidgetSpec.swift`), with `mac` = `macName` (a Notification's `mac` is
+optional: the phone sets it to `macName` when it merges). The Mac keeps at most 40
+workspaces, 40 agents (`lastMessage` ≤ 200 characters) and 20 notifications (`body` ≤ 200), newest first.
+
+- `box` = `seal(phone push key, context, plaintext)` (`seal.rs`, `PushCrypto.swift`), context
+  `cmux-mobile-widget-seal-v1 \0 mac \0 phone \0 seq` (seq in decimal); base64url, at most 49152 characters.
+- `sig` = Mac identity signature, 128 hex digits, over `cmux-mobile-widget-v1 \0 mac \0 phone \0 seq \0 box`.
+
+### Phone → Worker: `PUT /v1/devices/:deviceId/widget-push`
+
+Stack bearer; the device is a phone the caller owns. Body `{"token": "<hex>", "environment":
+"development"|"production", "topic": "<app bundle id>", "readKeyHash": "<base64url SHA-256 of the read
+key>"}`; `topic` must be in `APNS_TOPICS`. The token is `WidgetCenter.shared.currentPushInfo.token`; the
+read key is 32 random bytes the app keeps in the shared widget keychain group. 204. `DELETE` the same path
+forgets the token and the phone's slices (204). 404 `widget_push.off` while `WIDGET_PUSH` is not `on`.
+
+### Mac → Worker: `PUT /v1/devices/:macId/widget-snapshot`
+
+Stack bearer; the device is a Mac the caller owns. Body `{"seq": <u64>, "urgent": <bool>, "sealed":
+{"<phone device id>": {"box", "sig"}}}`, at most 8 boxes per request (more phones: more requests with the
+same `seq`). The Worker keeps one slice per (phone, Mac), replaced only by a greater `seq`, and only for
+phones the same owner has. For each phone with a widget token it sends APNs `apns-push-type: widgets`,
+`apns-topic: <topic>.push-type.widgets`, `apns-priority: 5` (10 when `urgent`), payload
+`{"aps": {"content-changed": true}}`, unless it pushed that phone less than 4 s (`urgent`) or 15 s ago.
+A 410 or `BadDeviceToken` forgets the token. Response `{"stored": n, "pushed": n, "widgetPhones": n}`;
+404 `widget_push.off` while off (the Mac then stops for an hour).
+
+The Mac sends at most one slice per 20 s, trailing edge, so its last state always goes out; a change that
+needs the person (an agent becomes `waiting`, a question or permission arrives) goes at once with
+`urgent: true`. It skips phones without a push key and sends nothing while `widgetPhones` was 0 in the last
+hour, except urgent changes.
+
+### Widget extension → Worker: `GET /v1/widget-snapshot/:deviceId`
+
+`Authorization: Widget <read key, base64url>`; the Worker compares SHA-256 with `readKeyHash`. 200
+`{"slices": [{"mac", "seq", "box", "sig", "storedAt"}]}` (slices older than 24 h are dropped), 401 for a
+wrong key, 404 when the phone has no widget token. The extension checks `sig` against the Mac key the phone
+pinned, opens `box` with its push key, and for each slice newer than the one it has replaces the items
+whose `mac` is `macName` in the stored snapshot, then renders. A slice whose `mac` or `seq` differs from its
+envelope's, or taken before the app last wrote its own live data, is ignored. It waits at most 5 s and falls
+back to the stored snapshot.
+
+### Builds
+
+The widget extension gets `aps-environment` (development) only with `CMUX_MOBILE_WIDGET_PUSH=YES`, which is
+`NO` in every configuration: tagged DEV device builds are signed by `scripts/sign_device_app.py` with the
+team wildcard profile, which cannot carry push, so only an Xcode build with automatic signing (an explicit
+App ID with Push Notifications for `<app>.widgets`) can turn it on. Without it WidgetKit gives no token and
+the phone registers nothing. TestFlight, App Store and Beta configurations keep stripping the extension and
+gain no entitlement (`tests/test_ios_widget_push_build_config.py`).
+
 ## Terminal sizing policy (`host-size-policy-v1`; added 2026-10-23)
 
 A shared terminal has one PTY grid. When several devices show it (this Mac,
