@@ -119,6 +119,9 @@ pub(super) fn process_page_values_with_options(
         }
         let mut row = serde_json::to_value(process)
             .map_err(|e| RpcError::internal(format!("cannot encode process row: {e}")))?;
+        if summary && let Some(obj) = row.as_object_mut() {
+            obj.remove("outputBytes");
+        }
         let mut bytes = row.to_string().len();
         if bytes.saturating_add(cursor_bytes).saturating_add(64) > budget {
             let full_bytes = bytes;
