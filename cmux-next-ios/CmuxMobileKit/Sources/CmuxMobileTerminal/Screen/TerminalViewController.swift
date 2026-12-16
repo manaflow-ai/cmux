@@ -330,16 +330,24 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Times `body` as the screen's main-thread work in this frame and marks
     /// it with a signpost (G-04). DEBUG only; release builds call `body`.
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T {
-        guard TerminalFrameLog.isEnabled || flickerTrace != nil else { return body() }
+        let probe = TerminalScrollProbe.shared
+        guard TerminalFrameLog.isEnabled || flickerTrace != nil || probe != nil else { return body() }
         let state = TerminalFrameLog.signposter.beginInterval(name)
         let start = CACurrentMediaTime()
+        let cpuStart = probe == nil ? 0 : clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         measureDepth += 1
         defer {
             measureDepth -= 1
             // Nested work is already inside the outer interval's time.
-            let elapsed = CACurrentMediaTime() - start
+            let end = CACurrentMediaTime()
+            let elapsed = end - start
             frameLog.work("\(name)", elapsed, outermost: measureDepth == 0)
             flickerTrace?.work("\(name)", elapsed, outermost: measureDepth == 0)
+            // The probe's account of how long the main thread is held: the step, and its own CPU time.
+            if let probe {
+                let cpuMs = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuStart) / 1_000_000
+                probe.worked("\(name)", start: start, end: end, cpuMs: cpuMs, at: scrollbar.total, depth: measureDepth)
+            }
             TerminalFrameLog.signposter.endInterval(name, state)
         }
         return body()
@@ -356,6 +364,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func probeNote(_ text: @autoclosure () -> String) {
         guard let probe = TerminalScrollProbe.shared else { return }
         probe.note(text())
+    }
+
+    /// A rebuild's milestone (`parsed`, `placed`, `released`), for the probe's account of how long
+    /// the main thread was held in it (nothing without one).
+    private func probeRebuild(_ step: String, bytes: Int = 0) {
+        TerminalScrollProbe.shared?.rebuild(step, rows: scrollbar.total, bytes: bytes)
     }
 
     /// The text of the first row a person reads, for the probe's timeline: the same row before a
@@ -418,6 +432,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
     private func probeCount(_ name: String) {}
     private func probeNote(_ text: @autoclosure () -> String) {}
+    private func probeRebuild(_ step: String, bytes: Int = 0) {}
     private var probeTopRow: String { "" }
     #endif
 
@@ -1688,6 +1703,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 sizingLog.notice("mirror reset cause=session-reset (the session's replay follows)")
                 #if DEBUG
                 TerminalScrollProbe.shared?.rowsReset()
+                TerminalScrollProbe.shared?.rebuild("reset", rows: scrollbar.total,
+                                                    how: scrollView.isTracking ? "finger" : gestureOwnsPage ? "fling" : probePhase.rawValue)
                 #endif
                 holdAwaitsReset = false
                 // The rows being read are rebuilt from the replay: a reader
@@ -1716,7 +1733,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
                 if held, rebuild != nil { rebuildTouched = true }
-                markReadingPosition()
+                measured("reset-mark") { markReadingPosition() }
                 // Held for the keyboard: the frame is held when it is fed.
                 let stillBefore = freezeView != nil
                 if replayHold.arrived(event, isTUI: model.isTUI, heldRows: tuiGridHold.heldRows, pageRows: tuiRows).takeHeldFrame {
@@ -2224,12 +2241,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         var found = "by the end"
         if let mark {
             let reader = rowReader
-            let screen = surface.screenRows()
+            let screen = measured("place-read-rows") { surface.screenRows() }
             let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
-            if let hit = placed.find(totalRows: total, rowText: { row in
+            if let hit = measured("place-find", { placed.find(totalRows: total, rowText: { row in
                 if let screen, row < screen.count { return screen.rows[row] }
                 return reader.text(TerminalAbsoluteRow(row))
-            }), hit.byText {
+            }) }), hit.byText {
                 // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
                 rowShift = hit.anchor.row - (rebuild.readerRow ?? mark.row)
                 found = "by text"
@@ -2248,7 +2265,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         steadyViewport = nil
         placedSinceHold = false
         rebuildTouched = false
-        updateDocument()
+        measured("place-measure") { updateDocument() }
         placingRebuild = false
         guard let document else { return }
         let moved = document.contentY(ofRow: topRow + rowShift, cellHeight: cell.height) - topRowY
@@ -2263,6 +2280,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probeNote(String(format: "rows placed under the page: %d rows -> %d, the reader's %@ (%+d rows, %+.0f pt), off %.0f -> %.0f, state=%@; %@",
                          rebuild.total, total, found, rowShift, moved, offsetBefore, scrollView.contentOffset.y,
                          String(describing: scroll.state), probeTopRow))
+        probeRebuild("placed")
         updateViewport(visibleMinY: scrollView.contentOffset.y, force: true)
         surface.setNeedsTerminalDraw()
         applyScroll()
@@ -2307,12 +2325,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // clamped to the grid; round 9): the rows far from the end are found
         // by their text too, so output during the drop cannot push the reader
         // down (T-LIFE-09/15). Rows past the read's trimmed end use the reader.
-        let screen = surface.screenRows()
+        let screen = measured("restore-read-rows") { surface.screenRows() }
         let session = model.session
-        guard let anchor = restore.replayed(totalRows: total, rowText: { row in
+        guard let anchor = measured("restore-find", { restore.replayed(totalRows: total, rowText: { row in
             if let screen, row < screen.count { return screen.rows[row] }
             return reader.text(TerminalAbsoluteRow(row))
-        }, loadOlder: { session.loadOlderHistory() }) else {
+        }, loadOlder: { session.loadOlderHistory() }) }) else {
             // The reader is above the rows replayed: the older rows' replay
             // (a reset) comes back here.
             pendingRestore = restore
@@ -2326,6 +2344,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let placed = restore.mark
         sizingLog.notice("reading mark restored row \(placed.row, privacy: .public) -> \(anchor.row, privacy: .public) of \(total, privacy: .public)")
         probeNote("place restored: row \(placed.row) -> \(anchor.row) of \(total)")
+        probeRebuild("placed")
         scroll.restoreReading(anchor)
         restoredMark = (placed, anchor)
     }
@@ -2472,6 +2491,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if let started = replayStartedAt {
                 sizingLog.notice("replay done bytes=\(self.replayBytes, privacy: .public) ms=\(Int((CACurrentMediaTime() - started) * 1000), privacy: .public)")
                 probeNote("replay parsed: \(replayBytes) bytes, \(Int((CACurrentMediaTime() - started) * 1000)) ms after its reset (state=\(scroll.state))")
+                probeRebuild("parsed", bytes: replayBytes)
                 replayStartedAt = nil
             }
             outputSinceProbe = true
@@ -2490,7 +2510,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The mirror was reset and replayed: an open find searches the new rows.
             finder.rowsReplaced()
         }
-        if freezeView != nil, raw > Self.mirrorReset.count || replayDone, replayHasContent() {
+        if freezeView != nil, raw > Self.mirrorReset.count || replayDone, measured("replay-has-content", { replayHasContent() }) {
             // The replay is parsed and draws something: drop the held frame on
             // the next present (or after one more batch, whichever comes first).
             freezeBatches += 1
@@ -2624,7 +2644,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // presents on its own thread, and a present that beat this pass's
         // commit showed the new grid in the old area for a frame (htop's
         // first show, a source frame of 5 ms).
-        CATransaction.flush()
+        measured("hold-frame-flush") { CATransaction.flush() }
         freezeView = snapshot
         #if DEBUG
         freezeCount &+= 1
@@ -2717,7 +2737,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The new grid is presented: the area takes its rows in this pass,
         // with the still's removal (one commit).
         if areaSwapPending { swapArea() }
-        if freezeView != nil { probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state)); \(probeTopRow)") }
+        if freezeView != nil {
+            probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state)); \(probeTopRow)")
+            probeRebuild("released")
+        }
         freezeView?.removeFromSuperview()
         freezeView = nil
         stillScrolls = false
@@ -3024,7 +3047,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // being redrawn and resized: read the top again on every update,
             // so earlier output is never left above an origin read too early (R2-1).
             let last = min(scrollbar.total - 1, cursor ?? (scrollbar.total - 1))
-            blank = rowReader.leadingBlankRows(through: TerminalAbsoluteRow(max(0, last))) ?? blank
+            blank = measured("document-origin-scan") { rowReader.leadingBlankRows(through: TerminalAbsoluteRow(max(0, last))) } ?? blank
         }
         // Rows an inline TUI draws below the cursor (Codex CLI's hints).
         var lastContent: Int?
@@ -3035,7 +3058,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             blank = min(blank ?? screenTop, screenTop)
             lastContent = scrollbar.total - 1
         } else if let cursor, cursor + 1 <= scrollbar.total - 1 {
-            lastContent = rowReader.lastNonBlankRow(from: TerminalAbsoluteRow(cursor + 1), through: TerminalAbsoluteRow(scrollbar.total - 1))?.index
+            lastContent = measured("document-last-row") {
+                rowReader.lastNonBlankRow(from: TerminalAbsoluteRow(cursor + 1), through: TerminalAbsoluteRow(scrollbar.total - 1))?.index
+            }
         }
         let measured = TerminalDocumentLayout.make(totalRows: scrollbar.total, cursorRow: cursor, leadingBlankRows: blank,
                                                    lastContentRow: lastContent)
