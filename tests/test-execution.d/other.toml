@@ -49,7 +49,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
 
 [[test]]
 path = "tests/test_agent_instructions.py"
@@ -917,6 +918,10 @@ path = "tests/test_loop_initial_lease.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_mac_fallback_row.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_mac_live_delivery.py"
 lane = "linux-guard"
 
@@ -944,6 +949,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). No step runs
 
 [[test]]
 path = "tests/test_macos_cross_builds_have_go.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_macos_cross_parity_route.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1094,6 +1103,10 @@ path = "tests/test_no_phone_only_refusals.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_no_pin_file_under_github.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_node_product_cache.py"
 lane = "linux-guard"
 
@@ -1111,7 +1124,8 @@ lane = "macos-cli-no-socket"
 
 [[test]]
 path = "tests/test_onboarding_splash_lead_in_parity.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_onboarding_splash_lead_in_parity.py"
 
 [[test]]
 path = "tests/test_one_agent_cursor.py"
@@ -1304,7 +1318,19 @@ path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rc_cut_own_commit.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_intel_dry_run_touches_no_channel.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_rc_intel_mac_support.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_no_same_sha_owner.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1574,7 +1600,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_signed_app_canary_new_page.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_signed_app_canary_new_page.py"
 
 [[test]]
 path = "tests/test_signer_admission_twin.py"
@@ -1951,6 +1978,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_workflow_inline_python_f_strings.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_workflow_launched_tag_derived_data.py"
 lane = "linux-guard"
 
 [[test]]
