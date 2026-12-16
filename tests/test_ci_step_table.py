@@ -794,6 +794,25 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
+    def test_computer_use_macos_check_routes_the_screen_helper_sources(self) -> None:
+        # #85807 broke cmux-computer-use's macOS compile with no check reading it; the nightly shipped without
+        # its Screen Sharing helper. The landing head now checks the crate for aarch64-apple-darwin.
+        table = ci_steps.load()
+        name = "computer-use-macos-check"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo check --locked -p cmux-computer-use --lib --target aarch64-apple-darwin", step.run)
+        for path in ("cmux-tui/crates/cmux-computer-use/src/platform/macos/actions/hand_back.rs",
+                     "cmux-tui/crates/cmux-computer-use/src/platform/macos/mod.rs",
+                     "cmux-tui/crates/cmux-computer-use/Cargo.toml",
+                     "cmux-tui/Cargo.lock", "ci/steps.d/computer-use-macos-check.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_a_landing_head_runs_only_the_nightly_steps_it_routes(self) -> None:
         start, why, (jobs, only) = self.landing(["cmux-tui/Cargo.lock", "web/app/page.tsx"])
         self.assertIn("pr-pipeline.yml", start)
