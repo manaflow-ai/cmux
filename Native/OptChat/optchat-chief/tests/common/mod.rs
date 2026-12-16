@@ -755,7 +755,7 @@ pub fn acpx_catalog() -> Value {
     let acp = "/Users/lawrence/.local/share/cmux-acp/current/bin/claude-acp";
     json!({"harnesses": {
         "claude": {"argv": [acp], "fallback": "claude-sr", "description": "imported from ~/.acpx", "family": "claude"},
-        "claude-sr": {"argv": [acp], "env": {"ANTHROPIC_BASE_URL": "http://cmux-lawrences-mac-mini.tail1234.ts.net:31415"}, "description": "Claude through the subrouter server http://cmux-lawrences-mac-mini.tail1234.ts.net:31415", "family": "claude"},
+        "claude-sr": {"argv": [acp], "env": {"ANTHROPIC_BASE_URL": "http://example-host.tail1234.ts.net:31415"}, "description": "Claude through the subrouter server http://example-host.tail1234.ts.net:31415", "family": "claude"},
         "codex": {"argv": ["/Users/lawrence/.local/share/cmux-acp/current/bin/codex-acp"], "description": "imported from ~/.acpx", "family": "codex"},
     }, "defaultHarness": "claude"})
 }

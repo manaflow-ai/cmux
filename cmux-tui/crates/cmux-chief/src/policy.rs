@@ -57,7 +57,7 @@ pub mod harness {
     /// `ANTHROPIC_BASE_URL` is the subrouter route too).
     pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
         "http://cmux-lawrences-mac-mini:31415",
-        "http://cmux-lawrences-mac-mini.tail1234.ts.net:31415",
+        "http://example-host.tail1234.ts.net:31415",
         "http://100.64.0.246:31415",
     ];
 

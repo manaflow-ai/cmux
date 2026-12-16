@@ -24,7 +24,7 @@ import { entryPaneSize, fitScale } from "../window";
 import metrics from "virtual:cmux-gallery/metrics";
 
 /** Published matrix runs (scripts/gallery-matrix publishRun): the strips the captions link to. */
-const MATRIX_URL = "https://cmux-lawrences-mac-mini.tail1234.ts.net:18796/matrix";
+const MATRIX_URL = "https://example-host.tail1234.ts.net:18796/matrix";
 
 /** Pause between two synced steps, at 1x, so each step's end state reads before the next. */
 const STEP_HOLD_MS = 450;
