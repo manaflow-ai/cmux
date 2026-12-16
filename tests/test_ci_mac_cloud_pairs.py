@@ -31,12 +31,14 @@ def channel_file(commit: str) -> bytes:
 
 
 class Plan(unittest.TestCase):
-    def run_main(self, builds, channel=channel_file(CHANNEL), published=lambda commit, name: True):
+    def run_main(self, builds, channel=channel_file(CHANNEL), published=lambda commit, name: True, raises=None):
         """main() with the feeds, channel and downloads faked; every cell that can run passes."""
         ran = []
 
         def fake_run(cell, work, index):
             ran.append((cell.direction, cell.client.label, cell.server.label))
+            if raises:
+                raise raises
             if not cell.client.problem and not cell.server.problem:
                 cell.ok, cell.link_ms, cell.remote_build = True, 5, "x"
             else:
@@ -112,6 +114,47 @@ class Plan(unittest.TestCase):
                                           published=lambda commit, name: commit != HEAD)
         self.assertEqual(rc, 1)
         self.assertFalse(any(cell["ok"] for cell in receipt["cells"]))
+
+
+    def test_a_pair_the_runner_breaks_on_is_red_with_no_result_not_a_lost_verdict(self):
+        # 2026-12-16, the first live run (cmux-ci job 02fc8e1a): one cell's TypeError ended the runner with no
+        # verdict at all. Now that cell is red as "has no result" (the point step warns) and the rest still run.
+        rc, ran, out, receipt = self.run_main({"N": [(2, NIGHTLY)]}, raises=TypeError("boom"))
+        self.assertEqual((rc, len(ran)), (1, 2))
+        self.assertEqual(out.splitlines()[0], f"commit {HEAD} rc 1")
+        self.assertTrue(all(" has no result: " in cell["reason"] and "TypeError: boom" in cell["reason"]
+                            for cell in receipt["cells"]))
+
+
+class DaemonReady(unittest.TestCase):
+    """The ready line read from a real child process: nothing faked between the pipe and wait_ready."""
+
+    def daemon(self, tmp: str, body: str) -> pairs.Daemon:
+        script = Path(tmp) / "acpmux"
+        script.write_text("#!/bin/sh\n" + body)
+        script.chmod(0o755)
+        return pairs.Daemon(str(script), str(Path(tmp) / "home"), listen=True, token="t")
+
+    def test_a_ready_line_after_a_pause_and_a_log_line_is_read(self):
+        # 2026-12-16: a non-blocking text pipe raised TypeError on Linux when the daemon had printed nothing yet.
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon = self.daemon(tmp, 'sleep 0.3; echo "WARN starting"; sleep 0.2;'
+                                      ' echo \'{"ready":true,"listen":"127.0.0.1:4"}\'; sleep 30\n')
+            try:
+                self.assertIsNone(daemon.wait_ready())
+                self.assertEqual(daemon.ready["listen"], "127.0.0.1:4")
+            finally:
+                daemon.stop()
+
+    def test_a_daemon_that_exits_before_ready_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon = self.daemon(tmp, 'echo "bad flag" >&2; exit 3\n')
+            try:
+                problem = daemon.wait_ready()
+            finally:
+                daemon.stop()
+            self.assertIn("exited 3 before ready", problem or "")
+            self.assertIn("bad flag", problem or "")
 
 
 class PeerState(unittest.TestCase):
