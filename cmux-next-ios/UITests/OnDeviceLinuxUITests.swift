@@ -112,12 +112,17 @@ final class OnDeviceLinuxUITests: XCTestCase {
         }
     }
 
-    /// Taps a tab's chip near its leading edge (the strip's New Tab button overlaps a chip's trailing part).
+    /// Taps a tab's chip where it shows (a narrow strip clips chips, and its New Tab button overlaps one).
     @MainActor
     private func openTab(_ app: XCUIApplication, _ id: String) {
         let chip = app.buttons["tabs.strip.chip.\(id)"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "the \(id) tab's chip\n\(app.debugDescription)")
-        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        // The middle of the chip's visible part: inside the strip, and before the New Tab button.
+        var visible = chip.frame.intersection(app.descendants(matching: .any)["tabs.strip"].frame)
+        let newTab = app.buttons["tabs.strip.new"]
+        if newTab.exists, newTab.frame.minX > visible.minX { visible.size.width = min(visible.width, newTab.frame.minX - visible.minX) }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: visible.midX, dy: visible.midY)).tap()
     }
 
     /// Types into the agent chat's composer (its field, or the collapsed capsule that opens it) and sends.
