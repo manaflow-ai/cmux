@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49787208644",
+  "recorded_at": "2026-12-16T12:00:04Z",
+  "reason": "cmux-tui f8f67b1b4db9 changes the image's cmux-tui (pinned d3e66a032257)",
+  "dry_run": false,
+  "cmux_tui": "f8f67b1b4db9056cf51e4e95446549844f9e5401",
+  "fixes": [
+    {
+      "sha": "9874eacf46bceb2bed59bb89de5623abf102bbb5",
+      "mergedAt": "2026-12-16T11:13:49Z",
+      "subject": "screen-share-vs: keep the host's stderr when a trial gets no report (#85498)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T12:00:04Z",
+    "snapshot_id": "sh-8fdf3c2328fb482688c29bfaca289aaa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49787208644): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "448e06caf31ac1630f87813467134aeddad7f907",
+    "image": "cloud-native-auto-f8f67b1b-49787208644-1",
+    "revision": "ci-49787208644-1",
+    "at": "2026-12-16T12:00:04Z"
+  },
+  "rolled_back": false
+}
