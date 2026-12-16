@@ -250,27 +250,9 @@ impl Drop for KeptWorktree {
 
 pub(super) use super::subsession_guard::refusal as refused;
 
-/// A short name from the request or the prompt: lowercase words joined by
-/// dashes, at most [`MAX_SHORT_NAME`] characters.
-fn short_name_of(requested: Option<&str>, prompt: &str) -> String {
-    let source = requested.filter(|n| !n.trim().is_empty()).unwrap_or(prompt);
-    let mut out = String::new();
-    for word in source.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
-        let word = word.to_lowercase();
-        let next = if out.is_empty() { word } else { format!("{out}-{word}") };
-        if next.chars().count() > MAX_SHORT_NAME {
-            if out.is_empty() {
-                out = next.chars().take(MAX_SHORT_NAME).collect();
-            }
-            break;
-        }
-        out = next;
-        if requested.is_none() && out.split('-').count() >= 4 {
-            break;
-        }
-    }
-    if out.is_empty() { "task".to_owned() } else { out }
-}
+#[path = "subsession_inherit.rs"]
+mod inherit;
+use inherit::short_name_of;
 
 impl Hub {
     /// The link that makes a chat the person started for `parent`'s
@@ -653,13 +635,16 @@ impl Hub {
                 .await?;
             return self.started_reply(parent, pm, fork, &req, &cwd, short, depth, None).await;
         }
+        let model =
+            inherit::inherited_subsession_model(pm, req.harness.as_deref(), req.model.as_deref());
+        let route = self.inherited_subsession_route(pm, &harness).await;
         let request = NewRequest {
             harness: Some(harness),
             name: Some(name),
             cwd: Some(cwd.to_path_buf()),
             checked_cwd: Some(cwd.clone()),
             policy,
-            model: req.model.clone(),
+            model,
             effort: req.effort.clone(),
             remote: pm.remote_origin,
             vm_boundary: pm.vm_boundary,
@@ -667,6 +652,7 @@ impl Hub {
             // Same family: the parent's mode, set below. Another family: the
             // person's default start mode only under a full-access parent.
             keep_harness_mode: true,
+            route,
             subsession: Some(link),
             created_by: Some(super::created_by::agent(&parent.id, pm)),
             lineage: Some(lineage),
