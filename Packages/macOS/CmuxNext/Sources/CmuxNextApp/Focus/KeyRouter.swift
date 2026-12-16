@@ -142,6 +142,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
                 if candidate.tier == .content { return .deliver }
             }
             if Self.allows(candidate.tier, id: candidate.id, focus: focus) {
+                if Self.helperPaneTakes(candidate, focus: focus, facts: facts) { return .deliver }
                 return Self.offersToPage(candidate, event: event, focus: focus, facts: facts) ? .offerToPage(candidate) : .run(candidate)
             }
         }
