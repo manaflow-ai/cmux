@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8";
+pub const ir_sha256 = "04b7124c25e508bb149df8fb0188452ad3c1d58fb44f9a9345a2df5f230a67ad";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4133,6 +4133,25 @@ pub fn addTabsToTabGroup(client: anytype, request: AddTabsToTabGroupRequest) !wi
             .authority = "control",
             .since = 12,
             .capability = "tab-groups-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiDescribeRequest = struct {
+    method: []const u8,
+};
+
+pub const ApiDescribeResult = JsonValue;
+
+pub fn apiDescribe(client: anytype, request: ApiDescribeRequest) !wire.Decoded(ApiDescribeResult) {
+    return client.callTyped(
+        ApiDescribeResult,
+        .{
+            .name = "api-describe",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
         },
         request,
     );
@@ -13579,11 +13598,12 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 321;
+pub const command_count: usize = 322;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
     .{ .name = "add-tabs-to-tab-group", .authority = "control", .since = 12, .capability = "tab-groups-v1", .stream = null },
+    .{ .name = "api-describe", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
     .{ .name = "api-list", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
     .{ .name = "api-llms", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
     .{ .name = "apply-layout", .authority = "control", .since = 6, .capability = null, .stream = null },

@@ -6,6 +6,8 @@
 
 #[path = "api_list.rs"]
 pub(super) mod api_list;
+#[path = "api_describe.rs"]
+pub(super) mod api_describe;
 #[path = "describe_api.rs"]
 pub(super) mod describe_api;
 

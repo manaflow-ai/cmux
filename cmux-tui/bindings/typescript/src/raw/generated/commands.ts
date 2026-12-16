@@ -49,6 +49,13 @@ export interface AddTabsToTabGroupRequest extends CmuxRequestBase {
 export type AddTabsToTabGroupResult = T.TabGroupOutcome;
 
 /** Protocol v12; authority: control. */
+export interface ApiDescribeRequest extends CmuxRequestBase {
+  cmd: "api-describe";
+  "method": string;
+}
+export type ApiDescribeResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface ApiListRequest extends CmuxRequestBase {
   cmd: "api-list";
 }
@@ -3262,6 +3269,7 @@ export type CmuxRequest =
   | AckTabNotificationsRequest
   | AddScreensToScreenGroupRequest
   | AddTabsToTabGroupRequest
+  | ApiDescribeRequest
   | ApiListRequest
   | ApiLlmsRequest
   | ApplyLayoutRequest
@@ -3605,6 +3613,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "tab-groups-v1";
+    stream: null;
+  };
+  "api-describe": {
+    request: ApiDescribeRequest;
+    result: ApiDescribeResult;
+    authority: "control";
+    since: 12;
+    capability: "api-describe-v1";
     stream: null;
   };
   "api-list": {

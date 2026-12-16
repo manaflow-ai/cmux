@@ -21,6 +21,9 @@ class GeneratedClientMixin:
     def add_tabs_to_tab_group(self, group: str, surfaces: List[TabRef], *, transaction: Union[str, None, MissingType] = MISSING) -> TabGroupOutcome:
         return self._invoke_command('add-tabs-to-tab-group', AddTabsToTabGroupRequest(group=group, surfaces=surfaces, transaction=transaction))
 
+    def api_describe(self, method: str) -> JsonValue:
+        return self._invoke_command('api-describe', ApiDescribeRequest(method=method))
+
     def api_list(self) -> JsonValue:
         return self._invoke_command('api-list', ApiListRequest())
 
@@ -979,6 +982,7 @@ class GeneratedClientMixin:
 GeneratedClientMixin.ack_tab_notifications.__cmux_command__ = COMMANDS['ack-tab-notifications']
 GeneratedClientMixin.add_screens_to_screen_group.__cmux_command__ = COMMANDS['add-screens-to-screen-group']
 GeneratedClientMixin.add_tabs_to_tab_group.__cmux_command__ = COMMANDS['add-tabs-to-tab-group']
+GeneratedClientMixin.api_describe.__cmux_command__ = COMMANDS['api-describe']
 GeneratedClientMixin.api_list.__cmux_command__ = COMMANDS['api-list']
 GeneratedClientMixin.api_llms.__cmux_command__ = COMMANDS['api-llms']
 GeneratedClientMixin.apply_layout.__cmux_command__ = COMMANDS['apply-layout']
