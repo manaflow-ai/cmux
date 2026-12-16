@@ -6,7 +6,20 @@ use crate::session_env::inference;
 use crate::transfer_preflight::{
     DURABLE_TRANSFER_SCHEMA, INFERENCE_TRANSFER_SCHEMA, TRANSFER_SCHEMA,
 };
+use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
+
+/// The Cloud guard strips sessionEnv. Keep the validated choice outside that map so
+/// the receiver can compare the frozen session with the manifest after scrubbing.
+pub(in crate::hub) fn frozen_session(meta: &SessionMeta) -> anyhow::Result<Vec<u8>> {
+    let Some(mode) = inference::stored(&meta.session_env) else {
+        return Ok(serde_json::to_vec_pretty(meta)?);
+    };
+    inference::for_transfer(&meta.session_env, &meta.harness)?;
+    let mut carried = serde_json::to_value(meta)?;
+    carried.set(inference::FIELD, Value::String(mode.to_owned()));
+    Ok(serde_json::to_vec_pretty(&carried)?)
+}
 
 pub(super) fn manifest_mode(manifest: &Value) -> Result<Option<&str>, RpcError> {
     let mode = inference::requested(manifest.get("session"))?;

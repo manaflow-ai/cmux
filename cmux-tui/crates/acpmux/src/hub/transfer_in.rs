@@ -39,6 +39,7 @@ mod env_ask;
 mod harness_family_tests;
 #[path = "transfer_inference.rs"]
 mod inference;
+pub(super) use inference::frozen_session;
 /// A chat new here stays marked until its receipt; a start removes one whose move was cut.
 #[path = "transfer_move_in.rs"]
 mod move_in;

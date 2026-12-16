@@ -20,7 +20,6 @@ use crate::session_env::inference;
 use crate::transfer_preflight::{INFERENCE_TRANSFER_SCHEMA, TRANSFER_SCHEMA};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
 
 /// The most records a copy keeps, and so the most this asks for (`peer_snapshot::SESSION_EVENTS`).

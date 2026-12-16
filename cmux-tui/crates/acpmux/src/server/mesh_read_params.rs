@@ -62,8 +62,7 @@ pub(super) fn body_checked(m: &str, params: &Value) -> Result<String, RpcError> 
     // inference route metadata. Older receivers reject unknown envelope versions
     // before projecting the params, so they cannot silently fall back to their
     // default route.
-    let version =
-        (m == method::SESSION_SET_MODEL && picked.get("_meta").is_some()).then_some(2).unwrap_or(1);
+    let version = if picked.contains_key("_meta") { 2 } else { 1 };
     Ok(json!({"version": version, "method": m, "params": picked, "parts": true}).to_string())
 }
 
@@ -75,20 +74,12 @@ pub(super) fn validate_version(version: u64, m: &str, params: &Value) -> Result<
     } else {
         None
     };
-    if version == 1 {
-        if m == method::SESSION_SET_MODEL && mode.is_some() {
-            return Err("inference metadata requires read body version 2".into());
+    match (version, m, mode) {
+        (1, _, None) | (2, method::SESSION_SET_MODEL, Some(_)) => Ok(()),
+        (1, _, Some(_)) => Err("inference metadata requires read body version 2".into()),
+        (2, method::SESSION_SET_MODEL, None) => {
+            Err("version 2 requires an explicit inference mode".into())
         }
-        return Ok(());
+        _ => Err("unsupported read body version".into()),
     }
-    if version == 2 {
-        if m == method::SESSION_SET_MODEL {
-            if mode.is_none() {
-                return Err("version 2 requires an explicit inference mode".into());
-            }
-            return Ok(());
-        }
-        return Err("unsupported read body version".into());
-    }
-    Err("unsupported read body version".into())
 }

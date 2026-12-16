@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 /// advertised the matching ACP metadata feature in its own initialize reply.
 /// Older bridges do not understand the field and would otherwise silently use
 /// their default route.
-pub(super) fn require_cloud_mode_feature(
+pub(in crate::hub) fn require_cloud_mode_feature(
     meta: &SessionMeta,
     init: &Value,
 ) -> Result<(), crate::rpc::RpcError> {

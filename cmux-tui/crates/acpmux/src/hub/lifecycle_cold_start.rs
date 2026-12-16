@@ -440,10 +440,10 @@ impl Hub {
                 super::remote_start_bound::REMOTE_START_BOUND,
             );
         }
-        // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
-        let init = match super::acp_version::initialize(&child, self.start_params(session)).await {
+        let params = self.start_params(session);
+        let init = match super::acp_version::initialize(&child, params, &meta).await {
             Ok(v) => v,
             Err(e) => {
                 // An agent CLI that refuses to start signed out exits before it answers
@@ -464,7 +464,6 @@ impl Hub {
                 return Err(e);
             }
         };
-        super::spawn::require_cloud_mode_feature(&meta, &init)?;
         // An agent signed in by its key says so before its session (`acp_key_auth.rs`); one
         // that refuses it names the sign-in as `initialize`'s failure does.
         let family = crate::config::derive_family(&meta.harness, profile);
