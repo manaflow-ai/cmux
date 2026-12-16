@@ -865,7 +865,7 @@ class Scenario:
         default_vars = {
             "CI_CACHE_BACKEND": "r2",
             "RUNNER_POOLS": json.dumps({
-                "macos_15": "macos-15",
+                "macos_15": "mac-std",
                 "linux_32": "ubuntu-24.04",
             }),
         }

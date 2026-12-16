@@ -566,7 +566,8 @@ class RealRepoWorkflowOracleTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         payload = json.loads(buf.getvalue())
         self.assertTrue(payload["triggered"])
-        self.assertLess(payload["elapsed_ms"], 500.0)
+        budget_ms = 1000.0 if oracle._YAML_LOADER.__name__ == "CSafeLoader" else 5000.0
+        self.assertLess(payload["elapsed_ms"], budget_ms)
 
 
 if __name__ == "__main__":
