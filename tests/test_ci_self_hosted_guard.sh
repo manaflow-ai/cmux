@@ -1878,7 +1878,7 @@ check_no_self_hosted_fleet_runners() {
   # nightly slot only from their schedule) may name the slot through this exact bounded read, in those two
   # files alone. runner_label_policy.nightly_slot_reason holds the variable to glaeda-nightly-<class> labels,
   # and test_ci_fork_runner_routing keeps secrets off any job a variable can move.
-  local nightly_slot_selector="github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"
+  local nightly_slot_selector="github.event_name == 'schedule' && (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER == 'mac-nightly' || startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'mac-nightly-') || startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-')) && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"
   # The main metadata bootstrap has no preceding picker. Accept its complete
   # main-only selector in this job alone, without exempting other fleet labels
   # or allowing secrets onto the shared nightly pool. RC and forks keep their
