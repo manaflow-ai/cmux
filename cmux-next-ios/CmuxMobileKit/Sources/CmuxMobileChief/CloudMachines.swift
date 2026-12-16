@@ -29,7 +29,7 @@ public struct CloudMachine: Identifiable, Hashable, Sendable {
         public var summary: String {
             var parts: [String] = []
             if let cpu { parts.append(String(localized: "\(cpu) vCPU", bundle: .module)) }
-            if let memoryMB { parts.append(String(localized: "\(Self.gigabytes(memoryMB)) memory", bundle: .module)) }
+            if let memoryMB { parts.append(String(localized: "mobile.chief.machine.memory", defaultValue: "\(Self.gigabytes(memoryMB)) memory", bundle: .module)) }
             if let diskMB { parts.append(String(localized: "\(Self.gigabytes(diskMB)) disk", bundle: .module)) }
             return parts.joined(separator: " · ")
         }

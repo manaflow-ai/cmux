@@ -271,7 +271,7 @@ public final class NativeBrowserTabs {
                 && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
         }
         if owner && shownThere {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first.", bundle: .module))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(Int(port)). Mirror this one, or close that tab first.", bundle: .module))
         }
         return .forwarded
     }
@@ -291,7 +291,7 @@ public final class NativeBrowserTabs {
             tabPorts[key, default: []].insert(port)
             return .forwarded
         } catch .portInUse {
-            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(port), so the mirrored page has to show it.", bundle: .module))
+            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(Int(port)), so the mirrored page has to show it.", bundle: .module))
         } catch {
             return .macOnly(detail: nil)
         }

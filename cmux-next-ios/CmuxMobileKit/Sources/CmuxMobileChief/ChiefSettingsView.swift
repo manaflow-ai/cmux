@@ -155,7 +155,7 @@ public struct ChiefSettingsView: View {
             VStack(spacing: 0) {
                 ChiefAvatar(text: session.avatar, size: ChiefInfoGeometry.avatarSize)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("Avatar, \(session.avatar)", bundle: .module))
+                    .accessibilityLabel(Text(String(localized: "mobile.chief.avatarNamed", defaultValue: "Avatar, \(session.avatar)", bundle: .module)))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityIdentifier("chief.settings.avatarImage")
                     .padding(.bottom, ChiefInfoGeometry.titleTopFromAvatar - ChiefInfoGeometry.avatarSize)
@@ -488,7 +488,7 @@ public struct ChiefSettingsView: View {
     }
 
     static func defaultLabel(_ current: String?) -> String {
-        current.map { String(localized: "Default (\($0))", bundle: .module) } ?? String(localized: "Default", bundle: .module)
+        current.map { String(localized: "mobile.chief.model.defaultNamed", defaultValue: "Default (\($0))", bundle: .module) } ?? String(localized: "Default", bundle: .module)
     }
 
     /// The model picker's default item names what it resolves to (F1):
