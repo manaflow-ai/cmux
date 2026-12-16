@@ -123,8 +123,14 @@ async function render(row: AcpmuxRow, promptImage: (id: string) => Promise<strin
       </PresentationContext.Provider>,
     );
   });
-  for (let tries = 0; tries < 20; tries++) await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
   return container;
+}
+
+// Yields to React and the timers until done() holds or ms of wall clock pass: a wait for a state,
+// not a fixed sleep (check-fixed-waits.ts).
+async function until(done: () => boolean, ms: number) {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
 test("a restored message's .mov tile draws its poster frame, not an empty tile", async () => {
@@ -135,6 +141,7 @@ test("a restored message's .mov tile draws its poster frame, not an empty tile",
     asked.push(id);
     return JPEG;
   });
+  await until(() => container.querySelector(".cv-user__video img.cv-user__image") !== null, 5_000);
   const tile = container.querySelector(".cv-user__video");
   expect(tile).not.toBeNull();
   expect(tile!.querySelector(".cv-user__image-placeholder")).toBeNull();
@@ -153,15 +160,20 @@ test("a poster whose read fails while the chat reconnects is read again, never l
   try {
     setChipHost(() => Promise.reject(new Error("refused")));
     let connected = false;
+    let reads = 0;
     const container = await render(restoredRow(), async () => {
+      reads++;
       if (!connected) throw new Error("no_session");
       return JPEG;
     });
+    // The first read and its one retry (attachmentRetry.delaysMs = [1]) both fail: the poster is failed.
+    await until(() => reads >= 2, 5_000);
+    for (let tick = 0; tick < 5; tick++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     const tile = container.querySelector(".cv-user__video")!;
     expect(tile.querySelector("img.cv-user__image")).toBeNull();
     connected = true;
-    // Past the poster's first wait before it reads again (SentVideoTile.tsx `posterRetry`, 2 s).
-    for (let tries = 0; tries < 70; tries++) await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    // Until the poster reads again on its own (SentVideoTile.tsx `posterRetry`, first after 2 s).
+    await until(() => tile.querySelector("img.cv-user__image")?.getAttribute("src") === JPEG, 15_000);
     expect(tile.querySelector(".cv-user__image-placeholder")).toBeNull();
     expect(tile.querySelector("img.cv-user__image")?.getAttribute("src")).toBe(JPEG);
   } finally {

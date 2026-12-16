@@ -235,8 +235,8 @@ function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
 }
 
 /// The waits before a poster whose read failed is read again, in ms; the last repeats while the tile
-/// shows. Tests set shorter ones.
-export const posterRetry = { delaysMs: [2_000, 5_000, 15_000, 60_000] as readonly number[] };
+/// shows.
+const posterRetry = { delaysMs: [2_000, 5_000, 15_000, 60_000] as readonly number[] };
 
 /// The first frame: the pane's own bytes before acpmux's echo, else read by its id (imageEntries.ts).
 /// A read that failed (the pane drew the chat before its connection had a session again, a restart to
