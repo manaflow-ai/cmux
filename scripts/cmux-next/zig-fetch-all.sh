@@ -32,6 +32,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 mirror_only="${CMUX_ZIG_MIRROR_ONLY:-}"
 [[ -n "$mirror_only" ]] || { [[ "${CI:-}" == true ]] && mirror_only=1 || mirror_only=0; }
 export CMUX_ZIG_MIRROR_ONLY="$mirror_only"
+cache=""
 if [[ "${CMUX_ZIG_SEED:-1}" != 0 ]]; then
   cache="${ZIG_GLOBAL_CACHE_DIR:-}"
   if [[ -z "$cache" ]]; then
@@ -39,7 +40,6 @@ if [[ "${CMUX_ZIG_SEED:-1}" != 0 ]]; then
   fi
   if [[ -n "$cache" ]]; then
     mkdir -p "$cache/p" "$cache/tmp"
-    "$root/scripts/ci/seed-zig-package-archives.sh" "$cache" "$dir" || true
   fi
 fi
 # Mirror only: Zig's HTTP client takes these proxies and nothing listens on port 9;
@@ -51,6 +51,15 @@ if [[ "$mirror_only" == 1 ]]; then
 fi
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
+  # Offline Zig cannot recover a missed download. Retry only missing archives
+  # with a shorter budget after the initial seed (release run 49545097489).
+  if [[ -n "$cache" && ( "$attempt" == 1 || "$mirror_only" == 1 ) ]]; then
+    seed_timeout="${CMUX_ZIG_SEED_TIMEOUT:-300}"
+    if ((attempt > 1)) && [[ "$seed_timeout" =~ ^[1-9][0-9]*$ ]] && ((seed_timeout > 60)); then
+      seed_timeout=60
+    fi
+    CMUX_ZIG_SEED_TIMEOUT="$seed_timeout" "$root/scripts/ci/seed-zig-package-archives.sh" "$cache" "$dir" || true
+  fi
   if (cd "$dir" && ${bound[@]+"${bound[@]}"} "${proxy[@]}" "$zig" build --fetch=all); then
     exit 0
   fi
@@ -62,6 +71,6 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
 done
 echo "error: zig build --fetch=all in $dir failed $attempts times" >&2
 if [[ "$mirror_only" == 1 ]]; then
-  echo "next: mirror only: a package above is not in scripts/ci/zig-packages.lock's mirror; run scripts/ci/zig_package_mirror.py check, and mirror it (its docstring)" >&2
+  echo "next: mirror only: check the seed download errors above and run scripts/ci/zig_package_mirror.py check for missing packages" >&2
 fi
 exit 1

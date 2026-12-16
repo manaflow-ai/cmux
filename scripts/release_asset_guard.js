@@ -2,6 +2,36 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+
+// One deadline for the entire guard. Hook Octokit requests so a throttled
+// pagination read retries that page, not the whole list of drafts or assets.
+function createReleaseReadHook({ warn, now = Date.now, sleep = delay }) {
+  const deadline = now() + 30 * 60 * 1000;
+  return async (request, options) => {
+    for (let retries = 0; ; retries++) {
+      try {
+        return await request(options);
+      } catch (error) {
+        const headers = error.response?.headers || {};
+        const exhausted = headers["x-ratelimit-remaining"] === "0";
+        const retryAfter = Number(headers["retry-after"]);
+        const throttled = error.status === 429 || (error.status === 403 && (exhausted || retryAfter > 0));
+        if (options.method !== "GET" || !throttled || retries >= 3) throw error;
+
+        const current = now();
+        const reset = exhausted ? Number(headers["x-ratelimit-reset"]) : 0;
+        const wait = Math.max(
+          retryAfter > 0 ? retryAfter * 1000 : 0,
+          reset > 0 ? reset * 1000 - current + 2000 : 0,
+        ) || 60000;
+        if (current + wait > deadline) throw error;
+        warn(`Release guard hit GitHub's rate limit; retrying this read in ${Math.ceil(wait / 1000)}s.`);
+        await sleep(wait);
+      }
+    }
+  };
+}
 
 // Assets every release has (the legacy set; releases from before the cmuxd-remote
 // notice stay complete with exactly these).
@@ -67,6 +97,7 @@ function evaluateReleaseAssetGuard({
 }
 
 module.exports = {
+  createReleaseReadHook,
   IMMUTABLE_RELEASE_ASSETS,
   REMOTE_DAEMON_NOTICE_ASSET,
   RELEASE_ASSET_GUARD_STATE,

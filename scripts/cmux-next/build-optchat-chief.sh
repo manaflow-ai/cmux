@@ -151,8 +151,23 @@ deliver() {
 for entry_dir in "${cache_dir%/*}" "$cache_dir"; do
   [[ ! -L "$entry_dir" ]] || rm -f "$entry_dir"
 done
+cache_matches_archs() {
+  [[ -x "$cache_bin" ]] || return 1
+  local actual expected
+  if command -v lipo >/dev/null 2>&1; then
+    actual="$(lipo -archs "$cache_bin" 2>/dev/null || true)"
+    expected="$(tr ' ' '\n' <<<"$archs" | sort | paste -sd' ' -)"
+    actual="$(tr ' ' '\n' <<<"$actual" | sort | paste -sd' ' -)"
+    [[ "$actual" == "$expected" ]]
+  else
+    [[ -r "$cache_bin.ref" ]] && grep -Fxq "archs=$archs" "$cache_bin.ref"
+  fi
+}
 if [[ -f "$cache_bin" && -x "$cache_bin" ]]; then
-  if [[ "${CMUX_NEXT_OPTCHAT_CHIEF_REQUIRE_IDENTITY:-0}" == 1 ]]; then
+  if ! cache_matches_archs; then
+    echo "cached optchat-chief architecture does not match requested slices ($archs); rebuilding" >&2
+    rm -rf "$cache_bin" "$cache_bin.ref"
+  elif [[ "${CMUX_NEXT_OPTCHAT_CHIEF_REQUIRE_IDENTITY:-0}" == 1 ]]; then
     ref="$cache_bin.ref"
     actual_sha=""
     [[ -L "$cache_bin" || -L "$ref" ]] || actual_sha="$(shasum -a 256 "$cache_bin" | awk '{print $1}')"

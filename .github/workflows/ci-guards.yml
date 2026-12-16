@@ -3847,6 +3847,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_zig_fetch_all.py
 
+      - name: Validate the optchat-chief cache rejects a wrong-architecture entry
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_optchat_chief_arch_cache.py
+
       - name: Validate the cmux-next guards' notices pair check
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_next_guards_notices_pair.py
