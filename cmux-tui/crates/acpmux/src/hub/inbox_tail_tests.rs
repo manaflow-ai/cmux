@@ -1,3 +1,5 @@
+#![cfg(acpmux_tests_hub)]
+
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
 // a page starts a turn.
 
@@ -34,6 +36,7 @@ fn judged(mut item: Item, folds: &page_rule::Folds, session: bool) -> Item {
     item
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn the_coordinator_list_is_the_page_rule_config_by_name_or_host_slash_name() {
     assert!(page_rule::session_names(None).is_empty());
@@ -48,6 +51,7 @@ fn the_coordinator_list_is_the_page_rule_config_by_name_or_host_slash_name() {
     assert!(!names.contains(""));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_page_is_a_sessions_block_or_question_or_the_persons_message_and_the_rest_is_held() {
     use page_rule::Verdict::*;
@@ -75,6 +79,7 @@ fn a_page_is_a_sessions_block_or_question_or_the_persons_message_and_the_rest_is
 }
 
 /// A lane's block wakes the idle coordinator after the debounce.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_lanes_block_wakes_a_coordinator() {
     let (hub, session) = hub_with_chat("coord-block");
@@ -90,6 +95,7 @@ async fn a_lanes_block_wakes_a_coordinator() {
 
 /// A status is held: no turn, only the flush timer. It goes in with the next notice (a page's),
 /// one line with its thread id.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_status_is_held_and_then_delivered_on_the_next_turn() {
     let (hub, session) = hub_with_chat("coord-status");
@@ -124,6 +130,7 @@ async fn a_status_is_held_and_then_delivered_on_the_next_turn() {
 }
 
 /// A held status wakes the chat by itself at the flush, under the 20-minute ceiling.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_held_status_wakes_the_chat_by_itself_within_twenty_minutes() {
     const { assert!(FLUSH_MS <= 20 * 60 * 1000) };
@@ -141,6 +148,7 @@ async fn a_held_status_wakes_the_chat_by_itself_within_twenty_minutes() {
 /// A program's identical FIRE folds: the first pages, repeats fold and count (and start no
 /// flush of their own), an hour after the last page it pages again, and changed text is a new
 /// page. Six hours unseen, it is forgotten.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn an_identical_program_fire_folds_and_repages_after_an_hour() {
     use page_rule::{REPAGE_MS, Verdict::*};
@@ -186,6 +194,7 @@ async fn an_identical_program_fire_folds_and_repages_after_an_hour() {
 }
 
 /// Fail open: what the rule cannot read has no verdict, and wakes as before the rule.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn an_unreadable_message_fails_open() {
     let folds = page_rule::Folds::default();
@@ -207,6 +216,7 @@ async fn an_unreadable_message_fails_open() {
 /// an FYI, both 10 minutes old, wait (a timer armed, no turn); once the result is 15 minutes old
 /// one notice brings both. Leo, 2026-11-25: "is there a timeout where it can always check again
 /// at some point".
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn an_idle_chat_is_woken_by_a_held_messages_deadline_and_not_before() {
     use crate::prompt_class::{FYI_DEADLINE_MS, RESULT_DEADLINE_MS};
@@ -248,6 +258,7 @@ async fn an_idle_chat_is_woken_by_a_held_messages_deadline_and_not_before() {
 /// The receiver sits idle on a background wait that never ends (a hung CI wait, nothing to end
 /// its turn or start one): the held result is still delivered by the timer the inbox armed for
 /// its deadline, with no review, send or turn to prompt it.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_held_result_is_delivered_at_its_deadline_while_the_receivers_wait_hangs() {
     use crate::prompt_class::RESULT_DEADLINE_MS;
@@ -288,6 +299,7 @@ fn notice_text(src: &str, level: &str, body: &str) -> String {
 
 /// One `notice-source` FIRE names eight PRs; it opened a thread per first PR it named.
 /// Same source and kind is one thread now, whichever PR leads its first line.
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_notice_of_one_source_and_kind_is_one_thread_whatever_pull_request_it_names() {
     let a = notice_text("notice-source", "FIRE", "8 open PR head(s): #9423 7ace (62 min), #10349");
@@ -308,6 +320,7 @@ fn a_notice_of_one_source_and_kind_is_one_thread_whatever_pull_request_it_names(
     assert_eq!(fold::refolded("from:lane-a/pr:7".into(), "plain words #7"), "from:lane-a/pr:7");
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_new_notice_folds_the_older_ones_of_its_thread_and_the_thread_counts_them() {
     let thread = "from:src/fire";
@@ -350,6 +363,7 @@ fn a_new_notice_folds_the_older_ones_of_its_thread_and_the_thread_counts_them() 
     assert_eq!(again.items[0].prompt_id, "n-5");
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_read_message_past_the_cutoff_goes_to_the_archive_and_a_thread_read_finds_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -383,6 +397,7 @@ fn a_read_message_past_the_cutoff_goes_to_the_archive_and_a_thread_read_finds_it
 }
 
 /// A coordinator's inbox at 10k threads: the list and one thread read stay under 200 ms.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_thread_read_at_ten_thousand_threads_takes_under_200_ms() {
     let (hub, session) = hub_with_chat("ten-k");
@@ -430,6 +445,7 @@ async fn a_thread_read_at_ten_thousand_threads_takes_under_200_ms() {
 /// A notice relayed as text (the lane-gh broker, no notice provenance) is read in Rust
 /// (`notice_read.rs`): its thread part names the detector, its severity and its title, and
 /// counts the repeats of its condition, "×2, last …" (Leo, 2026-11-25: "how can we improve this?").
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_relayed_notice_reads_as_its_detector_and_counts_its_condition() {
     let relayed = |n: &str, queued: u32| {
@@ -468,6 +484,7 @@ fn a_relayed_notice_reads_as_its_detector_and_counts_its_condition() {
 }
 
 /// A repeat of one condition folds whatever its counts say now; another condition pages.
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_notice_repeat_folds_by_its_condition() {
     use page_rule::Verdict::*;
@@ -489,6 +506,7 @@ fn a_notice_repeat_folds_by_its_condition() {
     assert_eq!(at(t0 + 120_000, &msg("Runner label stalled: trusted linux-x64, 3 queued")), Page);
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
     let min = 60 * 1000;
@@ -510,6 +528,7 @@ fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
 /// turn; a blocker, a fire notice and a message from its delegator still wake after the 2 s
 /// burst window, and a held report wakes the chat once it is [`WARM_HOLD_MS`] old. Leo,
 /// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     let burst = now_ms().saturating_sub(WAKE_DEBOUNCE_MS + 1);
@@ -567,6 +586,7 @@ async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     assert!(tried(&session), "the delegator's message wakes after the burst window");
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn only_a_result_that_is_no_next_step_holds() {
     let mut meta: SessionMeta = serde_json::from_value(json!({
@@ -600,6 +620,7 @@ fn only_a_result_that_is_no_next_step_holds() {
     assert!(!holds_wake(&meta, &report), "a chat's first work");
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn explicit_gather_fyi_preserves_off_warm_ordinary_and_urgent_handling() {
     let now = now_ms();
@@ -649,6 +670,7 @@ async fn explicit_gather_fyi_preserves_off_warm_ordinary_and_urgent_handling() {
     super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn gathered_fyi_keeps_open_deadline_after_compaction_warms_metadata() {
     super::cold_wake::KNOBS_FOR_TEST.with(|k| {
@@ -704,6 +726,7 @@ async fn gathered_fyi_keeps_open_deadline_after_compaction_warms_metadata() {
     super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn gathered_fyi_keeps_page_and_surge_holds() {
     super::cold_wake::KNOBS_FOR_TEST.with(|k| {
@@ -742,6 +765,7 @@ async fn gathered_fyi_keeps_page_and_surge_holds() {
 /// an ssh carry brought it (`notice_waited`): before, every such resend was marked waited and
 /// woke the idle chat, 124 of 252 co-owner notes a day on one lane host. An unclassed message
 /// that waited still wakes (#55196).
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     let (hub, session) = hub_with_chat("fyi-waited");
@@ -791,6 +815,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
 /// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
 /// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
 /// a program's question.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_programs_unclassed_fyi_that_waited_rides_along() {
     let (hub, session) = hub_with_chat("program-waited");
@@ -846,6 +871,7 @@ mod cold_restart;
 /// Notices refused in a row wait longer each time: 30 s, 60 s, 120 s ... up to an hour, and none
 /// waits once one went in. A lane VM, 2026-11-29: a chat whose agent could not start took
 /// a failed notice turn every 30 s, 1,066 in all.
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn notices_refused_in_a_row_back_off_to_an_hour() {
     let mut inbox = Inbox::default();
@@ -864,6 +890,7 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
 
 /// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
 /// answered: its messages wait again on the refused backoff. Any other error still answers them.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
     for (error, lost) in [
@@ -891,6 +918,7 @@ async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
 
 /// A notice whose turn is cut is held by the automatic continuation, then answered by that
 /// continuation's result rather than by the first transport error.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_notice_waits_for_its_automatic_continuation() {
     let (hub, session) = hub_with_chat("retry-notice");

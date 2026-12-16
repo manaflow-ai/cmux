@@ -82,6 +82,7 @@ pub(crate) fn email(store: &Path) -> Option<String> {
 }
 
 #[cfg(all(test, target_os = "macos", acpmux_tests_rest))]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn antigravity_private_keychain_only_login_and_disconnect() {
     let root = tempfile::tempdir().unwrap();

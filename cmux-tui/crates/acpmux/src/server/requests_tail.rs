@@ -7,10 +7,10 @@ fn refuse_full_access_policy(hub: &Hub, policy: Option<PermissionPolicy>) -> Res
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod dispatch_policy_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod admission_force_tests;
 
 /// `_acpmux/rows` (`rows/serve.rs`), off the async thread: a chat's first read folds its log.
