@@ -158,7 +158,7 @@ esac
         self.assertLess(names.index("Select Xcode"), names.index("Set up Node"))
         self.assertLess(names.index("Set up Node"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Install build deps"))
-        self.assertEqual(step["if"], "steps.checkpoint.outputs.restored != 'true' && "
+        self.assertEqual(step["if"], "(steps.checkpoint.outputs.restored != 'true' || steps.checkpoint.outputs.pending == 'app') && "
                                      "(steps.guard_release_assets.outputs.skip_all != 'true')")
         self.assertLessEqual(step["timeout-minutes"], 6)
         version = workflow["env"]["CREATE_DMG_VERSION"]
@@ -262,7 +262,7 @@ case "${0##*/}:$1" in
       echo "submitted $3" >> submissions
       case "$3" in *.zip) id=$app_id ;; *) id=$dmg_id ;; esac
       if [ "$FAULT:$id" = "transport:$app_id" ]; then echo 'NSURLErrorDomain Code=-1005 fixture-secret' >&2; exit 1; fi
-      echo "{\"id\":\"$id\",\"status\":\"In Progress\"}"
+      echo "{\"id\":\"$id\"}"
       exit 0
     fi
     echo "$2 $3" >> polls
@@ -315,6 +315,8 @@ esac
                 ("verify", "verify final DMG", 2), ("", "", 2),
             ):
                 with self.subTest(fault=fault):
+                    (root / "outputs").write_text("")
+                    (root / "signatures").write_text("")
                     (root / "polls").write_text("")
                     (root / "submissions").write_text("")
                     owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
@@ -331,9 +333,25 @@ esac
                         self.assertIn("Contents/embedded.provisionprofile", result.stderr)
                         self.assertEqual(owner_only.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
-                    self.assertFalse(list(root.glob("cmux-notary.*")))
+                    self.assertFalse([d for d in root.glob("cmux-notary.*") if d.is_dir()])
                     self.assertEqual(stale.read_text(), "unrelated")
                     self.assertNotIn("fixture-secret", result.stderr + result.stdout)
+                    outputs = dict(line.split("=", 1) for line in (root / "outputs").read_text().splitlines())
+                    if fault in {"timeout", "pending"}:
+                        kind = "DMG" if fault == "timeout" else "app"
+                        self.assertEqual(outputs["pending"], kind)
+                        env = dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT="",
+                                   APPLE_SIGNING_IDENTITY="fixture", CMUX_RELEASE_DMG_BIN=f"{tmp}/create-dmg",
+                                   RELEASE_VARIANT=variant, PENDING_KIND=kind, PENDING_ID=outputs["submission"],
+                                   PENDING_DIGEST=outputs["digest"])
+                        retry = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env,
+                                               capture_output=True, text=True, timeout=10)
+                        self.assertEqual(retry.returncode, 0, retry.stderr)
+                        self.assertEqual((root / "signatures").read_text(), "signed\n")
+                        self.assertEqual(len((root / "submissions").read_text().splitlines()), 2)
+                        self.assertIn("verified cmux-macos.dmg", retry.stdout)
+                    else:
+                        self.assertEqual(outputs, {})
                     if fault == "lost":
                         self.assertEqual((root / "polls").read_text().count("info "), 2)
                     if phase:

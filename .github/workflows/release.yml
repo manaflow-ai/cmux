@@ -717,14 +717,22 @@ jobs:
           name: &release-checkpoint-name release-sealed-${{ matrix.variant }}-${{ github.run_id }}-1
           path: &release-checkpoint-dir ${{ runner.temp }}/release-checkpoint-${{ matrix.variant }}-${{ github.run_attempt }}
 
+      - name: Download pending Apple submissions on rerun
+        if: github.run_attempt > 1 && steps.checkpoint-download.outcome != 'success' && steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
+        timeout-minutes: 8
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-pending-${{ matrix.variant }}-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/release-pending-${{ matrix.variant }}-${{ github.run_attempt }}
+
       - name: Authenticate the notarized release checkpoint
         id: checkpoint
-        if: steps.checkpoint-download.outcome == 'success' && steps.guard_release_assets.outputs.skip_all != 'true'
+        if: github.run_attempt > 1 && steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
         timeout-minutes: 10
         env: &release-checkpoint-env
           CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
           PRIMARY_VARIANT: ${{ needs.resolve-variants.outputs.primary_variant }}
-        run: node scripts/nightly/release-signed-checkpoint.cjs restore
+        run: node scripts/nightly/release-signed-checkpoint.cjs ${{ steps.checkpoint-download.outcome == 'success' && 'restore' || 'restore-pending' }}
 
       - name: Derive Sparkle public key from private key
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -778,7 +786,7 @@ jobs:
         run: node scripts/nightly/release-presign-checkpoint.cjs restore
 
       - name: Install build deps (release packaging)
-        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: (steps.checkpoint.outputs.restored != 'true' || steps.checkpoint.outputs.pending == 'app') && (steps.guard_release_assets.outputs.skip_all != 'true')
         timeout-minutes: 6
         shell: bash
         env:
@@ -1649,7 +1657,7 @@ jobs:
       # deletes the keychain right after the DMG signature, before static
       # verification of the stapled artifact.
       - name: Import signing cert for notarization
-        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: (steps.checkpoint.outputs.restored != 'true' || steps.checkpoint.outputs.pending == 'app') && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -1657,8 +1665,11 @@ jobs:
 
       - name: Notarize app
         id: notarize-release
-        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: (steps.checkpoint.outputs.restored != 'true' || steps.checkpoint.outputs.pending != '') && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
+          PENDING_KIND: ${{ steps.checkpoint.outputs.pending }}
+          PENDING_ID: ${{ steps.checkpoint.outputs.submission }}
+          PENDING_DIGEST: ${{ steps.checkpoint.outputs.digest }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -1686,7 +1697,6 @@ jobs:
             elif grep -Eq 'NSURLErrorDomain Code=-(1005|1200)([^0-9]|$)' "$NOTARY_TMP/submit.err"; then
               phase="$phase (transport error)"
             fi
-            cat "$NOTARY_TMP/submit.err" >&2
             exit "$rc"
           }
           # Detect missing packaging or ticket tools before spending an Apple wait.
@@ -1694,13 +1704,15 @@ jobs:
             phase="locate $tool"
             xcrun --find "$tool" >/dev/null
           done
-          for tool in create-dmg hdiutil spctl; do
-            phase="locate $tool"
-            command -v "$tool" >/dev/null
-          done
-          phase="check create-dmg path"
-          # Not a bare [[ ]]: macOS /bin/bash 3.2, which runs this step, does not stop -e on its failure.
-          [ "$(command -v create-dmg)" = "$CMUX_RELEASE_DMG_BIN" ] || exit 1
+          if [ "${PENDING_KIND:-}" != DMG ]; then
+            for tool in create-dmg hdiutil spctl; do
+              phase="locate $tool"
+              command -v "$tool" >/dev/null
+            done
+            phase="check create-dmg path"
+            # Not a bare [[ ]]: macOS /bin/bash 3.2, which runs this step, does not stop -e on its failure.
+            [ "$(command -v create-dmg)" = "$CMUX_RELEASE_DMG_BIN" ] || exit 1
+          fi
           APP_PATH="build-universal/Build/Products/Release/cmux.app"
           # verify-dmg-artifact.sh refuses a shipped app with an entry other users cannot read.
           # Check the source app now, before both Apple waits: run 49676786085 found a 0600
@@ -1714,6 +1726,75 @@ jobs:
             printf 'App has entries other users cannot read:\n%s\n' "$unreadable" >&2
             exit 1
           fi
+          # Reject duplicate fields, malformed IDs and conflicting verdicts.
+          parse_reply() {
+            python3 - "$2" 3<<<"$1" <<'PYTHON'
+          import json, re, sys
+          def unique(pairs):
+              if len(dict(pairs)) != len(pairs):
+                  sys.exit(1)
+              return dict(pairs)
+          with open(3) as response:
+              reply = json.load(response, object_pairs_hook=unique)
+          expected = sys.argv[1]
+          if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", reply["id"]):
+              sys.exit(1)
+          if expected:
+              if reply["id"] != expected or reply["status"] not in ("Accepted", "Invalid", "Rejected", "In Progress"):
+                  sys.exit(1)
+              print(reply["status"])
+          else:
+              if "status" in reply and reply["status"] not in ("In Progress", "Accepted", "Uploaded"):
+                  sys.exit(1)
+              print(reply["id"])
+          PYTHON
+          }
+          # Never repeat a submit after Apple has assigned an ID. Only a matching
+          # Accepted verdict can release these exact bytes for stapling.
+          submit_or_resume() {
+            local kind="$1" file="$2" digest result status rc
+            phase="$kind submission or wait"
+            digest="$(shasum -a 256 "$file" | awk '{print $1}')"
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
+            if [ "${PENDING_KIND:-}" = "$kind" ]; then
+              [ "$digest" = "$PENDING_DIGEST" ] || exit 1
+              submission="$PENDING_ID"
+            else
+              result="$(xcrun notarytool submit "$file" "${NOTARY_AUTH_ARGS[@]}" --no-wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
+              phase="parse $kind submission"
+              submission="$(parse_reply "$result" "")"
+            fi
+            [[ "$submission" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || exit 1
+            phase="$kind submission or wait"
+            rc=0
+            result="$(xcrun notarytool wait "$submission" "${NOTARY_AUTH_ARGS[@]}" --timeout 30m --output-format json 2>"$NOTARY_TMP/submit.err")" || rc=$?
+            if [ "$rc" -ne 0 ] && [ -n "$result" ]; then
+              submit_failure "$rc"
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # A lost final response is recoverable. Do not override a verdict.
+              result="$(xcrun notarytool info "$submission" "${NOTARY_AUTH_ARGS[@]}" --output-format json 2>/dev/null)" || result=""
+            fi
+            if [ "$rc" -eq 0 ] && [ -z "$result" ]; then exit 1; fi
+            status="In Progress"
+            if [ -n "$result" ]; then
+              phase="parse $kind verdict"
+              status="$(parse_reply "$result" "$submission")"
+            fi
+            phase="$kind verdict"
+            case "$status" in
+              Accepted) [ "$(shasum -a 256 "$file" | awk '{print $1}')" = "$digest" ] || exit 1 ;;
+              "In Progress")
+                if [ -z "${PENDING_KIND:-}" ] || [ "$PENDING_KIND" != "$kind" ]; then
+                  printf 'pending=%s\nsubmission=%s\ndigest=%s\n' "$kind" "$submission" "$digest" >> "$GITHUB_OUTPUT"
+                fi
+                if [ "$rc" -ne 0 ]; then phase="$kind submission or wait"; submit_failure "$rc"; fi
+                phase="$phase (In Progress)"
+                exit 1 ;;
+              Invalid|Rejected) phase="$phase ($status)"; exit 1 ;;
+              *) exit 1 ;;
+            esac
+          }
           # Only an image created by this invocation can become the signed DMG.
           phase="prepare DMG directory"
           mkdir "$NOTARY_TMP/dmg"
@@ -1722,76 +1803,57 @@ jobs:
           notary_auth_init "$NOTARY_TMP"
           ZIP_SUBMIT="cmux-notary.zip"
           DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
-          phase="archive app"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_SUBMIT"
-          phase="app submission or wait"
-          APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
-          cat "$NOTARY_TMP/submit.err" >&2
-          phase="parse app verdict"
-          APP_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$APP_SUBMIT_JSON")"
-          APP_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$APP_SUBMIT_JSON")"
-          if [ "$APP_STATUS" != "Accepted" ]; then
-            phase="app verdict"
-            case "$APP_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($APP_STATUS)" ;; esac
-            echo "App notarization failed with status: $APP_STATUS" >&2
-            xcrun notarytool log "$APP_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
-            exit 1
+          if [ "${PENDING_KIND:-}" != DMG ]; then
+            if [ "${PENDING_KIND:-}" != app ]; then
+              phase="archive app"
+              ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_SUBMIT"
+            fi
+            submit_or_resume app "$ZIP_SUBMIT"
+            phase="staple app ticket"
+            xcrun stapler staple "$APP_PATH"
+            phase="validate app ticket"
+            xcrun stapler validate "$APP_PATH"
+            phase="assess app with Gatekeeper"
+            spctl -a -vv --type execute "$APP_PATH"
+            rm -f "$ZIP_SUBMIT"
+            # create-dmg generates a styled drag-to-install DMG
+            phase="create DMG"
+            create-dmg \
+              --no-code-sign \
+              "$APP_PATH" \
+              "$NOTARY_TMP/dmg"
+            # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO), as
+            # nightly does: about a quarter smaller, and macOS 14+ mounts it.
+            CREATED_DMGS=()
+            while IFS= read -r -d '' dmg; do CREATED_DMGS+=("$dmg"); done \
+              < <(find "$NOTARY_TMP/dmg" -maxdepth 1 -type f -name 'cmux*.dmg' -print0)
+            if [ "${#CREATED_DMGS[@]}" -ne 1 ]; then
+              echo "Expected exactly one create-dmg image, found ${#CREATED_DMGS[@]}" >&2
+              exit 1
+            fi
+            CREATED_DMG="${CREATED_DMGS[0]}"
+            phase="convert DMG"
+            hdiutil convert "$CREATED_DMG" -quiet -format ULMO -ov -o "$DMG_RELEASE"
+            rm -f "$CREATED_DMG"
+            DMG_FORMAT="$(hdiutil imageinfo "$DMG_RELEASE" | awk -F': *' '/^Format:/ {print $2; exit}')"
+            if [ "$DMG_FORMAT" != "ULMO" ]; then
+              echo "Expected ULMO (LZMA) DMG after conversion, got: ${DMG_FORMAT:-unknown}" >&2
+              exit 1
+            fi
+            # The Apple waits above can pass the keychain's short idle lock.
+            phase="sign DMG"
+            ./scripts/ci/signing-keychain.sh unlock
+            ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "$DMG_RELEASE"
+            /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
+            # That was the last signature for the universal app. Delete the
+            # keychain before anything runs the stapled app.
+            phase="delete signing keychain"
+            ./scripts/ci/signing-keychain.sh delete
           fi
-          phase="staple app ticket"
-          xcrun stapler staple "$APP_PATH"
-          phase="validate app ticket"
-          xcrun stapler validate "$APP_PATH"
-          phase="assess app with Gatekeeper"
-          spctl -a -vv --type execute "$APP_PATH"
-          rm -f "$ZIP_SUBMIT"
-          # create-dmg generates a styled drag-to-install DMG
-          phase="create DMG"
-          create-dmg \
-            --no-code-sign \
-            "$APP_PATH" \
-            "$NOTARY_TMP/dmg"
-          # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO), as
-          # nightly does: about a quarter smaller, and macOS 14+ mounts it.
-          CREATED_DMGS=()
-          while IFS= read -r -d '' dmg; do CREATED_DMGS+=("$dmg"); done \
-            < <(find "$NOTARY_TMP/dmg" -maxdepth 1 -type f -name 'cmux*.dmg' -print0)
-          if [ "${#CREATED_DMGS[@]}" -ne 1 ]; then
-            echo "Expected exactly one create-dmg image, found ${#CREATED_DMGS[@]}" >&2
-            exit 1
-          fi
-          CREATED_DMG="${CREATED_DMGS[0]}"
-          phase="convert DMG"
-          hdiutil convert "$CREATED_DMG" -quiet -format ULMO -ov -o "$DMG_RELEASE"
-          rm -f "$CREATED_DMG"
-          DMG_FORMAT="$(hdiutil imageinfo "$DMG_RELEASE" | awk -F': *' '/^Format:/ {print $2; exit}')"
-          if [ "$DMG_FORMAT" != "ULMO" ]; then
-            echo "Expected ULMO (LZMA) DMG after conversion, got: ${DMG_FORMAT:-unknown}" >&2
-            exit 1
-          fi
-          # The Apple waits above can pass the keychain's short idle lock.
-          phase="sign DMG"
-          ./scripts/ci/signing-keychain.sh unlock
-          ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
-            --sign "$APPLE_SIGNING_IDENTITY" \
-            "$DMG_RELEASE"
-          /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
-          # That was the last signature for the universal app. Delete the
-          # keychain before anything runs the stapled app.
-          phase="delete signing keychain"
-          ./scripts/ci/signing-keychain.sh delete
-          phase="DMG submission or wait"
-          DMG_SUBMIT_JSON="$(xcrun notarytool submit "$DMG_RELEASE" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
-          cat "$NOTARY_TMP/submit.err" >&2
-          phase="parse DMG verdict"
-          DMG_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$DMG_SUBMIT_JSON")"
-          DMG_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$DMG_SUBMIT_JSON")"
-          if [ "$DMG_STATUS" != "Accepted" ]; then
-            phase="DMG verdict"
-            case "$DMG_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($DMG_STATUS)" ;; esac
-            echo "DMG notarization failed with status: $DMG_STATUS" >&2
-            xcrun notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
-            exit 1
-          fi
+          submit_or_resume DMG "$DMG_RELEASE"
+          DMG_SUBMIT_ID="$submission"
           phase="staple DMG ticket"
           xcrun stapler staple "$DMG_RELEASE"
           phase="validate DMG ticket"
@@ -1802,6 +1864,29 @@ jobs:
           notary_auth_forget "$NOTARY_TMP"
           phase="verify final DMG"
           ./scripts/ci/verify-dmg-artifact.sh "$DMG_RELEASE" stable --require-stapled-app
+
+      - name: Seal an interrupted Apple submission
+        id: pending-seal
+        if: failure() && steps.notarize-release.outputs.pending != '' && github.repository == 'manaflow-ai/cmux'
+        timeout-minutes: 5
+        env:
+          CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          PRIMARY_VARIANT: ${{ needs.resolve-variants.outputs.primary_variant }}
+          PENDING_KIND: ${{ steps.notarize-release.outputs.pending }}
+          PENDING_ID: ${{ steps.notarize-release.outputs.submission }}
+          PENDING_DIGEST: ${{ steps.notarize-release.outputs.digest }}
+        run: node scripts/nightly/release-signed-checkpoint.cjs save-pending
+
+      - name: Retain encrypted pending submission for failed-job reruns
+        if: failure() && steps.pending-seal.outputs.sealed == 'true'
+        timeout-minutes: 8
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-pending-${{ matrix.variant }}-${{ github.run_id }}-${{ steps.notarize-release.outputs.pending }}
+          path: ${{ runner.temp }}/release-pending-${{ matrix.variant }}-${{ github.run_attempt }}/release-pending-${{ matrix.variant }}-${{ github.run_id }}-${{ steps.notarize-release.outputs.pending }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
 
       - name: Seal the notarized release checkpoint
         id: checkpoint-seal

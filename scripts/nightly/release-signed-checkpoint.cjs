@@ -10,9 +10,16 @@ const { strict: assert } = require('node:assert');
 
 const env = process.env;
 const mode = process.argv[2];
+const pendingRoot = path.join(env.RUNNER_TEMP, 'release-pending-' + env.RELEASE_VARIANT + '-' + env.GITHUB_RUN_ATTEMPT);
+const pendingName = kind => 'release-pending-' + env.RELEASE_VARIANT + '-' + env.GITHUB_RUN_ID + '-' + kind;
+const pending = mode === 'save-pending' ? env.PENDING_KIND : mode === 'restore-pending'
+  ? ['DMG', 'app'].find(kind => fs.existsSync(path.join(pendingRoot, pendingName(kind)))) : undefined;
+if (mode === 'restore-pending' && !pending) process.exit(0);
+if (mode === 'save-pending') assert(['app', 'DMG'].includes(pending));
 const secret = env.CHECKPOINT_KEY;
 delete env.CHECKPOINT_KEY;
 if (!secret) {
+  if (pending) throw new Error('Pending submission requires the release checkpoint key');
   console.log('Release private checkpoint unavailable. Using normal build and signing.');
   process.exit(0);
 }
@@ -28,7 +35,8 @@ const dmgName = variant === 'universal' ? 'cmux-macos.dmg' : 'cmux-macos-' + var
 const appName = 'cmux.app';
 const bundleId = 'com.cmuxterm.app';
 const team = '7WLXT3NR37';
-const dir = path.join(root, 'release-checkpoint-' + variant + '-' + attempt);
+const payload = pending === 'app' ? 'cmux-notary.zip' : dmgName;
+const dir = pending ? path.join(pendingRoot, pendingName(pending)) : path.join(root, 'release-checkpoint-' + variant + '-' + attempt);
 const receiptPath = path.join(root, 'accepted-release-dmg-' + variant);
 const submission = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -45,11 +53,14 @@ assert(env.GITHUB_REF && env.GITHUB_REF.startsWith('refs/'));
 assert.equal(env.GITHUB_WORKFLOW_REF, 'manaflow-ai/cmux/.github/workflows/release.yml@' + env.GITHUB_REF);
 
 const identity = JSON.stringify({
-  schema: 'release-signed-v1',
+  schema: pending ? 'release-pending-v1' : 'release-signed-v1',
+  pending,
+  prepareSha: pending ? env.PREPARE_SHA || '' : undefined,
+  draft: pending ? env.PREPARE_DRAFT || '' : undefined,
   repo: env.GITHUB_REPOSITORY,
   job: env.GITHUB_JOB,
   run: env.GITHUB_RUN_ID,
-  attempt: 1,
+  attempt: pending ? undefined : 1,
   event: env.GITHUB_EVENT_NAME,
   ref: env.GITHUB_REF,
   workflow: env.GITHUB_SHA,
@@ -88,9 +99,9 @@ const daemonAllowed = /^cmuxd-remote-[\w.-]+$/;
 
 function validate(index) {
   assert.match(index.notary, submission);
-  assert.match(index.hashes[dmgName], /^[a-f0-9]{64}$/);
+  assert.match(index.hashes[payload], /^[a-f0-9]{64}$/);
   for (const name of Object.keys(index.hashes)) {
-    if (name === dmgName) continue;
+    if (name === payload) continue;
     assert.equal(path.dirname(name), 'remote-daemon-assets');
     assert(daemonAllowed.test(path.basename(name)));
   }
@@ -146,9 +157,10 @@ function installDir(from, target) {
 }
 
 function save() {
-  assert.equal(attempt, 1);
-  const notary = fs.readFileSync(receiptPath, 'utf8').trim();
+  if (!pending) assert.equal(attempt, 1);
+  const notary = pending ? env.PENDING_ID : fs.readFileSync(receiptPath, 'utf8').trim();
   assert.match(notary, submission);
+  if (pending) fs.mkdirSync(pendingRoot, { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const hashes = {};
   function add(name, file) {
@@ -157,7 +169,8 @@ function save() {
     hashes[name] = sha(bytes);
     seal(name, bytes);
   }
-  add(dmgName, dmgName);
+  add(payload, payload);
+  if (pending) assert.equal(hashes[payload], env.PENDING_DIGEST);
   if (fs.existsSync('remote-daemon-assets')) {
     assert(fs.lstatSync('remote-daemon-assets').isDirectory());
     for (const file of fs.readdirSync('remote-daemon-assets').filter(f => daemonAllowed.test(f))) {
@@ -166,7 +179,7 @@ function save() {
   }
   validate({ notary, hashes });
   seal('index', Buffer.from(JSON.stringify({ notary, hashes })));
-  console.log('Sealed notarized release ' + variant + ' (' + dmgName + '), submission ' + notary + ', SHA-256 ' + hashes[dmgName]);
+  console.log('Sealed release ' + variant + ' (' + payload + '), submission ' + notary + ', SHA-256 ' + hashes[payload]);
   fs.appendFileSync(env.GITHUB_OUTPUT, 'sealed=true\n');
 }
 
@@ -194,19 +207,23 @@ function restore() {
   const mount = path.join(stage, 'volume');
   const app = path.join(stage, appName);
   const requirement = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "' + team + '"';
-  native('codesign', '--verify', '--strict', '-R', '=' + requirement, dmg);
-  native('xcrun', 'stapler', 'validate', dmg);
-  fs.mkdirSync(mount);
-  native('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg);
-  try {
-    const original = path.join(mount, appName);
-    assert(fs.lstatSync(original).isDirectory());
-    native('ditto', original, app);
-  } finally {
-    native('hdiutil', 'detach', mount);
+  if (pending === 'app') {
+    native('ditto', '-x', '-k', path.join(stage, payload), stage);
+  } else {
+    native('codesign', '--verify', '--strict', '-R', '=' + requirement, dmg);
+    if (!pending) native('xcrun', 'stapler', 'validate', dmg);
+    fs.mkdirSync(mount);
+    native('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg);
+    try {
+      const original = path.join(mount, appName);
+      assert(fs.lstatSync(original).isDirectory());
+      native('ditto', original, app);
+    } finally {
+      native('hdiutil', 'detach', mount);
+    }
   }
   native('codesign', '--verify', '--deep', '--strict', '-R', '=' + requirement, app);
-  native('xcrun', 'stapler', 'validate', app);
+  if (pending !== 'app') native('xcrun', 'stapler', 'validate', app);
   const info = path.join(app, 'Contents/Info.plist');
   const read = k => native('plutil', '-extract', k, 'raw', '-o', '-', info);
   assert.equal(read('CFBundleIdentifier'), bundleId);
@@ -219,11 +236,14 @@ function restore() {
   if (fs.existsSync(daemonFrom)) {
     installDir(daemonFrom, 'remote-daemon-assets');
   }
-  fs.copyFileSync(dmg, dmgName, fs.constants.COPYFILE_EXCL);
+  fs.copyFileSync(path.join(stage, payload), payload, fs.constants.COPYFILE_EXCL);
+  if (pending) {
+    fs.appendFileSync(env.GITHUB_OUTPUT, `pending=${pending}\nsubmission=${index.notary}\ndigest=${index.hashes[payload]}\n`);
+  }
   fs.appendFileSync(env.GITHUB_OUTPUT, 'restored=true\n');
-  console.log('Restored notarized release ' + variant + ' (' + dmgName + '), submission ' + index.notary + ', SHA-256 ' + index.hashes[dmgName]);
+  console.log('Restored release ' + variant + ' (' + payload + '), submission ' + index.notary + ', SHA-256 ' + index.hashes[payload]);
 }
 
-if (mode === 'save') save();
-else if (mode === 'restore') restore();
+if (mode === 'save' || mode === 'save-pending') save();
+else if (mode === 'restore' || mode === 'restore-pending') restore();
 else throw new Error('Expected save or restore');
