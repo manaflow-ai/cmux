@@ -247,6 +247,9 @@ def sample_context(document: dict, rng: random.Random, variables: list[str]) -> 
         context["github.event.workflow_run.conclusion"] = rng.choice(("success", "failure", "cancelled"))
         context["github.event.workflow_run.head_repository.full_name"] = rng.choice(
             ("manaflow-ai/cmux", "someone/cmux"))
+        context["github.event.workflow_run.event"] = rng.choice(("push", "schedule", "workflow_dispatch"))
+        context["github.event.workflow_run.head_branch"] = rng.choice(("main", "nightly-next", "rc/1.2"))
+        context["github.event.workflow_run.run_attempt"] = rng.choice((1, 1, 2))
     if event == "workflow_dispatch":
         for name, spec in ((events["workflow_dispatch"] or {}).get("inputs") or {}).items():
             kind = (spec or {}).get("type", "string")

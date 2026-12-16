@@ -1516,7 +1516,10 @@ for key, entry in declared.items():
                         + [f"{k} {v}" for field in ("with", "env") for k, v in (step.get(field) or {}).items()])
         if WORK.search(text):
             fail(f"{key}: it builds, signs, notarizes, publishes or releases ({WORK.search(text).group(0)})")
-    exact = [line for line in source.splitlines() if line.strip().startswith("runs-on:") and runs_on in line]
+    # Compare each runs-on line's value, not a substring: another job's fork branch ('ubuntu-24.04' in
+    # `${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ... }}`) also contains the label.
+    exact = [line for line in source.splitlines()
+             if line.strip().startswith("runs-on:") and line.strip()[len("runs-on:"):].strip() == runs_on.strip()]
     if len(exact) != 1:
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
@@ -1875,7 +1878,7 @@ check_no_self_hosted_fleet_runners() {
   # nightly slot only from their schedule) may name the slot through this exact bounded read, in those two
   # files alone. runner_label_policy.nightly_slot_reason holds the variable to glaeda-nightly-<class> labels,
   # and test_ci_fork_runner_routing keeps secrets off any job a variable can move.
-  local nightly_slot_selector="github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"
+  local nightly_slot_selector="github.event_name == 'schedule' && (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER == 'mac-nightly' || startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'mac-nightly-') || startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-')) && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"
   # The main metadata bootstrap has no preceding picker. Accept its complete
   # main-only selector in this job alone, without exempting other fleet labels
   # or allowing secrets onto the shared nightly pool. RC and forks keep their

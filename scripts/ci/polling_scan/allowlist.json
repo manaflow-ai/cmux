@@ -41,11 +41,6 @@
       "reason": "Not a wait: retries one workflow dispatch refused with 403/429 for the API rate limit, at most 3 attempts 15 and 30 s apart; any other error fails at once."
     },
     {
-      "path": ".github/workflows/nightly-next-rollback-drill.yml",
-      "match": "for try in 1 2 3; do",
-      "reason": "Retries a failed dispatch inside the 70-minute start job. Success exits immediately. At most three attempts and two rate-limit reset reads, with no run status to wait on through glaeda-gh. test_vendored_sync.py pins this dispatch block."
-    },
-    {
       "path": ".github/workflows/tui-publish-npm.yml",
       "match": "for _ in {1..24}; do",
       "reason": "The publisher is dispatched by the cmux-tui-release run it must validate, before that run concludes; it waits at most 120 s (24 x 5 s) for it. That run now dispatches with return_run_details and does nothing after, so it concludes within seconds. glaeda-gh does not exist in CI."

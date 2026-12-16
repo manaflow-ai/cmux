@@ -583,6 +583,7 @@ SIDE_WORKFLOW_PATHS = frozenset({
     # The post-publish launch smoke's Mac job takes the side label on attempt 1.
     ".github/workflows/nightly-next-cua-signed-host.yml",  # feat-cmux-next only
     ".github/workflows/nightly-next-launch-smoke.yml",
+    ".github/workflows/rc-rosetta-smoke.yml",  # feat-cmux-next only, mac-gui on attempt 1
     # feat-cmux-next only; calls pr-pipeline.yml, whose ios job takes the ios-runner pool picker's output.
     ".github/workflows/pr-router.yml",
     ".github/workflows/ios-fast-verdict-dispatch.yml",  # same call as pr-router.yml (feat-cmux-next only)
@@ -3411,6 +3412,26 @@ STALL_RECHECK_SECONDS = 5 * 60
 FAILOVER_LOOK_SECONDS = 2 * 60
 
 
+def recheck_wait(client: GitHub, target: Target, *, now: Callable[[], dt.datetime],
+                 sleep: Callable[[float], None], log: Callable[[str], None],
+                 seen: Mapping[Any, dt.datetime]) -> str:
+    """Sleep STALL_RECHECK_SECONDS of a stall hold, but offer a pull request run the open-head failover every
+    FAILOVER_LOOK_SECONDS meanwhile: returns its reason as soon as it holds, else "". A whole-interval sleep left a
+    job on a dead owned label (nothing started for UNSTARTED_STALL_SECONDS) blind to the failover, whose label runs
+    nothing so a Blacksmith reading, itself stale, is no reason to wait: run 49654832565 (PR #84777, 2026-12-15)
+    waited 6 min on mac-light and 27 min on mac-std in such sleeps, though Blacksmith started its re-run in 22 s."""
+    end = now() + dt.timedelta(seconds=STALL_RECHECK_SECONDS)
+    while True:
+        left = (end - now()).total_seconds()
+        if left <= 0:
+            return ""
+        sleep(min(float(FAILOVER_LOOK_SECONDS), left))
+        if target.pr_number:
+            found = open_head_failover(client, target, now=now, sleep=sleep, log=log, first_seen=seen)
+            if found:
+                return found.why
+
+
 def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: str, *, budget_seconds: int,
                          floor_seconds: int | None, deadline: dt.datetime, now: Callable[[], dt.datetime],
                          sleep: Callable[[float], None], log: Callable[[str], None],
@@ -3482,12 +3503,20 @@ def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: s
             held = label
             log(f"held on the owned pool: {reason}, but the re-run would take {label}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         elif verdict == "stalled":
             held = f"{label} is stalled (simple_pool_picker.blacksmith_stalled())"
             log(f"held on the owned pool: {reason}, but the re-run would take {held}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         else:
             held = f"{label} has no free slot"
             log(f"held on the owned pool: {reason}, but the re-run would take {label}, which has no free slot; "
@@ -3530,7 +3559,8 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
     (bot_rerun_leaves_owned(), with `side_label` from rerun_side_label(): while vars.CI_BLACKSMITH_MACOS is off a
     cmux-next re-run takes that owned label on every attempt; a cmux-next attempt the stall scan moves instead,
     stall_scan())."""
-    if is_delivery_target(target) or not bot_rerun_leaves_owned(target.path, target.attempt, side_label=side_label):
+    if is_delivery_target(target) or not bot_rerun_leaves_owned(
+            target.path, target.attempt, side_label=side_label, sources=(job_pool(job) or "" for job in jobs)):
         return ""
     seen = first_seen or {}
     waits = [(str(job.get("name") or job.get("id")), owned_wait(job, now, seen.get(job.get("id")))) for job in jobs]
@@ -3538,7 +3568,12 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
                      for name, waited in sorted(waits) if waited >= OWNED_WAIT_BOUND_SECONDS)
 
 
-def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> bool:
+def ios_keeps_placement(path: str, sources: Iterable[str]) -> bool:
+    return path in (IOS_TEST_WORKFLOW_PATH, IOS_SCREENSHOTS_WORKFLOW_PATH) and any(
+        pr_runner_pool.ios_retry_keeps_pool(label) for label in sources)
+
+
+def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "", sources: Iterable[str] = ()) -> bool:
     """Whether a bot's re-run of failed jobs of `attempt` sends a leg queued on an owned label elsewhere.
 
     queue_janitor.py's unclaimed-leg rule cancels a run whose owned leg no runner claimed within its bound
@@ -3562,7 +3597,7 @@ def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> 
     - nightly, the UNRESCUED_WORKFLOW_PATHS and any workflow not watched here are a person's call.
     """
     following = attempt + 1
-    if path in OWNED_EVERY_ATTEMPT_PATHS:
+    if path in OWNED_EVERY_ATTEMPT_PATHS or ios_keeps_placement(path, sources):
         return False
     if path == CMUX_NEXT_WORKFLOW_PATH:
         return following > REFUSAL_RESCUE_ATTEMPT and not side_label
@@ -3737,7 +3772,7 @@ def nightly_retry_destinations(api: GitHub, target: Target, sleep: Callable[[flo
 
 # The Blacksmith label a re-run of a picker-routed workflow takes after the picker put attempt 1 on an owned pool
 # (the only placement the sweeper watches): test-ios.yml's jobs read `retry_runs_on` from its runner job, which
-# ios_runner_pool.py sets to SMALL_RUNNER for a persistent placement, whatever vars.CI_BLACKSMITH_MACOS says (a test
+# ios_runner_pool.py sets to SMALL_RUNNER unless ios_keeps_placement() rules out a move first (a test
 # keeps them equal: BotRerunRouteTests). retry_labels()
 # cannot see through a picker output (PICKED_RETRY), so without this every Blacksmith label counted: on
 # 2026-11-16 one Seed DerivedData job queued on blacksmith-12vcpu-macos-26 from 09:33Z held run 43863208774's
@@ -3825,6 +3860,8 @@ def move_verdict(api: GitHub, target: Target, *, now: dt.datetime, sleep: Callab
     """
     if repicks(target):
         return "free", ""
+    if ios_keeps_placement(target.path, sources):
+        return "deeper", "the iOS retry needs the same host runtime and would rejoin its own queue"
     reader = getattr(api, "pool_snapshot", None)
     try:
         snapshot = reader(now) if reader is not None else None

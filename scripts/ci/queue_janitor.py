@@ -268,7 +268,7 @@ from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
 from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
-from pr_runner_pool import OWNED_POOL_LEAD_LINUX  # noqa: E402
+from pr_runner_pool import OWNED_POOL_LEAD_LINUX, OWNED_SIZED_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
 from pr_runner_pool import ARTIFACT_NAME as SNAPSHOT_ARTIFACT  # noqa: E402
@@ -817,6 +817,14 @@ def owned_linux_idle(runners: Iterable[Mapping[str, Any]]) -> dict[str, dict[str
     (janitor_watchdog_roster.roster()). A roster cut short at its page cap undercounts idle runners, which errs
     toward today's queue-only rule, never toward keeping a pool on a label with no room."""
     out = {label: {"online": 0, "busy": 0, "idle": 0} for label in OWNED_POOL_LEAD_LINUX}
+    runners = list(runners)
+    for runner in runners:
+        # A sized owned label (OWNED_SIZED_LINUX) is counted once any runner carries it; a label no runner carries
+        # has no entry, which runner_pools.py reads as zero online.
+        for label in runner.get("labels") or ():
+            name = str(label.get("name") if isinstance(label, Mapping) else label)
+            if OWNED_SIZED_LINUX.fullmatch(name):
+                out.setdefault(name, {"online": 0, "busy": 0, "idle": 0})
     for runner in runners:
         if str(runner.get("status") or "").lower() != "online":
             continue
@@ -2433,7 +2441,7 @@ def classify_unclaimed(
         return LostVerdict("skip", f"{evidence}; {why}", f"attempt {attempt} is a bot's re-run, left to the "
                                                          "owned-pool rescue and the orphan pass", pr=pr)
     elif not rescue.bot_rerun_leaves_owned(str(run.get("path") or ""), attempt,
-                                           side_label=rescue.rerun_side_label(os.environ)):
+                                           side_label=rescue.rerun_side_label(os.environ), sources=(leg.pool,)):
         return LostVerdict("skip", f"{evidence}; {why}", f"a re-run of attempt {attempt} would stay on the owned "
                                                          "label; left to the owned-pool rescue", pr=pr)
     if any(job.get("status") == "completed" and job.get("conclusion") == "failure" for job in run_jobs):

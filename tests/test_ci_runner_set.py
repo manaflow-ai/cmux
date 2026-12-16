@@ -53,6 +53,8 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'cloud-vm-image-contract.yml': ('needs /var/run/docker.sock for docker build: owned host runners never get Docker, so attempt 1 asks for cmux-has-docker alone (the owned jailed one-job Docker VM, whose JIT registration carries that label alone) and a re-run a Namespace shape',
+     {'contract'}),
     'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
      {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
@@ -99,6 +101,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
+    'publish-prepared-release.yml': ('holds CMUX_RELEASE_APP_KEY on the ephemeral release VM label: the fork-routing secret rule forbids a variable-movable runner',
+     {'finalize'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'dispatch'}),
     'cmux-next-ios-kit.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -268,7 +272,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-tui-artifacts.yml': {'publish'},
     'cmux-tui-release-delivery.yml': {'delivery'},
     'contributor-welcome.yml': {'welcome'},
-    'cu-driver-eval-dispatch.yml': {'dispatch'},
     'debug-labs-keys-dispatch.yml': {'dispatch'},
     'docs-deploy-reusable.yml': {'deploy'},
     'dogfood-artifact-publish.yml': {'capture-inputs', 'capture-report', 'publish'},
@@ -291,7 +294,8 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly-next-train.yml': {'pick-train-runner'},
     'nightly-tag-permission-probe.yml': {'probe'},
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
-                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
+                    'pick-nightly-app-runner', 'publication-outcome', 'attest-nightly-remote-daemon', 'report-nightly-failure',
+                    'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
     'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
@@ -314,6 +318,12 @@ WRITTEN_OUT: dict[str, set[str]] = {
 }
 for _path, _names in WRITTEN_OUT.items():
     PINNED.setdefault(_path, (WRITTEN_OUT_WHY, set()))[1].update(_names)
+# Hosted light jobs (Leo, 2026-11-01) name their declared hosted Ubuntu label literally: tests/test_ci_self_hosted_guard.sh
+# requires runs-on to be exactly that label, and each declaration in .github/runners.json carries its own why.
+for _key, _entry in json.loads(RUNNERS.read_text(encoding="utf-8")).get("hosted_light_jobs", {}).items():
+    if not _key.startswith("$") and isinstance(_entry, dict):
+        _path, _, _job = _key.partition(":")
+        PINNED.setdefault(_path, (str(_entry.get("why", "")), set()))[1].add(_job)
 
 
 def split_top(expression: str, operator: str) -> list[str]:
@@ -465,11 +475,17 @@ class RollupJobsRideALiveLabel(unittest.TestCase):
             self.assertTrue(line.rstrip().endswith("|| vars.CI_OVERFLOW_LINUX || \x27cmux-linux\x27 }}"), (fname, job, line))
 
     def test_no_runs_on_names_a_retired_label(self):
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if line.strip().startswith("runs-on:"):
-                    with self.subTest(workflow=path.name):
-                        self.assertIsNone(RETIRED_LABELS.search(line), line)
+        # The parsed runs-on value, not the raw line: a trailing comment naming the label a job left
+        # (ci-infra-overlay.yml's fetch-public: "off cmux-lane-host-linux as feat-cmux-next's") asks for no runner.
+        for path, name, value in jobs():
+            with self.subTest(workflow=path, job=name):
+                self.assertIsNone(RETIRED_LABELS.search(json.dumps(value)), value)
+
+    def test_a_comment_naming_a_retired_label_is_no_ask(self):
+        left = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-linux' }} # off cmux-lane-host-linux\n")["runs-on"]
+        self.assertIsNone(RETIRED_LABELS.search(json.dumps(left)))
+        asks = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-lane-host-rollup' }}\n")["runs-on"]
+        self.assertIsNotNone(RETIRED_LABELS.search(json.dumps(asks)))
 
 
 if __name__ == "__main__":
