@@ -1423,8 +1423,7 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with: *build-ref-no-submodules
-      - &restore-daemon-go
-        name: Restore pinned Go for the SSH daemon assets
+      - name: Restore pinned Go for the SSH daemon assets
         if: *same-if-3
         run: bash .github/scripts/nightly/restore-daemon-go.sh || true
       - &x51
