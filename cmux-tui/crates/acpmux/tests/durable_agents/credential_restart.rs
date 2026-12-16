@@ -7,6 +7,10 @@
 
 use super::*;
 
+#[path = "kept_keyring.rs"]
+mod kept_keyring;
+use kept_keyring::keyring_keeps;
+
 const TOKEN: &str = "sk-ant-oat01-journey-45776-token";
 const NAME: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
@@ -25,19 +29,31 @@ fn claude_family_daemon(tag: &str, env: Value) -> Daemon {
     daemon
 }
 
-/// What the agent of `session` has for [`NAME`] now (`env:` in `tests/fake_agent.py`).
+/// What the agent of `session` has for [`NAME`] now: [`TOKEN`], empty when it has none, else the
+/// SHA-256 of what it has. The agent says only the digest (`env-sha256:` in
+/// `tests/fake_agent.py`): acpmux replaces its launch credential with "[redacted]" in the agent's
+/// output (`agent_host/host.rs`, `redact_launch_key`), so an `env:` echo of it reads no value.
 async fn agent_token(daemon: &Daemon, session: &str, turn: usize) -> String {
-    agent_env(daemon, session, NAME, turn).await
+    use sha2::Digest;
+    let digest = ask_env(daemon, session, "env-sha256", NAME, turn).await;
+    let token: String =
+        sha2::Sha256::digest(TOKEN.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    if digest == token { TOKEN.to_owned() } else { digest }
 }
 
 /// What the agent of `session` has for `name` now; empty when it has none.
 async fn agent_env(daemon: &Daemon, session: &str, name: &str, turn: usize) -> String {
+    ask_env(daemon, session, "env", name, turn).await
+}
+
+/// The agent's `verb: name` answer (`tests/fake_agent.py`), past its `name=`.
+async fn ask_env(daemon: &Daemon, session: &str, verb: &str, name: &str, turn: usize) -> String {
     let mut rpc = daemon.rpc().await;
     let marker = format!("{name}=");
     let before = daemon.events(session).iter().filter(|e| chunk_starts(e, &marker)).count();
     rpc.call(
         "session/prompt",
-        json!({"sessionId": session, "prompt": [{"type": "text", "text": format!("env: {name}")}]}),
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": format!("{verb}: {name}")}]}),
     )
     .await;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -268,7 +284,9 @@ async fn recovery_reusing_a_login_before_adoption_restarts_the_old_host_before_t
     let mut rpc = daemon.rpc().await;
     let before = rpc.call("agent/credentials.update", json!({"sessionId": chat})).await;
     assert_eq!(before["connection"], "claude-token");
-    assert_eq!(before["held"], false, "the old host has yet to be adopted");
+    // The old host has yet to be adopted: nothing is taken from it. Only the credential the
+    // user keyring kept for the chat is held (`restore_kept_credential`).
+    assert_eq!(before["held"], keyring_keeps(&chat), "the old host has yet to be adopted");
     let status = rpc
         .call(
             "_acpmux/agent_login/start",

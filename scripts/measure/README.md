@@ -89,6 +89,7 @@ job phases, the bundle-size bench, and tagged runtime benchmarks.
 | published-idle | `published-idle-power.sh` (pinned prepared PID, then `--import`) | Process CPU energy, wakeups and footprint including descendants; rejects incomplete windows. |
 | bundle | `bundle-size.sh` (DMG on a fleet Mac), an .app tree, or `--compare-zip URL` | Bundle size by component, against other apps. |
 | large-session | `split-spring.sh --config=bench --suite=large-session` → `scripts/cmux-next/large-session-bench.py` (exclusive fleet GUI Mac) | One build on a small session (30 workspaces) and a large one (1,500 workspaces, 200 mock Codex chats): the counted work of each scripted action (each checked against the app's topology), a new agent chat tab made off screen while chats stream (`repro`), stalls from the hang journal, idle cost, sidebar scroll frames and launch, large against small. Verdict from the counts (large at most 2x small + 16); timed rows are a trend. Never blocks: exit 0 unless `--gate`. Base against head on one Mac mini, no fleet: `scripts/cmux-next/large-session-run-here.sh BASE HEAD [--runs N]` over ssh (one run at a time per Mac; `summary.html`). |
+| make-gif-mem | `make-gif-mem.sh SECONDS` (fleet Mac, no app, no build) | Peak footprint, max RSS, wall time and size of `scripts/cmux-next/media/make-gif.swift` turning a SECONDS-long 1440x900 clip into a 50 fps, 720 px GIF (a fleet look's GIF step), with a read-back of frames, delay and loop (cmuxterm-hq#59870). |
 | launch | `launch-ready.sh` | Dock launch: bounce end, first window, main, first frame, every launch mark. |
 | launch-reboot | `launch-reboot.sh` (`--import` after-phase log) | First launch after a real reboot; bounded bundled reader CPU, wall time and RSS (`arm=preread`). |
 | launch-background | `background-ready.sh` | Show from the background (Cmd-H, windows closed to a menu bar app, quit) against a cold relaunch, and each state's idle cost. |
@@ -270,6 +271,9 @@ job phases, the bundle-size bench, and tagged runtime benchmarks.
 
 | name | what it measures | ticket / owner | last touched | status |
 |---|---|---|---|---|
+| `make-gif-mem.sh` | Peak footprint of make-gif.swift on a synthetic clip at the look's 50 fps and 720 px, plus a GIF read-back (`cmux-bench make-gif-mem`). | cmuxterm-hq#59870 | 2026-12-16 | active |
+| `make-gif-mem-clip.swift` | Swift main for make-gif-mem.sh: writes a SECONDS-long H.264 clip, every frame different. | cmuxterm-hq#59870 | 2026-12-16 | active |
+| `make-gif-mem-check.swift` | Swift main for make-gif-mem.sh: reads a GIF back (frames, delay, loop, last frame decodes). | cmuxterm-hq#59870 | 2026-12-16 | active |
 | `idle-cpu.sh` | Idle CPU and wakeups of the app, acpmux and cmux-tui after N minutes. | - | 2026-11-04 | active |
 | `ci-vm-idle.py` | Running VM-hours, idle VM-hours and list-price USD for persistent and JIT GCP CI pools from a local capture (`cmux-bench ci-vm-idle --arg input=PATH`). | GCP CI capacity | 2026-11-23 | active |
 | `mcp-fanout.sh` | MCP tool-server processes, RSS and idle CPU per kind at N open chats (Claude, Codex) on any build (`app=`). | nightly-mcp-fanout | 2026-11-17 | active |

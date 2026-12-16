@@ -1,5 +1,7 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect, useState } from "react";
+import { HARNESS_CATALOG_STORAGE_KEY } from "./catalogKey";
+import { picksOwnModel } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -23,17 +25,16 @@ export type HarnessCatalogSource = {
 /** How long a fetched catalog counts as fresh. After that, focusing the pane refetches it. */
 export const HARNESS_CATALOG_STALE_MS = 60_000;
 
+/** How long a read in flight may draw a stored failed probe as Checking…: a read that never
+ *  answers (a busy or restarting daemon) then draws the stored state again, whose Sign In or
+ *  Refresh models the person can press, never Checking… for good (Kiro, 2026-12-13). */
+export const HARNESS_CHECKING_BOUND_MS = 20_000;
+
 export function createPaneQueryClient(): QueryClient {
   // One retry: a failed request usually means the socket closed, and the pane
   // makes a new client (and so a new query key) when it reconnects.
   return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 }
-
-/// v2: entries carry `refusalConfirmed`. A v1 catalog (an older build's) cannot tell a sign-in
-/// refusal from a transient probe failure, so it is not read at all: drawing it as stored would
-/// replay a timeout's Unavailable, and as checking would hide a sign-in refusal. The first pane
-/// after the upgrade fetches, as it does after every launch (the store lasts one app session).
-const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v2";
 
 /// The last catalog the pane fetched, kept per viewer so the model picker opens with real data
 /// before acpmux answers (stale-while-revalidate: the query refetches it in the background).
@@ -57,7 +58,7 @@ export class HarnessCatalogCache {
     if (this.loaded) return this.memory;
     this.loaded = true;
     try {
-      const value = JSON.parse(this.storage()?.getItem(CATALOG_KEY) ?? "null") as {
+      const value = JSON.parse(this.storage()?.getItem(HARNESS_CATALOG_STORAGE_KEY) ?? "null") as {
         catalog?: unknown;
         at?: unknown;
       } | null;
@@ -88,7 +89,7 @@ export class HarnessCatalogCache {
       );
     this.memory = { catalog: merged, at };
     try {
-      this.storage()?.setItem(CATALOG_KEY, JSON.stringify(this.memory));
+      this.storage()?.setItem(HARNESS_CATALOG_STORAGE_KEY, JSON.stringify(this.memory));
     } catch {
       // Private windows and blocked storage keep the catalog for this page only.
     }
@@ -103,8 +104,8 @@ export class HarnessCatalogCache {
 /// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
   return catalog.map((entry) => {
-    if (!entry.probeFailed || entry.refusalConfirmed) return entry;
-    const { unavailable: _unavailable, probeFailed: _probeFailed, ...rest } = entry;
+    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) return entry;
+    const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
     return { ...rest, checking: true as const };
   });
 }
@@ -158,6 +159,19 @@ export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[
   return client.invalidateQueries({ queryKey });
 }
 
+/// An installed harness acpmux listed before its model probe answered (only its "default"
+/// placeholder, no refusal): any harness, not only Grok (Muse Code's tab read "No models yet" while
+/// acpmux already had its six models). The Chief picks its own model and never lists one.
+export function awaitsProbe(row: HarnessCatalog[number]): boolean {
+  return (
+    row.pickable !== false &&
+    !row.unavailable &&
+    !row.folder &&
+    !picksOwnModel(row.family ?? row.id) &&
+    !probedModels(row)
+  );
+}
+
 // A pane can stay focused across a model release. A normal read lets acpmux decide
 // which probes are due, without forcing every CLI to launch on every open.
 export function useRefreshOnPickerOpen(shown: boolean) {
@@ -175,9 +189,7 @@ export function useRefreshOnPickerOpen(shown: boolean) {
           predicate: (query) => {
             if (includeStale && query.isStale()) return true;
             const rows = query.state.data as HarnessCatalog | undefined;
-            return rows?.some((row) =>
-              row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row)),
-            ) ?? false;
+            return rows?.some((row) => row.checking || awaitsProbe(row)) ?? false;
           },
         },
         { cancelRefetch: false },
@@ -240,6 +252,7 @@ export function useHarnessCatalog(
   snapshotCatalog: HarnessCatalog,
   cache: HarnessCatalogCache = harnessCatalogCache,
   cwd?: string,
+  checkingBoundMs: number = HARNESS_CHECKING_BOUND_MS,
 ): HarnessCatalog {
   const query = useQuery({
     queryKey: harnessCatalogKey(source?.id ?? 0, cwd),
@@ -264,7 +277,8 @@ export function useHarnessCatalog(
   // Until this client's fetch lands, a catalog the host pushed wins over the cached one.
   else if (query.dataUpdatedAt === 0 && snapshotCatalog.length > 0) catalog = snapshotCatalog;
   else catalog = query.data ?? cached();
-  if (query.isFetching) catalog = unknownUntilFetched(catalog);
+  const checkingOutlasted = useOutlasted(query.isFetching, checkingBoundMs);
+  if (query.isFetching && !checkingOutlasted) catalog = unknownUntilFetched(catalog);
   return useMemo(
     () =>
       catalog.some((entry) => entry.folder && !profileCovers(entry.folder.folder, cwd))
@@ -298,4 +312,16 @@ export function useHarnessesListed(): boolean {
         .findAll({ queryKey: ["acpmux", "harnesses"] })
         .some((query) => query.state.status === "success" && query.state.dataUpdatedAt > 0) ?? false,
   );
+}
+
+/// Whether `active` has stayed true for `boundMs` since it last turned true; false again once it ends.
+function useOutlasted(active: boolean, boundMs: number): boolean {
+  const [outlasted, setOutlasted] = useState(false);
+  useEffect(() => {
+    setOutlasted(false);
+    if (!active) return;
+    const timer = setTimeout(() => setOutlasted(true), boundMs);
+    return () => clearTimeout(timer);
+  }, [active, boundMs]);
+  return active && outlasted;
 }

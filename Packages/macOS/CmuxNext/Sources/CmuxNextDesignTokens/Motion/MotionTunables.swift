@@ -62,10 +62,10 @@ public nonisolated enum MotionTunables {
         .pinDrag: (SpringParameters(response: 0.215, dampingFraction: 1),
                    "Home list pin drag: tiles making room, rows below the grid, a dropped tile landing."),
         // An exit ends sooner than its enter (`MotionPair`, MotionCapTests): each of these two takes
-        // 75% of the time of the motion that it undoes. 0.064 ends visibly at 75 ms (`split`, 0.085:
-        // 100 ms) and 0.15 at 177 ms (`zoom`, 0.2: 235 ms). Until 2026-11-16 a close ran on `split`
-        // and an unzoom on `zoom`.
-        .paneClose: (SpringParameters(response: 0.064, dampingFraction: 1), "A pane closing: its neighbours growing into its space, sooner than a split."),
+        // 75% of the time of the motion that it undoes. 0.049 ends visibly at 58 ms (`split`, 0.065:
+        // 77 ms; it was 0.064 against a 0.085 split until the split went to 0.065 on 2026-12-12) and
+        // 0.15 at 177 ms (`zoom`, 0.2: 235 ms). Until 2026-11-16 a close ran on `split` and an unzoom on `zoom`.
+        .paneClose: (SpringParameters(response: 0.049, dampingFraction: 1), "A pane closing: its neighbours growing into its space, sooner than a split."),
         .unzoom: (SpringParameters(response: 0.15, dampingFraction: 1), "A zoomed pane going back to its place, sooner than the zoom."),
     ]
 

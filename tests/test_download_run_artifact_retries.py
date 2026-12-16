@@ -5,12 +5,15 @@ Run 40378565252 (2026-10-26): the prepare job's parallel download got HTTP 403 (
 installation's secondary limit, no rate-limit headers) on the artifact lookup, so the job fell
 back to actions/download-artifact's single connection and spent 611 s fetching the unsigned app.
 """
+import contextlib
 import email.message
 import email.utils
+import hashlib
 import importlib.util
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 import time
 import unittest
@@ -223,6 +226,22 @@ class CallSiteTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 download.blob_url({"archive_download_url": "https://api.invalid/zip"}, "t")
 
+    def test_the_redirect_retries_transient_socket_timeout(self) -> None:
+        # Run 48783133945 attempt 5 (publish-nightly): blob_url hit TimeoutError while
+        # refreshing a signed URL and aborted the whole parallel download.
+        redirect = refused(302, Location="https://blob.invalid/archive.zip")
+        outcomes = [TimeoutError("timed out"), urllib.error.URLError("reset"), redirect]
+
+        class Opener:
+            def open(self, req, timeout):
+                item = outcomes.pop(0)
+                raise item
+
+        with mock.patch.object(download.urllib.request, "build_opener", lambda *a: Opener()):
+            self.assertEqual(download.blob_url({"archive_download_url": "https://api.invalid/zip"}, "t"),
+                             "https://blob.invalid/archive.zip")
+        self.assertEqual(self.slept, [2.0, 4.0])
+
     def test_the_lookup_and_the_redirect_share_one_deadline(self) -> None:
         def lookup_refusal():
             self.now[0] += download.RETRY_BUDGET_SECONDS  # the lookup's retries use up the budget
@@ -242,6 +261,106 @@ class CallSiteTests(unittest.TestCase):
         self.assertEqual(self.slept, [], "the redirect retried after the lookup spent the deadline")
 
 
+class RangeStallTests(unittest.TestCase):
+    def test_a_stalled_range_gives_up_in_30_seconds_not_120(self) -> None:
+        # RC run 48262788994: 32 ranges stalled 120 s each, twice; the step timed out at 10 minutes and the
+        # one-connection fallback then took 30 s. Three stalled attempts at 30 s end well inside the step timeout.
+        self.assertEqual(download.RANGE_STALL_SECONDS, 30)
+        self.assertLess(3 * download.RANGE_STALL_SECONDS + 2 + 4, 10 * 60 / 4)
+
+
+class RangeResumeTests(unittest.TestCase):
+    def test_range_attempt_budget_avoids_the_next_url_lookup_and_backoff(self) -> None:
+        artifact = {"size_in_bytes": 100}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "archive.zip")
+            for budget in (1, 2, 3):
+                slept: list[float] = []
+                with self.subTest(budget=budget), mock.patch.object(download, 'sleep', slept.append), mock.patch.object(
+                    download, "blob_url", return_value="https://example.invalid/archive",
+                ) as url, mock.patch.object(download, "fetch_range", side_effect=OSError("stalled")) as fetch:
+                    with self.assertRaisesRegex(SystemExit, f"{budget} attempt"):
+                        download.download(artifact, "token", path, 2, range_attempts=budget)
+                    self.assertEqual(url.call_count, budget)
+                    self.assertEqual(fetch.call_count, 2 * budget)
+                    self.assertEqual(slept, [2 * i for i in range(1, budget)])
+
+    def test_partial_ranges_resume_and_keep_completed_ranges(self) -> None:
+        payload = b"abcdefghijklmnop"
+        calls = []
+        redirects = []
+        case = self
+
+        @contextlib.contextmanager
+        def stream(req, *args, **kwargs):
+            lo, hi = map(int, req.get_header("Range").removeprefix("bytes=").split("-"))
+            calls.append((lo, hi))
+            interrupted = (lo, hi) == (0, 7)
+            data = payload[lo:hi + 1]
+            answer = mock.Mock(status=206, headers={"content-range": f"bytes {lo}-{hi}/{len(payload)}"})
+            if interrupted:
+                answer.read.side_effect = [data[:3], TimeoutError("stalled")]
+            else:
+                answer.read.side_effect = [data]
+            yield answer
+
+        def redirect(artifact, token):
+            redirects.append(token)
+            return "https://blob.invalid/object"
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "artifact"
+            artifact = {"size_in_bytes": len(payload), "digest": "sha256:" + hashlib.sha256(payload).hexdigest()}
+            with mock.patch.object(download, "blob_url", redirect), \
+                    mock.patch.object(download.deadline_http, "stream", stream), \
+                    mock.patch.object(download, "sleep"):
+                download.download(artifact, "token", str(path), 2)
+            download.verify(str(path), artifact)
+            case.assertEqual(path.read_bytes(), payload)
+        self.assertCountEqual(calls, [(0, 7), (8, 15), (3, 7)])
+        self.assertEqual(redirects, ["token", "token"])
+
+    def test_bad_content_range_is_rejected_before_any_write(self) -> None:
+        for headers in ({}, {"content-range": "bytes 4-7/8"}, {"content-range": "bytes 0-3/16"}):
+            with self.subTest(headers=headers), tempfile.TemporaryFile() as fd:
+                fd.write(b"sentinel")
+                fd.flush()
+                answer = mock.Mock(status=206, headers=headers)
+                with mock.patch.object(download.deadline_http, "stream", return_value=contextlib.nullcontext(answer)):
+                    with self.assertRaises(download.RangeInterrupted) as error:
+                        download.fetch_range("https://blob.invalid/object", fd.fileno(), 0, 3, 8)
+                self.assertEqual(error.exception.next_offset, 0)
+                answer.read.assert_not_called()
+                fd.seek(0)
+                self.assertEqual(fd.read(), b"sentinel")
+
+    def test_short_positional_writes_are_completed(self) -> None:
+        with tempfile.TemporaryFile() as fd:
+            answer = mock.Mock(status=206, headers={"content-range": "bytes 0-3/4"})
+            answer.read.return_value = b"abcd"
+            actual = os.pwrite
+            def partial_write(descriptor, data, offset):
+                return actual(descriptor, data[:2], offset)
+            with mock.patch.object(download.deadline_http, "stream", return_value=contextlib.nullcontext(answer)), \
+                    mock.patch.object(download.os, "pwrite", side_effect=partial_write):
+                download.fetch_range("https://blob.invalid/object", fd.fileno(), 0, 3, 4)
+            fd.seek(0)
+            self.assertEqual(fd.read(), b"abcd")
+
+    def test_overlong_body_cannot_overwrite_a_neighbor_range(self) -> None:
+        with tempfile.TemporaryFile() as fd:
+            fd.write(b"sentinel")
+            fd.flush()
+            answer = mock.Mock(status=206, headers={"content-range": "bytes 0-3/8"})
+            answer.read.return_value = b"too-long"
+            with mock.patch.object(download.deadline_http, "stream", return_value=contextlib.nullcontext(answer)):
+                with self.assertRaises(download.RangeInterrupted) as error:
+                    download.fetch_range("https://blob.invalid/object", fd.fileno(), 0, 3, 8)
+            self.assertEqual(error.exception.next_offset, 0)
+            fd.seek(0)
+            self.assertEqual(fd.read(), b"sentinel")
+
+
 class WorkflowTests(unittest.TestCase):
     def test_every_ranged_download_with_a_fallback_has_its_own_step_timeout(self) -> None:
         # A range that trickles under the stall bound could hold the step past the job's timeout; the job is then
@@ -255,6 +374,21 @@ class WorkflowTests(unittest.TestCase):
         unbounded = [f"{job}: {step.get('name')}" for job, step in steps
                      if step.get("continue-on-error") and not step.get("timeout-minutes")]
         self.assertEqual(unbounded, [])
+
+
+    def test_rc_publisher_range_miss_has_the_standard_artifact_fallback(self) -> None:
+        import yaml
+        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["publish-nightly"]
+        self.assertEqual(job["env"]["NIGHTLY_TRACK"], "${{ needs.decide.outputs.track }}")
+        steps = job["steps"]
+        index = next(i for i, step in enumerate(steps) if step.get("id") == "variants-parallel")
+        fast, fallback = steps[index:index + 2]
+        self.assertTrue(fast["continue-on-error"])
+        self.assertIn("--pattern", fast["run"])
+        self.assertEqual(fallback["if"], "steps.variants-parallel.outcome != 'success'")
+        self.assertIn("download-artifact@", fallback["uses"])
+        self.assertEqual(fallback["with"]["pattern"], fast["env"]["VARIANT_PATTERN"])
+        self.assertEqual(fallback["with"]["path"], "nightly-out")
 
 
     def test_every_dsyms_download_action_is_a_fallback_behind_the_waiting_script(self) -> None:

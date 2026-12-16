@@ -429,6 +429,10 @@ class Sim:
                         self._release(js.group)
             self._release_runner(js)
             js.state, js.result, js.end = "done", "cancelled", t
+            # Outputs were computed at simulated job start. A job which
+            # never reached completion has no modeled completed receipt.
+            # Keep outputs of previously completed jobs intact.
+            js.outputs = {}
             js.why = reason
 
     def _release_runner(self, js: JobState) -> None:
@@ -458,6 +462,23 @@ class Sim:
                 js.state, js.result, js.end = "done", "skipped", t
                 js.why = self.explain_false(run, name)
                 return True
+        # A job can supersede a running job before it obtains a runner.
+        # Evaluate only on first admission: polling a queued job must never
+        # preempt a newer holder. Workflow cancellation is handled separately.
+        if js.state == "new" and job.get("concurrency"):
+            conc = job["concurrency"]
+            if isinstance(conc, dict):
+                group = str(expr.render(conc.get("group", ""), ev))
+                cancel = expr.truthy(expr.render(conc.get("cancel-in-progress", False), ev))
+                g = self.groups.get(group) if group else None
+                if cancel and g and g["holder"]:
+                    old_run, old_js = g["holder"]
+                    if old_js is not None and old_js.state == "running":
+                        old_js.state, old_js.result, old_js.end = "done", "cancelled", t
+                        old_js.outputs = {}
+                        old_js.why = f"cancelled by {run.rid}/{name} (job group {group})"
+                        self._release_runner(old_js)
+                        self._release(group)
         waiting_for_runner = js.state == "waiting" and js.why.startswith("queued:")
         if waiting_for_runner and run.cancelled:
             js.state, js.result, js.end = "done", "cancelled", t
@@ -514,6 +535,24 @@ class Sim:
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"invalid simulation duration for job {name}: {duration}")
         js.end = t + duration
+        # A job-level deadline starts when the job acquires a runner, not
+        # when it first queues. We model whole-job duration, not individual
+        # step timestamps, so an overrun cannot claim successful outputs or
+        # execute driven step scripts whose completion is unproven.
+        if "timeout-minutes" in job:
+            raw_timeout = expr.render(job["timeout-minutes"], ev)
+            try:
+                timeout = float(raw_timeout)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}") from error
+            if isinstance(raw_timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}")
+            if duration > timeout:
+                js.end = t + timeout
+                js.result = "failure"
+                js.outputs = {}
+                js.why = f"job exceeded timeout-minutes ({timeout:g}); modeled duration {duration:g}"
+                return True
         if "result" in over and "steps" not in over:
             js.result = over["result"]
             js.outputs = self._fill(run, over.get("outputs", {}))

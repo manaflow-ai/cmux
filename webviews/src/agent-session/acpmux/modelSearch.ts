@@ -25,6 +25,24 @@ export type SearchOptions<M, E> = {
 /// A query's matches in catalog order (`rows`) and as listed (`ranked`).
 type Result<M, E> = { rows: readonly SearchRow<M, E>[]; ranked: readonly SearchRow<M, E>[] };
 
+type CachedResult = { rows: Uint32Array; ranked: Uint32Array };
+type RowSnapshot = {
+  entry: number;
+  id: string;
+  name: string;
+  harness: string;
+  words: string;
+  modes: string;
+  efforts: string;
+  fast: boolean | undefined;
+  own: boolean;
+};
+type CatalogCache = {
+  owner: ((entry: unknown) => boolean) | undefined;
+  rows: readonly RowSnapshot[];
+  results: Map<string, CachedResult>;
+};
+
 /// The answers kept for a deleted letter or an effort word typed on: a query's few last steps. The
 /// text search (engine.ts) keeps its own and narrows from them.
 const HISTORY = 32;
@@ -32,8 +50,14 @@ const HISTORY = 32;
 /// "opus-4" also finds an id that ends "4-opus" (Anthropic's older `claude-3-opus` order): the id's
 /// last two dash parts the other way round, as a field of its own.
 function reversedTail(id: string): string {
-  const parts = id.toLowerCase().split("/").at(-1)?.split("-") ?? [];
-  return parts.length >= 2 ? `${parts.at(-1)}-${parts.at(-2)}` : "";
+  const slash = id.lastIndexOf("/");
+  const start = slash + 1;
+  const lastDash = id.lastIndexOf("-");
+  if (lastDash < start) return "";
+  const prevDash = id.lastIndexOf("-", lastDash - 1);
+  const tail = id.slice(lastDash + 1).toLowerCase();
+  const prev = id.slice(prevDash < start ? start : prevDash + 1, lastDash).toLowerCase();
+  return `${tail}-${prev}`;
 }
 
 const MODEL_SEARCH: SearchConfig<SearchRow<QueryModel, unknown>> = {
@@ -43,9 +67,9 @@ const MODEL_SEARCH: SearchConfig<SearchRow<QueryModel, unknown>> = {
 };
 
 /// The last index made: the next one (a live catalog update makes every model object again) reuses
-/// its prepared fields for every model whose harness, id and name did not change.
+/// its prepared fields and query rankings when every input they read did not change.
 let lastText: SearchIndex<SearchRow<QueryModel, unknown>> | undefined;
-
+let lastCatalog: CatalogCache | undefined;
 /// The model picker's search over a catalog of any size (a router's thousands of models), through the
 /// shared list search (src/search/engine.ts): a typed key reads only what it must, typing on narrows,
 /// and a name's words match fuzzily ("snt" Sonnet, "gpt5" GPT-5, "opsu" Opus). Each harness's
@@ -62,12 +86,13 @@ let lastText: SearchIndex<SearchRow<QueryModel, unknown>> | undefined;
 export class ModelSearchIndex<M extends QueryModel, E> {
   readonly rows: readonly SearchRow<M, E>[];
   private readonly text: SearchIndex<SearchRow<M, E>>;
+  private readonly cachedResults: Map<string, CachedResult>;
   private readonly own: (entry: E) => boolean;
-  /** Generation marks for rows whose words hold the current query. */
-  private readonly heldMarks: Uint32Array;
-  private heldGeneration = 0;
   /** Whether a query's words name a harness, by harness name and words (one answer per query). */
-  private named = { words: "", byHarness: new Map<string, boolean>() };
+  private named: { ref?: readonly string[]; words: string; byHarness: Map<string, boolean> } = {
+    words: "",
+    byHarness: new Map<string, boolean>(),
+  };
   /** Recent answers by query, oldest first. */
   private history = new Map<string, Result<M, E>>();
 
@@ -79,16 +104,35 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   ) {
     this.own = options.own ?? (() => false);
     const rows: SearchRow<M, E>[] = [];
-    for (const entry of entries) {
+    const entryAtByRow: number[] = [];
+    for (let entryAt = 0; entryAt < entries.length; entryAt += 1) {
+      const entry = entries[entryAt]!;
       const harness = harnessName(entry);
       const modes = options.modes?.(entry) ?? NO_MODES;
       for (const model of models(entry)) {
         const words = options.words?.(model) ?? NO_MODES;
         rows.push({ model, entry, harness, at: rows.length, words: words.join(" "), modes });
+        entryAtByRow.push(entryAt);
       }
     }
     this.rows = rows;
-    this.heldMarks = new Uint32Array(rows.length);
+    const owner = options.own as ((entry: unknown) => boolean) | undefined;
+    const snapshots = rows.map((row, rowAt) => ({
+      entry: entryAtByRow[rowAt]!,
+      id: row.model.id,
+      name: row.model.name,
+      harness: row.harness,
+      words: row.words,
+      modes: row.modes.join("\u0000"),
+      efforts: row.model.efforts?.join("\u0000") ?? "",
+      fast: row.model.fast,
+      own: this.own(row.entry),
+    }));
+    const previousCatalog = lastCatalog;
+    const reusable =
+      previousCatalog !== undefined && previousCatalog.owner === owner && sameCatalog(previousCatalog.rows, snapshots);
+    this.cachedResults = reusable ? previousCatalog.results : new Map();
+    lastCatalog = { owner, rows: snapshots, results: this.cachedResults };
     const config = MODEL_SEARCH as unknown as SearchConfig<SearchRow<M, E>>;
     this.text = SearchIndex.build(rows, config, lastText as SearchIndex<SearchRow<M, E>> | undefined);
     lastText = this.text as unknown as SearchIndex<SearchRow<QueryModel, unknown>>;
@@ -123,8 +167,11 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   /** Where the row at `at` places its harness among a search's harnesses (`searchTier`). */
   tier(at: number, query: ParsedQuery): number {
     const row = this.rows[at]!;
-    const words = query.words.join("\u0000");
-    if (this.named.words !== words) this.named = { words, byHarness: new Map() };
+    if (this.named.ref !== query.words) {
+      const words = query.words.join("\u0000");
+      if (this.named.words !== words) this.named = { ref: query.words, words, byHarness: new Map() };
+      else this.named.ref = query.words;
+    }
     let named = this.named.byHarness.get(row.harness);
     if (named === undefined) this.named.byHarness.set(row.harness, (named = namesHarness(row.harness, query.words)));
     return searchTier(named, this.fit(at, query), this.own(row.entry));
@@ -160,46 +207,88 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       this.history.set(key, kept);
       return kept;
     }
+    const cached = this.cachedResults.get(key);
+    if (cached) {
+      const result = { rows: rowsAt(this.rows, cached.rows), ranked: rowsAt(this.rows, cached.ranked) };
+      this.history.set(key, result);
+      return result;
+    }
     const start = performance.now();
     const words = query.words;
-    const matched = this.text.filter(words.join(" "), strict);
+    const text = words.join(" ");
+    const { items: matched, held } = this.text.filterWithHolds(text, strict);
 
     // Each harness's tier (lower first), from its best match: a harness the query names, then what
     // its catalog lists for the effort, mode and Fast the query named.
     // Read from the rows that hold the typed words; a harness matched only by letters in order or a
     // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
-    const text = words.join(" ");
-    const exact = new WeakMap<SearchRow<M, E>, boolean>();
-    const holds = (row: SearchRow<M, E>) => {
-      let value = exact.get(row);
-      if (value === undefined) {
-        value = this.text.holdsWords(row.at, text);
-        exact.set(row, value);
-      }
-      return value;
-    };
     const tierOf = new Map<E, number>();
-    // `holdsWords` scans the prepared fields. Keep its answer for ranking as well as tiering so a
-    // broad first key does not read every matched row twice.
-    this.heldGeneration = (this.heldGeneration + 1) >>> 0;
-    if (this.heldGeneration === 0) {
-      this.heldMarks.fill(0);
-      this.heldGeneration = 1;
+    let fuzzyRows: Set<number> | undefined;
+    const hasLevel = query.effort !== undefined || query.mode !== undefined || query.fast === true;
+    if (!hasLevel) {
+      if (this.named.ref !== words) {
+        const wordsKey = words.join("\u0000");
+        if (this.named.words !== wordsKey) this.named = { ref: words, words: wordsKey, byHarness: new Map() };
+        else this.named.ref = words;
+      }
+      const baseTier = new Map<E, number>();
+      let lastEntry: E | undefined;
+      let lastBase = 0;
+      let lastBest = Infinity;
+      for (let i = 0; i < matched.length; i += 1) {
+        const row = matched[i]!;
+        const holds = held === undefined || held[i] === 1;
+        if (!holds) (fuzzyRows ??= new Set()).add(row.at);
+        const entry = row.entry;
+        let base: number;
+        if (entry === lastEntry) {
+          base = lastBase;
+        } else {
+          const seenBase = baseTier.get(entry);
+          if (seenBase !== undefined) {
+            base = seenBase;
+            lastBest = tierOf.get(entry) ?? Infinity;
+          } else {
+            let named = this.named.byHarness.get(row.harness);
+            if (named === undefined) this.named.byHarness.set(row.harness, (named = namesHarness(row.harness, words)));
+            base = searchTier(named, "fits", this.own(entry));
+            baseTier.set(entry, base);
+            lastBest = Infinity;
+          }
+          lastEntry = entry;
+          lastBase = base;
+        }
+        const tier = base + (holds ? 0 : FUZZY_TIER);
+        if (tier < lastBest) {
+          lastBest = tier;
+          tierOf.set(entry, tier);
+        }
+      }
+    } else {
+      for (let i = 0; i < matched.length; i += 1) {
+        const row = matched[i]!;
+        const holds = held === undefined || held[i] === 1;
+        if (!holds) (fuzzyRows ??= new Set()).add(row.at);
+        const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
+        const was = tierOf.get(row.entry);
+        if (was === undefined || tier < was) tierOf.set(row.entry, tier);
+      }
     }
-    const heldGeneration = this.heldGeneration;
-    for (const row of matched) {
-      const held = holds(row);
-      if (held) this.heldMarks[row.at] = heldGeneration;
-      const tier = this.tier(row.at, query) + (held ? 0 : FUZZY_TIER);
-      const was = tierOf.get(row.entry);
-      if (was === undefined || tier < was) tierOf.set(row.entry, tier);
+    let firstTier: number | undefined;
+    let multiTier = false;
+    for (const tier of tierOf.values()) {
+      if (firstTier === undefined) firstTier = tier;
+      else if (tier !== firstTier) {
+        multiTier = true;
+        break;
+      }
     }
-    const tiers = new Set(tierOf.values());
     // One stable sort by harness tier (a harness's rows stay together, catalog order within a tier).
-    const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
+    const rows = multiTier ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
-    const strength = (row: SearchRow<M, E>) =>
-      this.heldMarks[row.at] === heldGeneration ? matchStrength(row.model.name, words) : 4;
+    const strength = fuzzyRows
+      ? (row: SearchRow<M, E>) => (fuzzyRows.has(row.at) ? 4 : matchStrength(row.model.name, words))
+      : (row: SearchRow<M, E>) => matchStrength(row.model.name, words);
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,
@@ -208,10 +297,43 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     );
     const result = { rows, ranked };
     this.history.set(key, result);
+    this.cachedResults.set(key, { rows: indicesOf(rows), ranked: indicesOf(ranked) });
+    if (this.cachedResults.size > HISTORY) this.cachedResults.delete(this.cachedResults.keys().next().value!);
     if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     recordFilter(performance.now() - start);
     return result;
   }
+}
+
+function sameCatalog(a: readonly RowSnapshot[], b: readonly RowSnapshot[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const left = a[index]!;
+    const right = b[index]!;
+    if (
+      left.entry !== right.entry ||
+      left.id !== right.id ||
+      left.name !== right.name ||
+      left.harness !== right.harness ||
+      left.words !== right.words ||
+      left.modes !== right.modes ||
+      left.efforts !== right.efforts ||
+      left.fast !== right.fast ||
+      left.own !== right.own
+    )
+      return false;
+  }
+  return true;
+}
+
+function indicesOf<M, E>(rows: readonly SearchRow<M, E>[]): Uint32Array {
+  const indices = new Uint32Array(rows.length);
+  for (let index = 0; index < rows.length; index += 1) indices[index] = rows[index]!.at;
+  return indices;
+}
+
+function rowsAt<M, E>(rows: readonly SearchRow<M, E>[], indices: Uint32Array): readonly SearchRow<M, E>[] {
+  return Array.from(indices, (index) => rows[index]!);
 }
 
 const queryKey = (query: ParsedQuery) =>

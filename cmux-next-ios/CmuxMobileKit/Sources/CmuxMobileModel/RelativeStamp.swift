@@ -7,6 +7,7 @@ import Synchronization
 /// shared `MinuteClock`'s `now`, so they all agree; the elapsed time itself is
 /// exact ("1m" from 60 s, "2m" from 120 s).
 public struct RelativeStamp: Sendable {
+    private static let justNow = String(localized: "mobile.stamp.now", defaultValue: "now", bundle: .module)
     public var now: Date
     public var calendar: Calendar
 
@@ -20,7 +21,7 @@ public struct RelativeStamp: Sendable {
     /// full verify D14), else "5 minutes ago".
     public func spoken(for date: Date) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return "now" }
+        if seconds < 60 { return Self.justNow }
         #if !canImport(Darwin)
         // No RelativeDateTimeFormatter off Apple platforms (the Linux test build).
         return string(for: date)
@@ -44,10 +45,13 @@ public struct RelativeStamp: Sendable {
     public func string(for date: Date) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
         switch seconds {
-        case ..<60: return "now"
-        case ..<3600: return "\(Int(seconds / 60))m"
-        case ..<86_400: return "\(Int(seconds / 3600))h"
-        case ..<(7 * 86_400): return "\(Int(seconds / 86_400))d"
+        case ..<60: return Self.justNow
+        case ..<3600:
+            return String(localized: "mobile.stamp.minutes", defaultValue: "\(Int(seconds / 60))m", bundle: .module)
+        case ..<86_400:
+            return String(localized: "mobile.stamp.hours", defaultValue: "\(Int(seconds / 3600))h", bundle: .module)
+        case ..<(7 * 86_400):
+            return String(localized: "mobile.stamp.days", defaultValue: "\(Int(seconds / 86_400))d", bundle: .module)
         default:
             var style = Date.FormatStyle(date: .numeric, time: .omitted)
             style.calendar = calendar
@@ -59,10 +63,21 @@ public struct RelativeStamp: Sendable {
     /// (``MacOfflineReason``) it comes first: "Asleep · Last seen 2h ago", or just "Asleep"
     /// when the last-seen time is not known.
     public func presence(isOnline: Bool, lastSeenAt: Date?, reason: MacOfflineReason? = nil) -> String {
-        if isOnline { return "Online" }
-        guard let lastSeenAt else { return reason?.detail ?? "Offline" }
+        if isOnline { return String(localized: "mobile.presence.online", defaultValue: "Online", bundle: .module) }
+        guard let lastSeenAt else {
+            return reason?.detail ?? String(localized: "mobile.presence.offline", defaultValue: "Offline", bundle: .module)
+        }
         let value = string(for: lastSeenAt)
-        let seen = value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")
+        // A translated duration can be longer than a date. Use the same cutoffs as the stamp.
+        let seen: String
+        switch now.timeIntervalSince(lastSeenAt) {
+        case ..<60:
+            seen = String(localized: "mobile.presence.justNow", defaultValue: "Last seen just now", bundle: .module)
+        case ..<(7 * 86_400):
+            seen = String(localized: "mobile.presence.elapsed", defaultValue: "Last seen \(value) ago", bundle: .module)
+        default:
+            seen = String(localized: "mobile.presence.date", defaultValue: "Last seen \(value)", bundle: .module)
+        }
         return reason.map { "\($0.detail) · \(seen)" } ?? seen
     }
 }

@@ -50,7 +50,9 @@ final class OnboardingWalkUITests: XCTestCase {
             pause(1.6)
             shot(String(format: "%02d-intro-%@", index + 3, page))
         }
-        XCTAssertFalse(app.buttons["setup.intro.skip"].exists, "no Skip on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        let skip = app.buttons["setup.intro.skip"]
+        XCTAssertFalse(skip.exists && skip.isEnabled, "no Skip on the last page")
         continueButton.tap()
 
         let manaflow = app.buttons["Manaflow"]
@@ -63,7 +65,7 @@ final class OnboardingWalkUITests: XCTestCase {
         XCTAssertTrue(cta.waitForExistence(timeout: 15), "Connect your Mac\n\(app.debugDescription)")
         XCTAssertEqual(cta.label, "Not now", "no Continue before a Mac allows the phone")
         shot("07-pair-connecting")
-        XCTAssertTrue(label(app, "Allow this iPhone on").waitForExistence(timeout: 10), "the Mac asks\n\(app.debugDescription)")
+        XCTAssertTrue(label(app, "Allow this \(app.expectedDeviceName) on").waitForExistence(timeout: 10), "the Mac asks\n\(app.debugDescription)")
         XCTAssertEqual(cta.label, "Not now", "no Continue while the Mac asks")
         pause(1.0)
         shot("08-pair-asking")
@@ -79,7 +81,12 @@ final class OnboardingWalkUITests: XCTestCase {
             shot("10-notifications")
             notNow.tap()
         }
+        if app.descendants(matching: .any)["setup.finale"].firstMatch.waitForExistence(timeout: 4) {
+            pause(0.5)
+            shot("10b-finale")
+        }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)
         shot("11-home")
