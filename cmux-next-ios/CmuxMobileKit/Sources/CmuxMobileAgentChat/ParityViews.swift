@@ -118,7 +118,7 @@ struct SubagentGroupCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "person.2.wave.2").font(.system(size: 14))
-                Text(agents.count == 1 ? "1 subagent" : "\(agents.count) subagents").font(.subheadline.weight(.semibold))
+                Text("\(agents.count) subagents", bundle: .module).font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(running > 0 ? "\(running) running" : "Done")
                     .font(.footnote)

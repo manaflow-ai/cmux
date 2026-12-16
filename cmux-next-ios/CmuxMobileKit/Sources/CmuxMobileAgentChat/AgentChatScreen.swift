@@ -410,7 +410,7 @@ public final class AgentChatSurface {
     static func agentEdits(of store: AgentChatStore) -> DiffChangeSet? {
         let files = AgentTurn.diffFiles(store.turns.flatMap(\.edits))
         guard !files.isEmpty else { return nil }
-        return DiffChangeSet(id: "session", title: "Agent Edits", subtitle: "Edits in this chat", files: files)
+        return DiffChangeSet(id: "session", title: String(localized: "Agent Edits", bundle: .module), subtitle: String(localized: "Edits in this chat", bundle: .module), files: files)
     }
 
     /// Whether the chat has agent edits to open.
@@ -1625,7 +1625,7 @@ struct AnswerActionRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            IconAction(copied ? "checkmark" : "doc.on.doc", label: "Copy") {
+            IconAction(copied ? "checkmark" : "doc.on.doc", label: String(localized: "Copy", bundle: .module)) {
                 UIPasteboard.general.string = turn.answerMarkdown
                 // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
                 withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
@@ -1642,7 +1642,7 @@ struct AnswerActionRow: View {
             }
             .accessibilityLabel(Text("Share", bundle: .module))
             if isLast {
-                IconAction("arrow.clockwise", label: "Retry", action: retry)
+                IconAction("arrow.clockwise", label: String(localized: "Retry", bundle: .module), action: retry)
             }
             // A card's picture draws its label (`StillMenu`).
             StillMenu {

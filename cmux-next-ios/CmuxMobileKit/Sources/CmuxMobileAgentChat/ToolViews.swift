@@ -159,7 +159,7 @@ struct ToolOutputView: View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
-            CodeCard(language: "bash", code: command + (output.isEmpty ? "(no output)" : output), title: "Bash", maxHeight: 12 * 19 + 60)
+            CodeCard(language: "bash", code: command + (output.isEmpty ? String(localized: "(no output)", bundle: .module) : output), title: "Bash", maxHeight: 12 * 19 + 60)
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
@@ -406,7 +406,7 @@ struct DiffSnippet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff", bundle: .module))
+            .accessibilityLabel(Text(verbatim: ChatSpokenCounts.fileOpenDiff(created: false, name: file.fileName, additions: file.additions, deletions: file.deletions)))
             HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
@@ -431,7 +431,7 @@ struct DiffSnippet: View {
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
             if preview.remaining > 0 {
-                Button(preview.remaining == 1 ? "Show 1 more line" : "Show \(preview.remaining) more lines") {
+                Button(String(localized: "Show \(preview.remaining) more lines", bundle: .module)) {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
                         if let disclosures { disclosures.set("diff-\(call.id)", true) } else { localShowAll = true }
                     }

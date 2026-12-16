@@ -33,12 +33,12 @@ enum ChatNativeRowActions {
                 var items: [UIMenuElement] = []
                 if openFile.isAvailable {
                     for location in call.locations.prefix(5) {
-                        items.append(UIAction(title: "Open \((location.path as NSString).lastPathComponent)",
+                        items.append(UIAction(title: String(localized: "Open \((location.path as NSString).lastPathComponent)", bundle: .module),
                                               image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(location.path, line: location.line) })
                     }
                 }
                 if let path = call.locations.first?.path {
-                    items.append(UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = path })
+                    items.append(UIAction(title: String(localized: "Copy Path", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = path })
                 }
                 return items
             }
@@ -58,14 +58,14 @@ enum ChatNativeRowActions {
                 // The card held (a snippet shows one card per file it edited).
                 guard let file = files?.first(where: { $0.file.id == pressed })?.file ?? files?.first?.file else { return [] }
                 var items: [UIMenuElement] = [
-                    UIAction(title: "Open Diff", image: UIImage(systemName: "arrow.up.right.square")) { _ in
+                    UIAction(title: String(localized: "Open Diff", bundle: .module), image: UIImage(systemName: "arrow.up.right.square")) { _ in
                         Task { @MainActor in openDiff(await context.changeSet(turnID: turnID, fallbackID: call.id), file: file.id) }
                     },
                 ]
                 if openFile.isAvailable, file.status != .deleted {
-                    items.append(UIAction(title: "Open File", image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(file.path) })
+                    items.append(UIAction(title: String(localized: "Open File", bundle: .module), image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(file.path) })
                 }
-                items.append(UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = file.path })
+                items.append(UIAction(title: String(localized: "Copy Path", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = file.path })
                 return items
             }
             return
@@ -79,8 +79,8 @@ enum ChatNativeRowActions {
         case .actions(let turn, let isLast):
             actions.moreMenu = {
                 var items: [UIMenuElement] = [
-                    UIAction(title: "Copy as Markdown", image: UIImage(systemName: "text.document")) { _ in UIPasteboard.general.string = turn.answerMarkdown },
-                    UIAction(title: "Retry", image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
+                    UIAction(title: String(localized: "Copy as Markdown", bundle: .module), image: UIImage(systemName: "text.document")) { _ in UIPasteboard.general.string = turn.answerMarkdown },
+                    UIAction(title: String(localized: "Retry", bundle: .module), image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
                 ]
                 // Retry with another model (`RetryModelChoice`), read when the menu opens.
                 if !store.retryModels.isEmpty {
