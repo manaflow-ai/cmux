@@ -23,6 +23,9 @@ final class RemoteLayerCommitSend {
     var sends = false {
         didSet { if !sends { flush() } }
     }
+    /// The commit phase the size goes in: QuartzCore's pre-commit (1, before the commit is encoded, the default) or
+    /// post-commit (2, once it is sent to the window server, so the helper's commit can only come after it).
+    var phase = RemoteLayerCommitSend.preCommit
     private let send: @MainActor (RemoteLayerMessage.Geometry) -> Void
 
     init(send: @escaping @MainActor (RemoteLayerMessage.Geometry) -> Void) {
@@ -43,7 +46,7 @@ final class RemoteLayerCommitSend {
             return true
         }
         heldSince = now
-        guard Self.addPreCommit({ [weak self] in
+        guard Self.addCommitHandler(phase: phase, { [weak self] in
             // main-proof: the main thread's transaction runs its commit handlers on the main thread, in its commit.
             MainActor.assumeIsolated { self?.flush(fromCommit: true) }
         }) else { return false }
@@ -59,20 +62,21 @@ final class RemoteLayerCommitSend {
         send(geometry)
     }
 
-    /// QuartzCore's commit phases (`CATransactionPhase`).
-    private static let preCommit: UInt32 = 1
+    /// QuartzCore's commit phases (`CATransactionPhase`: pre-layout 0, pre-commit 1, post-commit 2).
+    static let preCommit: UInt32 = 1
+    static let postCommit: UInt32 = 2
 
-    /// `+[CATransaction addCommitHandler:forPhase:]` with the pre-commit phase, on the current transaction.
-    static func addPreCommit(_ handler: @escaping @convention(block) () -> Void) -> Bool {
+    /// `+[CATransaction addCommitHandler:forPhase:]` on the current transaction.
+    static func addCommitHandler(phase: UInt32, _ handler: @escaping @convention(block) () -> Void) -> Bool {
         let selector = NSSelectorFromString("addCommitHandler:forPhase:")
         let type: AnyClass = CATransaction.self
         guard let method = class_getClassMethod(type, selector) else { return false }
         typealias Add = @convention(c) (AnyClass, Selector, @convention(block) () -> Void, UInt32) -> Void
-        unsafeBitCast(method_getImplementation(method), to: Add.self)(type, selector, handler, preCommit)
+        unsafeBitCast(method_getImplementation(method), to: Add.self)(type, selector, handler, phase)
         return true
     }
 
     var report: [String: Any] {
-        ["live_commit_send": sends, "commit_sends": sent, "commit_send_replaced": replaced]
+        ["live_commit_send": sends, "commit_send_phase": Int(phase), "commit_sends": sent, "commit_send_replaced": replaced]
     }
 }

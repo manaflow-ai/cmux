@@ -136,7 +136,7 @@ public final class RemoteLayerPanes {
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
     /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing,
     /// live_predict, predict_fence, predict_fence_hits, predict_lead_ms, predict_margin_ms, predict_max_ahead,
-    /// live_commit_send}`, `resize_log {on}`. The reply is the tab's state with the pane's `screen_rect`.
+    /// live_commit_send, commit_phase}`, `resize_log {on}`. The reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -176,6 +176,9 @@ public final class RemoteLayerPanes {
             if let fences = params["predict_fence_hits"] as? Bool { predictor.fencesHits = fences }
             // true: in a live resize a size goes when cmux's window commits it (RemoteLayerCommitSend).
             if let commit = params["live_commit_send"] as? Bool { session.view.commitSend.sends = commit }
+            if let phase = (params["commit_phase"] as? NSNumber)?.intValue, phase == 1 || phase == 2 {
+                session.view.commitSend.phase = UInt32(phase)
+            }
             if let lead = (params["predict_lead_ms"] as? NSNumber)?.doubleValue { predictor.lead = UInt64(max(lead, 0) * 1e6) }
             if let margin = (params["predict_margin_ms"] as? NSNumber)?.doubleValue { predictor.commitMargin = UInt64(max(margin, 0) * 1e6) }
             if let ahead = (params["predict_max_ahead"] as? NSNumber)?.intValue { predictor.maxAhead = max(ahead, 0) }
