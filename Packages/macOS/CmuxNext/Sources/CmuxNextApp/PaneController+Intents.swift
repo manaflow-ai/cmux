@@ -52,7 +52,6 @@ extension PaneController {
             handleGroup(intent)
         }
     }
-
     /// Toggle Pane Zoom for pane `pane` (a tab's double-click): the pane, not the tab, so a window's
     /// own page or browser tab, which the store does not list, zooms its pane too.
     static func zoomInvocation(pane: String, machineID: String? = nil) -> ActionInvocation {
@@ -396,4 +395,3 @@ extension PaneController {
             return withExtendedLifetime(services) { ok ? nil : "set-tab-pinned failed (see the app log)" }
         })
     }
-
