@@ -175,7 +175,8 @@ class RollWiringTest(unittest.TestCase):
         job = self.roll["qcow2-dispatch"]
         self.assertIn("promote", job["needs"])
         self.assertIn("needs.promote.result == 'success'", job["if"])
-        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", job["steps"][0]["run"])
+        dispatch = next(step for step in job["steps"] if "gh workflow run" in step.get("run", ""))
+        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", dispatch["run"])
         self.assertEqual(job["permissions"], {"actions": "write"})
         for name, other in self.roll.items():
             needs = other.get("needs", [])
