@@ -101,6 +101,17 @@ fn activity_walk_detects_mtime_limits_and_sockets() {
 }
 
 #[test]
+fn a_short_scratch_folder_goes_when_its_guard_drops() {
+    let scratch = crate::store::care_tests::short_scratch("drop");
+    let dir = scratch.to_path_buf();
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a/f"), b"x").unwrap();
+    assert!(dir.is_dir());
+    drop(scratch);
+    assert!(!dir.exists(), "{dir:?} left behind");
+}
+
+#[test]
 fn the_disk_of_a_folder_has_a_size() {
     let usage = usage(Path::new("/")).unwrap();
     assert!(usage.total > 0 && usage.available <= usage.total);
