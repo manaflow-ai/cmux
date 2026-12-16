@@ -1775,4 +1775,4 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
-include!("inbox_tests_tail.rs");
+include!("inbox_tail_tests.rs");
