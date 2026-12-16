@@ -488,15 +488,15 @@ public final class TerminalScrollProbe {
         // What this frame did that a decelerating page does not: gone back the way it came by more
         // than it had been past an edge, or moved further than it could (1.6 times the last
         // frame's speed, a late frame being timed by the display link and the move by UIKit's own
-        // clock, and three rows).
+        // clock, and three rows; on its rubber band, as far as it had been past the edge too).
         var odd: (back: Bool, over: Double, text: String)?
         if now.way != 0, move * now.way < -1 {
             if now.back + abs(move) > now.past + 1 {
                 odd = (true, now.back + abs(move) - now.past,
                        String(format: "[%@] back %.1f pt mid-fling (off=%.1f, %.1f past an edge before)", step, abs(move), sample.offsetY, now.past))
             }
-        } else if now.seconds > 0, now.past == 0 {
-            let most = 1.6 * abs(now.move) / now.seconds * now.since + 3 * height
+        } else if now.seconds > 0 {
+            let most = 1.6 * abs(now.move) / now.seconds * now.since + 3 * height + now.past
             if abs(move) > most {
                 odd = (false, abs(move) - most,
                        String(format: "[%@] moved %.1f pt in %.0f ms mid-fling, %.1f at most (off=%.1f)", step, move, now.since * 1000, most, sample.offsetY))
