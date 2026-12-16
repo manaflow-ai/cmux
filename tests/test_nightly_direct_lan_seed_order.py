@@ -83,7 +83,10 @@ POOL = "fixture-owned-nonsigning-mac"  # Deliberately no real runner label.
 BRANCH = "rc/v2.0.0"
 REPO = "manaflow-ai/cmux"
 SOURCE = "a" * 40
-RUN = {"id": 43, "run_attempt": 1, "head_branch": BRANCH, "head_sha": SOURCE}
+RUN = {"id": 43, "head_branch": BRANCH, "head_sha": SOURCE, "repository_id": 1144115288,
+       "head_repository_id": 1144115288}
+# Each slice has a different producing job and durable upload in the same run.
+PINS = {"arm64": (19, 21), "x86_64": (22, 23), "universal": (24, 25)}
 STEPS = ROOT / "scripts/ci/nightly-steps"
 
 
@@ -180,16 +183,20 @@ class RcMacStagingReplay(unittest.TestCase):
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr(admit.TARBALL, tarball.read_bytes())
         blob = buf.getvalue()
-        job = {"id": 19, "run_id": RUN["id"], "run_attempt": 1, "head_sha": SOURCE, "head_branch": BRANCH,
-               "name": f"{PRIMARY} ({variant})", "labels": [POOL], "conclusion": "success"}
-        artifact = {"name": name, "id": 21, "expired": False, "workflow_run": RUN.copy(),
+        job_id, artifact_id = PINS[variant]
+        job = {"id": job_id, "run_id": RUN["id"], "run_attempt": 1, "head_sha": SOURCE, "head_branch": BRANCH,
+               "name": f"{PRIMARY} ({variant})", "labels": [POOL], "status": "completed", "conclusion": "success",
+               "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:02:00Z"}
+        artifact = {"name": name, "id": artifact_id, "expired": False, "workflow_run": RUN.copy(),
+                    "created_at": "2026-01-01T00:01:00Z",
                     "digest": "sha256:" + hashlib.sha256(blob).hexdigest(), "size_in_bytes": len(blob)}
         return tarball, job, note, artifact, blob
 
     def verify(self, variant, job, note, artifact, tarball, upload_digest):
         # Model independently pinned run, job and upload outputs. Peers supply bytes only.
-        expected = {"id": 19, "run_id": RUN["id"], "run_attempt": 1, "head_branch": BRANCH,
-                    "head_sha": SOURCE, "name": f"{PRIMARY} ({variant})", "conclusion": "success"}
+        job_id, artifact_id = PINS[variant]
+        expected = {"id": job_id, "run_id": RUN["id"], "run_attempt": 1, "head_branch": BRANCH,
+                    "head_sha": SOURCE, "name": f"{PRIMARY} ({variant})", "status": "completed", "conclusion": "success"}
         if any(job.get(key) != value for key, value in expected.items()):
             raise admit.Refused("wrong producer")
         admit.check_runner_pool(job, frozenset({POOL}))
@@ -200,7 +207,9 @@ class RcMacStagingReplay(unittest.TestCase):
         self.assertTrue(note["message"].endswith(" publish=false fast=false"))
         self.assertEqual(name, f"cmux-rc-prepared-app-{variant}-{SOURCE[:7]}")
         found = admit.find_artifact(gh, REPO, RUN, name)
-        if (found["id"] != 21 or found["workflow_run"] != RUN or found["digest"] != upload_digest
+        if (found["id"] != artifact_id or found["workflow_run"] != RUN or found["digest"] != upload_digest
+                or not job["started_at"] <= found["created_at"] <= job["completed_at"]
+                or not 0 < found["size_in_bytes"] <= 2 << 30
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", upload_digest)):
             raise admit.Refused("wrong upload")
         if hashlib.sha256(tarball.read_bytes()).hexdigest() != digest:
@@ -219,7 +228,8 @@ class RcMacStagingReplay(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaises(admit.Refused):
                     self.verify("arm64", {**job, **change}, note, artifact, tar, pin)
             for change in (dict(expired=True), dict(id=2), dict(digest="sha256:" + "d" * 64),
-                           dict(workflow_run={**RUN, "head_sha": "b" * 40})):
+                           dict(workflow_run={**RUN, "head_sha": "b" * 40}), dict(size_in_bytes=0),
+                           dict(created_at="2025-12-31T23:59:59Z"), dict(workflow_run={**RUN, "repository_id": 1})):
                 with self.subTest(change=change), self.assertRaises(admit.Refused):
                     self.verify("arm64", job, note, {**artifact, **change}, tar, pin)
             with self.assertRaises(admit.Refused):
@@ -238,7 +248,7 @@ class RcMacStagingReplay(unittest.TestCase):
     def test_first_delivery_or_verified_durable_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             unsigned = self.unsigned_archive(Path(tmp))
-            for variant in ("arm64", "x86_64", "universal"):
+            for variant in PINS:
                 root = Path(tmp) / variant
                 tar, job, note, artifact, blob = self.prepare(root, variant, unsigned)
                 identity = self.verify(variant, job, note, artifact, tar, "sha256:" + hashlib.sha256(blob).hexdigest())
