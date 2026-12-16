@@ -979,8 +979,6 @@ fn tier(registry: Option<&Value>, name: &str) -> Option<(usize, String)> {
     Some((at, (*of).to_owned()))
 }
 
-/// One host's verdict: its room in lanes, or why it is refused.
-#[derive(Clone, Debug)]
 /// Bytes per decimal gigabyte used in placement resource messages.
 pub(crate) const GB: f64 = 1e9;
 

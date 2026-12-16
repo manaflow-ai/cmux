@@ -1,5 +1,7 @@
 use super::*;
 
+/// One host's verdict: its room in lanes, or why it is refused.
+#[derive(Clone, Debug)]
 struct Weighed {
     name: String,
     local: bool,
