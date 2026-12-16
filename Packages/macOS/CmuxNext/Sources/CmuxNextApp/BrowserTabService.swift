@@ -28,8 +28,7 @@ final class BrowserTabService {
     /// background (`frontend-browser-activate-v1`); with `after` it lands
     /// right after that tab (`frontend-browser-insert-after-v1`); with
     /// `split` it opens in a new pane split from `pane` in one daemon commit
-    /// (`frontend-browser-tab-split-v1`). `machine` is the Cloud machine the tab shows
-    /// (`frontend-browser-machine-v1`, RFD 0089). Returns the new surface.
+    /// (`frontend-browser-tab-split-v1`). Returns the new surface.
     var create: @MainActor (_ daemon: DaemonService, _ pane: PaneID, _ url: String, _ engine: BrowserEngineTag, _ profile: String?,
                             _ activate: Bool, _ after: SurfaceID?, _ split: ConversationTabSplit?, _ machine: String?) async throws -> SurfaceID
     /// The daemon that owns `pane` (the App: `MachineRegistry.daemon(forPane:)`).
@@ -100,9 +99,9 @@ final class BrowserTabService {
     var isShown: (String) -> Bool = { _ in false }
     func pageShown(_ key: String, _ shown: Bool) { historyWriters[key]?.setShown(shown) }
     /// Stored-history reads in flight, by tab id (cancelled with the page).
-    private var historyFetches: [String: Task<Void, Never>] = [:]
+    var historyFetches: [String: Task<Void, Never>] = [:]
     /// Record addresses written with no page writer (``writeRecordURL(_:for:)``), awaited by ``flushRecords()``.
-    private var recordWrites: [String: Task<Void, Never>] = [:]
+    var recordWrites: [String: Task<Void, Never>] = [:]
     /// Restored pages that start once their saved history is read.
     let historyStarts = BrowserHistoryStarts()
     /// The App's incognito profiles (the engines' ``BrowserSharedStores``).
@@ -143,16 +142,14 @@ final class BrowserTabService {
         daemons = { [local] in [local] }
         create = { daemon, pane, url, engine, profile, activate, after, split, machine in
             // An older daemon without the capability would ignore the field: send it only when served.
-            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue)
-            let slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue), slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
             let targetPane = try await daemon.store.daemonTarget(pane)
             let machine = daemon.supports(DaemonCapability.frontendBrowserMachine.rawValue) ? machine : nil
             // Through the funnel: the action scope waits for the tab's echo
             // before it maps `created` to public ids.
             return try await daemon.perform(NewFrontendBrowserTabRequest.command) { connection in
                 try await connection.newFrontendBrowserTab(url: url, engine: engine, in: targetPane, profileID: profile,
-                                                           activate: background ? false : nil, after: slot, split: split,
-                                                           machine: machine).surface
+                                                           activate: background ? false : nil, after: slot, split: split, machine: machine).surface
             }
         }
         settled = { daemon in
@@ -298,8 +295,7 @@ final class BrowserTabService {
     /// `split` the tab opens in a new pane split from `pane` instead
     /// (`frontend-browser-tab-split-v1`, ``PaneBrowserTabSplit``).
     func open(_ choice: BrowserEngineChoice, in pane: PaneModel, url: String, incognito: Bool? = nil, profile explicit: String? = nil,
-              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, split: ConversationTabSplit? = nil,
-              machine: String? = nil, caller: StaticString = #fileID, line: UInt = #line) async throws -> SurfaceID {
+              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, split: ConversationTabSplit? = nil, machine: String? = nil, caller: StaticString = #fileID, line: UInt = #line) async throws -> SurfaceID {
         let daemon = daemonForPane(pane)
         let offTheRecord = incognito ?? isIncognitoPane(pane)
         let profile = offTheRecord ? nil : resolveProfile(pane, explicit)
@@ -311,9 +307,8 @@ final class BrowserTabService {
                               notice: shown, activate: activate, after: after, split: split, machine: machine, caller: caller, line: line)
     }
 
-    /// `open` for a pane of `daemon` that the caller just created (the pane
-    /// model may not be in the store yet). The profile is the explicit one
-    /// or `default`.
+    /// `open` for a pane of `daemon` that the caller just created (the pane model may not be in the store yet).
+    /// The profile is the explicit one or `default`.
     func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, incognito: Bool = false,
               profile explicit: String? = nil, caller: StaticString = #fileID, line: UInt = #line) async throws -> SurfaceID {
         let model = daemon.store.pane(pane)
@@ -323,8 +318,7 @@ final class BrowserTabService {
     }
 
     private func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, offTheRecord: Bool,
-                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?,
-                      machine: String?, caller: StaticString, line: UInt) async throws -> SurfaceID {
+                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?, machine: String?, caller: StaticString, line: UInt) async throws -> SurfaceID {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
         BrowserTabOpenLog.log(url: url, activate: activate, profile: profile, caller: "\(caller):\(line)")
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
@@ -454,49 +448,4 @@ final class BrowserTabService {
         }
     }
 
-    /// `track` for the tab's current model, looked up by id: for a page
-    /// that finished starting after the tab moved (its old TabModel is gone).
-    func track(_ page: any BrowserTab, tabID: String) {
-        if let tab = tabModel(tabID) { track(page, for: tab) }
-    }
-
-    /// Writes `url` to `tab`'s record for a tab with no page to write it (a "Chromium unavailable" tab's typed
-    /// address), after any earlier such write of the tab; quit's ``flushRecords()`` awaits it. Never an
-    /// incognito, stand-in or another frontend's tab.
-    func writeRecordURL(_ url: URL, for tab: TabModel) {
-        guard tab.isFrontendOwned, privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)),
-              !ProvisionalTab.isProvisional(surface: tab.surface) else { return }
-        let update = update, daemon = daemonForTab(tab), surface = tab.surface, previous = recordWrites[tab.id]
-        // task-owner: recordWrites; flushRecords awaits it before quit goes on.
-        recordWrites[tab.id] = Task {
-            await previous?.value
-            _ = await update(daemon, surface, BrowserRecordUpdate(url: url.absoluteString, title: nil, favicon: .unchanged))
-        }
-    }
-
-    /// The page was released: stop writing.
-    func untrack(_ key: String) {
-        writers.removeValue(forKey: key)?.cancel()
-        historyWriters.removeValue(forKey: key)?.cancel()
-        historyFetches.removeValue(forKey: key)?.cancel()
-        historyStarts.forget(key)
-        emulationFollowers.removeValue(forKey: key)?.cancel()
-    }
-
-    /// Sends every page change still waiting out the write-back delay, so
-    /// the record reopened at relaunch is the page the user last saw.
-    func flushRecords() async {
-        for writer in writers.values { await writer.flushNow() }
-        // Each page is asked for its scroll position at once, not in turn.
-        // task-owner: every flush is awaited before quit goes on.
-        let flushes = historyWriters.values.map { writer in Task { await writer.flushNow() } }
-        for flush in flushes { await flush.value }
-        // Last, and until none is left: quit's run loop still takes input, and an address typed during any of
-        // the awaits above or below chains on (or adds) one. The function returns with no suspension after the
-        // final check, so no typed address of the flush's time is left behind.
-        while let (id, write) = recordWrites.first {
-            await write.value
-            if recordWrites[id] == write { recordWrites[id] = nil }
-        }
-    }
 }
