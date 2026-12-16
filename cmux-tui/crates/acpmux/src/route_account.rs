@@ -4,6 +4,11 @@
 //! `CODEX_HOME` for Codex). A chat bound to the route runs its harness with
 //! that folder, so it uses that login and no other; the CLI's own
 //! `claude auth login` / `codex login` with the same variable signs it in.
+//! Antigravity (`agy`) keeps one Google login per folder and reads no variable for it, only
+//! its `--gemini-dir` flag (agy 1.5.26: `GEMINI_HOME` is ignored, `--gemini-dir` moves its
+//! whole store, token included). Its account home is acpmux's `GEMINI_HOME`, which every agy
+//! acpmux starts gets as `--gemini-dir <home>` ([`home_flag`], [`add_home_flag`]), so two
+//! Google accounts live side by side and a switch needs no new sign-in.
 //! No token is ever read or stored here: the folder is the CLI's.
 //!
 //! A chat's conversation is kept in the home it started in (`claude --resume`
@@ -21,8 +26,35 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     match family {
         "claude" => Some("CLAUDE_CONFIG_DIR"),
         "codex" => Some("CODEX_HOME"),
+        "antigravity" => Some("GEMINI_HOME"),
         _ => None,
     }
+}
+
+/// The flag `family`'s CLI takes its account home as, when it reads no variable for it:
+/// Antigravity's `--gemini-dir`. acpmux still carries the home as [`home_var`]'s variable.
+pub fn home_flag(family: &str) -> Option<&'static str> {
+    match family {
+        "antigravity" => Some("--gemini-dir"),
+        _ => None,
+    }
+}
+
+/// `args` with `family`'s [`home_flag`] for the home `env` names, unless they already name one.
+/// The CLI's own default folder (`~/.gemini`) adds nothing.
+pub fn add_home_flag(family: &str, env: &[(String, String)], args: &mut Vec<String>) -> bool {
+    let (Some(flag), Some(var)) = (home_flag(family), home_var(family)) else { return false };
+    let Some(home) = env.iter().rev().find(|(k, v)| k == var && !v.is_empty()).map(|(_, v)| v)
+    else {
+        return false;
+    };
+    let named = |a: &String| a == flag || a.starts_with(&format!("{flag}="));
+    if args.iter().any(named) {
+        return false;
+    }
+    args.push(flag.to_owned());
+    args.push(home.clone());
+    true
 }
 
 /// `VAR=<home> <command>` when the CLI runs in an account home of its own.
@@ -35,6 +67,10 @@ pub(crate) fn login_command(
     let home = home.display().to_string();
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
+    // agy reads no variable for its folder: the home goes on its command as `--gemini-dir`.
+    if var == "GEMINI_HOME" {
+        return Some(format!("{command} --gemini-dir {home}"));
+    }
     Some(format!("{var}={home} {command}"))
 }
 
@@ -88,7 +124,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     }
     if !matches!(file.families.as_slice(), [family] if home_var(family).is_some()) {
         return Err(RouteError::BadParams(
-            "a route with accountHome serves one family: claude or codex".into(),
+            "a route with accountHome serves one family: claude, codex or antigravity".into(),
         ));
     }
     if !Path::new(home).is_absolute()
@@ -99,7 +135,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
         return Err(RouteError::BadParams(format!("accountHome {home:?} is not an absolute path")));
     }
     // The CLI's own folder is its default login, never a second account.
-    let default = [".claude", ".codex"].map(|d| dirs::home_dir().map(|h| h.join(d)));
+    let default = [".claude", ".codex", ".gemini"].map(|d| dirs::home_dir().map(|h| h.join(d)));
     if default.iter().flatten().any(|d| d == Path::new(home)) {
         return Err(RouteError::BadParams(format!(
             "accountHome {home:?} is the CLI's own folder; pick a new folder for another account"
@@ -308,5 +344,59 @@ mod shadow_base_tests {
         assert_eq!(base_of_shadow(&shadow), Some(base.clone()));
         assert_eq!(base_of_shadow(&base), None, "a login with its sessions elsewhere is no shadow");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod antigravity_home_tests {
+    use super::*;
+
+    fn env(home: &str) -> Vec<(String, String)> {
+        vec![("PATH".into(), "/bin".into()), ("GEMINI_HOME".into(), home.into())]
+    }
+
+    #[test]
+    fn agy_gets_its_account_home_as_gemini_dir() {
+        assert_eq!(home_var("antigravity"), Some("GEMINI_HOME"));
+        let mut args = vec!["acp".to_owned()];
+        assert!(add_home_flag("antigravity", &env("/h/.cmux/accounts/antigravity-2"), &mut args));
+        assert_eq!(args, ["acp", "--gemini-dir", "/h/.cmux/accounts/antigravity-2"]);
+        // Named already (a profile's own flag): left as it is.
+        assert!(!add_home_flag("antigravity", &env("/other"), &mut args));
+        let mut named = vec!["acp".to_owned(), "--gemini-dir=/mine".to_owned()];
+        assert!(!add_home_flag("antigravity", &env("/other"), &mut named));
+        // No home, or a family that reads its variable: nothing added.
+        let mut plain = vec!["acp".to_owned()];
+        assert!(!add_home_flag("antigravity", &[], &mut plain));
+        assert!(!add_home_flag("claude", &env("/x"), &mut plain));
+        assert_eq!(plain, ["acp"]);
+    }
+
+    #[test]
+    fn agys_terminal_login_names_the_folder_as_a_flag() {
+        let home = Path::new("/h/.cmux/accounts/antigravity-2");
+        assert_eq!(
+            login_command(Some("agy acp --login".into()), Some(("GEMINI_HOME", home))).as_deref(),
+            Some("agy acp --login --gemini-dir /h/.cmux/accounts/antigravity-2")
+        );
+        assert_eq!(
+            login_command(Some("claude auth login".into()), Some(("CLAUDE_CONFIG_DIR", home)))
+                .as_deref(),
+            Some("CLAUDE_CONFIG_DIR=/h/.cmux/accounts/antigravity-2 claude auth login")
+        );
+    }
+
+    #[test]
+    fn an_antigravity_route_may_have_an_account_home_but_not_agys_own_folder() {
+        let mut file = crate::routes::file_from_json(&serde_json::json!({
+            "name": "Antigravity 2", "kind": "direct-subscription", "families": ["antigravity"],
+            "accountHome": "/tmp/acpmux-agy-account-2",
+        }))
+        .unwrap();
+        assert!(validate(&file).is_ok());
+        if let Some(home) = dirs::home_dir() {
+            file.account_home = Some(home.join(".gemini").display().to_string());
+            assert!(validate(&file).is_err(), "~/.gemini is agy's own login");
+        }
     }
 }
