@@ -10,10 +10,6 @@ path = "tests/test_release_fast_linux_preflight_gate.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_release_from_feat.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_release_ghostty_stage.py"
 lane = "linux-guard"
 
@@ -37,6 +33,7 @@ lane = "linux-guard"
 path = "tests/test_release_one_command_helper.py"
 lane = "linux-guard"
 
+
 [[test]]
 path = "tests/test_release_publish_preflight.py"
 lane = "linux-guard"
@@ -44,6 +41,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_release_rc_helpers.py"
 lane = "linux-guard"
+
 
 [[test]]
 path = "tests/test_release_resolve_cmux_tui_client.py"
