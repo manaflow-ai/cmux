@@ -2925,6 +2925,7 @@ dependencies = [
  "cmux-rd-ffi",
  "cmux-rd-proto",
  "cmux-terminal-prediction",
+ "cmux-terminal-sizing",
  "cmux-vnc",
  "cmux-window-rules",
  "serde_json",
