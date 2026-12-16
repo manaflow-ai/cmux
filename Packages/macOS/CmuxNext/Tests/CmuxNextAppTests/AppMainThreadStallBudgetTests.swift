@@ -26,10 +26,10 @@ import Testing
 /// Prints one `APP-STALL-BUDGET` line per flow.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(5)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct AppMainThreadStallBudgetTests {
-    static let workspaces = 1_100
-    static let budgetMs = 250.0
-    static let probeMs = 400.0
-    static let switches = 30
+    nonisolated static let workspaces = 1_100
+    nonisolated static let budgetMs = 250.0
+    nonisolated static let probeMs = 400.0
+    nonisolated static let switches = 30
 
     /// Every finished stall's length the watchdog recorded, in ms.
     nonisolated final class Stalls: Sendable {
@@ -39,7 +39,7 @@ struct AppMainThreadStallBudgetTests {
 
     /// A 1,100-workspace tree of agent chats, as the daemon sends a heavy user's (SidebarChiefFixture's shape).
     /// `renamed`: that workspace's name changes, as a resync after a rename carries it.
-    static func tree(renamed: Int? = nil) -> DaemonTree {
+    nonisolated static func tree(renamed: Int? = nil) -> DaemonTree {
         var trees: [WorkspaceSnapshot] = []
         trees.reserveCapacity(workspaces)
         for i in 0..<workspaces {
@@ -56,7 +56,7 @@ struct AppMainThreadStallBudgetTests {
 
     /// Runs `step` inside one main run-loop turn, then the run loop for `settle` so the app's follow-on work
     /// (main-queue blocks, observers, layout, the display commit) runs and is timed too.
-    static func onRunLoop(settle: Double = 0.25, _ step: @escaping @MainActor () -> Void) {
+    nonisolated static func onRunLoop(settle: Double = 0.25, _ step: @escaping @MainActor () -> Void) {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) { MainActor.assumeIsolated { step() } }
         CFRunLoopWakeUp(CFRunLoopGetMain())
         CFRunLoopRunInMode(.defaultMode, settle, false)
@@ -64,7 +64,7 @@ struct AppMainThreadStallBudgetTests {
 
     /// Wall over thread CPU of a 40 ms spin on this thread, clamped 1...3: how much this host slows the main
     /// thread right now (scale-fixture-bench.py's `contention`).
-    static func contention() -> Double {
+    nonisolated static func contention() -> Double {
         func cpu() -> Double {
             var spec = timespec()
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec)
@@ -79,7 +79,7 @@ struct AppMainThreadStallBudgetTests {
         return min(3, max(1, wall / max(cpu() - cpu0, 1e-6)))
     }
 
-    static func line(_ flow: String, _ stalls: [Double], budget: Double, factor: Double) -> String {
+    nonisolated static func line(_ flow: String, _ stalls: [Double], budget: Double, factor: Double) -> String {
         String(format: "APP-STALL-BUDGET %@ n=%d stalls_over50ms=%d max_ms=%.1f budget_ms=%.0f contention=%.2f",
                flow, workspaces, stalls.count, stalls.max() ?? 0, budget, factor)
     }
