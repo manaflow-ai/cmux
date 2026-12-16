@@ -306,6 +306,10 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
         [f] if f == "claude" => {
             return Ok(Target::Claude(route.file.account_home.clone().map(PathBuf::from)));
         }
+        [f] if f == "antigravity" => {
+            // `agy usage --json` has no `--gemini-dir` flag to query a secondary account home.
+            return Ok(Target::Skip("unsupported"));
+        }
         _ if builtin => {}
         _ => return Err(RpcError::invalid_params(format!("{id} is not an account"))),
     }

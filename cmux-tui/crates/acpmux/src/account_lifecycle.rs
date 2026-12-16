@@ -27,6 +27,8 @@ use serde::Serialize;
 pub const NOTE: &str = "_acpmux_accounts";
 /// The listed id of the Claude Code CLI's own login (`server/accounts.rs`).
 pub const CLAUDE_LOGIN_ID: &str = "claude-login";
+/// The listed id of the Antigravity CLI's own login (`server/accounts.rs`).
+pub const ANTIGRAVITY_LOGIN_ID: &str = "antigravity-login";
 
 /// How long a switch shows as `switching` at most (a switch writes one binding).
 pub const SWITCH_MS: u64 = 30_000;
@@ -385,7 +387,12 @@ pub fn now_ms() -> u64 {
 /// when neither is there (a macOS Claude login lives in the keychain: its refusal then lasts until
 /// a sign-in here or a turn that works).
 pub fn credential_ms(store: &std::path::Path) -> Option<u64> {
-    [store.join(".credentials.json"), store.join("auth.json")]
+    [
+        store.join(".credentials.json"),
+        store.join("auth.json"),
+        store.join("antigravity-cli/antigravity-oauth-token"),
+        store.join("antigravity-acp/acp_token.json"),
+    ]
         .iter()
         .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
         .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

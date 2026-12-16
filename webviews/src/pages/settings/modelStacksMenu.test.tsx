@@ -114,6 +114,7 @@ test("Antigravity native-login row renders its options menu without duplicate De
 
   expect(document.querySelector('[role="menuitem"][data-value="signInAgain"]')).not.toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="rename"]')).not.toBeNull();
+  expect(document.querySelector('[role="menuitem"][data-value="signOutAntigravity"]')).not.toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="moveUp"]')).toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="moveDown"]')).toBeNull();
 

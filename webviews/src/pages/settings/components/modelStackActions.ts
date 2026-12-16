@@ -54,9 +54,13 @@ export function collectMemberIds(members: readonly StackItem[]): string[] {
   return [...ids];
 }
 
-export function familyForSubscription(conn: ModelConnection, harnessAccount?: ProviderAccount): "claude" | "codex" | null {
+export function familyForSubscription(
+  conn: ModelConnection,
+  harnessAccount?: ProviderAccount,
+): "claude" | "codex" | "antigravity" | null {
   if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
   if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
+  if (conn.families[0] === "antigravity" || harnessAccount?.family === "antigravity") return "antigravity";
   return null;
 }
 
@@ -88,7 +92,19 @@ export async function disconnectStackMembers({
   for (const member of members) {
     if (member.kind === "connection") {
       const conn = member.connection;
-      if (conn.kind === "native-login") continue;
+      if (conn.kind === "native-login") {
+        if (!cloud && conn.id === "antigravity-login" && conn.signedIn && inPlace) {
+          await store.runAccountSignIn({
+            action: ACCOUNT_ACTIONS.signOut,
+            account: conn.id,
+            provider: "antigravity",
+          });
+          if (disableSignedOutBuiltin) {
+            await run({ action: "enable", id: conn.id, on: false });
+          }
+        }
+        continue;
+      }
       const live = store.getSnapshot().models?.personal.connections.find((c) => c.id === conn.id);
       const instance = conn.credentialInstance ?? live?.credentialInstance ?? null;
 

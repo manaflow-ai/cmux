@@ -708,14 +708,13 @@ function LocalSignInForm({
   });
   const googleInPlace =
     isGoogleSignIn(signIn) &&
-    !target &&
     accountSignIn.inPlace &&
     !!harnesses?.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const start = async () => {
     if (busy || starting.current) return;
     if (googleInPlace) {
       setFailure(null);
-      accountSignIn.begin("antigravity", null, () => {
+      accountSignIn.begin("antigravity", target ?? null, () => {
         void store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS }).then((reply) => {
           if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
           else onClose();

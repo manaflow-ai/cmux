@@ -286,31 +286,117 @@ fn every_family_names_its_sign_in_ways_best_first() {
 
 #[test]
 fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
-    // Antigravity and OpenCode list no accounts: a signed-in row of theirs (there are none
-    // today) never makes them ready, and their store verdict does.
-    let stray = [signed("antigravity", "antigravity", Some("a@example.com"), true)];
-    for family in ["antigravity", "opencode"] {
-        let w = ways(family);
-        assert_eq!(
-            provider(family, false, Some(true), &stray),
-            json!({"family": family, "state": "notInstalled", "ways": w})
-        );
-        assert_eq!(
-            provider(family, true, Some(false), &stray),
-            json!({"family": family, "state": "signInRequired", "ways": w})
-        );
-        assert_eq!(
-            provider(family, true, Some(true), &[]),
-            json!({"family": family, "state": "ready", "ways": w})
-        );
-    }
-    assert!(
-        one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
+    // OpenCode keeps one login and lists no accounts: a stray row never makes it ready,
+    // and its store verdict does. Antigravity now supports multiple accounts like Codex and Claude.
+    let stray = [signed("opencode", "opencode", Some("a@example.com"), true)];
+    let w = ways("opencode");
+    assert_eq!(
+        provider("opencode", false, Some(true), &stray),
+        json!({"family": "opencode", "state": "notInstalled", "ways": w})
     );
-    assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
+    assert_eq!(
+        provider("opencode", true, Some(false), &stray),
+        json!({"family": "opencode", "state": "signInRequired", "ways": w})
+    );
+    assert_eq!(
+        provider("opencode", true, Some(true), &[]),
+        json!({"family": "opencode", "state": "ready", "ways": w})
+    );
+    assert!(one_login(Agent::OpenCode) && one_login(Agent::Github));
+    assert!(
+        !one_login(Agent::Codex) && !one_login(Agent::Claude) && !one_login(Agent::Antigravity)
+    );
     assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
     assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
     assert_eq!(agent_of("gemini"), None);
+}
+
+/// Antigravity's multi-account sign-in passes `--gemini-dir <home>` to `agy acp --login`,
+/// keeps each account's token and email isolated from `~/.gemini`, and signs out only that home.
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_add_passes_gemini_dir_and_keeps_accounts_isolated() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir("agy-multi");
+    let primary_store = root.join(".gemini");
+    std::fs::create_dir_all(primary_store.join("antigravity-cli")).unwrap();
+    std::fs::write(
+        primary_store.join("antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"p"},"auth_method":"oauth","id_token_email":"primary@example.com"}"#,
+    )
+    .unwrap();
+
+    let second_home = account_home(&root, "antigravity-2");
+    let file = add_file("antigravity", "Antigravity 2", &second_home).expect("route file");
+    assert_eq!(file.provider(), "antigravity");
+    let made = make_home(&file).expect("make home");
+    assert!(made && second_home.is_dir());
+
+    let args_log = root.join("agy.args");
+    let program = root.join("agy");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$@\" > '{}'\n\
+             dir=''\n\
+             prev=''\n\
+             for a in \"$@\"; do\n\
+               if [ \"$prev\" = '--gemini-dir' ]; then dir=\"$a\"; fi\n\
+               prev=\"$a\"\n\
+             done\n\
+             echo 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s2 to sign in'\n\
+             read code\n\
+             [ -n \"$dir\" ] || exit 2\n\
+             mkdir -p \"$dir/antigravity-cli\"\n\
+             printf '{{\"token\":{{\"access_token\":\"s\"}},\"auth_method\":\"oauth\",\"id_token_email\":\"second@example.com\"}}' > \"$dir/antigravity-cli/antigravity-oauth-token\"\n\
+             exit 0\n",
+            args_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let m = Machine { root: root.clone(), home: root.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+
+    // Before sign-in, the isolated home is signed out (never inherits ~/.gemini's token).
+    let before = super::super::accounts::antigravity_login(Some(&second_home));
+    assert!(!before.signed_in);
+    assert_eq!(before.email, None);
+
+    let started = login::start_in_flow(
+        &m,
+        &cli,
+        Agent::Antigravity,
+        Some(&second_home),
+        None,
+        login::Flow::Default,
+    )
+    .await
+    .expect("started");
+    let finished = login::finish(&started.login_id, Some("auth-code-2"), None).await.expect("done");
+    assert!(finished.signed_in);
+    assert_eq!(finished.store, second_home);
+
+    let argv: Vec<String> =
+        std::fs::read_to_string(&args_log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(argv, vec!["acp", "--login", "--gemini-dir", &second_home.display().to_string()]);
+
+    let second = super::super::accounts::antigravity_login(Some(&second_home));
+    assert!(second.signed_in);
+    assert_eq!(second.email.as_deref(), Some("second@example.com"));
+    let primary = super::super::accounts::antigravity_login(Some(&primary_store));
+    assert!(primary.signed_in);
+    assert_eq!(primary.email.as_deref(), Some("primary@example.com"));
+
+    // Signing out the secondary account removes only its token, leaving the primary store intact.
+    login::sign_out_in(&cli, Agent::Antigravity, Some(&second_home)).await.expect("sign out");
+    assert!(!super::super::accounts::antigravity_login(Some(&second_home)).signed_in);
+    assert!(super::super::accounts::antigravity_login(Some(&primary_store)).signed_in);
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Antigravity's start, as `sign_in {family: "antigravity"}` runs it: its own Google page, a

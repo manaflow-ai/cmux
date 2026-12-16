@@ -78,7 +78,7 @@ fn text(v: Option<&Value>) -> Option<String> {
 
 /// An OAuth token file's account: its `email` field, else its id token's `email` claim
 /// (decoded without verifying: a label, not a credential).
-fn token_email(file: &Path) -> Option<String> {
+pub(crate) fn token_email(file: &Path) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     // `agy`'s own token file keeps the account as `id_token_email`.
     if let Some(email) = text(v.get("email")).or_else(|| text(v.get("id_token_email"))) {

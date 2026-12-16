@@ -49,7 +49,9 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID
+        || id == routes::CLAUDE_LOGIN_ROUTE_ID
+        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
@@ -69,10 +71,12 @@ fn enrich_route_view(
         routes::RouteKind::DirectSubscription => {
             if let Some(home) = route.file.account_home.as_deref() {
                 let path = Path::new(home);
-                let login = if route.serves("codex") && !route.serves("claude") {
+                let login = if route.serves("codex") && !route.serves("claude") && !route.serves("antigravity") {
                     Some(super::accounts::codex_login(path))
-                } else if route.serves("claude") && !route.serves("codex") {
+                } else if route.serves("claude") && !route.serves("codex") && !route.serves("antigravity") {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity") && !route.serves("codex") && !route.serves("claude") {
+                    Some(super::accounts::antigravity_login(Some(path)))
                 } else {
                     None
                 };
@@ -155,6 +159,17 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
         entry.insert("plan".into(), json!(plan));
     }
     map.insert("claude".into(), Value::Object(entry));
+    let antigravity = super::accounts::antigravity_login(None);
+    let mut entry = serde_json::Map::new();
+    entry.insert("enabled".into(), json!(super::accounts::antigravity_login_enabled(bindings)));
+    entry.insert("signedIn".into(), json!(antigravity.signed_in));
+    if let Some(email) = antigravity.email {
+        entry.insert("email".into(), json!(email));
+    }
+    if let Some(plan) = antigravity.plan {
+        entry.insert("plan".into(), json!(plan));
+    }
+    map.insert("antigravity".into(), Value::Object(entry));
     Value::Object(map)
 }
 
@@ -410,15 +425,38 @@ mod tests {
         .unwrap();
         routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
 
+        // Added Antigravity subscription route with isolated oauth token.
+        let agy_home = root.path().join("antigravity-work");
+        std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
+        std::fs::write(
+            agy_home.join("antigravity-cli/antigravity-oauth-token"),
+            r#"{"token":{"access_token":"x"},"id_token_email":"agy-work@cmux.dev"}"#,
+        )
+        .unwrap();
+        let agy_file = routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["antigravity"],
+            "name": "Antigravity Work",
+            "accountHome": agy_home.display().to_string(),
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "antigravity-work", &agy_file, false).unwrap();
+
         let reply = list_response(Some(&dir), &state, None);
         let listed = reply["routes"].as_array().unwrap();
         assert!(!listed.iter().any(|r| r["id"] == routes::CODEX_LOGIN_ROUTE_ID), "{reply}");
         assert!(!listed.iter().any(|r| r["id"] == routes::CLAUDE_LOGIN_ROUTE_ID), "{reply}");
+        assert!(!listed.iter().any(|r| r["id"] == routes::ANTIGRAVITY_LOGIN_ROUTE_ID), "{reply}");
         let work = listed.iter().find(|r| r["id"] == "claude-work").expect("claude-work");
         assert_eq!(work["enabled"], true);
         assert_eq!(work["signedIn"], true);
         assert_eq!(work["email"], "work@cmux.dev");
+        let agy = listed.iter().find(|r| r["id"] == "antigravity-work").expect("antigravity-work");
+        assert_eq!(agy["enabled"], true);
+        assert_eq!(agy["signedIn"], true);
+        assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
+        assert!(reply["builtins"]["antigravity"]["enabled"].is_boolean());
     }
 }

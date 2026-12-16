@@ -65,6 +65,7 @@ pub fn credential_files(family: &str, store: &Path) -> Vec<PathBuf> {
             files
         }
         "antigravity" => vec![
+            store.join("antigravity-acp/acp_token.json"),
             store.join("antigravity-cli/antigravity-oauth-token"),
             store.join(".env"),
             store.join("settings.json"),
@@ -96,7 +97,7 @@ async fn snapshot(hub: &Arc<Hub>, with_github: bool, last: &Seen) -> (Seen, BTre
     for (family, agent) in FAMILIES {
         let Ok(found) = cli(hub, agent).await else { continue };
         let store = found.store(agent);
-        if matches!(agent, Agent::Antigravity | Agent::OpenCode) {
+        if matches!(agent, Agent::OpenCode) {
             seen.insert(family.to_owned(), (family.to_owned(), own_sign_in(hub, &found, agent)));
         }
         files.extend(credential_files(family, &store));

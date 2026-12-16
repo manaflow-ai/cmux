@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::Origin;
-use super::accounts::{self, CLAUDE_LOGIN_ID};
+use super::accounts::{self, ANTIGRAVITY_LOGIN_ID, CLAUDE_LOGIN_ID};
 use crate::agent_credentials::AgentCredential;
 use crate::agent_login::{Agent, Cli};
 use crate::byo_endpoint::{self, Kind};
@@ -567,6 +567,7 @@ fn list(
                 let login = match family.as_str() {
                     "codex" => accounts::codex_login(folder),
                     "claude" => accounts::claude_login(Some(folder)),
+                    "antigravity" => accounts::antigravity_login(Some(folder)),
                     _ => continue,
                 };
                 Facts {
@@ -1251,14 +1252,24 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
         return state;
     };
     let config = hub.config.read().await.clone();
+    let (_, home) = routes::places(&config);
     if let Ok((rows, claude_available)) = blocking(move || {
+        let bindings = routes::bindings(&home);
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
         let rows = superseded_gemini(
             NATIVE_SIGN_INS
                 .into_iter()
                 .filter_map(|(agent, id, label)| {
                     let cli = super::agent_login::cli_for(&config, agent, None)?;
-                    native_sign_in(agent, id, label, &cli)
+                    let mut row = native_sign_in(agent, id, label, &cli)?;
+                    if id == ANTIGRAVITY_LOGIN_ID {
+                        let enabled = accounts::antigravity_login_enabled(&bindings);
+                        row.enabled = enabled;
+                        if accounts::is_default(&bindings, "antigravity", id, enabled) {
+                            row.default_for = vec!["antigravity".into()];
+                        }
+                    }
+                    Some(row)
                 })
                 .collect::<Vec<_>>(),
         );
@@ -1481,7 +1492,10 @@ pub(crate) async fn handle(
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
             let instance = text("instance").map(str::to_owned);
-            if id == routes::CODEX_LOGIN_ROUTE_ID || id == CLAUDE_LOGIN_ID {
+            if id == routes::CODEX_LOGIN_ROUTE_ID
+                || id == CLAUDE_LOGIN_ID
+                || id == ANTIGRAVITY_LOGIN_ID
+            {
                 return Err(RpcError::invalid_params(format!(
                     "{id} is the CLI's own login: sign out in the CLI, or turn it off"
                 )));

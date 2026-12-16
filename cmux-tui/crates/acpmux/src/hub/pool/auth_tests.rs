@@ -551,10 +551,13 @@ fn pool_auth_antigravity_and_pi_homes_and_logins_change_the_key() {
             "{family}: a token refresh keeps the session"
         );
     }
-    // Antigravity's CLI token under `~/.gemini` counts even with `GEMINI_HOME` set elsewhere.
+    // With `GEMINI_HOME` isolated to another account home, only tokens inside that store count;
+    // `~/.gemini`'s token does not leak into the isolated account's pool fingerprint.
     let elsewhere = home.0.join("agy-store").to_string_lossy().into_owned();
     let env = move |k: &str| (k == "GEMINI_HOME").then(|| elsewhere.clone());
     let before = cache.fingerprint_with("antigravity", &env, &home.0);
-    home.write(".gemini/antigravity-cli/antigravity-oauth-token", json!({"token": "fixture"}));
-    assert_ne!(before, cache.fingerprint_with("antigravity", &env, &home.0), "agy CLI login");
+    home.write(".gemini/antigravity-cli/antigravity-oauth-token", json!({"token": "primary"}));
+    assert_eq!(before, cache.fingerprint_with("antigravity", &env, &home.0), "isolated agy ignores ~/.gemini");
+    home.write("agy-store/antigravity-cli/antigravity-oauth-token", json!({"token": "isolated"}));
+    assert_ne!(before, cache.fingerprint_with("antigravity", &env, &home.0), "isolated agy CLI login");
 }

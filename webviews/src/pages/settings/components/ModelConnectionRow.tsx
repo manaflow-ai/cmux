@@ -194,9 +194,14 @@ export function ModelConnectionRow({
             : connection.kind === "subscription"
               ? connection.families[0] === "claude"
                 ? "claude-login"
-                : "codex-login"
+                : connection.families[0] === "antigravity"
+                  ? "antigravity"
+                  : "codex-login"
               : nativeReauthProvider;
-  const reauthTarget = (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
+  const reauthTarget =
+    (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" || connection.id === "antigravity-login"
+      ? connection.id
+      : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const canDaemonRename =
     tools &&
@@ -209,7 +214,7 @@ export function ModelConnectionRow({
     (members?.some((m) =>
       m.kind === "connection"
         ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
-        : m.account.id === "claude-login",
+        : m.account.id === "claude-login" || m.account.id === "antigravity-login",
     ) ??
       false);
   const disconnect = isMergedMulti
@@ -275,7 +280,9 @@ export function ModelConnectionRow({
     (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
     connection.signedIn;
   const showCodexDisconnect = !isMergedMulti && !cloud && connection.kind === "codex-login" && effectiveSignedIn;
-  const showSignOut = showClaudeSignOut || showGoogleSignOut || showCodexDisconnect;
+  const showAntigravityDisconnect =
+    !isMergedMulti && !cloud && connection.id === "antigravity-login" && effectiveSignedIn;
+  const showSignOut = showClaudeSignOut || showGoogleSignOut || showCodexDisconnect || showAntigravityDisconnect;
   const showRemoveBuiltin = !isMergedMulti && !cloud && builtin && !effectiveSignedIn;
   const hasMenu =
     !nativeLogin ||
@@ -299,6 +306,33 @@ export function ModelConnectionRow({
           action: ACCOUNT_ACTIONS.signOut,
           account: connection.id,
           provider: "codex",
+        });
+        await Promise.all([
+          store.refreshModels(),
+          store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
+        ]);
+        if (reply.ok && !reply.value.reason) return;
+      }
+      await store.runHarnesses({ action: "accountSignOut", account: connection.id });
+      await store.refreshModels();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const signOutAntigravity = async () => {
+    if (!showAntigravityDisconnect || rowBusy) return;
+    setSigningOut(true);
+    try {
+      rememberAccountEmails({
+        [connection.id]: null,
+        ...(harnessAccount ? { [harnessAccount.id]: null } : {}),
+      });
+      if (signIn.inPlace) {
+        const reply = await store.runAccountSignIn({
+          action: ACCOUNT_ACTIONS.signOut,
+          account: connection.id,
+          provider: "antigravity",
         });
         await Promise.all([
           store.refreshModels(),
@@ -601,6 +635,17 @@ export function ModelConnectionRow({
                         .find((account) => account.family === "claude" && account.builtin);
                       return signIn.begin("claude", own?.id ?? "claude-login", fallback);
                     }
+                    if (
+                      !cloud &&
+                      (connection.id === "antigravity-login" ||
+                        (connection.kind === "subscription" && connection.families[0] === "antigravity"))
+                    ) {
+                      const fallback = () => {
+                        if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
+                      };
+                      if (!signIn.inPlace) return fallback();
+                      return signIn.begin("antigravity", connection.id, fallback);
+                    }
                     if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
                   }}
                 >
@@ -700,6 +745,16 @@ export function ModelConnectionRow({
                   className="ui-menu-item-destructive"
                   data-value="signOut"
                   onSelect={() => void signOutCodex()}
+                >
+                  <Icon name="link.slash" />
+                  {t("settingsWindow.models.disconnect")}
+                </MenuItem>
+              )}
+              {showAntigravityDisconnect && (
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="signOutAntigravity"
+                  onSelect={() => void signOutAntigravity()}
                 >
                   <Icon name="link.slash" />
                   {t("settingsWindow.models.disconnect")}
