@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -259,7 +260,7 @@ internal fun ChiefRemoteAttachment(session: ChiefSession, file: JSONObject) {
             }
             if (loading) {
                 LinearProgressIndicator(Modifier.width(164.dp))
-                if (preview) TextButton(onClick = { preview = false }) { Text("Cancel") }
+                if (preview) TextButton(onClick = { preview = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
             } else if (failed) {
                 TextButton(onClick = { retry++ }) { Text("Couldn’t load attachment. Retry") }
             }

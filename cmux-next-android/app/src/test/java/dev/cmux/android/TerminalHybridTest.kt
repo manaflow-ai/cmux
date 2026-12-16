@@ -2,7 +2,6 @@ package dev.cmux.android
 
 import java.util.Base64
 import org.json.JSONObject
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -44,7 +43,7 @@ class TerminalHybridTest {
         assertTrue(bytes.decodeToString().endsWith("\u001b[?25h"))
     }
 
-    @Test fun joinsAdjacentSpansWithoutErasingWideCell() {
+    @Test fun joinsAdjacentSpansWithoutAnExtraCursorMove() {
         val style = HybridStyle.Plain
         val spans = listOf(
             HybridSpan.Set(0, 0, listOf(HybridCell("A", style))),
@@ -52,7 +51,7 @@ class TerminalHybridTest {
         )
         val f = TerminalHybridFrame("s", 1, null, 4, 2, HybridDelta(0, 0, 0, spans), 0, 0, false)
         val text = f.terminalBytes()!!.decodeToString()
-        assertEquals(1, text.split("\u001b[1;1H").size - 1)
+        assertTrue(!text.contains("\u001b[1;2H"))
         assertTrue(text.contains("AB"))
     }
 
@@ -60,7 +59,7 @@ class TerminalHybridTest {
         val badGrid = TerminalHybridFrame.from(hybridEvent(cols = 0))
         assertNull(badGrid)
         val frame = TerminalHybridFrame("s", 1, null, 4, 2,
-            HybridDelta(0, 0, 0, listOf(HybridSpan.Set(1, 3, listOf(HybridCell("A", HybridStyle.Plain))))), 0, 0, false)
+            HybridDelta(0, 0, 0, listOf(HybridSpan.Set(1, 4, listOf(HybridCell("A", HybridStyle.Plain))))), 0, 0, false)
         assertNotNull(frame.invalidReason())
         val control = TerminalHybridFrame("s", 1, null, 4, 2,
             HybridDelta(0, 0, 0, listOf(HybridSpan.Set(0, 0, listOf(HybridCell("\u001b", HybridStyle.Plain))))), 0, 0, false)
@@ -68,8 +67,8 @@ class TerminalHybridTest {
     }
 
     @Test fun rejectsTruncatedAndTrailingDelta() {
-        assertNull(TerminalHybridFrame.from(hybridEvent(hybridData().copyOf(4))))
-        assertNull(TerminalHybridFrame.from(hybridEvent(hcat(hybridData(), byteArrayOf(0)))))
+        assertNull(TerminalHybridFrame.from(hybridEvent(hybridData().copyOf(4)))?.delta)
+        assertNull(TerminalHybridFrame.from(hybridEvent(hcat(hybridData(), byteArrayOf(0))))?.delta)
     }
 
     @Test fun supportsClearSpanAndPaletteSgr() {
@@ -82,7 +81,51 @@ class TerminalHybridTest {
         val f = TerminalHybridFrame.from(hybridEvent(payload))!!
         val out = f.terminalBytes()!!.decodeToString()
         assertTrue(out.contains("\u001b[2X"))
-        assertTrue(out.contains("38;5;9"))
+        assertTrue(out.contains(";91;48;2;1;2;3m"))
         assertTrue(out.contains("Z"))
+    }
+
+    @Test fun leanDecoderSharesHeaderAndStylesUntilTheAttachEnds() {
+        val decoder = TerminalHybridStream()
+        fun lean(vararg values: Int) = JSONObject().put("event", "agent-cli-lean")
+            .put("f", Base64.getEncoder().encodeToString(ByteArray(values.size) { values[it].toByte() }))
+        val first = lean(
+            31, 1, 's'.code, 4, 2, 1, 0, 1, // keyframe, header, number and cursor
+            0, 1, 0, 0, 7, 0, 0, 0, 1, // shift, count, row, column, width, new bold style
+            2, 3, 'A'.code,
+        )
+        val second = lean(0, 0, 1, 1, 0, 3, 0, 'B'.code)
+        assertNull(TerminalHybridStream().decode(second))
+        val key = requireNotNull(decoder.decode(first))
+        assertEquals(1L, key.frame)
+        assertTrue(key.terminalBytes()!!.decodeToString().contains("AAA"))
+        val delta = requireNotNull(decoder.decode(second))
+        assertEquals(2L, delta.frame)
+        assertEquals(1L, delta.base)
+        assertEquals(1, delta.cursorY)
+        assertTrue(delta.terminalBytes()!!.decodeToString().contains("\u001b[0;1mB"))
+        assertNull(decoder.decode(lean(0, 0, 1, 1, 0, 3, 0, 2, 2, 'X'.code)))
+        assertEquals(3L, decoder.decode(second)?.frame)
+    }
+
+    @Test fun missingOrStaleBaseForcesFullReplayAndPreservesTheGrid() {
+        val stream = TerminalStream(8)
+        val initial = stream.read(hybridEvent()) as TerminalEvent.Bytes
+        assertNull(initial.reset)
+        assertEquals(TerminalGrid(4, 2), initial.resize)
+        val follow = stream.read(hybridEvent().put("base", 1).put("frame", 2)) as TerminalEvent.Bytes
+        assertNull(follow.resize)
+        val stale = hybridEvent().put("base", 1).put("frame", 3)
+        org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { stream.read(stale) }
+        org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { TerminalStream(8).read(stale) }
+        assertTrue("agent-cli-hybrid-v2" in terminalCapabilities(terminalClientInfo(true)))
+        assertTrue("agent-cli-hybrid-v1" !in terminalCapabilities(terminalClientInfo(false)))
+    }
+
+    @Test fun malformedLengthsAndTruncatedUtf8CannotReachTheRenderer() {
+        val decoder = TerminalHybridStream()
+        assertNull(decoder.decode(hybridEvent(ByteArray(10) { 0xff.toByte() })))
+        assertNull(decoder.decode(hybridEvent(hcat(hybridData(1), hv(2), byteArrayOf(0xc3.toByte(), 0x28)))))
+        assertNull(decoder.decode(hybridEvent(hcat(hybridData(1), hv(1), byteArrayOf(27)))))
     }
 }

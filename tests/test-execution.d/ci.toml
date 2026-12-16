@@ -47,6 +47,10 @@ path = "tests/test_ci_alarm_reaps_its_group.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_android_parity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_api_call_log_blind_spots.py"
 lane = "linux-guard"
 

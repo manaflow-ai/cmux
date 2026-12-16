@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -182,7 +183,7 @@ internal fun ChiefCallRoute(
     }
     if (consent) AlertDialog(
         onDismissRequest = { consent = false },
-        title = { Text("Chief Uses AI") },
+        title = { Text(stringResource(R.string.ios_chief_mobile_chief_aiconsent_title)) },
         text = {
             Text("When you ask Chief to work on your Mac, Chief shares messages with " +
                 chief.engine.providerLabel + ". You can turn this off in Chief’s info.")
@@ -194,14 +195,14 @@ internal fun ChiefCallRoute(
                 checkKey()
             }) { Text("Agree and Continue") }
         },
-        dismissButton = { TextButton({ consent = false }) { Text("Cancel") } },
+        dismissButton = { TextButton({ consent = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
     call.pending?.let { request ->
         AlertDialog(onDismissRequest = { call.confirm(false) },
             title = { Text("Send to $title?") },
             text = { Text(request.second, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton({ call.confirm(true) }) { Text("Send") } },
-            dismissButton = { TextButton({ call.confirm(false) }) { Text("Cancel") } })
+            confirmButton = { TextButton({ call.confirm(true) }) { Text(stringResource(R.string.ios_voice_chieflive_button_send)) } },
+            dismissButton = { TextButton({ call.confirm(false) }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } })
     }
 }
 
@@ -261,7 +262,7 @@ private fun CallBody(
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 when (call.stage) {
                     CallStage.READY -> {
-                        TextButton(done) { Text("Cancel", color = Color.White) }
+                        TextButton(done) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel), color = Color.White) }
                         Button(start) { Text("Start Call") }
                     }
                     CallStage.ENDED -> {
@@ -324,7 +325,7 @@ private fun CallAvatar(call: ChiefCallSession, avatar: String) {
 @Composable
 private fun Captions(call: ChiefCallSession) {
     if (call.captions.isEmpty() && call.partial.isBlank() && call.partialUser.isBlank()) {
-        Text("Ask Chief what your agents are doing or start work on your Macs.",
+        Text(stringResource(R.string.ios_voice_chieflive_hint),
             textAlign = TextAlign.Center, color = callMuted)
         return
     }
@@ -359,11 +360,11 @@ private fun CallKeyboard(call: ChiefCallSession) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { submit() }),
             cursorBrush = SolidColor(Color.White), decorationBox = { content ->
-                if (draft.isEmpty()) Text("Type to Chief", color = callMuted)
+                if (draft.isEmpty()) Text(stringResource(R.string.ios_voice_chieflive_typeplaceholder), color = callMuted)
                 content()
             })
         IconButton(::submit, enabled = draft.isNotBlank()) {
-            Icon(Icons.Default.ArrowCircleUp, "Send", tint = if (draft.isBlank()) callMuted else Color.Green)
+            Icon(Icons.Default.ArrowCircleUp, stringResource(R.string.ios_voice_chieflive_button_send), tint = if (draft.isBlank()) callMuted else Color.Green)
         }
     }
 }

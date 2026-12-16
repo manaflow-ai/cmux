@@ -2,6 +2,7 @@ package dev.cmux.android
 
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 
 internal val LocalAgentWorkspace = staticCompositionLocalOf<String?> { null }
@@ -27,9 +28,40 @@ internal class WorkspaceSource(val team: String, val demo: Boolean) {
     val localTabs = mutableMapOf<Pair<String, String>, WorkspaceLocalTabs>()
     var preferredMac by mutableStateOf<String?>(null)
 
+    private val pendingTabs = mutableMapOf<Pair<String, String>, String?>()
+    private var writeTab: ((Pair<String, String>, String?) -> Unit)? = null
+
+    /** The initial disk read may finish after a route or gesture has selected a tab.
+     * Explicit changes, including a close, always take precedence over that read. */
+    fun restoreTabs(
+        saved: Map<Pair<String, String>, String>,
+        write: (Pair<String, String>, String?) -> Unit,
+    ) {
+        if (demo || writeTab != null) return
+        selectedTabs.putAll(if (pendingTabs.isEmpty()) saved else saved.filterKeys { it !in pendingTabs })
+        writeTab = write
+        pendingTabs.forEach { (key, tab) -> if (saved[key] != tab) write(key, tab) }
+        pendingTabs.clear()
+    }
+
     fun rememberTab(row: WsItem) {
         val key = row.macId to row.id
+        val changed = selectedTabs[key] != row.active
         row.active?.let { selectedTabs[key] = it } ?: selectedTabs.remove(key)
+        if (demo) return
+        val write = writeTab
+        if (write == null) pendingTabs[key] = row.active
+        else if (changed) write(key, row.active)
+    }
+
+    fun forgetWorkspaces(closed: Collection<WsItem>) {
+        if (closed.isEmpty()) return
+        val keys = closed.mapTo(mutableSetOf()) { it.macId to it.id }
+        for (row in closed) {
+            rememberTab(row.copy(active = null))
+            localTabs.remove(row.macId to row.id)
+        }
+        macBrowserTabs.keys.filter { (it.mac to it.workspace) in keys }.forEach { macBrowserTabs.remove(it) }
     }
 
     fun opening(row: WsItem): WsItem {
@@ -79,6 +111,34 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
             }
         }
     } else {
+        val identity = LocalIdentity.current
+        LaunchedEffect(source, identity) {
+            if (team.isBlank()) return@LaunchedEffect
+            try {
+                val session = identity.cachedSession() ?: return@LaunchedEffect
+                val account = session.text("id") ?: return@LaunchedEffect
+                val sessionId = session.text("sessionId") ?: return@LaunchedEffect
+                val memory = WorkspaceTabMemory(identity.app, account, team)
+                // A burst of paging needs only the latest choice in each workspace.
+                // The queue lives on the UI dispatcher, while the store does IO.
+                val changes = linkedMapOf<Pair<String, String>, String?>()
+                val signal = Channel<Unit>(Channel.CONFLATED)
+                source.restoreTabs(memory.load()) { key, value ->
+                    changes[key] = value
+                    signal.trySend(Unit)
+                }
+                for (event in signal) {
+                    if (identity.cachedSession()?.text("sessionId") != sessionId) break
+                    while (changes.isNotEmpty()) {
+                        val key = changes.keys.first()
+                        val value = changes.remove(key)
+                        memory.set(key.first, key.second, value)
+                    }
+                }
+            } catch (_: IdentityError) {
+                // Selection stays in memory if this device cannot read its account vault.
+            }
+        }
         val loading by live.loading.collectAsState()
         val error by live.error.collectAsState()
         val raw by live.workspaces.collectAsState()

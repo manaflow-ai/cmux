@@ -35,10 +35,10 @@ internal fun chiefHistoryEncode(row: ChiefBubble): JSONObject? {
     if (row.id.isBlank() || row.seq == null || row.pendingQuestions.isNotEmpty() || row.questions.isNotEmpty()) return null
     // Keep a bounded body. This is still useful for transcript search and
     // prevents one malformed model reply from consuming the entire vault.
-    val body = safeChiefBody(row.body).take(CHIEF_HISTORY_MAX_ROW_BYTES)
+    val body = if (row.retracted) "Message unsent" else safeChiefBody(row.body).take(CHIEF_HISTORY_MAX_ROW_BYTES)
     if (body.isBlank() && row.attachment != null || row.files.isNotEmpty()) return null
     return JSONObject().put("id", row.id).put("body", body).put("mine", row.mine)
-        .put("retracted", body == "Message unsent")
+        .put("retracted", row.retracted)
         .put("time", row.time.take(64)).put("stamp", row.stamp?.take(128))
         .put("seq", row.seq).put("client", row.clientId?.take(128))
         .put("reply", row.replyTo?.take(128)).put("tapback", row.tapback?.take(16))
@@ -52,6 +52,7 @@ internal fun chiefHistoryDecode(row: JSONObject): ChiefBubble? {
         id = id,
         body = if (row.optBoolean("retracted")) "Message unsent" else body,
         mine = row.optBoolean("mine"),
+        retracted = row.optBoolean("retracted"),
         time = row.optString("time").take(64),
         stamp = row.text("stamp")?.take(128),
         seq = row.opt("seq").let { it as? Number }?.toLong(),
@@ -85,16 +86,20 @@ internal class ChiefHistory(
     private val key = chiefHistoryKey(mac)
 
     suspend fun load(conversation: String?): ChiefHistoryPage? = ChiefPendingStore.gate.withLock {
-        val owner = identity.loadChief(account) ?: return@withLock null
-        val pages = owner.optJSONArray(key).chiefObjects().mapNotNull(::chiefHistoryPageDecode)
-        if (conversation != null) pages.firstOrNull { it.id == conversation }
-        else pages.filter { it.primary }.maxByOrNull { it.updated }
+        withContext(Dispatchers.IO) {
+            val owner = identity.loadChief(account) ?: return@withContext null
+            val pages = owner.optJSONArray(key).chiefObjects().mapNotNull(::chiefHistoryPageDecode)
+            if (conversation != null) pages.firstOrNull { it.id == conversation }
+            else pages.filter { it.primary }.maxByOrNull { it.updated }
+        }
     }
 
     suspend fun save(id: String, primary: Boolean, rows: List<ChiefBubble>) =
         withContext(NonCancellable) {
             require(id.isNotBlank() && id.length <= 512)
-            ChiefPendingStore.gate.withLock {
+            // Acquire the gate in arrival order, then move all decoding,
+            // compaction and serialization off the composition thread.
+            ChiefPendingStore.gate.withLock { withContext(Dispatchers.IO) {
                 val owner = identity.loadChief(account) ?: JSONObject()
                 val pages = owner.optJSONArray(key).chiefObjects().mapNotNull(::chiefHistoryPageDecode)
                     .toMutableList()
@@ -108,10 +113,8 @@ internal class ChiefHistory(
                 val compacted = chiefHistoryCompact(owner, key, pages)
                 if (compacted.isEmpty()) owner.remove(key)
                 else owner.put(key, JSONArray(compacted.map(::chiefHistoryPageEncode)))
-                // IdentityService's archive is encrypted before it reaches the
-                // platform keystore. Keep I/O off the composition thread.
-                withContext(Dispatchers.IO) { identity.storeChief(account, owner) }
-            }
+                identity.storeChief(account, owner)
+            } }
         }
 }
 
@@ -122,32 +125,29 @@ internal fun chiefHistoryCompact(
     key: String,
     source: List<ChiefHistoryPage>,
 ): List<ChiefHistoryPage> {
-    val pages = source.sortedBy { it.updated }.map { page ->
-        page.copy(rows = page.rows.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE))
-    }.toMutableList()
-    fun bytes(): Int {
-        val probe = JSONObject(owner.toString())
-        if (pages.isEmpty()) probe.remove(key)
-        else probe.put(key, JSONArray(pages.map(::chiefHistoryPageEncode)))
-        return probe.toString().toByteArray(Charsets.UTF_8).size
-    }
-    // Drop whole old conversations first. Then trim rows from the oldest
-    // remaining page. A row with a huge body has already been bounded above.
-    while (pages.size > 1 && bytes() > CHIEF_HISTORY_MAX_BYTES) pages.removeAt(0)
-    while (pages.isNotEmpty() && bytes() > CHIEF_HISTORY_MAX_BYTES) {
-        val index = pages.indexOfFirst { it.rows.isNotEmpty() }
-        if (index < 0) break
-        val page = pages[index]
-        // Find the smallest prefix to discard with a binary search. This keeps
-        // compaction bounded even when a large account has many old rows.
-        var low = 1
-        var high = page.rows.size
-        while (low < high) {
-            val discard = (low + high) ushr 1
-            pages[index] = page.copy(rows = page.rows.drop(discard))
-            if (bytes() > CHIEF_HISTORY_MAX_BYTES) low = discard + 1 else high = discard
+    // Measure the empty array once. Count each encoded page header and row
+    // exactly once, including UTF-8 escaping and the commas between entries.
+    // Never materialize all 400 potentially large rows in one temporary JSON.
+    fun JSONObject.bytes() = toString().toByteArray(Charsets.UTF_8).size
+    val base = JSONObject(owner.toString()).put(key, JSONArray())
+    var remaining = CHIEF_HISTORY_MAX_BYTES - base.bytes()
+    val pages = mutableListOf<ChiefHistoryPage>()
+    for (page in source.sortedBy { it.updated }.asReversed()) {
+        remaining -= chiefHistoryPageEncode(page.copy(rows = emptyList())).bytes()
+        if (pages.isNotEmpty()) remaining--
+        if (remaining < 0) break
+        val rows = mutableListOf<ChiefBubble>()
+        for (row in page.rows.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE).asReversed()) {
+            val encoded = chiefHistoryEncode(row) ?: continue
+            remaining -= encoded.bytes()
+            if (rows.isNotEmpty()) remaining--
+            if (remaining < 0) break
+            rows += row
         }
-        pages[index] = page.copy(rows = page.rows.drop(low.coerceAtMost(page.rows.size)))
+        // Keep a partial page only for the newest conversation.
+        if (remaining < 0 && pages.isNotEmpty()) break
+        if (rows.isNotEmpty()) pages += page.copy(rows = rows.asReversed())
+        if (remaining < 0) break
     }
-    return pages
+    return pages.asReversed()
 }

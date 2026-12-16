@@ -42,12 +42,21 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
     val tabs = mutableListOf<ListedTab>()
     val surfaces = mutableSetOf<String>()
     val ids = mutableSetOf<String>()
-    for (screen in row.workspaceEntries("screens")) {
+    val screens = row.workspaceEntries("screens")
+    val multiple = screens.size > 1 && screens.count { it.opt("id") is Number } > 1
+    var ordinal = 0
+    for (screen in screens) {
+        // Only screens with daemon IDs have a place in the Mac's screen bar.
+        // Keep tabs on older, unnumbered screens without a screen chip.
+        val screenLabel = if (multiple && screen.opt("id") is Number) {
+            ordinal++
+            screen.text("name")?.trim() ?: "Screen $ordinal"
+        } else null
         for (pane in screen.workspaceEntries("panes")) {
             focusOrder = maxOf(focusOrder, pane.optLong("focused_at", 0L))
             val paneId = pane.numberText("id")
             val focused = screen.optBoolean("active") && paneId != null && screen.numberText("active_pane") == paneId
-            val groups = pane.workspaceEntries("tab_groups").associate { it.text("id") to it.text("name") }
+            val groups = pane.workspaceEntries("tab_groups").associateBy { it.text("id") }
             val records = pane.optJSONArray("tabs") ?: continue
             for (i in 0 until records.length()) {
                 val raw = records.optJSONObject(i) ?: continue
@@ -83,10 +92,19 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
                     }
                 val state = raw.text("agent_state")?.takeUnless { raw.optBoolean("dead") }
                 val groupId = raw.text("group")
+                val group = groupId?.let { groups[it] }
+                val groupColor = groupId?.let { group?.text("color") ?: "grey" }
+                val groupLabel = group?.text("name") ?: groupColor?.let { color ->
+                    val fallback = if (color.startsWith("#")) "Tab" else color.replaceFirstChar { it.uppercase() }
+                    "$fallback group"
+                }
                 val marker = raw.optJSONObject("notification")
                 val tab = WsTab(
                     id, title, kind,
-                    group = groups[groupId] ?: groupId,
+                    group = groupLabel,
+                    groupColor = groupColor,
+                    groupIcon = group?.text("icon"),
+                    screenLabel = screenLabel,
                     unread = marker?.optBoolean("unread") == true || state == "blocked",
                     notification = marker?.takeIf { it.optBoolean("unread") }?.numberText("notification")?.toLong(),
                     notificationAt = marker?.takeIf { it.optBoolean("unread") }?.numberText("created_at_ms")?.toLong(),

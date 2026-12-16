@@ -33,7 +33,7 @@ internal fun workspaceCreationFailure(code: String, key: String?): WorkspaceCrea
         "offline" -> "The Mac is offline. Reconnect to it first."
         "busy", "registry_busy" -> "The Mac was busy. Try again in a moment."
         "reply_timeout", "closed" -> if (retry != null) "The connection to the Mac dropped before it answered."
-            else "The Mac didn’t answer. Check the list before creating another workspace."
+            else "Check the list before creating another workspace."
         "unpaired" -> "Pair with this Mac first."
         "unauthorized" -> "Sign in again to connect to the Mac."
         "unknown_service", "unknown_command", "unsupported" -> "Update cmux on the Mac to use this feature."

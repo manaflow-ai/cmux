@@ -71,6 +71,13 @@ internal suspend fun LiveDaemon.createdRow(macId: String, surface: Long): WsItem
     listDaemonWorkspaces(this, macId).singleOrNull { row -> row.tabs.any { it.surface == surface.toString() } }
         ?: throw LiveError("missing_workspace")
 
+// An older Mac may create the terminal but lack a browser runtime. A lost
+// response is ambiguous and must never cause another workspace to be made.
+internal fun LiveError.browserUnavailable(): Boolean = code in setOf(
+    "unsupported", "unknown_command", "unknown_cmd", "no_browser_host", "no_browser_runtime",
+    "browser_unavailable", "browser_unsupported",
+)
+
 internal suspend fun LiveDaemon.createAgent(
     macId: String, key: String, directory: String, harness: String?, sessionId: String? = null,
 ): WsItem {
@@ -159,8 +166,15 @@ internal suspend fun createWorkspace(
     if (kind == "terminal") return created
     val pane = created.tabs.single { it.surface == first.toString() }.pane?.toLongOrNull()
         ?: throw LiveError("invalid_reply")
-    val page = daemon.request("new-browser-tab", JSONObject().put("pane", pane).put("url", "about:blank"))
-    val refreshed = daemon.createdRow(macId, page.createdSurface())
+    val page = try {
+        daemon.request("new-browser-tab", JSONObject().put("pane", pane).put("url", "about:blank")).createdSurface()
+    } catch (error: LiveError) {
+        if (error.browserUnavailable()) return created
+        throw error
+    }
+    val refreshed = daemon.createdRow(macId, page)
     if (!created.sameDaemonRow(refreshed)) throw LiveError("stale_workspace")
-    return refreshed
+    val tab = refreshed.tabs.singleOrNull { it.surface == page.toString() && it.kind == "browser" }
+        ?: throw LiveError("missing_tab")
+    return refreshed.copy(active = tab.id)
 }

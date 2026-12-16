@@ -19,7 +19,7 @@ internal class WorkspaceFolderError(val code: String) : IOException(when (code) 
     "not_a_folder" -> "This isn’t a folder."
     "unreadable" -> "cmux can’t read this folder on your Mac."
     "too_large" -> "This folder is too large to list."
-    "timeout" -> "Your Mac didn’t answer in time."
+    "timeout" -> MAC_RETRY_NOTICE
     "offline" -> "Connect to your Mac to browse folders."
     else -> "Couldn’t read the folders your Mac sent."
 })
@@ -28,9 +28,13 @@ private const val MAX_FOLDER_BYTES = 8 * 1024 * 1024
 
 /** hostd folders v1 returns one JSON object terminated by EOF. Read on the
  * paired Mac's channel and release the handle on refusal, timeout or navigation. */
-private suspend fun LiveSession.folderRequest(mac: String, args: JSONObject): JSONObject = try {
+private suspend fun LiveSession.folderRequest(
+    mac: String,
+    args: JSONObject,
+    service: String = "folders",
+): JSONObject = try {
     withTimeoutOrNull(20_000L) {
-        val channel = channel("folders", args, macId = mac)
+        val channel = channel(service, args, macId = mac)
         try {
             val frame = ByteArrayOutputStream()
             while (true) {
@@ -55,28 +59,68 @@ private suspend fun LiveSession.folderRequest(mac: String, args: JSONObject): JS
     throw WorkspaceFolderError("protocol")
 }
 
-internal suspend fun workspaceDirectories(
+
+internal suspend fun workspaceFolderOffered(live: LiveSession, macId: String): Boolean = withContext(Dispatchers.IO) {
+    try {
+        val version = live.folderRequest(macId, JSONObject(), service = "version")
+        val features = version.optJSONArray("capabilities") ?: return@withContext false
+        (0 until features.length()).any { features.optString(it) in setOf("folders-v1", "folders-switch-v1") }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/** Rich representation of one `folders` service listing, matching iOS MacFolderListing. */
+internal data class WorkspaceFolderListing(
+    val path: String,
+    val home: String,
+    val entries: List<WorkspaceFolderEntry>,
+    val truncated: Boolean = false,
+)
+
+internal data class WorkspaceFolderEntry(
+    val name: String,
+    val kind: String,
+    val size: Long? = null,
+    val modifiedMs: Long? = null,
+    val hidden: Boolean = false,
+    val locked: Boolean = false,
+)
+
+/** Fetch a full listing for the selected Mac. */
+internal suspend fun workspaceFolderListing(
     live: LiveSession,
     path: String,
     macId: String,
-): List<String> = withContext(Dispatchers.IO) {
-    browseWorkspaceDirectories(path, Build.MODEL.take(64).ifBlank { "Android" }, trigger = {
-        // Read the current preference at every boundary. Neither a standing
-        // grant on the Mac nor a stale response overrides a local revocation.
-        when {
-            live.folderMode(macId) != "allow" -> null
-            live.folderAllowedUpFront(macId) -> "allowed_up_front"
-            else -> "allowed_on_iphone" // v1 wire spelling for the per-device choice
-        }
-    }) { live.folderRequest(macId, it) }
+    hidden: Boolean = false,
+    first: Boolean = path.isEmpty() || path == "~",
+): WorkspaceFolderListing = withContext(Dispatchers.IO) {
+    browseWorkspaceFolderListing(
+        path = path,
+        device = Build.MODEL.take(64).ifBlank { "Android" },
+        hidden = hidden,
+        trigger = {
+            when {
+                live.folderMode(macId) != "allow" -> null
+                live.folderAllowedUpFront(macId) -> "allowed_up_front"
+                else -> "allowed_on_iphone"
+            }
+        },
+        first = first,
+    ) { live.folderRequest(macId, it) }
 }
 
-internal suspend fun browseWorkspaceDirectories(
+/** Transport-independent rich listing parser used by JVM tests and the live adapter. */
+internal suspend fun browseWorkspaceFolderListing(
     path: String,
     device: String,
+    hidden: Boolean,
     trigger: () -> String?,
+    first: Boolean = path.isEmpty() || path == "~",
     request: suspend (JSONObject) -> JSONObject,
-): List<String> {
+): WorkspaceFolderListing {
     fun permission() = trigger() ?: throw WorkspaceFolderError("not_granted")
     suspend fun grant() {
         val reply = request(JSONObject().put("op", "grant").put("trigger", permission()).put("name", device))
@@ -84,37 +128,45 @@ internal suspend fun browseWorkspaceDirectories(
     }
     suspend fun list(): JSONObject {
         permission()
-        return request(JSONObject().put("op", "list").put("path", path.ifEmpty { "~" }).put("hidden", "0"))
+        return request(JSONObject().put("op", "list").put("path", path.ifEmpty { "~" }).put("hidden", if (hidden) "1" else "0"))
     }
 
     permission()
-    when (request(JSONObject().put("op", "status")).opt("granted")) {
-        true -> Unit
-        false -> grant()
-        else -> throw WorkspaceFolderError("protocol")
+    if (first) {
+        when (request(JSONObject().put("op", "status")).opt("granted")) {
+            true -> Unit
+            false -> grant()
+            else -> throw WorkspaceFolderError("protocol")
+        }
     }
     val listing = try {
         list()
     } catch (failure: WorkspaceFolderError) {
-        // The Mac may have lost its grant between status and list. Retry
-        // once, and only when the person still allows access on this phone.
         if (failure.code != "not_granted") throw failure
         grant()
         list()
     }
     permission()
-    val root = (listing.opt("path") as? String)?.takeIf { it.startsWith('/') }
+    val root = (listing.opt("path") as? String)?.takeIf { it.startsWith('/') && '\u0000' !in it }
         ?: throw WorkspaceFolderError("protocol")
-    val entries = listing.optJSONArray("entries") ?: throw WorkspaceFolderError("protocol")
-    val children = buildList {
-        for (index in 0 until entries.length()) {
-            val item = entries.optJSONObject(index) ?: throw WorkspaceFolderError("protocol")
-            if (item.opt("kind") != "folder" || item.opt("locked") == "privacy") continue
-            val name = item.opt("name") as? String ?: throw WorkspaceFolderError("protocol")
+    val entriesJson = listing.optJSONArray("entries") ?: throw WorkspaceFolderError("protocol")
+    val entries = buildList {
+        for (index in 0 until entriesJson.length()) {
+            val item = entriesJson.optJSONObject(index) ?: throw WorkspaceFolderError("protocol")
+            val name = item.optString("name", "")
             if (name.isEmpty() || name == "." || name == ".." || '/' in name || '\u0000' in name) continue
-            add(root.trimEnd('/') + "/" + name)
+            val kind = when (val raw = item.optString("kind", "other")) {
+                "folder", "file", "link" -> raw
+                else -> "other"
+            }
+            val size = if (item.has("size") && !item.isNull("size")) item.optLong("size").takeIf { it >= 0 } else null
+            val modified = if (item.has("modified_ms") && !item.isNull("modified_ms")) item.optLong("modified_ms").takeIf { it >= 0 } else null
+            add(WorkspaceFolderEntry(name, kind, size, modified,
+                hidden = item.optBoolean("hidden", false),
+                locked = item.optString("locked", "") == "privacy"))
         }
     }
     permission()
-    return children
+    return WorkspaceFolderListing(root, listing.optString("home", ""), entries,
+        listing.optBoolean("truncated", false))
 }

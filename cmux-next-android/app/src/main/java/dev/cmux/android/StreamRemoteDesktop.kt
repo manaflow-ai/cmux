@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -134,7 +135,7 @@ internal fun RemoteDesktop(
                 }
             }
             if (!viewOnly) IconButton({ keyboard = !keyboard }) {
-                Icon(Icons.Default.Keyboard, "Keyboard", tint = primary)
+                Icon(Icons.Default.Keyboard, stringResource(R.string.ios_voice_chieflive_button_keyboard), tint = primary)
             }
         }
         if (!viewOnly) StreamShortcutRow(input::shortcut)

@@ -16,6 +16,7 @@ import org.json.JSONObject
 internal data class TerminalSend(
     val data: ByteArray,
     val submit: Boolean,
+    val typeWithReturn: Boolean = false,
     val acknowledge: ((Boolean) -> Unit)? = null,
 ) {
     private val queued = System.nanoTime()
@@ -44,6 +45,7 @@ internal class TerminalSession(
     private val requested: TerminalPlace,
     private val history: Int?,
     private val deviceId: String,
+    private val hybrid: Boolean = false,
 ) {
     val viewport = MutableStateFlow<TerminalGrid?>(null)
     val sizing = MutableStateFlow<TerminalSizingState?>(null)
@@ -112,7 +114,7 @@ internal class TerminalSession(
         }
         var claimed = false
         try {
-            daemon.request("set-client-info", terminalClientInfo().put("device_id", deviceId))
+            daemon.request("set-client-info", terminalClientInfo(hybrid).put("device_id", deviceId))
             val features = terminalCapabilities(daemon.request("identify"))
             val identity = requested.terminal?.takeIf { it.startsWith("term_") && "attach-identity-v1" in features }
             suspend fun resolve() {
@@ -157,12 +159,22 @@ internal class TerminalSession(
                                 throw TerminalEnded()
                             }
                             val params = try {
-                                place.input(features, item.data, item.submit)
+                                place.input(features, item.data, item.submit && !item.typeWithReturn)
                             } catch (failure: LiveError) {
                                 if (failure.code == "unsupported_multiline") continue
                                 throw failure
                             }
-                            (inputLane.get() ?: daemon).request("send", params)
+                            val target = inputLane.get() ?: daemon
+                            target.request("send", params)
+                            if (item.typeWithReturn) {
+                                // One-line TUI commands such as :q are typed, never bracketed
+                                // pastes. Return follows outside the program’s paste burst.
+                                delay(250)
+                                if (TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString()) != listed) {
+                                    throw TerminalEnded()
+                                }
+                                target.request("send", place.input(features, byteArrayOf(13), false))
+                            }
                             accepted = true
                         } finally {
                             // No blind retries of unacknowledged keystrokes or submissions.

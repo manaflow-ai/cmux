@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -361,7 +362,7 @@ internal fun ChiefThread(
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(newest?.failedTurn.orEmpty(), fontWeight = FontWeight.SemiBold)
-                    Text("Send your last message again.", color = colors.onSurfaceVariant, fontSize = 13.sp)
+                    Text(stringResource(R.string.ios_chief_mobile_chief_failure_detail), color = colors.onSurfaceVariant, fontSize = 13.sp)
                 }
                 TextButton(onClick = {
                     if (session.agreed) session.send(retryTurn) else retryConfirm = true
@@ -422,7 +423,7 @@ internal fun ChiefThread(
                     },
                 )
                 if (ready) IconButton(onClick = ::send, modifier = Modifier.size(32.dp).background(accent, CircleShape)) {
-                    Icon(Icons.Default.ArrowUpward, "Send", tint = Color.White)
+                    Icon(Icons.Default.ArrowUpward, stringResource(R.string.ios_voice_chieflive_button_send), tint = Color.White)
                 } else if (session.typing || session.stream.isNotEmpty()) {
                     IconButton(onClick = session::stop, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.StopCircle, "Stop")
@@ -449,7 +450,7 @@ internal fun ChiefThread(
                     Icon(Icons.Default.Computer, null)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(device.name)
-                        if (!device.online) Text("Offline", color = colors.onSurfaceVariant)
+                        if (!device.online) Text(stringResource(R.string.ios_model_mobile_presence_offline), color = colors.onSurfaceVariant)
                     }
                     if (selected) Icon(Icons.Default.Check, "Current Mac")
                 }
@@ -457,7 +458,7 @@ internal fun ChiefThread(
         }
     }
     if (consent || retryConfirm) AlertDialog(
-        onDismissRequest = { consent = false; retryConfirm = false }, title = { Text("Chief Uses AI") },
+        onDismissRequest = { consent = false; retryConfirm = false }, title = { Text(stringResource(R.string.ios_chief_mobile_chief_aiconsent_title)) },
         text = {
             Column {
                 Text("To answer, Chief sends what you write, attach or say to ${session.engine.providerLabel}. " +
@@ -475,7 +476,7 @@ internal fun ChiefThread(
                 if (retryConfirm && retryTurn != null) session.send(retryTurn) else submit()
                 retryConfirm = false
                 consent = false
-            }, enabled = if (retryConfirm) session.canSend && retryTurn != null else ready) { Text("Agree and Send") }
+            }, enabled = if (retryConfirm) session.canSend && retryTurn != null else ready) { Text(stringResource(R.string.ios_chief_mobile_chief_aiconsent_agree)) }
         },
         dismissButton = { TextButton(onClick = { consent = false; retryConfirm = false }) { Text("Not Now") } },
     )

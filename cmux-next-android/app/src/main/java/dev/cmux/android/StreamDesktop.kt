@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
@@ -119,7 +120,7 @@ internal fun DesktopViewer(start: String, open: (String) -> Unit, connectTo: Str
                 }
             }
             IconButton({ keyboard = !keyboard }, enabled = !viewOnly) {
-                Icon(Icons.Default.Keyboard, "Keyboard", tint = if (viewOnly) muted else blue)
+                Icon(Icons.Default.Keyboard, stringResource(R.string.ios_voice_chieflive_button_keyboard), tint = if (viewOnly) muted else blue)
             }
         }
         if (!viewOnly) StreamShortcutRow { command -> desktop.echo(command.name, false) }
@@ -133,7 +134,7 @@ internal fun DesktopViewer(start: String, open: (String) -> Unit, connectTo: Str
                         else -> "Couldn’t connect to this Mac."
                     }, color = Color.White)
                     if (notice == "loading") CmuxSpinner(role = "connecting")
-                    else TextButton({ notice = "" }) { Text("Retry") }
+                    else TextButton({ notice = "" }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                 }
             }
             else -> {

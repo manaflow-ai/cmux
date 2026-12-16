@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -414,7 +415,7 @@ internal fun TerminalKeys(
             title = { Text("Paste into terminal?") },
             text = { Text("This text contains control characters or line breaks that may execute commands.") },
             confirmButton = { TextButton({ pastePrompt = null; paste(text) }) { Text("Paste") } },
-            dismissButton = { TextButton({ pastePrompt = null }) { Text("Cancel") } },
+            dismissButton = { TextButton({ pastePrompt = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
     message?.let { warning ->
@@ -624,7 +625,7 @@ private fun TerminalKeySheet(
                     edit = null
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton({ edit = null }) { Text("Cancel") } },
+            dismissButton = { TextButton({ edit = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

@@ -12,9 +12,9 @@ internal val terminalGhosttyPage = """
 <style>
 * {box-sizing:border-box}
 html {background:#000;color:#e6e6e6;overflow-anchor:none}
-body {margin:0;padding:4px 6px;font:12px/16px monospace;white-space:pre;
+body {margin:0;padding:4px 6px;font:12px/16px monospace;
       font-variant-ligatures:none;letter-spacing:0;overflow-anchor:none}
-#rows{width:max-content;min-width:100%}
+#rows{width:max-content;min-width:100%;white-space:pre}
 #rows>div {height:var(--row);line-height:var(--row)}
 #measure {position:absolute;visibility:hidden;top:0;left:0}
 ::selection {background:#025ac8;color:white}
@@ -22,7 +22,7 @@ mark {background:#ffe065;color:#171717}
 </style></head><body><span id="measure">0000000000</span><main id="rows" role="log" aria-label="Terminal output"></main>
 <script>
 "use strict";
-let g, t, ptr, scratch, chars, cols, rows, rowHeight, viewCols, viewRows;
+let binary, g, t, ptr, scratch, chars, cols, rows, rowHeight, viewCols, viewRows;
 let alt=false, follows=true, visibleCursor=false, cursorX=0, cursorY=0, lastCount=0;
 let main=document.getElementById("rows"), measure=document.getElementById("measure");
 let light=false, prediction=null, dirty=false, historyRows=0, pendingRestore=null;
@@ -35,20 +35,19 @@ function encode(bytes) {
 }
 function decode(data) {return Uint8Array.from(atob(data), c=>c.charCodeAt(0))}
 function input(bytes) {if(bytes.length) Phone.keys(encode(bytes))}
-function init(wasm,size,isLight,family) {
+let canvasBackground="#000";
+function init(wasm,size,isLight,family,background) {
   try {
-    g=new WebAssembly.Instance(new WebAssembly.Module(decode(wasm)),{env:{log(){}}}).exports;
+    binary=new WebAssembly.Module(decode(wasm));
     light=isLight;
-    if(light){document.documentElement.style.background="#fff";document.documentElement.style.color="#18181a"}
+    canvasBackground=background || (light?"#fff":"#000");
+    document.documentElement.style.background=canvasBackground;
+    if(light)document.documentElement.style.color="#18181a";
     document.body.style.fontFamily=family+",monospace";
     document.body.style.fontSize=size+"px";
     rowHeight=Math.ceil(size*1.31);
     document.body.style.setProperty("--row",rowHeight+"px");
     document.body.style.lineHeight=rowHeight+"px";
-    scratch=g.ghostty_wasm_alloc_u8_array(inputLimit);
-    chars=g.ghostty_wasm_alloc_u8_array(64*4);
-    ptr=g.ghostty_wasm_alloc_u8_array(262144*16);
-    if(!scratch || !chars || !ptr) throw Error();
     resize();
     new ResizeObserver(resize).observe(document.documentElement);
     window.addEventListener("resize",resize);
@@ -78,8 +77,18 @@ function reset(c,r){
   if(!follows && snapshot.length)pendingRestore={
     index:Math.floor(scrollY/rowHeight), total:snapshot.length, fraction:scrollY%rowHeight
   };
-  if(t)g.ghostty_terminal_free(t);
-  t=g.ghostty_terminal_new(c,r);
+  // The bundled allocator can leave old text in the blank cells of a replacement
+  // grid. Share the compiled module but start each replay with zeroed linear memory.
+  g=new WebAssembly.Instance(binary,{env:{log(){}}}).exports;
+  scratch=g.ghostty_wasm_alloc_u8_array(inputLimit);
+  chars=g.ghostty_wasm_alloc_u8_array(64*4);
+  ptr=g.ghostty_wasm_alloc_u8_array(262144*16);
+  if(!scratch || !chars || !ptr) throw Error();
+  // TerminalConfig is read during construction. The default scrollback only
+  // retains about 1,000 rows, less than one history request.
+  new Uint8Array(g.memory.buffer,scratch,80).fill(0);
+  new DataView(g.memory.buffer).setUint32(scratch,16*1024*1024,true);
+  t=g.ghostty_terminal_new_with_config(c,r,scratch);
   if(!t)throw Error();
   cols=c; rows=r; historyRows=0; lastCount=0; prediction=null; mark=null;
   snapshot=[]; follows=true; holdSelection=false;
@@ -208,7 +217,7 @@ function selectOutput() {
 }
 function color(code,fg) {
   if(code===0xcccccc && fg)return light?"#18181a":"#e6e6e6";
-  if(!fg && !code)return light?"#fff":"#000";
+  if(!fg && !code)return canvasBackground;
   return "#"+code.toString(16).padStart(6,"0");
 }
 function glyph(view,o,y,x,old) {

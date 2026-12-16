@@ -27,13 +27,50 @@ internal data class StreamRect(val width: Int, val height: Int) {
 internal object StreamWire {
     fun surface(tab: String) = if (tab.isNotEmpty() && tab.all { it in '0'..'9' }) "s$tab" else tab
 
-    fun newTabUrl(event: JSONObject): String? {
-        val value = event.optString("url")
-        if (!event.optBoolean("user_gesture") || value.length !in 1..16384) return null
-        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
-        if (uri.scheme?.lowercase() !in listOf("http", "https") || uri.host.isNullOrBlank() || uri.userInfo != null) return null
-        return value
+    /** A Mac page may open its own source. Reject nested schemes, intents and credentials,
+     * and keep the view-source prefix off Android's native WebView. */
+    fun remoteAddress(raw: String): String? {
+        val source = raw.startsWith("view-source:", ignoreCase = true)
+        val address = if (source) raw.substringAfter(':') else raw
+        if (!address.startsWith("https://", true) && !address.startsWith("http://", true)) return null
+        val normalized = BrowserUrlPolicy.normalize(address) ?: return null
+        return if (source) "view-source:$normalized" else normalized
     }
+
+    // The host has already decided which tab requests to offer. user_gesture is metadata,
+    // including on background windows launched by a page.
+    fun newTabUrl(event: JSONObject): String? = remoteAddress(event.optString("url"))
+
+    fun findResult(event: JSONObject, searching: Boolean, query: String): String? {
+        if (!searching || query.isEmpty()) return null
+        val matches = (event.opt("matches") as? Number)?.toInt()?.coerceAtLeast(0) ?: return null
+        val active = (event.opt("active") as? Number)?.toInt()?.coerceIn(0, matches) ?: return null
+        return "$active of $matches"
+    }
+
+    fun closesPage(event: JSONObject): Boolean = when (event.optString("t")) {
+        "rb.state" -> event.optString("state") in setOf("crashed", "closed")
+        "refused", "ended", "rb.closed" -> true
+        else -> false
+    }
+
+    /** A cancel must match both the prompt's type and its token. */
+    fun prompt(current: JSONObject?, event: JSONObject): JSONObject? {
+        val token = (event.opt("token") as? Number)?.toLong() ?: return current
+        val name = event.optString("t")
+        return when (name) {
+            "rb.dialog.show" -> if (event.optJSONObject("dialog")?.optString("kind") in
+                setOf("prompt", "alert", "confirm", "beforeunload")) event else current
+            "rb.menu.show" -> if (event.optJSONObject("menu")?.optString("kind") in
+                setOf("context", "select")) event else current
+            "rb.menu.cancel", "rb.dialog.cancel" -> current?.takeUnless {
+                it.optLong("token") == token && it.optString("t") == name.removeSuffix(".cancel") + ".show"
+            }
+            else -> current
+        }
+    }
+
+    fun visible(tabVisible: Boolean, appActive: Boolean): Boolean = tabVisible && appActive
 
     private fun event(name: String) = JSONObject().put("e", name).put("surface", 0)
     fun message(name: String) = JSONObject().put("t", "rb.$name")

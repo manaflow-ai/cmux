@@ -1,120 +1,118 @@
-# Shared Rust recommendation for the Android parity app
+# What else to share between Swift and Kotlin
 
-Status: recommendation for the Android clone work on `feat-cmux-next`.
+Keep deterministic decisions in the existing Rust crates. Let each app own its views,
+permissions, secure key operations and execution of I/O. Use the [binding inventory](rust-binding-inventory.md)
+to choose an existing interface before adding one. The two libraries can ship independently
+as long as each behavior has one implementation and both apps exercise the same contract.
 
-This document separates user-interface work from behavior that must be identical on iOS and Android. It is
-based on the current `cmux-next-ios/CmuxMobileKit` source tree, the Rust workspaces already present in this
-checkout, and the accepted mobile-Rust plan in `plans/cmux-next/mobile-rust-core.md`.
+## Small changes in this branch
 
-The Android app should not grow a Kotlin copy of protocol, synchronization, terminal, or authentication
-rules. One Rust implementation should be consumed by both apps through generated Swift and Kotlin bindings.
-SwiftUI, Jetpack Compose, and operating-system integrations remain native.
+**Chief retry delays.** The [Rust outbox](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/send_outbox.rs)
+already exports `retryDelayMs`. The iOS [Chief adapter](../../cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSendOutbox.swift)
+now uses it for engine refresh and cloud reconnect. Android's [Chief session](../../cmux-next-android/app/src/main/java/dev/cmux/android/ChiefSession.kt)
+also calls it. The adapter keeps the original difference between engine and cloud retry
+numbering. For failure counts 1 through 6 the intended delays in seconds are
 
-## Current baseline
+| Caller | 1 | 2 | 3 | 4 | 5 | 6 and later |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust outbox and iOS engine | 2 | 4 | 8 | 16 | 30 | 30 |
+| iOS cloud reconnect | 1 | 2 | 4 | 8 | 16 | 30 |
 
-There are currently two mobile Rust seams.
+The clock, reset conditions, error classification and first cloud retry remain with each
+session. The non-iOS SwiftPM host has a fallback because it lacks the iOS framework.
+Compare the [Swift recovery tests](../../cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefFailureTests.swift)
+and [Rust outbox tests](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/send_outbox_tests.rs).
+Also test losing connectivity after a send and receiving its acknowledgment on a new link.
+A correct delay alone cannot detect a double send.
 
-| Seam | Location | Current role | Android risk |
-|---|---|---|---|
-| Central mobile FFI | `cmux-tui/crates/cmux-mobile-ffi` | UniFFI 0.31 bindings for terminal sizing, ownership mirror, install auth, feed push, and screen rules | This is the right long-term home. The generated Kotlin bindings and AAR path already exist. |
-| iOS link FFI | `cmux-next-ios/rust/crates/cmux-mobile-link-ffi` | UniFFI bindings for the iOS link runtime plus workspace list, terminal/chat policy, browser, VNC, outbox, and cleanup rules | Android would otherwise fork this API or build a second static library. |
+**Canonical approval bytes.** The [Rust approval module](../../cmux-next-ios/rust/crates/cmux-mobile-link/src/approval.rs)
+owns UTF-8 key ordering, JSON escaping, number formatting, SHA-256 and NUL-delimited field
+joining. The Mac verifier and the [UniFFI exports](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/approval.rs)
+use this code. [ApprovalPayload.swift](../../cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ApprovalPayload.swift),
+[ChiefAnswerPayload.swift](../../cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ChiefAnswerPayload.swift)
+and [IdentityApproval.kt](../../cmux-next-android/app/src/main/java/dev/cmux/android/IdentityApproval.kt)
+use the exports for valid wire JSON with the bindings present. JSON null means an empty
+answer field. Malformed JSON returns no digest. Swift retains a fallback for hosts without
+the binding and values outside the wire format.
 
-The first consolidation task is therefore architectural. Move the iOS-link bindings and their pure dependencies
-into the central mobile FFI workspace, or make the central FFI the only public facade and have both platform
-artifacts build from it. The iOS app can keep a thin compatibility module while migration is in progress, but
-logic must not be copied between the two crates.
+The apps still choose the domain, field order, peer identity and which options may be
+signed. They must use the exact answer representation sent on the wire. Test different
+numeric spellings, non-ASCII keys, control characters, empty fields, changed challenges
+and an account change during signing. Compare message bytes and signature verification.
+Two valid P-256 signatures need not be identical. Use the [Swift approval vectors](../../cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ApprovalTests.swift)
+and the [Android identity tests](../../cmux-next-android/app/src/test/java/dev/cmux/android)
+with synthetic keys and challenges.
 
-The iOS kit is large and mostly UI. Approximate source volume in the current tree is shown below. These counts
-include view and fixture code, so they are sizing signals rather than a promise to rewrite every line.
+Both changes target small functions that have independent expected outputs. Neither
+requires replacing the transport, renderer or storage system. The [parity matrix](ios-parity-matrix.md)
+should record the actual device results and any missing evidence.
 
-| iOS module | Approx. Swift lines | Rust decision |
-|---|---:|---|
-| `CmuxMobileLive` | 42k | Move protocol reducers, cursors, link policy, and persistence rules. Keep lifecycle orchestration and platform callbacks native. |
-| `CmuxMobileAgentChat` | 40k | Move wire decoding, transcript reduction, paging intents, and text shaping contracts. Keep SwiftUI/Compose rows and gestures native. |
-| `CmuxMobileShell` | 26k | Keep shell views and navigation chrome native. Move only deep-link parsing and route validation where a wire contract exists. |
-| `CmuxMobileWorkspaces` | 24k | Move list document, layout, tab-face, and create/close policy. Keep tab cards, transitions, and drag gestures native. |
-| `CmuxMobileTerminal` | 22k | Move terminal protocol, sizing, projection, prediction, find, and selection ranges. Keep Ghostty drawing, IME, and UIKit/Compose input native. |
-| `CmuxMobileChief` | 20k | Move conversation reducer, outbox, wire envelopes, and preview parsing. Keep transcript rendering, media, and system permissions native. |
-| `CmuxMobileDesign` | 15k | Keep tokens, materials, typography, animation, and platform measurements native. |
-| Remaining modules | 40k+ | Classify by contract. Crypto storage, notifications, camera, browser/media, and accessibility stay native. Pure reducers move to Rust. |
+## Next extractions and cost
 
-## Recommended ownership split
+Estimates are engineer-days for one developer familiar with the existing clients. Each range
+includes a Rust change or reuse of an export, generated bindings where necessary, both
+native adapters, shared fixtures and one integration pass. The low end assumes compatible
+wire versions. The high end allows for one compatibility path and replay of stale data.
+These are planning estimates. They exclude service rollout, release signing, account
+provisioning and an exhaustive visual matrix. Several rows use the same tests, so adding
+the ranges would count some work twice.
 
-The target API is a single `cmux-mobile-ffi` library with generated Swift and Kotlin bindings. High-volume
-terminal frames should eventually use typed records or byte buffers. JSON operation calls are acceptable for
-low-rate control and migration APIs, where they make the contract easy to inspect.
+### First decisions to centralize
 
-| Priority | Behavior to share | Existing Rust | iOS source to retire or thin | Binding shape | Cost | Main risk |
-|---|---|---|---|---|---|---|
-| P0 | Install-auth state machine, request headers, profile and refusal mapping | `cmux-cloud-config::install_auth`, `cmux-mobile-ffi::install_auth` | `Packages/Shared/CmuxInstallAuthCore`, `CmuxMobileAuth/CmuxMobileAuthModel.swift` glue | `install_auth_json` during migration, then typed `InstallAuthEngine` | S, 1–2 weeks | Keychain/Secure Enclave and Android Keystore must stay outside Rust. |
-| P0 | Feed push action and response rules | `cmux-feed-push-core`, `cmux-mobile-ffi::feed_push` | `Packages/Shared/CmuxFeedPushCore`, notification action glue | JSON op facade plus typed action enums | S, 1–2 weeks | APNs and FCM payload delivery remain platform-specific. |
-| P0 | Background cursors, bounded wake plan, read-first cache | `cmux-mobile-core::catch_up`, `read_store` | `CmuxMobileLive/WorkspaceSync.swift`, `LiveSnapshotStore.swift`, background refresh glue | `Cursors`, `ReadStore`, callback for filesystem directory | S–M, 2–3 weeks | iOS and Android background quotas differ. Rust must stay sans-I/O except the explicitly bounded store. |
-| P0 | Catalog envelopes, operation decoding and object-sync mirror | `cmux-cloud-wire`, `cmux-mobile-core::wire`, `cmux-mobile-ffi::ownership` | `LiveAPI.swift`, `AcpmuxRecords.swift`, `WorkspaceSync.swift`, `AgentChatStore.swift` decoding | Generated records, `OwnershipMirror`, listener callback | M, 3–5 weeks | Schema generation and stale-host compatibility need vector fixtures. |
-| P1 | Workspace list document, ordering, grouping and incremental frames | `cmux-mobile-workspaces-list`, `cmux-layout-reducer` | `WorkspacesCollection.swift`, `WorkspacesList.swift`, `WorkspaceListLoad.swift`, `WorkspaceArrangement.swift` | `WorkspacesListStore` and immutable frame records | M, 3–4 weeks | Keep row identifiers and animation hints stable so the native list does not jump. |
-| P1 | Workspace create/close/focus and tab-face policy | `cmux-app-workspace-creation`, `cmux-focus-core`, `cmux-window-rules`, existing `terminal_chat` FFI module | `WorkspaceCreation.swift`, `WorkspaceTabsSource*.swift`, `WorkspaceTabPage.swift` | Pure request/decision functions | M, 2–4 weeks | Mac-only capabilities must be represented as refusal values, never hidden Android branches. |
-| P1 | Chief and agent conversation reducer, outbox and preview | `cmux-conversation`, `cmux-message-preview`, `cmux-chat-markdown`, `cmux-mobile-link-ffi::send_outbox` | `ChiefSession.swift`, `ChiefWire.swift`, `ChiefSendOutbox.swift`, `AgentChatStore.swift`, `ChatTranscriptRows.swift` | Typed transcript/part records and reducer handle | M–L, 4–7 weeks | Native rendering must preserve unknown parts and links exactly. Markdown drawing remains platform code. |
-| P1 | Terminal sizing, find, link checks, predictive echo and projection | `cmux-terminal-sizing`, `cmux-terminal-find`, `cmux-terminal-prediction`, `cmux-terminal-projection`, `cmux-mobile-ffi` sizing facade | `TerminalSizing.swift`, `TerminalFindController.swift`, `TerminalSurfacePrediction.swift`, `DaemonTerminalSession.swift` | Typed engines plus byte/frame callbacks | L, 5–8 weeks | Ghostty and IME are platform surfaces. The host grid/projection contract must be tested cell-by-cell. |
-| P1 | Terminal stream protocol and scrollback resume | `cmux-terminal-iface`, `cmux-terminal-client`, `cmux-screen-stream` | `DaemonTerminalEvents.swift`, `TerminalOutputLane.swift`, `AgentCLIHybridFrame.swift` | Framed byte/event stream; no per-cell JSON | L, 6–10 weeks | Backpressure, cancellation, and memory limits on mobile. |
-| P2 | Link state machine, reconnect policy, path selection and keepalive | `cmux-mobile-link`, `cmux-wg`, `cmux-transport`, central FFI facade | `LinkMachine.swift`, `LinkController.swift`, `AcpmuxConnection.swift`, `FFIMacLink.swift` | Async UniFFI object with callback streams | L, 8–12 weeks | Existing iOS link FFI is mature but uses Apple egress hooks. Android must supply equivalent callback/platform hooks without a second policy engine. |
-| P2 | Screen-sharing protocol and VNC rules | `cmux-rd-screen`, `cmux-vnc`, `cmux-rd-ffi` | `ScreenSharingVNCRules.swift`, `ScreenSharingService.swift` | Typed control/data messages, platform decoder callback | M–L, 4–8 weeks | Video decode, WebRTC and surface lifecycle are native Android/iOS integrations. |
-| P2 | Streamed browser control protocol | `cmux-remote-browser`, `cmux-screen-stream`, existing browser FFI module | `RemoteBrowserWire.swift`, `RemoteBrowserPageEvents.swift`, `StreamedBrowserModel.swift` | Typed wire events and bounded frame callbacks | L, 6–10 weeks | WebView/MediaCodec/VideoToolbox behavior differs. Keep policy separate from decode. |
-| P3 | Diff parsing, terminal text selection and GitHub reference extraction | `cmux-git`, `cmux-terminal-find`, `cmux-github-refs`, `cmux-chat-markdown` | `CmuxMobileDiff`, `TerminalSelectionController`, `ChatLinkRouter.swift` | Pure text/range functions | M, 3–5 weeks | Unicode grapheme and line-break parity. |
-| P3 | Telemetry bucketing and connectivity incident classification | `cmux-connectivity`-adjacent pure crates where available; add a small `cmux-mobile-telemetry-core` only if vectors exist | `ConnectionLedger.swift`, `ConnectionWindow.swift`, `ConnectivityIncidentDetector.swift` | Deterministic event reducer | S–M, 2–3 weeks | Do not move privacy-sensitive upload or OS identifiers into Rust by default. |
+| Work and existing seam | Proposed change | Cost and risk | Acceptance criterion |
+| --- | --- | --- | --- |
+| Access-token expiry and refresh in [AccessTokenExpiry.swift](../../cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AccessTokenExpiry.swift), `CmuxMobileAuthModel.swift`, [IdentityProtocol.kt](../../cmux-next-android/app/src/main/java/dev/cmux/android/IdentityProtocol.kt) | Expose a pure decision for cached-token reuse, refresh, waiting and definitive revocation. Supply current time, parsed provider error and a policy for each caller. Keep the in-flight exchange and storage native. | 2–4 days, medium. Both clients require more than 60 seconds at launch. Renewal uses a 60–120 second lead capped at half the token lifetime with a 20-second floor. | Check 59, 60 and 61 seconds remaining, a short lifetime, malformed or missing expiry, clock skew, retry headers, a transient failure and a rejected refresh. A local expiry check cannot authenticate a token. |
+| Link parsing in `CmuxLink.swift`, `DeepLinks.kt` and `DeepLinksInvite.kt` | Bind the existing [deep-link catalog](../../cmux-tui/crates/cmux-action-catalog/src/deep_link) to Swift. Return a typed destination, scope and rejection reason. Keep platform URL dispatch native. | 2–3 days, medium. Launching the wrong resource can cross accounts. | Replay the [Android catalog tests](../../cmux-next-android/app/src/androidTest/java/dev/cmux/android/DeepLinksDeviceTest.kt) through Swift. Cover duplicate parameters, invalid encoding, unknown hosts and inactive teams. |
+| Pairing in `LinkPairing.swift`, `IdentityPairing.kt` and `IdentityProof.kt` | Put invite normalization, challenge fields, deadline, pending approval and refusal transitions beside the link protocol. Return effects to ask the native signer or update the pin. | 4–7 days, high. A device change must invalidate outstanding work. | Exercise a valid invite, wrong team, approval after timeout, pin mismatch, cancellation, key loss and a fresh attempt after disconnect. Reject a response from an older session. |
+| Approval domains and field ordering in `ApprovalPayload.swift` and `IdentityApproval.kt` | Replace ordered string arrays at the call sites with typed local, peer and Chief records. Reuse the existing canonicalizer. Validate the selected operation against the current prompt before producing a message. | 2–4 days, high. Some peer approvals are valid only once. | The host verifier accepts all positive vectors. A stale nonce, a changed option, an unsupported peer decision or a missing key sends no approval. |
+| Daemon requests and replies in `DaemonClient.swift`, `LiveDaemon.kt` and `AcpmuxRecords.swift` | Share bounded frame decoding, request correlation, capability checks and a typed error category. Keep one native reader per channel. | 4–7 days, medium. Older hosts can omit optional fields. | Match split and coalesced frames, unknown optional fields, a late reply after cancellation, malformed bytes and a response from the wrong generation. |
 
-## Keep native on both platforms
+### State, synchronization and replay
 
-These areas should remain platform code with shared wire contracts only.
+| Work and existing seam | Proposed change | Cost and risk | Acceptance criterion |
+| --- | --- | --- | --- |
+| Workspace pages and deltas in `WorkspaceSync+CatchUp.swift`, `WorkspaceProjection.swift`, `ArrangementReads.swift` and `LiveTree.kt` | Bind the common page accumulator and cursor transitions. Reuse `SidebarDocFollower` and `PersonalRowsFollower` for their respective deltas and `WorkspacesListStore` for list decisions. Keep these separate from collecting the source tree. | 6–10 days, high. A cursor belongs to one complete snapshot and one channel. | Compare ordered object IDs after expiry halfway through paging, a revision gap, repeated events, reorder, reconnect, daemon restart and switching Macs. Never publish half a snapshot. |
+| Cached launch and background catch-up in [cmux-mobile-core](../../cmux-tui/crates/cmux-mobile-core/src) | Expose `read_store` and `catch_up` through a small record API after checking their wire model against the live daemon. Reuse `OwnershipMirror` for its supported object streams. Native code stores versioned data per account. | 5–9 days, high. An incompatible cache requires a clean resync. | Compare a cold launch, cached offline launch, empty delta, stale cursor, interrupted write and logout during refresh. No row from the old account survives the switch. |
+| Agent history and Chief in `AcpmuxHub.swift`, `AcpmuxReplay.swift`, `ChiefSession.swift`, `AgentTranscript.kt` and `ChiefSession.kt` | Share history merge, tool and question transitions, error classification and replay around the existing Rust ordering and outbox. Keep the idempotency key stable across reconnect. | 6–10 days, high. The server can acknowledge a send before a history page arrives. | The same trace gives the same ordered rows and pending IDs after pagination, interruption, duplicate events, retry and late acknowledgment. Verify a refusal cannot be promoted to delivery. |
+| Feed and notifications in `FeedStore.swift`, `FeedReadMarks.swift`, `PushActions.swift`, `FeedProjection.kt` and `FeedNotificationPolicy.kt` | Use the existing feed push operations on both platforms. Move stable identity, unread watermarks, mute, redaction and action eligibility into shared decisions. Keep registration and delivery native. | 4–7 days, medium. Background execution and lock-screen privacy differ by OS. | Replay old, duplicate, muted, locked, signed-out and wrong-account events. Exactly one allowed reply leaves the outbox. No private preview appears when hidden. |
 
-- SwiftUI and Jetpack Compose view trees, layout primitives, animation and materials.
-- UIKit and Android input systems, IME composition, haptics, accessibility, dynamic type/font scale and
-  VoiceOver/TalkBack semantics.
-- Ghostty surface creation and drawing, VideoToolbox/MediaCodec, WebKit/Android WebView and WebRTC surface
-  ownership.
-- Keychain/Secure Enclave, Android Keystore, App Attest/Play Integrity and encrypted preference stores. Rust
-  receives signer/key-value callbacks and never sees private key bytes.
-- APNs/FCM registration and notification extensions/services, camera, microphone, Photos/media pickers and
-  background-task registration.
-- Stack Auth provider UI, browser-based OAuth presentation and OS permission prompts.
+### Terminal, streaming and files
 
-## Consolidation plan
+| Work and existing seam | Proposed change | Cost and risk | Acceptance criterion |
+| --- | --- | --- | --- |
+| Terminal events in `DaemonTerminalEvents.swift`, `DaemonTerminalSession.swift`, `AgentCLIHybridFrame.swift`, `TerminalProtocol.kt` and `TerminalSession.kt` | Share attach identity, replay boundaries, pending-sequence checks and recoverable overflow. Return bytes, a frame, a resync request or an end event. Kotlin currently requests resync for optional `agent-cli-frame` and `agent-cli-lean` events. | 7–12 days, high. Byte order and bounded buffering are critical. | Compare output and offsets across chunk boundaries, a replay plus pending tail, stale surface reuse, missing hybrid base, slow rendering and reconnect. Never resubmit unacknowledged input automatically. |
+| Size ownership and prediction in `TerminalSizeClaim.swift`, `TerminalSurfacePrediction.swift` and Android terminal adapters | Reuse the Rust sizing and prediction APIs. Share the transition that issues a claim, an activity note or a release. Native code supplies measured cells, timestamps, focus and keyboard visibility. | 3–6 days, medium. A keyboard transition can issue an unintended resize. | Match [sizing](../../schemas/terminal-sizing/fixtures.json) and [claim](../../schemas/terminal-size-claim/table.json) vectors. Test two participants, rapid rotation, keyboard dismissal, alternate screen and password echo suppression. |
+| Browser and remote display in `BrowserStreamLink.swift`, `ScreenSharingVNCRules.swift`, `StreamWire.kt`, `StreamInput.kt` and `StreamSurface.kt` | Reuse the Rust stream, screen and VNC rules. Centralize input serialization, display coordinates, capability checks and view-only restrictions. Keep video decoding, pointer collection and the local web view native. | 5–9 days, high. The live viewer also needs service support for enrollment. | Compare letterboxing, zoom, trackpad cancellation, keyboard chords, IME, display switch, loss of control and stream closure. Verify a registered live viewer independently of the demo. |
+| Attachments in `AttachmentUploads.swift`, `LinkUpload.swift`, `FeedArtifactTransfer.kt` and `FeedArtifactUploads.kt` | Share chunk limits, acknowledgment offsets, resume eligibility and cancellation. Supply file slices through the owning app. | 3–5 days, medium. Android content URIs and iOS file grants can expire. | Cover an empty file, exact chunk boundary, large upload, permission loss, interrupted transfer and duplicate final acknowledgment. Compare byte counts and final digests. |
 
-1. Make `cmux-tui/crates/cmux-mobile-ffi` the only mobile binding facade. Fold the pure modules currently
-   exposed from `cmux-next-ios/rust/crates/cmux-mobile-link-ffi` into that facade in small slices. The old
-   Swift module may re-export generated names during the transition.
-2. Add generated Swift and Kotlin bindings plus the same fixture corpus to every new facade. Build one iOS
-   XCFramework and one Android AAR from the same Rust commit. Never add a Kotlin implementation to make a
-   failing fixture pass.
-3. Migrate P0 reducers first and delete their Swift twins in the same change. Keep the iOS and Android apps
-   on the same operation names and schema version.
-4. Migrate P1 workspace, conversation and terminal policy. Add Android Compose adapters that render Rust
-   snapshots and apply deltas, without reducing whole lists in Kotlin.
-5. Migrate P2 transport and media protocol last. Keep the current iOS link behavior while the Android
-   platform callbacks are introduced, then remove the old iOS-only workspace once both artifacts pass.
-6. Gate each slice with shared Rust vectors, Swift binding tests, Kotlin/JVM binding tests and one real iOS
-   plus Android emulator flow. The parity matrix is green only when both platforms pass the same fixture.
+## Where the platform boundary belongs
 
-## Binding and performance rules
+- Keep scene and activity lifetimes, navigation, layout, animations, accessibility,
+  keyboard composition and text measurement in the native shell. Share a gesture's
+  decision rule when it affects a remote operation. Use the Rust trackpad state machine
+  as the example.
+- Keep secure storage, signing, OAuth presentation and permission prompts native.
+  Pass the public challenge and permitted operation to a signer. Never send private key
+  material across the binding. The installation token state machine needs a supported
+  Android profile before adoption. Its profile test says nothing about user sign-in.
+- Keep terminal presentation separate from transport and sizing. iOS uses its native
+  Ghostty integration. The Android build packages `web/public/ghostty-vt.wasm`. Replay
+  the [terminal corpus](../../schemas/terminal-corpus), including wide and combining
+  characters, hyperlinks, scrollback, graphics and alternate screen, and compare cursor,
+  selection and visible cells. A common renderer family alone cannot establish parity.
+- Keep camera, microphone, media playback, file selection, push registration, background
+  scheduling and video surfaces native. `CmuxMobileRealtime` handles voice. Workspace
+  synchronization belongs with the live session and object state.
+- Keep high-rate data in byte buffers or typed records. Use a JSON operation interface
+  only where a low-rate existing contract already takes JSON. Measure allocation,
+  throughput and input latency on both devices before changing a hot path.
 
-- One Rust crate set and one versioned wire schema. iOS and Android artifacts may differ only in platform
-  callbacks and linker packaging.
-- State machines are event-driven. No polling loops or sleeps are used for synchronization.
-- Long-lived handles are explicit UniFFI objects. Listener callbacks carry immutable snapshots or deltas and
-  are safe to discard after cancellation.
-- High-rate terminal and video data uses byte buffers or typed frames. JSON is reserved for low-rate policy,
-  diagnostics and migration compatibility.
-- Every operation has invalid-input, stale-peer, offline, reconnect and cancellation behavior in a shared
-  fixture. Unknown wire values must round-trip as an `Unknown` case or opaque JSON.
-- Rust owns no UI timing, text measurement or platform permission decision. It reports a reason and an effect,
-  then the native shell performs that effect.
+## How to remove a duplicate implementation
 
-## Recommended first implementation slice
-
-For the Android clone, start with the existing central FFI rather than expanding the iOS-only link crate.
-Bind `cmux-mobile-core` ownership and catch-up, install auth, feed push, workspace list and terminal sizing.
-This gives Android real parity in sign-in/session restoration, list updates, notification actions, workspace
-ordering and terminal grid policy before the more expensive transport and Ghostty work begins. It also makes
-the first Android screenshots meaningful because they exercise the same state transitions as iOS.
-
-No product-code extraction is made by this recommendation alone. The current duplicate binding workspaces and
-the absence of a pinned Android consumer are architectural blockers that should be resolved before adding
-another platform-specific implementation.
+Start with an anonymized trace, a synthetic clock and the expected decisions. Run it against
+the current native implementation and the Rust module. Resolve any differences in the
+wire contract before switching the caller. Generate both language bindings from the same
+revision. Replay the trace through both packaged apps, including cancellation and restart.
+Remove the duplicate production rule once the results match. Keep a host-only fallback
+explicit and exercise the real binding separately. Link the behavior test and paired captures
+from the matrix before calling that row verified.

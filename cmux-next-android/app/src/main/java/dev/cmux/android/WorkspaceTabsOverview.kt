@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,16 +39,23 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -65,52 +73,146 @@ private fun pictureStyle() = TabPictureStyle(
 internal class WorkspaceStillSource<T> {
     private var current: Pair<String, T>? = null
 
-    fun publish(id: String, frame: T) { current = id to frame }
+    fun publish(id: String, frame: T) {
+        // The same layer is recorded into on every draw, including streamed tokens.
+        val offered = current
+        if (offered != null && offered.first == id && offered.second === frame) return
+        current = id to frame
+    }
     fun detach(frame: T) {
         if (current?.second === frame) current = null
     }
+    fun forget(id: String) {
+        if (current?.first == id) current = null
+    }
+
     fun take(): Pair<String, T>? = current.also { current = null }
+}
+
+/** Only visible, unlocked workspaces may keep stills. Invalidate the old owner
+ * synchronously before cancellation so even a late readback cannot repopulate it. */
+internal class WorkspaceStillCache<T> {
+    private val values = mutableStateMapOf<String, T>()
+    private val order = ArrayDeque<String>()
+    private val pending = linkedMapOf<String, Job>()
+    var accepting by mutableStateOf(false)
+        private set
+
+    fun setVisible(visible: Boolean) {
+        accepting = visible
+        if (visible) return
+        val jobs = pending.values.toList()
+        pending.clear()
+        values.clear()
+        order.clear()
+        jobs.forEach { it.cancel() }
+    }
+
+    fun forget(id: String) {
+        pending.remove(id)?.cancel()
+        values.remove(id)
+        order.remove(id)
+    }
+
+    fun capture(id: String, scope: CoroutineScope, read: suspend () -> T) {
+        if (!accepting) return
+        pending.remove(id)?.cancel()
+        // Keep the current transition and at most one previous readback alive.
+        if (pending.size >= 2) pending.remove(pending.keys.first())?.cancel()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val job = requireNotNull(coroutineContext[Job])
+            pending[id] = job
+            try {
+                ensureActive()
+                val result = read()
+                if (!accepting || !job.isActive || pending[id] !== job) return@launch
+                values[id] = result
+                order.remove(id)
+                order.addLast(id)
+                if (order.size > 8) values.remove(order.removeFirst())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: IllegalStateException) {
+                // A detached renderer has no snapshot.
+            } catch (_: IllegalArgumentException) {
+                // The layer may resize to zero before the draw is read.
+            } finally {
+                if (pending[id] === job) pending.remove(id)
+            }
+        }
+    }
+
+    operator fun get(id: String): T? = if (accepting) values[id] else null
 }
 
 internal class WorkspaceTabPreviews {
     class Page(val layer: GraphicsLayer, val style: TabPictureStyle)
 
-    private val images = mutableStateMapOf<String, Pair<TabPictureStyle, ImageBitmap>>()
-    private val order = ArrayDeque<String>()
-    private val pending = mutableMapOf<String, Page>()
-    val frames = WorkspaceStillSource<Page>()
+    private val images = WorkspaceStillCache<Pair<TabPictureStyle, ImageBitmap>>()
+    private val frames = WorkspaceStillSource<Page>()
+    val accepting get() = images.accepting
+
+    fun setVisible(visible: Boolean) {
+        images.setVisible(visible)
+        if (!visible) frames.take()
+    }
+
+    fun publish(id: String, page: Page) {
+        if (accepting) frames.publish(id, page)
+    }
+
+    fun detach(page: Page) = frames.detach(page)
+
+    fun forget(id: String) {
+        frames.forget(id)
+        images.forget(id)
+    }
 
     fun freeze(scope: CoroutineScope) {
         val (id, page) = frames.take() ?: return
-        pending[id] = page
-        // Start before detaching the layer. No layout of the transcript or hidden
-        // WebView is required, so text wraps at the exact width used on the page.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val image = page.layer.toImageBitmap()
-                if (pending[id] !== page) return@launch
-                val source = image.asAndroidBitmap()
-                val width = minOf(720, source.width)
-                val height = (source.height * width / source.width).coerceAtLeast(1)
-                val small = Bitmap.createScaledBitmap(source, width, height, true).asImageBitmap()
-                images[id] = page.style to small
-                order.remove(id)
-                order.addLast(id)
-                if (order.size > 8) images.remove(order.removeFirst())
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: IllegalStateException) {
-                // A detached renderer has no snapshot. Keep the last successful one.
-            } catch (_: IllegalArgumentException) {
-                // The layer can be resized to zero before the draw is read.
-            } finally {
-                if (pending[id] === page) pending.remove(id)
-            }
+        // Read before detaching. No second layout of the transcript or WebView is
+        // required, so text wraps at exactly the width used on the page.
+        images.capture(id, scope) {
+            val source = page.layer.toImageBitmap().asAndroidBitmap()
+            val scale = minOf(1f, 720f / source.width, 1440f / source.height)
+            val width = maxOf(1, (scale * source.width).toInt())
+            val height = maxOf(1, (scale * source.height).toInt())
+            page.style to Bitmap.createScaledBitmap(source, width, height, true).asImageBitmap()
         }
     }
 
     fun image(id: String, style: TabPictureStyle): ImageBitmap? =
         images[id]?.takeIf { it.first == style }?.second
+}
+
+@Composable
+internal fun rememberWorkspaceTabPreviews(workspaceId: String): WorkspaceTabPreviews {
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    val prefs = LocalLaunchPrefs.current
+    val source = workspaceSource()
+    val mac = LocalWorkspaceMac.current
+    val previews = remember(source, mac, workspaceId) { WorkspaceTabPreviews() }
+    DisposableEffect(previews, lifecycle, prefs) {
+        fun refresh() {
+            previews.setVisible(lifecycle?.currentState == Lifecycle.State.RESUMED &&
+                !prefs.getBoolean("lock", false))
+        }
+        val privacy = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == "lock") refresh()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh() else previews.setVisible(false)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(privacy)
+        lifecycle?.addObserver(observer)
+        refresh()
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            prefs.unregisterOnSharedPreferenceChangeListener(privacy)
+            previews.setVisible(false)
+        }
+    }
+    return previews
 }
 
 /** CmuxTabsKit PagePinch and PinchTracker own closing gestures only. A pinch
@@ -183,12 +285,12 @@ internal fun Modifier.workspaceTabPreview(
     }
     // Track the fingers in page coordinates, outside the scaling layer.
     val scaled = gestures.graphicsLayer { scaleX = shown; scaleY = shown }
-    if (previews == null || !LocalDemo.current) return scaled
+    if (previews == null || !previews.accepting) return scaled
     val style = pictureStyle()
     val layer = rememberGraphicsLayer()
     val page = remember(tabId, layer, style) { WorkspaceTabPreviews.Page(layer, style) }
     DisposableEffect(page, previews) {
-        onDispose { previews.frames.detach(page) }
+        onDispose { previews.detach(page) }
     }
     return scaled.drawWithContent {
         if (size.width >= 1 && size.height >= 1) {
@@ -197,7 +299,7 @@ internal fun Modifier.workspaceTabPreview(
                 this@drawWithContent.drawContent()
             }
             drawLayer(layer)
-            previews.frames.publish(tabId, page)
+            previews.publish(tabId, page)
         } else {
             drawContent()
         }
@@ -214,7 +316,7 @@ internal fun overviewRows(tabs: List<WsTab>, query: String, group: String?, pane
     return tabs.filter { tab ->
         (group == null || group == tab.group) && (pane == null || pane == tab.pane) &&
             (term.isEmpty() || tab.title.contains(term, true) || tab.kind.contains(term, true) ||
-                tab.group?.contains(term, true) == true)
+                tab.group?.contains(term, true) == true || tab.screenLabel?.contains(term, true) == true)
     }.sortedByDescending { it.pinned }
 }
 
@@ -290,7 +392,7 @@ internal fun WorkspaceTabGrid(
                     },
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
-                TextButton(onClick = ::dismiss) { Text("Cancel") }
+                TextButton(onClick = ::dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
             } else if (selecting) {
                 IconButton(
                     onClick = { onCloseMany?.invoke(chosen); dismiss() },
@@ -309,7 +411,7 @@ internal fun WorkspaceTabGrid(
                 IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search Tabs") }
                 Box {
                     IconButton(onClick = { options = true }, modifier = Modifier.background(tint, CircleShape)) {
-                        Icon(Icons.Default.MoreHoriz, "More", Modifier.testTag("workspace.grid.more"))
+                        Icon(Icons.Default.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more), Modifier.testTag("workspace.grid.more"))
                     }
                     DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         DropdownMenuItem(text = { Text("Panes") }, onClick = { options = false; onPanes() })
@@ -454,6 +556,64 @@ internal fun WorkspaceTabGrid(
     }
 }
 
+/** WorkspaceTabCard's top-leading labels. A single-screen Mac supplies no
+ * screen label. Keep the group first, regardless of screen order or theme. */
+internal data class TabCardChip(val title: String, val color: Long, val icon: String?, val screen: Boolean) {
+    val accessibility: String get() = if (screen) "On $title" else "In tab group $title"
+}
+
+private val groupRGB = Regex("#[0-9a-fA-F]{6}")
+
+internal fun WsTab.cardChips(): List<TabCardChip> = buildList {
+    if (pinned) return@buildList
+    group?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+        val token = groupColor.orEmpty()
+        val hex = wsSwatches[token] ?: token.takeIf(groupRGB::matches) ?: wsSwatches.getValue("grey")
+        val color = 0xff000000L or hex.drop(1).toLong(16)
+        val icon = groupIcon?.trim()?.takeIf { it.isNotBlank() }?.let {
+            if (it.startsWith("image:") || it.startsWith("svg:")) "photo" else it
+        }
+        add(TabCardChip(name, color, icon, false))
+    }
+    screenLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+        add(TabCardChip(name, 0x8c000000L, "square.stack", true))
+    }
+}
+
+@Composable
+private fun BoxScope.TabCardLabels(tab: WsTab) {
+    val chips = remember(tab) { tab.cardChips() }
+    if (chips.isEmpty()) return
+    Column(
+        Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 7.dp, end = 34.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (chip in chips) {
+            val size = if (chip.screen) 11 else 13
+            val tag = if (chip.screen) "screen" else "group"
+            Row(
+                Modifier.testTag("workspace.grid.$tag.${tab.id}")
+                    .semantics { contentDescription = chip.accessibility }
+                    .background(Color(chip.color), CircleShape)
+                    .padding(horizontal = if (chip.screen) 7.dp else 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                chip.icon?.let { name ->
+                    val symbol = wsIcon(name)
+                    if (symbol != null) {
+                        Icon(symbol, null, Modifier.size(size.dp), tint = Color.White)
+                    } else if (name.length <= 16) {
+                        Text(name, fontSize = size.sp, color = Color.White, maxLines = 1)
+                    }
+                }
+                Text(chip.title, fontSize = size.sp, fontWeight = FontWeight.SemiBold,
+                    color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable
 private fun GridCard(
     tab: WsTab,
@@ -568,17 +728,21 @@ private fun GridCard(
     ) {
         if (tab.pinned) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 34.dp)
+                Modifier.fillMaxWidth().heightIn(min = 30.dp)
                     .background(Color.Black, CircleShape)
-                    .then(if (selected) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier)
-                    .padding(horizontal = 10.dp),
+                    .then(if (selecting && selected) Modifier.border(3.dp, colors.primary, CircleShape) else Modifier)
+                    .padding(start = 9.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(workspaceTabIcon(tab.kind), null, Modifier.size(16.dp), tint = Color.White)
-                Text(tab.title, Modifier.weight(1f), fontSize = 15.sp, color = Color.White,
+                Icon(workspaceTabIcon(tab.kind), null, Modifier.size(15.dp), tint = Color.White.copy(alpha = .6f))
+                Text(tab.title, Modifier.weight(1f), fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Default.PushPin, "Pinned", Modifier.size(16.dp), tint = Color.White)
+                Icon(
+                    if (selecting && selected) Icons.Default.Check else Icons.Default.PushPin, "Pinned",
+                    Modifier.size(22.dp).background(Color.White.copy(alpha = .12f), CircleShape).padding(4.dp),
+                    tint = Color.White.copy(alpha = .7f),
+                )
             }
         } else {
             val shape = RoundedCornerShape(15.dp)
@@ -597,6 +761,7 @@ private fun GridCard(
                         alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth,
                     )
                 }
+                TabCardLabels(tab)
                 if (selecting || onClose != null) {
                     // A selection circle replaces the close glyph without moving its center.
                     val action = if (selecting) Modifier else Modifier.clickable(

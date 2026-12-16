@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,10 +82,10 @@ private fun ConfirmRemoval(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(message)
-                if (manage != null) TextButton(onClick = manage) { Text("Manage Subscription") }
+                if (manage != null) TextButton(onClick = manage) { Text(stringResource(R.string.ios_settings_mobile_account_deleteappstore_manage)) }
             }
         },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         confirmButton = {
             TextButton(onClick = confirm) { Text(button, color = MaterialTheme.colorScheme.error) }
         },
@@ -98,7 +99,7 @@ private fun RetryRow(error: String, retry: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, fontSize = 15.sp)
-        TextButton(onClick = retry) { Text("Retry") }
+        TextButton(onClick = retry) { Text(stringResource(R.string.ios_design_recovery_retry)) }
     }
 }
 
@@ -373,7 +374,7 @@ private fun TeamProfile() {
                         }
                     }) { Text("Send invitation") }
                 },
-                dismissButton = { TextButton(enabled = !saving, onClick = { inviting = false }) { Text("Cancel") } },
+                dismissButton = { TextButton(enabled = !saving, onClick = { inviting = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             )
         }
     }
@@ -752,7 +753,7 @@ private fun ScannerItems() {
                     if (!failed) manual = false
                 }) { Text("Continue") }
             },
-            dismissButton = { TextButton(onClick = { manual = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { manual = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
     invite?.let { MachineInviteDialog(it) { invite = null } }
@@ -1027,7 +1028,7 @@ private fun DemoPlans(scene: String?, next: (() -> Unit)? = null) {
             onDismissRequest = { confirming = null },
             title = { Text("Preview cmux " + offer.plan + "?") },
             text = { Text(offer.charge(annual) + "\n\nThis demo won’t charge your account.") },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
@@ -1165,7 +1166,7 @@ private fun SettingsPlansBody(
             modifier = Modifier.padding(horizontal = 10.dp).testTag("BillingRestore")) { Text("Restore Purchases") }
         if (state.boughtInApp) {
             TextButton(onClick = { manage("Manage Subscription") },
-                modifier = Modifier.padding(horizontal = 10.dp).testTag("BillingManage")) { Text("Manage Subscription") }
+                modifier = Modifier.padding(horizontal = 10.dp).testTag("BillingManage")) { Text(stringResource(R.string.ios_settings_mobile_account_deleteappstore_manage)) }
             if (state.activeYearly != null) TextButton(onClick = { manage("Request a Refund") },
                 modifier = Modifier.padding(horizontal = 10.dp).testTag("BillingRefund")) { Text("Request a Refund") }
         }

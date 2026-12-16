@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
@@ -183,7 +184,7 @@ internal fun OnboardingPair(start: String, email: String?, next: () -> Unit) {
                     if (ordered.isEmpty() && discoveryError == null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CmuxSpinner(Modifier.size(15.dp), color = colors.onSurfaceVariant, role = "connecting")
-                            Text("Waiting for your Mac…", Modifier.padding(start = 10.dp),
+                            Text(stringResource(R.string.ios_chief_mobile_chief_waitingforyourmac), Modifier.padding(start = 10.dp),
                                 color = colors.onSurfaceVariant, fontSize = 15.sp)
                         }
                     }

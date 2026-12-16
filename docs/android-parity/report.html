@@ -2,106 +2,547 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>cmux-next Android parity proof</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>cmux · Mobile parity review</title>
 <style>
-:root{color-scheme:dark;--bg:#08090c;--panel:#101218;--panel2:#171a22;--line:#282d38;--text:#f3f5f8;--muted:#a3aab8;--accent:#8b7cff;--green:#42d392;--amber:#f4b64d;--red:#f07979;--blue:#69b7ff;--shadow:0 14px 40px #0006}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 500px at 50% -150px,#23203d 0,#08090c 55%);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1500px;margin:0 auto;padding:36px 28px 72px}h1{font-size:34px;letter-spacing:-.04em;margin:0 0 8px}h2{font-size:20px;margin:30px 0 12px}h3{font-size:15px;margin:0 0 4px}.lede{color:var(--muted);max-width:840px;margin:0 0 22px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 25px}.pill{border:1px solid var(--line);border-radius:99px;padding:5px 10px;color:var(--muted);background:#ffffff08}.pill strong{color:var(--text)}.toolbar{position:sticky;top:0;z-index:3;display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:#08090ce8;backdrop-filter:blur(12px);padding:12px 0;border-bottom:1px solid #ffffff10}.toolbar input,.toolbar select{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 11px}.toolbar input{min-width:260px}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:20px 0}.stat{background:linear-gradient(135deg,#171a22,#0f1117);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:var(--shadow)}.stat b{font-size:24px;display:block}.stat span{color:var(--muted);font-size:12px}.matrix-wrap{overflow:auto;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}table{width:100%;border-collapse:collapse;min-width:1180px}th,td{border-bottom:1px solid var(--line);padding:12px;vertical-align:top;text-align:left}th{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);background:#14171e;position:sticky;top:53px;z-index:2}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#ffffff04}.id{color:var(--muted);font-family:ui-monospace,monospace;font-size:11px}.surface{min-width:270px}.surface-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}.surface-head .os{font-weight:700}.surface-head .size{margin-left:auto;color:var(--muted);font-size:11px}.frame{border:1px solid var(--line);border-radius:9px;background:#08090c;min-height:130px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}.frame img,.frame video{display:block;max-width:100%;max-height:260px;width:100%;object-fit:contain;background:#000}.placeholder{padding:18px;color:#697080;text-align:center;font-size:12px}.placeholder strong{display:block;color:#a1a8b6;margin-bottom:3px}.status{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:99px;font-size:11px;font-weight:600}.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.pass{color:var(--green);background:#42d39218}.partial{color:var(--amber);background:#f4b64d18}.pending{color:var(--blue);background:#69b7ff18}.fail{color:var(--red);background:#f0797918}.notes{color:var(--muted);font-size:12px;margin-top:7px}.section-note{color:var(--muted);font-size:12px;margin:-5px 0 12px}.videos{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.video-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}.video-card .frame{min-height:150px}.foot{color:var(--muted);font-size:12px;margin-top:28px;border-top:1px solid var(--line);padding-top:16px}.hidden{display:none!important}@media(max-width:700px){main{padding:22px 14px}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:28px}.toolbar input{min-width:0;width:100%}}
+:root{color-scheme:light dark;--paper:#f8f9fb;--ink:#17212f;--quiet:#526277;--rule:#dae0e8;--panel:#fff;--focus:#0960c0;--active:#e9f2ff;--warn:#955310;--fail:#b2333e;--pass:#11794b;--mat:#edf0f4}
+@media(prefers-color-scheme:dark){
+:root{--paper:#111419;--ink:#e7edf4;--quiet:#a1adbd;--rule:#323944;--panel:#191e26;--focus:#81baff;--active:#203652;--warn:#ffc27a;--fail:#ff8d95;--pass:#6adca4;--mat:#0c0f14}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.48 system-ui,sans-serif}
+main{max-width:1500px;margin:auto;padding:20px 3vw 38px}
+header,.row,nav,.title,.metadata,.actions,.counter{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.title{justify-content:space-between}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(21px,3vw,29px);letter-spacing:-.045em}
+h2{font-size:20px;letter-spacing:-.025em}
+h3{font-size:15px;font-weight:630}
+.mark{font-weight:800;letter-spacing:-.04em}
+.mark:before{content:'❯';color:var(--focus);margin-right:3px}
+.mark:after{content:'/';font-weight:400;margin:0 12px;color:var(--quiet)}
+small,.quiet,.metadata{color:var(--quiet);font-size:12px}
+.metadata{margin-top:5px;gap:4px 18px;overflow-wrap:anywhere}
+.counter{font-size:12px;color:var(--quiet);column-gap:18px}
+.counter b{font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+nav{gap:22px;border-bottom:1px solid var(--rule);margin:16px 0}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button{border:0;padding:0;background:none;text-align:inherit}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+nav button{border-bottom:2px solid transparent;padding:8px 0 10px;font-weight:600;color:var(--quiet)}
+nav button[aria-pressed=true]{border-color:var(--focus);color:var(--focus)}
+input,select,.action{border:1px solid var(--rule);background:var(--panel);padding:7px 10px;border-radius:8px;min-width:0}
+select,.action{font-size:13px}
+.action:not(:disabled):hover,.choice:hover{background:var(--active)}
+#review{display:grid;grid-template-columns:minmax(255px,270px) minmax(0,1fr);gap:22px}
+aside{border-right:1px solid var(--rule);padding-right:15px}
+#search{width:100%;margin-bottom:8px}
+.row select{flex:1}
+#results{margin:13px 0 6px}
+.pages{display:flex;gap:5px;align-items:center;margin:8px 0}
+#page{flex:1}
+details{overflow-wrap:anywhere}
+summary{cursor:pointer}
+#list{max-height:calc(100vh - 365px);min-height:260px;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.choice{width:100%;display:block;padding:10px;border-radius:7px;overflow-wrap:anywhere;margin-bottom:1px;text-align:left}
+.choice[aria-current=true]{background:var(--active);box-shadow:inset 3px 0 var(--focus)}
+.choice strong{display:block;font-weight:580;font-size:14px}
+.choice small{display:flex;gap:7px;justify-content:space-between;font-variant-numeric:tabular-nums}
+.status{font-size:12px;font-weight:580;color:var(--quiet)}
+.paired{color:var(--focus)}
+.flagged,.partial{color:var(--warn)}
+.failed{color:var(--fail)}
+.verified{color:var(--pass)}
+#stage{min-width:0}
+#compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+figure{min-width:0}
+figcaption{margin-bottom:7px}
+.mat{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;background:var(--mat);border:1px solid var(--rule);border-radius:14px;min-height:175px;height:clamp(320px,63vh,830px);padding:12px;color:var(--quiet);width:100%;overflow:hidden;text-align:center;font-size:13px}
+button.mat{cursor:zoom-in}
+.mat img,.mat video{height:100%;width:100%;min-width:0;min-height:0;object-fit:contain;display:block;max-height:100%}
+video{background:black;border-radius:9px}
+.file{font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;color:var(--quiet);margin:7px 0}
+.notice{margin:8px 0;border-left:3px solid currentColor;padding:3px 12px;overflow-wrap:anywhere}
+#matrix{max-width:1130px;margin:0 auto}
+#matrix>p,#matrix>.row{margin:13px 0}
+#matrix input{flex:2}
+.requirement{display:grid;grid-template-columns:minmax(180px,25%) 1fr;gap:16px;padding:15px 0;border-bottom:1px solid var(--rule)}
+.requirement small{display:block;margin-top:5px;overflow-wrap:anywhere}
+.requirement button{display:inline-block;color:var(--focus);margin:4px 12px 0 0;text-decoration:underline}
+#contracts h2{margin-top:25px}
+dialog{padding:0;border:1px solid var(--rule);border-radius:14px;max-width:98vw;max-height:96vh;background:var(--panel)}
+dialog::backdrop{background:#000b}
+dialog .row{padding:10px;justify-content:space-between}
+#zoom{max-height:calc(96vh - 65px);overflow:auto;cursor:zoom-in}
+#zoom img{display:block;width:auto;max-width:96vw;max-height:calc(96vh - 70px)}
+#zoom.full{cursor:zoom-out}
+#zoom.full img{max-width:none;max-height:none}
+footer{border-top:1px solid var(--rule);padding-top:13px;margin-top:19px}
+[hidden]{display:none!important}
+@media(max-width:820px){
+#review{grid-template-columns:1fr;gap:14px}
+aside{padding:0;border:0}
+#list{display:flex;overflow-x:auto;overscroll-behavior:auto;max-height:none;min-height:0;gap:4px}
+.choice{min-width:180px;flex:0 0 180px}
+.mat{height:clamp(180px,93vw,63vh);padding:4px;border-radius:8px}
+nav{margin:10px 0;gap:16px}
+#compare{gap:6px}
+.requirement{grid-template-columns:1fr;gap:6px}
+.metadata{font-size:11px}
+#matrix input{flex:1 1 100%}
+.counter{gap:9px}
+.file{font-size:10px}}
 </style>
 </head>
 <body>
 <main>
 <header>
-  <h1>cmux-next Android parity proof</h1>
-  <p class="lede">A reviewable record of every iOS surface and state represented by the Android twin. Each row keeps the same fixture and state on both platforms so visual and behavioral differences are visible together. Replace the evidence placeholders with captured frames or videos when the build run produces them.</p>
-  <div class="meta"><span class="pill">Branch <strong id="branch">feat-cmux-next</strong></span><span class="pill">Build <strong id="build">pending</strong></span><span class="pill">Captured <strong id="captured">pending</strong></span><span class="pill">Parity owner <strong>cmux-next-mobile</strong></span></div>
+  <h1><span class="mark">cmux</span>Mobile parity review</h1>
+  <div id="counts" class="counter"></div>
 </header>
-<div class="toolbar"><input id="query" type="search" placeholder="Filter screen, state, gesture…"><select id="status"><option value="all">All statuses</option><option value="pass">Pass</option><option value="partial">Partial</option><option value="pending">Pending</option><option value="fail">Fail</option></select><select id="mode"><option value="all">All modes</option><option>dark</option><option>light</option><option>offline</option><option>loading</option><option>error</option></select></div>
-<section class="summary" aria-label="Parity summary"><div class="stat"><b id="total">0</b><span>permutations tracked</span></div><div class="stat"><b id="passed">0</b><span>green rows</span></div><div class="stat"><b id="unverified">0</b><span>awaiting evidence</span></div><div class="stat"><b id="coverage">0%</b><span>evidence coverage</span></div></section>
-<h2>Permutation matrix</h2>
-<p class="section-note">Status is intentionally row-level. A row is green only when behavior, state, gesture and screenshot evidence agree on both platforms.</p>
-<div class="matrix-wrap"><table><thead><tr><th>Surface and fixture</th><th>iOS 27 · iPhone</th><th>Android · emulator</th><th>State, gesture and parity notes</th></tr></thead><tbody id="matrix"></tbody></table></div>
-<h2>Screen recordings</h2>
-<p class="section-note">Recordings are linked by permutation. Keep the same route and fixture in both clips so review can be compared frame by frame.</p>
-<div class="videos" id="videos"></div>
-<p class="foot">Generated as a single self-contained HTML file. Evidence may be supplied in the <code>evidence</code> map below as data URLs or relative files. The report remains readable with no network access and records missing artifacts as explicit pending status.</p>
+<div class="metadata" id="meta"></div>
+<details id="hashes" class="file" hidden><summary>Source files and SHA-256</summary></details>
+<noscript>This offline viewer requires JavaScript.</noscript>
+<p id="empty" hidden>Generate the report with scripts/android-parity-report.py to include the matrix and captures.</p>
+<nav aria-label="Review sections">
+  <button id="stills" aria-pressed="true">Screenshots</button>
+  <button id="clips" aria-pressed="false">Recordings</button>
+  <button id="checks" aria-pressed="false">Parity matrix</button>
+</nav>
+<section id="review">
+  <aside>
+    <input type="search" id="search" placeholder="Find a screen or state" aria-label="Find a screen or state">
+    <div class="row">
+      <select id="theme" aria-label="Theme">
+        <option value="">All themes</option><option value="light">Light</option>
+        <option value="dark">Dark</option><option value="system">System</option>
+      </select>
+      <select id="status" aria-label="Evidence">
+        <option value="">All evidence</option>
+        <option value="paired">Paired</option><option value="partial">One side</option>
+        <option value="missing">Missing</option><option value="flagged">Flagged</option>
+        <option value="verified">Verified</option><option value="failed">Failed</option>
+      </select>
+    </div>
+    <select id="variant" aria-label="Device or variant" style="width:100%;margin-top:8px"><option value="">All devices and variants</option><option value="!">No variant specified</option></select>
+    <p class="quiet" id="results" aria-live="polite"></p>
+    <div class="pages" id="pagination" hidden>
+      <button class="action" id="before" aria-label="Previous page">←</button>
+      <select id="page" aria-label="Page"></select>
+      <button class="action" id="after" aria-label="Next page">→</button>
+    </div>
+    <div id="list" aria-label="Scenes"></div>
+  </aside>
+  <section id="stage" aria-label="Comparison">
+    <div class="title">
+      <div><h2 id="scene"></h2><p id="caption" aria-live="polite"></p></div>
+      <div class="actions">
+        <button class="action" id="prev" aria-label="Previous scene">←</button>
+        <button class="action" id="next" aria-label="Next scene">→</button>
+      </div>
+    </div>
+    <div id="reviewActions" class="actions"></div>
+    <div id="compare"></div>
+    <div id="notes"></div>
+  </section>
+</section>
+<section id="matrix" hidden>
+  <p id="variants"></p>
+  <div class="row">
+    <input id="terms" type="search" placeholder="Find a requirement, gesture or source" aria-label="Search matrix">
+    <select id="section" aria-label="Area"><option value="">All areas</option></select>
+    <select id="progress" aria-label="Matrix status"><option value="">All statuses</option></select>
+  </div>
+  <p class="quiet" id="total" aria-live="polite"></p>
+  <div id="contracts"></div>
+</section>
+<footer class="quiet">
+  Paired files share a scene and appearance. Verification requires a recorded behavior check and review of both captures.
+  Matrix status comes from the source inventory. Select an image to enlarge it.
+</footer>
 </main>
+<dialog id="detail">
+  <div class="row"><strong id="label"></strong><button class="action" id="close">Close</button></div>
+  <div id="zoom"></div>
+</dialog>
+<script type="application/json" id="manifest">{}</script>
 <script>
-/* Evidence contract. A capture run can set evidence[id] to {ios:{image,video},android:{image,video},status,notes} before saving this file. */
-const evidence = window.PARITY_EVIDENCE || {};
-const meta = window.PARITY_META || {};
-if (meta.branch) document.querySelector('#branch').textContent = meta.branch;
-if (meta.build) document.querySelector('#build').textContent = meta.build;
-if (meta.captured) document.querySelector('#captured').textContent = meta.captured;
-const rows = [
- ['onboarding.default','Onboarding','default','dark','Launch screen, no account','Tap Continue with Google, GitHub, or email'],
- ['onboarding.loading','Onboarding','loading','dark','Account hand-off in progress','Back navigation remains available'],
- ['onboarding.error','Onboarding','error','dark','Provider failure and retry','Tap Retry, then switch provider'],
- ['auth.signed-in','Authentication','signed in','dark','Session restored from secure store','Cold launch and credential-free relaunch'],
- ['auth.signed-out','Authentication','signed out','dark','Expired session','Tap Sign in, dismiss, and retry'],
- ['home.default','Home','populated','dark','Workspace, DMs, Macs and quick actions','Scroll, tap a workspace, pull to refresh'],
- ['home.empty','Home','empty','dark','No workspaces connected','Tap Pair a Mac'],
- ['home.loading','Home','loading','dark','Skeleton while presence loads','Scroll is disabled until first page'],
- ['home.offline','Home','offline','dark','Cached list with disconnected Macs','Tap reconnect banner'],
- ['home.light','Home','populated','light','Light appearance','System appearance change'],
- ['dms.default','Direct messages','populated','dark','Unread and read conversations','Swipe row actions, tap conversation'],
- ['dms.empty','Direct messages','empty','dark','No conversations','Tap New message'],
- ['chat.default','Agent chat','populated','dark','Message stream and composer','Keyboard, send, scroll to latest'],
- ['chat.loading','Agent chat','loading','dark','Agent is typing','Cancel generation'],
- ['chat.error','Agent chat','error','dark','Send failed','Retry message, copy text'],
- ['chat.long','Agent chat','long transcript','dark','Long transcript and jump-to-latest','Scroll, jump top, jump bottom'],
- ['feed.default','Feed','populated','dark','Agent events and asks','Tap Yes or No on an ask'],
- ['feed.empty','Feed','empty','dark','No activity yet','Pull to refresh'],
- ['feed.offline','Feed','offline','dark','Cached activity','Open event detail'],
- ['search.default','Search','query results','dark','Workspace, agent and terminal search','Type, clear, submit'],
- ['search.empty','Search','no results','dark','No matching result','Edit query'],
- ['search.loading','Search','loading','dark','Results loading','Cancel search'],
- ['search.light','Search','query results','light','Light appearance','System appearance change'],
- ['more.default','More','settings list','dark','Settings and account entry','Scroll sections'],
- ['settings.appearance-dark','Settings','appearance dark','dark','Dark theme selected','Select Dark'],
- ['settings.appearance-light','Settings','appearance light','light','Light theme selected','Select Light or System'],
- ['settings.notifications','Settings','notifications','dark','Notification preferences','Toggle asks, mentions and summaries'],
- ['settings.transport','Settings','transport','dark','Direct, relay and WireGuard status','Change transport preference'],
- ['settings.developer','Settings','developer','dark','Developer switches','Set and reset a switch'],
- ['settings.about','Settings','about','dark','Version, licenses and diagnostics','Copy diagnostics'],
- ['workspaces.default','Workspaces','populated','dark','Workspace list grouped by Mac','Tap workspace, swipe actions'],
- ['workspaces.empty','Workspaces','empty','dark','No workspace exists','Create workspace'],
- ['workspaces.loading','Workspaces','loading','dark','Paged list loading','Scroll pagination'],
- ['workspace.detail','Workspace detail','populated','dark','Tabs and active agent','Tap tab, close tab, reorder tab'],
- ['workspace.detail-empty','Workspace detail','empty','dark','Workspace with no tabs','New tab'],
- ['tab-drawer.open','Tab drawer','open','dark','Tab drawer over terminal','Swipe from edge, select tab, dismiss'],
- ['tab-drawer.search','Tab drawer','searching','dark','Filter tabs','Type, clear, select'],
- ['terminal.default','Terminal','interactive','dark','Live terminal grid and scrollback','Type, paste, scroll, select text'],
- ['terminal.loading','Terminal','connecting','dark','Terminal skeleton','Cancel connection'],
- ['terminal.error','Terminal','connection error','dark','Connection error and retry','Retry, choose another Mac'],
- ['terminal.empty','Terminal','alternate screen','dark','Full-screen program','Escape, keyboard shortcuts'],
- ['terminal.light','Terminal','interactive','light','Light terminal appearance','System appearance change'],
- ['terminal.long','Terminal','scrollback','dark','Large scrollback window','Fast scroll, jump to bottom'],
- ['pairing.start','Pairing','waiting','dark','Waiting for Mac approval','Scan code or choose Mac'],
- ['pairing.request','Pairing','approval request','dark','Mac asks to allow phone','Approve or deny'],
- ['pairing.success','Pairing','paired','dark','Direct link established','Open workspace'],
- ['pairing.error','Pairing','error','dark','Pairing expired or denied','Retry and remove stale link'],
- ['presence.direct','Presence','direct LAN','dark','Mac reachable directly','Open workspace'],
- ['presence.relay','Presence','relay only','dark','TURN relay fallback','Open workspace, inspect transport'],
- ['presence.offline','Presence','offline','dark','Mac unavailable','Reconnect'],
- ['permissions.notifications','Permissions','not granted','dark','Notification permission rationale','Allow or skip'],
- ['permissions.local-network','Permissions','not granted','dark','Local network permission rationale','Allow or continue via relay'],
- ['edge.foldable','Responsive layout','foldable wide','dark','Android foldable inner display','Open split layout, rotate'],
- ['edge.compact','Responsive layout','compact','dark','Small phone width','Open keyboard and rotate'],
- ['edge.large-text','Accessibility','large text','dark','Dynamic type / font scale','Increase system font size'],
- ['edge.reduce-motion','Accessibility','reduced motion','dark','Motion-reduced transitions','Navigate and open drawer'],
- ['edge.dark-light','Accessibility','system theme','system','System theme follows OS','Toggle OS appearance'],
- ['edge.rotation','Lifecycle','rotated','dark','Portrait and landscape','Rotate during terminal and chat'],
- ['edge.background','Lifecycle','background restore','dark','Restore after process death','Background, kill, relaunch'],
- ['edge.network-flap','Lifecycle','network flap','dark','Transport changes during stream','Disable and restore network'],
-];
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function asset(kind,id,os){const e=evidence[id]?.[os]||{};const src=e[kind];if(src){return kind==='video'?`<video controls preload="metadata" src="${esc(src)}"></video>`:`<img loading="lazy" alt="${esc(os+' evidence for '+id)}" src="${esc(src)}">`}return `<div class="placeholder"><strong>${os} evidence pending</strong>Attach a ${kind} for this permutation</div>`}
-function statusFor(id){return evidence[id]?.status||'pending'}
-function rowHtml(r){const [id,surface,state,mode,desc,gesture]=r;const st=statusFor(id), e=evidence[id]||{};return `<tr data-id="${id}" data-status="${st}" data-mode="${mode}" data-search="${esc(r.join(' '))}"><td><span class="id">${esc(id)}</span><h3>${esc(surface)}</h3><div>${esc(desc)}</div><div class="notes">${esc(gesture)}</div><div style="margin-top:8px"><span class="status ${st}">${st}</span></div></td><td class="surface"><div class="surface-head"><span class="os">iOS</span><span class="size">iPhone portrait</span></div><div class="frame">${asset('image',id,'ios')}</div>${e.ios?.video?'<div class="notes">Video attached below</div>':''}</td><td class="surface"><div class="surface-head"><span class="os">Android</span><span class="size">emulator portrait</span></div><div class="frame">${asset('image',id,'android')}</div>${e.android?.video?'<div class="notes">Video attached below</div>':''}</td><td><div><b>State</b> ${esc(state)} · <b>Mode</b> ${esc(mode)}</div><div class="notes">${esc(e.notes||'Capture the same fixture on both platforms. Verify copy, layout, interaction, persistence and transport behavior.')}</div></td></tr>`}
-function render(){const q=document.querySelector('#query').value.toLowerCase();const sf=document.querySelector('#status').value;const md=document.querySelector('#mode').value;const visible=rows.filter(r=>{const id=r[0],st=statusFor(id);return (!q||r.join(' ').toLowerCase().includes(q))&&(sf==='all'||st===sf)&&(md==='all'||r[3]===md)});document.querySelector('#matrix').innerHTML=visible.map(rowHtml).join('');document.querySelector('#total').textContent=rows.length;document.querySelector('#passed').textContent=rows.filter(r=>statusFor(r[0])==='pass').length;document.querySelector('#unverified').textContent=rows.filter(r=>statusFor(r[0])!=='pass').length;document.querySelector('#coverage').textContent=Math.round(rows.filter(r=>statusFor(r[0])==='pass').length/rows.length*100)+'%';renderVideos()}
-function renderVideos(){const v=rows.filter(r=>evidence[r[0]]?.ios?.video||evidence[r[0]]?.android?.video);document.querySelector('#videos').innerHTML=v.length?v.map(r=>{const id=r[0];return `<article class="video-card"><span class="id">${esc(id)}</span><h3>${esc(r[1])} · ${esc(r[2])}</h3><div class="frame">${evidence[id]?.ios?.video?asset('video',id,'ios'):asset('video',id,'android')}</div><div class="notes">${evidence[id]?.ios?.video?'iOS recording':'Android recording'} · use the row above for the paired stills</div></article>`}).join(''):'<article class="video-card"><div class="placeholder"><strong>No recordings attached yet</strong>Attach iOS and Android screen recordings in the evidence map.</div></article>'}
-['query','status','mode'].forEach(id=>document.getElementById(id).addEventListener('input',render));render();
+"use strict";
+const $ = id => document.getElementById(id);
+const report = JSON.parse($('manifest').textContent);
+const {pageSize = 48, pages = {}, variants = '', meta = {}, hashes = {}} = report;
+function readIndex(key) {
+  const values = [];
+  for (let page = 0; page < (pages[key] || 0); page++) {
+    const node = $(key + '-' + page);
+    values.push(...JSON.parse(node.textContent));
+    node.remove();
+  }
+  return values;
+}
+const rows = readIndex('rows'), matrix = readIndex('matrix');
+const byContract = new Map();
+for (const row of rows) {
+  for (const id of row.contracts) {
+    if (!byContract.has(id)) byContract.set(id, []);
+    byContract.get(id).push(row);
+  }
+}
+const names = {ios:'iOS', android:'Android'};
+const labels = {paired:'Paired', partial:'One side', missing:'Missing', flagged:'Review capture', failed:'Failed', verified:'Verified'};
+const titles = {pair:'Pair a Mac', chief:'Chief', sidebar:'Teams sidebar', setup:'Setup', agent:'Agent chat', 'screen-sharing':'Screen sharing'};
+let mode = 'image', scenes = [], current = '', urls = [], page = -1, generation = 0;
+const repaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+function el(tag, text, cls) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  if (cls) item.className = cls;
+  return item;
+}
+function human(name) {
+  return titles[name] || (name[0].toUpperCase() + name.slice(1)).replace(/[._-]/g,' ');
+}
+function title(row) {
+  return human(row.route) + (row.variant ? ' · ' + human(row.variant) : '');
+}
+function forKind(row, kind) {
+  return Object.values(row.media).filter(side => side[kind]).length;
+}
+function status(row) {
+  const count = forKind(row,mode);
+  if (count && ['flagged','failed'].includes(row.status)) return row.status;
+  return count === 0 ? 'missing' : count === 1 ? 'partial' : row.status;
+}
+function theme(row) {
+  return row.mode ? human(row.mode) : 'Theme unspecified';
+}
+// The gallery loads before the embedded bytes. Only wait for this scene,
+// and abandon work as soon as the reviewer moves to a different scene.
+async function assetURL(file, version) {
+  let end;
+  while (!(end = $('chunks-' + file.hash))) {
+    if (document.readyState !== 'loading') throw Error('Missing capture');
+    await repaint();
+    if (version !== generation) return;
+  }
+  const parts = [];
+  for (let index = 0; index < Number(end.content); index++) {
+    if (index && index % 8 === 0) await repaint();
+    if (version !== generation) return;
+    const encoded = $('asset-' + file.hash + '-' + index).textContent;
+    if (Uint8Array.fromBase64) {
+      parts.push(Uint8Array.fromBase64(encoded));
+    } else {
+      const data = atob(encoded);
+      const bytes = new Uint8Array(data.length);
+      for (let i=0; i<data.length; i++) bytes[i] = data.charCodeAt(i);
+      parts.push(bytes);
+    }
+  }
+  const webp = $('webp-' + file.hash);
+  const url = URL.createObjectURL(new Blob(parts,{type:webp ? 'image/webp' : file.mime}));
+  urls.push(url);
+  return {url, displayHash:webp?.content};
+}
+function release() {
+  generation++;
+  for (const video of $('compare').querySelectorAll('video')) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  $('compare').replaceChildren();
+  urls.forEach(url => URL.revokeObjectURL(url));
+  urls = [];
+}
+async function frame(row, platform, version) {
+  const box = el('figure'), caption = el('figcaption', '', 'title');
+  const file = row.media[platform]?.[mode];
+  const image = mode === 'image';
+  caption.append(el('h3', names[platform]));
+  box.append(caption);
+  $('compare').append(box);
+  if (!file) {
+    box.append(el('div', image ? 'No screenshot' : 'No recording', 'mat'));
+    return;
+  }
+  const mat = el(image ? 'button' : 'div', '', 'mat');
+  const note = el('details', '', 'file');
+  note.append(el('summary',file.file + ' · ' + file.hash.slice(0,10)),el('p','Source SHA-256 · ' + file.hash));
+  box.append(mat,note);
+  const media = el(image ? 'img' : 'video');
+  const failed = () => mat.replaceChildren(el('p','Cannot display this file. Check the capture or codec.','failed'));
+  media.onerror = failed;
+  if (image) {
+    media.alt = names[platform] + ' · ' + title(row) + ' · ' + theme(row);
+    mat.disabled = true;
+    mat.onclick = () => {
+      $('zoom').replaceChildren(media.cloneNode());
+      $('zoom').className = '';
+      $('label').textContent = media.alt;
+      $('detail').showModal();
+    };
+    caption.append(el('small', file.width + ' × ' + file.height));
+  } else {
+    media.controls = true;
+    media.playsInline = true;
+    media.preload = 'metadata';
+    const span = row.recording?.[platform];
+    if (span) {
+      const [start, end] = span;
+      caption.append(el('small',start + '–' + end + ' s'));
+      media.onloadedmetadata = () => {media.currentTime = start;};
+      media.onplay = () => {
+        if (media.currentTime < start || media.currentTime >= end) media.currentTime = start;
+      };
+      media.ontimeupdate = () => {
+        if (!media.paused && media.currentTime >= end) media.pause();
+      };
+    } else {
+      media.onloadedmetadata = () => caption.append(el('small', media.duration.toFixed(1) + ' s'));
+    }
+  }
+  mat.textContent = 'Loading…';
+  try {
+    const asset = await assetURL(file,version);
+    if (version !== generation || !asset) return;
+    if (asset.displayHash) note.append(el('p','Lossless WebP SHA-256 · ' + asset.displayHash));
+    media.src = asset.url;
+    mat.replaceChildren(media);
+    if (image) {
+      if (media.decode) await media.decode();
+      mat.disabled = false;
+    }
+  } catch {
+    if (version === generation) failed();
+  }
+}
+async function compare(row,version) {
+  // Load just the selected pair, and give the renderer time between decodes.
+  await repaint();
+  if (version !== generation) return;
+  await frame(row,'ios',version);
+  if (version === generation) await frame(row,'android',version);
+  if (version !== generation || mode !== 'video') return;
+  const players = Array.from($('compare').querySelectorAll('video'));
+  if (players.length !== 2) return;
+  const play = el('button',row.recording ? 'Replay both intervals' : 'Replay both recordings','action');
+  play.onclick = async () => {
+    try {
+      await Promise.all(players.map((player, i) => {
+        const platform = i === 0 ? 'ios' : 'android';
+        player.currentTime = row.recording?.[platform]?.[0] || 0;
+        return player.play();
+      }));
+    } catch {
+      if (version !== generation) return;
+      players.forEach(player => player.pause());
+      play.textContent = 'Use individual playback controls';
+      play.disabled = true;
+    }
+  };
+  $('reviewActions').append(play);
+}
+function showPage(index) {
+  const newPage = Math.max(0,Math.floor(index / pageSize));
+  if (page === newPage) return;
+  page = newPage;
+  $('page').value = String(page);
+  $('before').disabled = page === 0;
+  $('after').disabled = (page + 1) * pageSize >= scenes.length;
+  $('list').replaceChildren();
+  for (const row of scenes.slice(page * pageSize, (page + 1) * pageSize)) {
+    const choice = el('button','','choice');
+    choice.dataset.key = row.key;
+    const line = el('small',theme(row));
+    line.append(el('span',labels[status(row)],'status ' + status(row)));
+    choice.append(el('strong',title(row)),line);
+    choice.onclick = () => select(row.key,false);
+    $('list').append(choice);
+  }
+}
+function select(key, scroll = true) {
+  current = key;
+  release();
+  const index = scenes.findIndex(row => row.key === key);
+  const row = scenes[index];
+  showPage(index);
+  $('prev').disabled = index <= 0;
+  $('next').disabled = index < 0 || index === scenes.length-1;
+  $('reviewActions').replaceChildren();
+  $('notes').replaceChildren();
+  $('scene').textContent = row ? title(row) : (mode === 'video' && !rows.some(x => forKind(x,'video')) ? 'No recordings captured' : 'No matching scenes');
+  $('caption').textContent = '';
+  if (!row) return;
+  const verdict = status(row);
+  const review = ['paired','partial','flagged'].includes(verdict) ? ' · Unverified' : '';
+  $('caption').textContent = theme(row) + ' · ' + labels[verdict] + review;
+  $('caption').className = 'status ' + verdict;
+  for (const item of $('list').children) {
+    const chosen = item.dataset.key === row.key;
+    item.setAttribute('aria-current',String(chosen));
+    if (chosen && scroll) item.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+  const other = mode === 'image' ? 'video' : 'image';
+  if (forKind(row,other)) {
+    const link = el('button',other === 'image' ? 'View screenshots' : 'View recording','action');
+    link.onclick = () => switchTo(other,row.key);
+    $('reviewActions').append(link);
+  }
+  compare(row,generation);
+  if (row.recording) {
+    const ranges = Object.keys(names).filter(name => row.recording[name])
+      .map(name => names[name] + ' ' + row.recording[name].join('–') + ' s');
+    $('notes').append(el('p',[row.recording.key,...ranges].join(' · '),'quiet'));
+  }
+  for (const warning of row.warnings) $('notes').append(el('p',warning,'notice flagged'));
+  if (row.notes) $('notes').append(el('p',row.notes,'notice'));
+  if (row.test) $('notes').append(el('p',row.test,'notice quiet'));
+  if (row.contracts.length) $('notes').append(el('p',row.contracts.join(' · '),'quiet'));
+}
+function move(amount) {
+  const index = scenes.findIndex(row => row.key === current) + amount;
+  if (scenes[index]) select(scenes[index].key);
+}
+function gallery() {
+  const q = $('search').value.toLowerCase().trim();
+  const filter = $('status').value;
+  scenes = rows.filter(row => {
+    if (mode === 'image' && !forKind(row,'image') && forKind(row,'video')) return false;
+    if (mode === 'video' && !forKind(row,'video') && !filter) return false;
+    if (filter && filter !== status(row)) return false;
+    if ($('theme').value && row.mode !== $('theme').value) return false;
+    if ($('variant').value && (row.variant || '!') !== $('variant').value) return false;
+    return !q || [title(row),row.key,row.notes,...row.contracts].join(' ').toLowerCase().includes(q);
+  });
+  page = -1;
+  $('results').textContent = scenes.length + ' scenes · ' + scenes.filter(row => forKind(row,mode) === 2).length + ' pairs';
+  $('pagination').hidden = scenes.length <= pageSize;
+  $('page').replaceChildren();
+  const count = Math.ceil(scenes.length / pageSize);
+  for (let i = 0; i < count; i++) {
+    const option = el('option','Page ' + (i + 1) + ' of ' + count);
+    option.value = String(i);
+    $('page').append(option);
+  }
+  select(scenes.some(row => row.key === current) ? current : scenes[0]?.key || '');
+}
+function switchTo(next,key,query='') {
+  mode = next;
+  for (const [button,kind] of [['stills','image'],['clips','video'],['checks','matrix']]) {
+    $(button).setAttribute('aria-pressed',String(kind === mode));
+  }
+  $('review').hidden = mode === 'matrix';
+  $('matrix').hidden = mode !== 'matrix';
+  if (mode === 'matrix') {release(); checklist(); return;}
+  $('status').value = $('search').value = $('theme').value = $('variant').value = '';
+  $('search').value = query;
+  current = key || current;
+  gallery();
+}
+function checklist() {
+  const terms = $('terms').value.trim().toLowerCase();
+  const list = matrix.filter(item =>
+    (!$('section').value || $('section').value === item.section) &&
+    (!$('progress').value || $('progress').value === item.status) &&
+    Object.values(item).join(' ').toLowerCase().includes(terms));
+  $('total').textContent = list.length + ' of ' + matrix.length + ' requirements and gestures';
+  $('contracts').replaceChildren();
+  let section;
+  for (const item of list) {
+    if (section !== item.section) {
+      section = item.section;
+      $('contracts').append(el('h2',section));
+    }
+    const card = el('article','','requirement');
+    const summary = el('div');
+    summary.append(el('small',item.id + ' · ' + item.status),el('h3',item.title));
+    const detail = el('div');
+    detail.append(el('p',item.requirement),el('small',item.source));
+    if (item.detail) detail.append(el('small',item.detail));
+    if (item.flows?.length) {
+      const flows = el('details','','file');
+      flows.append(el('summary',item.flows.length + ' iOS flows and related Android test references'));
+      for (const line of item.flows) flows.append(el('p',line));
+      detail.append(flows);
+    }
+    const associated = byContract.get(item.id) || [];
+    const available = associated.filter(row => Object.keys(row.media).length);
+    if (!associated.length) detail.append(el('small','No evidence linked'));
+    else detail.append(el('small','Related scenes · ' + available.length + ' of ' + associated.length + ' have captures'));
+    for (const row of available.slice(0,4)) {
+      const link = el('button',row.key);
+      link.onclick = () => switchTo(forKind(row,'image') ? 'image' : 'video', row.key);
+      detail.append(link);
+    }
+    for (const kind of ['image','video']) {
+      const count = available.filter(row => forKind(row,kind)).length;
+      if (count && (kind === 'video' || available.length > 4)) {
+        const more = el('button',(kind === 'image' ? 'Screenshot scenes' : 'Recorded scenes') + ' (' + count + ')');
+        more.onclick = () => switchTo(kind,'',item.id);
+        detail.append(more);
+      }
+    }
+    card.append(summary,detail);
+    $('contracts').append(card);
+  }
+}
+$('close').onclick = () => $('detail').close();
+$('zoom').onclick = () => $('zoom').classList.toggle('full');
+$('detail').onclose = () => $('zoom').replaceChildren();
+function jump(n) {
+  const row = scenes[n * pageSize];
+  if (row) select(row.key);
+}
+$('page').onchange = () => jump(Number($('page').value));
+$('before').onclick = () => jump(page - 1);
+$('after').onclick = () => jump(page + 1);
+$('prev').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+$('stills').onclick = () => switchTo('image');
+$('clips').onclick = () => switchTo('video');
+$('checks').onclick = () => switchTo('matrix');
+document.addEventListener('keydown', event => {
+  if ($('detail').open || mode === 'matrix' || /INPUT|SELECT|VIDEO/.test(event.target.tagName)) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    move(event.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+for (const variant of new Set(rows.map(item => item.variant).filter(Boolean))) {
+  const option = el('option',human(variant));
+  option.value = variant;
+  $('variant').append(option);
+}
+$('variant').hidden = $('variant').options.length === 2;
+for (const key of ['theme','status','search','variant']) $(key).oninput = gallery;
+for (const key of ['terms','section','progress']) $(key).oninput = checklist;
+for (const name of new Set(matrix.map(item => item.section))) $('section').append(el('option',name));
+for (const name of new Set(matrix.map(item => item.status))) $('progress').append(el('option',name));
+$('variants').textContent = variants;
+$('empty').hidden = Boolean(pages.matrix);
+$('hashes').hidden = !Object.keys(hashes).length;
+for (const [label,digest] of Object.entries(hashes)) $('hashes').append(el('p',label + ' · ' + digest));
+for (const [label, value] of [['iOS',meta.ios],['Android',meta.android],['Branch',meta.branch],
+  ['Build',meta.build],['Captured',meta.captured],['Generated',meta.generated],['Media',report.encoding]]) {
+  if (value) $('meta').append(el('span',label + ' · ' + value));
+}
+for (const [label,count] of [
+  ['screenshots', rows.reduce((n,row) => n + forKind(row,'image'),0)],
+  ['recordings', new Set(rows.flatMap(row => Object.entries(row.media)
+    .filter(([,side]) => side.video)
+    .map(([name,side]) => [name,side.video.file,side.video.hash].join('/')))).size],
+  ['scenes verified',rows.filter(row => row.status === 'verified').length],
+  ['matrix green',matrix.filter(item => item.status.toLowerCase() === 'green').length + '/' + matrix.length],
+]) {
+  const metric = el('span');
+  metric.append(el('b',String(count)),document.createTextNode(' ' + label));
+  $('counts').append(metric);
+}
+gallery();
 </script>
+<!-- CAPTURE_BYTES -->
 </body>
 </html>

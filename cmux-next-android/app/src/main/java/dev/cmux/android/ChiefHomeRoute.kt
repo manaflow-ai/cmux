@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,7 +117,7 @@ internal fun ChiefHomeRoute(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Chief") }
                     IconButton(onClick = menu) { Icon(Icons.Filled.Menu, "Open teams") }
-                    Text("Conversations", Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                    Text(stringResource(R.string.ios_chief_mobile_chief_tab_conversations), Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconToggleButton(checked = unread, onCheckedChange = { unread = it }) {
                         Icon(Icons.Filled.FilterList, "Unread only", tint = if (unread) palette.primary else palette.onBackground)

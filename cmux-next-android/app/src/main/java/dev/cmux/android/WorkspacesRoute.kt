@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -97,14 +98,17 @@ private fun WorkspaceHome(
     var refreshing by remember { mutableStateOf(false) }
     var sections by remember(source) { mutableStateOf(emptyList<WsSection>()) }
     var planning by remember(source) { mutableStateOf(true) }
-    val loading = source.loading || scene in listOf("workspaces-loading", "search-loading", "workspaces-reconnecting",
+    val network by LinkTransport.network.collectAsState()
+    val disconnected = if (demo) scene in setOf("workspaces-offline", "workspaces-error") else network == null
+    val loading = source.loading || scene in listOf("workspaces-loading", "workspaces-offline", "search-loading", "workspaces-reconnecting",
         "workspaces-starting", "workspaces-restoring")
     val offlinePreview = scene.startsWith("workspaces-offline-")
-    val failed = source.failed || scene == "workspaces-error"
+    val failed = source.failed || scene == "workspaces-error" || scene == "workspace-error"
     val macs = when (scene) {
         "workspaces-no-macs", "workspaces-error", "workspaces-loading", "search-loading", "workspaces-reconnecting" -> emptyList()
         "workspaces-empty" -> source.macs.filter { it.online }
-        "workspaces-offline" -> source.macs.map { it.copy(online = false) }
+        "workspaces-offline", "workspace-error" -> emptyList()
+        "workspaces-offline-macs" -> source.macs.map { it.copy(online = false) }
         "workspaces-starting", "workspaces-restoring" -> source.macs.take(1)
         else -> if (offlinePreview) source.macs.take(1).map {
             it.copy(online = false, offlineReason = scene.removePrefix("workspaces-offline-").replace('-', '_'))
@@ -115,7 +119,9 @@ private fun WorkspaceHome(
             "workspaces-empty" -> source.rows.filterNot { it.id in emptyDemoStart }
             "workspaces-loading", "workspaces-no-macs", "workspaces-error",
             "workspaces-reconnecting", "search-loading", "workspaces-starting", "workspaces-restoring" -> emptyList()
-            "workspaces-offline" -> source.rows.map { it.copy(offline = true, waiting = false, unread = false, busy = false) }
+            "workspaces-offline", "workspace-error" -> emptyList()
+            "workspaces-offline-macs" -> source.rows.map { it.copy(offline = true, waiting = false, unread = false, busy = false) }
+            "group" -> WorkspaceDemo.withTabGroup(source.rows)
             "workspace-empty" -> source.rows.mapIndexed { i, row ->
                 if (i == 0) row.copy(tabs = emptyList(), active = null) else row
             }
@@ -176,7 +182,7 @@ private fun WorkspaceHome(
         if (loading && rows.isNotEmpty()) {
             delay(WORKSPACE_UPDATE_DELAY)
             elapsed = WORKSPACE_UPDATE_DELAY
-        } else if (!loading) refreshing = false
+        }
     }
 
     fun search(show: Boolean) {
@@ -217,10 +223,21 @@ private fun WorkspaceHome(
         showingList = true
     }
     fun refresh() {
-        if (demo) clearScene()
-        else {
-            refreshing = true
-            live.refresh()
+        if (demo) clearScene() else live.refresh()
+    }
+    fun pull() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            try {
+                if (demo) clearScene() else live.pullWorkspaces()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                noticeHost.showSnackbar("Couldn't refresh workspaces. Try again.")
+            } finally {
+                refreshing = false
+            }
         }
     }
     fun operate(block: suspend () -> Unit) {
@@ -241,10 +258,11 @@ private fun WorkspaceHome(
         val old = current ?: return null
         val origin = old.tabs.firstOrNull { it.id == old.active } ?: return null
         if (old.offline || processing) return null
-        val address = BrowserUrlPolicy.normalize(url) ?: return null
-        val stream = origin.kind == "browser" || origin.kind == "stream-browser"
+        val address = StreamWire.remoteAddress(url) ?: return null
+        val stream = address.startsWith("view-source:") || origin.kind == "browser" || origin.kind == "stream-browser"
         val kind = if (stream) "stream-browser" else "browser"
-        val tab = WsTab("new-${java.util.UUID.randomUUID()}", BrowserUrlPolicy.label(address), kind,
+        val title = BrowserUrlPolicy.label(address.removePrefix("view-source:"))
+        val tab = WsTab("new-${java.util.UUID.randomUUID()}", title, kind,
             pane = origin.pane, url = address)
         val next = old.insertingTab(tab).let { if (background) it.copy(active = old.active) else it }
         if (demo) {
@@ -257,7 +275,7 @@ private fun WorkspaceHome(
             val surface = owner.update(old, next) ?: return null
             if (stream) source.macBrowserTabs[old.browserKey(surface)] = true
             if (!background) source.rememberTab(old.copy(active = surface))
-            live.refresh()
+            live.relistWorkspaces(old.macId)
             return surface
         } finally {
             processing = false
@@ -277,16 +295,21 @@ private fun WorkspaceHome(
                 source.applyDemoAction(action, value, row, mac, group)?.let { show(it) }
                 return@operate
             }
+            val closed = mutableListOf<WsItem>()
             val id = try {
-                owner.perform(action, row, value, mac.id, group, groupId, creationKey, confirmed)
+                owner.perform(action, row, value, mac.id, group, groupId, creationKey, confirmed) { closed += it }
             } catch (error: WorkspaceCreationFailure) {
                 retryCreation = error.retryKey?.let { key ->
                     { perform(action, value, row, mac, group, groupId, confirmed, key) }
                 }
                 alert = error.message
                 return@operate
+            } finally {
+                // A bulk close may have succeeded for only some rows. Forget their tabs
+                // on the UI thread after the daemon coroutine has finished.
+                source.forgetWorkspaces(closed)
             }
-            live.refresh()
+            live.relistWorkspaces(mac.id)
             if (id != null) {
                 // A reply can beat the list event. Never substitute a similarly named row
                 // or a workspace on another Mac.
@@ -318,9 +341,10 @@ private fun WorkspaceHome(
                     if (origin == null && loading) return@LaunchedEffect
                     perform("agent-session", session, null, origin, null, null, emptyList())
                 }
-                request == "workspace-new" -> dialog("create", null)
+                request == "workspace-new" || demo && request == "workspace-new-folders-older" -> dialog("create", null)
+                demo && request.startsWith("workspace-new-folders") -> dialog("browse", null)
                 request == "workspaces-closed" -> alert = "This workspace was closed on the Mac."
-                row != null -> show(row, request)
+                row != null -> show(row, if (request == "group") "group:Development" else request)
                 loading -> return@LaunchedEffect
                 request.contains(':') -> alert = "This workspace or tab is no longer available."
             }
@@ -354,8 +378,9 @@ private fun WorkspaceHome(
     BackHandler(selectedId != null) { back() }
 
     val notice = workspaceNotice(
-        connection = when (scene) {
-            "workspaces-reconnecting" -> "Reconnecting…"
+        connection = when {
+            disconnected -> "Offline"
+            scene == "workspaces-reconnecting" -> "Reconnecting…"
             else -> null
         },
         loading = loading || scene == "workspaces-updating", hasRows = rows.isNotEmpty(),
@@ -387,6 +412,7 @@ private fun WorkspaceHome(
                             if (section.macId != null) dialogMacId = section.macId
                         },
                         createTarget = target, knownEmpty = knownEmpty,
+                        onPull = ::pull, pullReading = refreshing, disconnected = disconnected,
                     )
                 }
                 if (wide) VerticalDivider()
@@ -415,31 +441,26 @@ private fun WorkspaceHome(
                                         source.rows = source.rows.map {
                                             if (it.id == next.id && it.macId == next.macId) next else it
                                         }
-                                        if (scene == "workspace-empty") clearScene()
+                                        if (scene == "workspace-empty" || scene == "group") clearScene()
                                         source.rememberTab(next)
                                     } else if (old.tabs == next.tabs && old.active != next.active) {
                                         // Selecting a tab on the phone must not move focus on the Mac.
                                         source.rememberTab(next)
                                     } else operate {
-                                        val createdTab = try {
-                                            owner.update(old, next)
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            if (next.tabs.size <= old.tabs.size) throw e
-                                            // The real tab stays selected. Never cover the workspace with
-                                            // a modal just because its Mac refused an additional tab.
+                                        val reply = workspaceTabUpdate(old, next) { owner.update(old, next) }
+                                        if (reply is WorkspaceTabResult.Refused) {
                                             scope.launch {
                                                 noticeHost.currentSnackbarData?.dismiss()
-                                                noticeHost.showSnackbar("Couldn’t open the tab. Try again.")
+                                                noticeHost.showSnackbar(reply.reason)
                                             }
                                             return@operate
                                         }
+                                        val createdTab = (reply as WorkspaceTabResult.Applied).surface
                                         if (createdTab != null && next.tabs.any { it.id == next.active && it.kind == "stream-browser" }) {
                                             source.macBrowserTabs[old.browserKey(createdTab)] = true
                                         }
                                         source.rememberTab(next.copy(active = createdTab ?: next.active))
-                                        if (next.tabs != old.tabs) live.refresh()
+                                        if (next.tabs != old.tabs) live.relistWorkspaces(old.macId)
                                     }
                                 }
                             }, toggleList = if (wide) ({ showingList = !showingList }) else null, content = content)
@@ -474,6 +495,7 @@ private fun WorkspaceHome(
                         open("chief")
                     }
                     "create-mac" -> {
+                        if (!demo) live.selectMac(value) else source.preferredMac = value
                         dialogMacId = value
                         page = "create"
                     }
@@ -496,17 +518,14 @@ private fun WorkspaceHome(
                     else -> perform(action, value, row, mac, group, subjectGroup?.groupId, forMac)
                 }
             },
-            folders = { path ->
-                if (demo) {
-                    when (path) {
-                        "", "/", "~" -> listOf("~/code", "~/Documents")
-                        "~/code" -> WorkspaceDemo.items.map { it.folder }
-                        else -> emptyList()
-                    }
-                } else owner.folders(path, requireNotNull(mac).id)
-            },
+            scene = scene,
             folded = subjectGroup?.isFolded(folds) == true,
             groupId = subjectGroup?.groupId,
+            createAgentOn = { macId, path ->
+                page = null
+                val destination = macs.firstOrNull { it.id == macId && it.online }
+                perform("agent-directory", path, null, destination, null, null, emptyList())
+            },
         )
     }
     alert?.let { message ->
@@ -518,7 +537,7 @@ private fun WorkspaceHome(
             confirmButton = {
                 TextButton(onClick = { dismiss(); retry?.invoke() }) { Text(if (retry == null) "OK" else "Retry") }
             },
-            dismissButton = { if (retry != null) TextButton(onClick = dismiss) { Text("Cancel") } },
+            dismissButton = { if (retry != null) TextButton(onClick = dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

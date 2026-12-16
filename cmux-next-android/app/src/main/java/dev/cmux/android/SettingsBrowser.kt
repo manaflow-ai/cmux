@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineStart
@@ -171,6 +172,6 @@ private fun ClearBrowserData(
         confirmButton = {
             TextButton(onClick = ::clear) { Text("Remove", color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = { TextButton(onClick = { prompt = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { prompt = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }

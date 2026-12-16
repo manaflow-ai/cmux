@@ -153,4 +153,25 @@ class WorkspacePresentationTest {
         assertEquals(1, workspaceMoveIndex(input, 0, "below:2"))
         assertEquals(0, workspaceMoveIndex(input, 0, "below:missing"))
     }
+
+    @Test fun folderGroupingCombinesRunsAcrossNamedGroupsOnOneMacOnly() {
+        val first = row.copy(id = "one", folder = "/work")
+        val second = first.copy(id = "two")
+        val anotherMac = second.copy(id = "three", macId = "book")
+        val section = WsSection("design", "Design", listOf(row), group = "Design")
+        val input = listOf(WsSection("a", "Recent", listOf(first)), section,
+            WsSection("b", "", listOf(second, anotherMac)))
+        assertEquals(input, arrangeWorkspaceSections(input, false, emptyList()))
+        val output = arrangeWorkspaceSections(input, true, emptyList())
+        assertEquals(listOf("Design", "work", "work"), output.map { it.title })
+        assertEquals(listOf(first, second), output[1].rows)
+        assertEquals(listOf(anotherMac), output[2].rows)
+    }
+
+    @Test fun ambiguousWorkspaceKeyNeverOpensAnotherMac() {
+        val other = row.copy(macId = "book", publicId = "portable")
+        val both = listOf(row, other)
+        assertNull(findWorkspace(both, "workspace:${row.id}", false))
+        assertEquals(other, findWorkspace(both, "workspace:portable", false))
+    }
 }

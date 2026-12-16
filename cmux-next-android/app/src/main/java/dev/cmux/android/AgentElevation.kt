@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -119,7 +120,7 @@ internal fun AgentElevationCard(
                 )
             }
         },
-        dismissButton = { TextButton(onClick = ::dismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = ::dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         confirmButton = {
             TextButton(
                 enabled = field.isNotEmpty() && !sending,

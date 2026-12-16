@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,7 @@ private fun JSONObject.marks(): Set<Long>? = optJSONArray("bookmarks")?.let { va
 internal data class AgentControlState(
     val queue: List<AgentQueuedPrompt> = emptyList(),
     val paused: Boolean = false,
+    val pauseNote: String? = null,
     val promptSeqs: Map<String, Long> = emptyMap(),
     val replySeqs: Map<String, Long> = emptyMap(),
     val marks: Set<Long> = emptySet(),
@@ -59,9 +61,12 @@ internal data class AgentControlState(
                 val held = message.optJSONArray("held").ids()
                 val retrying = message.optJSONArray("retrying").ids().toSet()
                 if (message.isNull("reason") && held.isNotEmpty() && retrying.containsAll(held)) this
-                else copy(paused = true)
+                else copy(paused = true, pauseNote = when (message.text("reason")) {
+                    null, "stop", "cancelled" -> "Queue paused."
+                    else -> "Queue paused. " + agentFailureCopy(message.text("reason"))
+                })
             }
-            "queue_resumed" -> copy(paused = false)
+            "queue_resumed" -> copy(paused = false, pauseNote = null)
             "bookmarks" -> copy(marks = message.marks() ?: return this)
             "user_message" -> {
                 if (turn.isNullOrBlank() || seq == null || message.optBoolean("steer")) return this
@@ -246,11 +251,12 @@ internal fun AgentLiveQueue(controls: AgentControls) {
                 TextButton({ controls.edit(item, draft); editing = null },
                     enabled = enabled && draft.isNotBlank() && !changed) { Text("Save") }
             },
-            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton({ editing = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 165.dp).padding(horizontal = 14.dp)) {
         if (controls.state.paused) item {
+            Text(controls.state.pauseNote ?: "Queue paused.", style = MaterialTheme.typography.bodySmall)
             TextButton(controls::resume, enabled = enabled) { Text("Resume queue") }
         }
         itemsIndexed(queued, key = { _, item -> item.id }) { index, item ->
@@ -258,7 +264,8 @@ internal fun AgentLiveQueue(controls: AgentControls) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, "Queued", Modifier.size(18.dp), tint = palette.onSurfaceVariant)
                 Text(item.text.ifBlank { "Attachment" }, Modifier.weight(1f).padding(horizontal = 10.dp),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    maxLines = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis)
                 Box {
                     IconButton({ actions = true }, enabled = enabled) { Icon(Icons.Outlined.MoreHoriz, "Queue actions") }
                     DropdownMenu(actions, { actions = false }) {

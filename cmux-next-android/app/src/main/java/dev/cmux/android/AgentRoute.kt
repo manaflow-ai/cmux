@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -175,6 +176,7 @@ private fun AgentConversation(
     var selected by remember { mutableStateOf<AgentRow?>(null) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var childPath by remember { mutableStateOf(emptyList<String>()) }
     var reply by remember { mutableStateOf<AgentRow?>(null) }
     var bookmarks by remember { mutableStateOf(emptySet<String>()) }
     var review by remember { mutableStateOf<AgentRow?>(null) }
@@ -194,7 +196,8 @@ private fun AgentConversation(
     SideEffect { canZoomOut?.value = fontZoom > 1f }
     var shown by rememberSaveable { mutableIntStateOf(if (demo && start == "agent-long") 40 else Int.MAX_VALUE) }
     val visible = remember(rows, shown) { rows.takeLast(shown) }
-    AgentReadingEffect(remote, list, showMenu || showConfig || preview.isNotEmpty() || review != null || detail != null || find)
+    AgentReadingEffect(remote, list, showMenu || showConfig || preview.isNotEmpty() ||
+        review != null || detail != null || find || childPath.isNotEmpty())
     val presentation = agentPacedRows(visible, busy && !find)
     val byId = remember(rows) { rows.associateBy { it.id } }
     val opacity = remember { Animatable(1f) }
@@ -333,7 +336,8 @@ private fun AgentConversation(
             AgentAction.REPLY -> reply = row
             AgentAction.RETRY -> if (remote?.resend(row) != true) promptFor(row)?.let { draft = it.text }
             AgentAction.REVIEW -> if (demo && row.text == "transport-report.html") open("diff-report") else review = row
-            AgentAction.VIEW -> detail = (if (row.kind == AgentRowKind.SUBAGENT) row.text else "Full output") to row.detail
+            AgentAction.VIEW -> if (row.kind == AgentRowKind.SUBAGENT) childPath = childPath + row.id
+                else detail = "Full output" to row.detail
             AgentAction.THREAD -> detail = "Thread" to listOfNotNull(
                 row.replyingTo?.let { byId[it]?.text }, row.text,
             ).joinToString("\n\n")
@@ -360,7 +364,7 @@ private fun AgentConversation(
                 TextButton(onClick = { remote.trustFolder(ask, true, ::send) }) { Text(action) }
             },
             dismissButton = {
-                TextButton(onClick = { remote.trustFolder(ask, false, ::send) }) { Text("Cancel") }
+                TextButton(onClick = { remote.trustFolder(ask, false, ::send) }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
             },
         )
     }
@@ -459,6 +463,41 @@ private fun AgentConversation(
         return
     }
 
+    if (childPath.isNotEmpty()) {
+        val first = byId[childPath.first()]
+        val child = childPath.drop(1).fold(first) { parent, id ->
+            parent?.childRows?.firstOrNull { it.id == id }
+        }
+        if (child != null) {
+            fun leaveChild() { childPath = childPath.dropLast(1) }
+            BackHandler { leaveChild() }
+            Column(Modifier.fillMaxSize().background(palette.background)) {
+                Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = ::leaveChild) { Icon(Icons.Outlined.ArrowBack, "Back to parent chat") }
+                    Text(child.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    child.resolved?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                }
+                key(child.id) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (child.detail.isNotBlank()) item { Text(child.detail) }
+                        items(child.childRows, key = { it.id }) { nested ->
+                            AgentMessage(nested, "", false, null, act = { action ->
+                                when (action) {
+                                    AgentAction.MORE -> detail = "Select text" to nested.text
+                                    AgentAction.VIEW, AgentAction.COPY, AgentAction.SHARE,
+                                    AgentAction.REVIEW, AgentAction.ATTACHMENT -> act(nested, action)
+                                    else -> Unit
+                                }
+                            }, answer = {}, open = open, preview = { artifacts(it, remote?.cwd) })
+                        }
+                    }
+                }
+            }
+            return
+        } else LaunchedEffect(childPath) { childPath = emptyList() }
+    }
+
     Column(Modifier.fillMaxSize().background(palette.background)) {
         if (deciding) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (find) AgentFind(visible, list, query, { query = it }, ::closeFind)
@@ -483,7 +522,7 @@ private fun AgentConversation(
                 ) {
                     CmuxSpinner(Modifier.size(24.dp), role = "page")
                     Text("Loading chat…", Modifier.padding(10.dp))
-                    if (sample != null) TextButton(onClick = sample::retryConnection) { Text("Retry") }
+                    if (sample != null) TextButton(onClick = sample::retryConnection) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                 }
                 rows.isEmpty() -> Column(
                     Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,

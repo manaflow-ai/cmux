@@ -99,8 +99,7 @@ class LiveEventsTest {
             sent.add(request.getString("cmd"))
             val refusal = JSONObject("""{"ok":false,"data":{"reason":"agent_session.not_trusted"},
                 "error":"Private Mac diagnostic"}""").put("id", request.getString("id"))
-            incoming.send((refusal.toString() + "
-").toByteArray())
+            incoming.send((refusal.toString() + "\n").toByteArray())
         }))
         val reader = launch { daemon.listen {} }
         try {

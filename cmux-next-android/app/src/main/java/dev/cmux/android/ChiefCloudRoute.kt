@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -109,7 +110,12 @@ internal fun ChiefCloudRoute(start: String, onBack: () -> Unit, open: (String) -
                             }
                         }
                         phase == "error" && page != "github" -> {
-                            Unavailable("Couldn't load ${if (page == "machines") "Cloud machines" else "automations"}",
+                            val title = when (page) {
+                                "machines" -> "Couldn't load Cloud machines"
+                                "automations" -> "Couldn't load automations"
+                                else -> "Couldn't load Cloud"
+                            }
+                            Unavailable(title,
                                 "Couldn't reach cmux Cloud. Check your connection.", "Try Again", refresh)
                         }
                         page == "cloud" -> Group {
@@ -407,7 +413,7 @@ private fun GalleryAction(action: String, machine: GalleryMachine?, onDismiss: (
                 onClick = { if (preview) onDismiss() else onShow("Preview only") },
             ) { Text(if (preview) "OK" else if (creating) "Create" else if (renaming) "Rename" else action) }
         },
-        dismissButton = { if (!preview) TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { if (!preview) TextButton(onClick = onDismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }
 

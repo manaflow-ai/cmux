@@ -19,6 +19,14 @@ internal object WorkspaceDemo {
         project("tools", "tools", "main", "", "1w", offline = true),
     )
 
+    fun withTabGroup(rows: List<WsItem>): List<WsItem> = rows.map { row ->
+        if (row.id != "cmux") row else row.copy(tabs = row.tabs.mapIndexed { i, tab ->
+            if (i < 3) tab.copy(group = "Development", groupId = "demo-group", groupColor = "blue",
+                groupIcon = "terminal", screenLabel = "Main")
+            else tab.copy(screenLabel = "Preview")
+        })
+    }
+
     private fun project(
         id: String, title: String, task: String, status: String, age: String, icon: String = "",
         waiting: Boolean = false, unread: Boolean = false, busy: Boolean = false, offline: Boolean = false,
@@ -103,7 +111,7 @@ internal fun WorkspaceSource.applyDemoAction(
     fun remove(close: Collection<WsItem>) {
         val removals = close.toSet()
         rows = rows.filterNot { it in removals }
-        close.forEach { selectedTabs.remove(it.macId to it.id) }
+        forgetWorkspaces(close)
     }
     val index = if (local != null) members.indexOf(local) else -1
     when (action) {

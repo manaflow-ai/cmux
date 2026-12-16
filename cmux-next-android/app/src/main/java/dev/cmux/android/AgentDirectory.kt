@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -415,7 +416,7 @@ private fun ChatList(
             onDismissRequest = { confirmation = null },
             title = { Text(if (targets.size == 1) "Stop 1 agent?" else "Stop ${targets.size} agents?") },
             text = { Text("Each agent stops its current turn. Its chat stays.") },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             confirmButton = {
                 TextButton(onClick = {
                     confirmation = null
@@ -460,7 +461,7 @@ private fun ChatList(
                 color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             IconButton(create, enabled = demo || mac != null) { Icon(Icons.Outlined.Add, "New chat") }
             Box {
-                IconButton({ filter = true }) { Icon(Icons.Outlined.FilterList, "Filter") }
+                IconButton({ filter = true }) { Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter)) }
                 DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
                     listOf("Chats", "Archived").forEachIndexed { index, title ->
                         DropdownMenuItem(text = { Text(title) }, trailingIcon = {
@@ -853,7 +854,7 @@ internal fun AgentPicker(
                     }
                 }
             },
-            dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+            dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             confirmButton = {
                 if (failed) TextButton({ attempt++ }) { Text("Try Again") }
                 else TextButton({ current?.let(commit) }, enabled = current != null) { Text("Done") }

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -273,7 +274,7 @@ fun OnboardingRoute(
                     }
                 }) { Text("Sign out", color = colors.error) }
             },
-            dismissButton = { TextButton({ confirm = false; error = null }, enabled = !signingOut) { Text("Cancel") } },
+            dismissButton = { TextButton({ confirm = false; error = null }, enabled = !signingOut) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

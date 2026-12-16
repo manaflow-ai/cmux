@@ -59,6 +59,7 @@ internal class IdentityService(context: Context) {
         val refreshGate = Mutex()
         val expired = MutableStateFlow(false)
         val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val callbacks = IdentityCallbacks(tokenScope)
         var backgroundRead: Job? = null
         const val SESSION = "session"
         const val PENDING = "pending"
@@ -139,8 +140,16 @@ internal class IdentityService(context: Context) {
         }
     }
 
-    suspend fun acceptCallback(uri: Uri): Boolean = identityIO {
+    /** Hand the provider return to the process before the Activity discards its Intent. */
+    fun startCallback(uri: Uri) {
+        callbacks.start { exchangeCallback(uri) }
+    }
+
+    suspend fun awaitCallback(): Boolean = callbacks.await()
+
+    private suspend fun exchangeCallback(uri: Uri): Boolean = identityIO {
         val exchange = gate.withLock {
+            currentCoroutineContext().ensureActive()
             val pending = vault.get(PENDING) ?: return@identityIO false
             val state = pending.text("state") ?: return@identityIO false
             val code = IdentityProtocol.callbackCode(uri.toString(), state, System.currentTimeMillis() - pending.getLong("time"))
@@ -160,6 +169,7 @@ internal class IdentityService(context: Context) {
 
     private suspend fun begin(): String = gate.withLock {
         if (vault.get(SESSION) != null) throw IdentityError("Sign out before switching accounts.")
+        callbacks.reset()
         expired.value = false
         val id = UUID.randomUUID().toString()
         vault.put(PENDING, JSONObject().put("request", id))
@@ -193,6 +203,14 @@ internal class IdentityService(context: Context) {
             checkRequest(request)
             vault.put(SESSION, session, *sessionRecords)
             expired.value = false
+        }
+    }
+
+    suspend fun launchSession(): LaunchSession? = identityIO {
+        gate.withLock {
+            val active = vault.get(SESSION) ?: return@withLock null
+            val owner = active.text("id") ?: throw signedOut()
+            LaunchSession(owner, active.optBoolean("demo"))
         }
     }
 
@@ -283,7 +301,7 @@ internal class IdentityService(context: Context) {
                 rateLimitStreak = 0
             }
             if (reply != null && IdentityProtocol.revoked(reply.status, reply.json.text("error"), reply.json.text("code"))) {
-                clearSession(revoked = true)
+                clearSession()
                 throw signedOut()
             }
             val renewed = reply?.takeIf { it.status == 200 }?.json?.text("access_token")
@@ -299,7 +317,7 @@ internal class IdentityService(context: Context) {
 
     internal suspend fun refusedFreshToken(rejected: JSONObject): Nothing {
         gate.withLock {
-            if (sameSession(rejected).text("access") == rejected.text("access")) clearSession(revoked = true)
+            if (sameSession(rejected).text("access") == rejected.text("access")) clearSession()
         }
         throw signedOut()
     }
@@ -393,20 +411,33 @@ internal class IdentityService(context: Context) {
     }
 
     // Caller holds the session gate. Cancelling a pending dial must not interrupt cleanup.
-    private suspend fun clearSession(vararg extra: String, revoked: Boolean = false): Unit = withContext(NonCancellable) {
+    private suspend fun clearSession(vararg extra: String): JSONObject? = withContext(NonCancellable) {
+        val previous = vault.get(SESSION)
         vault.put(SESSION, null, *sessionRecords, *extra)
+        callbacks.reset()
+        expired.value = true
         IdentityPresence.stop()
-        expired.value = revoked
         backgroundRead?.cancel()
         backgroundRead = null
         blockedUntil = 0
         rateLimitStreak = 0
+        // Retire account data while the gate still excludes the next owner. The
+        // UI can be gone already and must never clear another account on resume.
+        withContext(Dispatchers.Main.immediate) {
+            clearFeedArtifactCopies(app)
+            clearFeedNotifications(app)
+        }
+        app.getSharedPreferences("cmux", Context.MODE_PRIVATE).edit().clear().apply()
+        if (previous?.optBoolean("demo") == true) {
+            app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE).edit().clear().apply()
+        }
         closeLinks()
         clearAllBrowserSignIns(app)
         LinkTransport.resetWarmState()
+        previous
     }
 
-    internal suspend fun finishDeletion(account: JSONObject) {
+    internal suspend fun finishDeletion(account: JSONObject) = withContext(NonCancellable) {
         gate.withLock {
             val id = account.getString("id")
             if (vault.get(SESSION)?.text("sessionId") == account.text("sessionId")) {
@@ -414,24 +445,16 @@ internal class IdentityService(context: Context) {
             } else {
                 vault.put("phone.$id", null, "chief.call.$id")
             }
+            WorkspaceTabMemory.forget(app, id)
             IdentityProof(app, id, "", "").forgetKeys()
             StreamHubIdentityKeys.forget(vault, StreamHubIdentityKeys.scope(id))
         }
     }
 
-    suspend fun signOut() = identityIO {
-        val previous = gate.withLock {
-            val old = vault.get(SESSION)
-            clearSession()
-            old
-        }
-        if (previous != null) {
-            // A network failure must never keep a session usable on this phone.
-            runCatching { StreamHubIdentity.signOut(this, previous) }
-            runCatching {
-                IdentityHttp.call(IdentityServer.STACK, "/auth/sessions/current", "DELETE", previous, timeout = 3000)
-            }
-        }
-        Unit
-    }
+    suspend fun signOut() = retireIdentity(
+        scope = tokenScope,
+        clear = { identityIO { gate.withLock { clearSession() } } },
+        signOutDevice = { StreamHubIdentity.signOut(this, it) },
+        revoke = { IdentityHttp.revoke(it) },
+    )
 }

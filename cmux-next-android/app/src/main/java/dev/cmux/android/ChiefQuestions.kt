@@ -3,6 +3,7 @@ package dev.cmux.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -66,7 +67,7 @@ internal fun ChiefQuestionView(session: ChiefSession, message: ChiefBubble, ques
             confirmButton = { TextButton(onClick = {
                 confirm = null
                 session.answer(message, question, chosen)
-            }) { Text("Send") } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+            }) { Text(stringResource(R.string.ios_voice_chieflive_button_send)) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } })
     }
 }

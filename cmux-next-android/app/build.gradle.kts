@@ -5,6 +5,7 @@ plugins {
 }
 
 apply(from = "onboarding-assets.gradle.kts")
+apply(from = "shared-strings.gradle.kts")
 
 // Read the same public client configuration used by the other mobile target.
 // Never accept server credentials via Gradle arguments or put them in BuildConfig.
@@ -55,6 +56,7 @@ android {
     sourceSets["androidTest"].assets.srcDir(rootProject.file("../schemas/deeplinks"))
     sourceSets["main"].apply {
         res.srcDir(layout.buildDirectory.dir("generated/onboarding/res"))
+        res.srcDir(layout.buildDirectory.dir("generated/ios-strings/res"))
         nativeInputs.values.forEach { folder ->
             java.srcDir(folder.resolve("kotlin"))
             jniLibs.srcDir(folder.resolve("jni"))

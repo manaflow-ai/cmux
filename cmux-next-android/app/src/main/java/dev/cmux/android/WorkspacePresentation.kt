@@ -130,3 +130,29 @@ internal fun workspaceReaderIndex(
     }
     return null
 }
+
+/** New Tab is provisional. Only a positive surface reply can replace the
+ * selection. Never retry an uncertain write or publish its provisional id. */
+internal sealed interface WorkspaceTabResult {
+    data class Applied(val surface: String?) : WorkspaceTabResult
+    data class Refused(val reason: String) : WorkspaceTabResult
+}
+
+internal suspend fun workspaceTabUpdate(
+    old: WsItem,
+    next: WsItem,
+    timeoutMillis: Long = 15_000L,
+    send: suspend () -> String?,
+): WorkspaceTabResult {
+    if (next.tabs.size <= old.tabs.size) return WorkspaceTabResult.Applied(send())
+    val uncertain = WorkspaceTabResult.Refused("Check Tabs before trying again.")
+    return try {
+        val reply = kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { send() }
+        if (reply.isNullOrBlank()) uncertain else WorkspaceTabResult.Applied(reply)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is LiveError && e.code in setOf("closed", "reply_timeout")) uncertain
+        else WorkspaceTabResult.Refused("Couldn’t open the tab. Try again.")
+    }
+}

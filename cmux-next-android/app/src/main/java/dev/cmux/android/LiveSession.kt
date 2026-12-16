@@ -141,6 +141,7 @@ internal class LiveSession(
     private val activity = MutableStateFlow(LiveActivity.STOPPED)
     private val retained = MutableStateFlow<String?>(null)
     private val refreshes = MutableStateFlow(0L)
+    private val lists = java.util.concurrent.ConcurrentHashMap<String, LiveEvents>()
     private val openChannels = java.util.WeakHashMap<MacChannel, String?>()
     private val switching = Mutex()
     @Volatile private var approved = emptySet<String>()
@@ -166,6 +167,20 @@ internal class LiveSession(
 
     fun refresh() {
         if (visible.value) refreshes.update { it + 1 }
+    }
+
+    suspend fun pullWorkspaces() {
+        if (!visible.value) return
+        val subscribers = approved.mapNotNull { lists[it] }
+        if (subscribers.isEmpty() && !pending.value) refresh()
+        else pullWorkspaceMacs(subscribers)
+    }
+
+    fun relistWorkspaces(macId: String? = null) {
+        if (!visible.value) return
+        for (id in approved) {
+            if (macId == null || id == macId) lists[id]?.request(joining = false)
+        }
     }
 
     suspend fun selectTeam(id: String) {
@@ -458,71 +473,72 @@ internal class LiveSession(
             },
         ) { ready ->
             val events = LiveEvents()
-            publishState(mac, LiveStatus.CONNECTING)
-            daemonSession(mac, lane = "list", event = { line ->
-                if (current() && (visible.value || retained.value == mac)) {
-                    when (line.text("event")) {
-                        "overflow" -> throw LiveError("overflow")
-                        "mac-starting" -> if (connections.value[mac] == LiveStatus.CONNECTING) {
-                            val step = if (line.text("state") == "restoring") "restoring" else "starting"
-                            startup.update { it + (mac to step) }
-                        }
-                        "notification" -> posts.tryEmit(line.put("macId", mac))
-                        "agent-changed" -> if (visible.value) reports.tryEmit(line.put("macId", mac))
-                    }
-                    if (visible.value) events.add(line)
-                }
-            }) { daemon ->
-                val capabilities = daemon.request("identify").optJSONArray("capabilities")
-                val features = buildSet<String> {
-                    if (capabilities != null) {
-                        for (i in 0 until capabilities.length()) add(capabilities.optString(i))
-                    }
-                }
-                daemon.request("subscribe", JSONObject().put("tree_events", "deltas"))
-                val tree = held?.takeIf { it.capabilities == features }
-                    ?: LiveTree(mac, features).also { held = it }
-                val agents = LiveAgents()
-                var raw = emptyList<JSONObject>()
-                val arrangement = LiveArrangement(
-                    features,
-                    sidebar = { doc -> if (current()) documents.update { it + (mac to doc) } },
-                    personal = { data -> if (current()) arrangements.update { it + (mac to data) } },
-                )
-                try {
-                    while (currentCoroutineContext().isActive && current()) {
-                        if (!visible.value) awaitCancellation()
-                        val batch = events.drain()
-                        if (batch.reread) {
-                            try { agents.reset(daemon.request("list-agents")) }
-                            catch (_: LiveError) { agents.reset(JSONObject()) }
-                        }
-                        val changes = batch.changes.filter { it.text("event") == "agent-changed" }
-                        if (!batch.reread) changes.forEach(agents::update)
-                        if (batch.tree) raw = tree.refresh { fields -> daemon.request("list-workspaces", fields) }
-                        currentCoroutineContext().ensureActive()
-                        if (!current()) break
-                        if (!visible.value) awaitCancellation()
-                        arrangement.update(batch, daemon)
-                        if (!current()) break
-                        if (!visible.value) awaitCancellation()
-                        if (batch.tree || changes.isNotEmpty()) {
-                            val updated = agents.decorate(raw)
-                            rows.update { all ->
-                                // Preserve discovery order when only one of several Macs changes.
-                                val held = all.groupBy { it.text("macId") }
-                                devices.value.flatMap { device ->
-                                    if (device.id == mac) updated else held[device.id].orEmpty()
-                                }
+            lists[mac] = events
+            try {
+                publishState(mac, LiveStatus.CONNECTING)
+                daemonSession(mac, lane = "list", event = { line ->
+                    if (current() && (visible.value || retained.value == mac)) {
+                        when (line.text("event")) {
+                            "overflow" -> throw LiveError("overflow")
+                            "mac-starting" -> if (connections.value[mac] == LiveStatus.CONNECTING) {
+                                val step = if (line.text("state") == "restoring") "restoring" else "starting"
+                                startup.update { it + (mac to step) }
                             }
+                            "notification" -> posts.tryEmit(line.put("macId", mac))
+                            "agent-changed" -> if (visible.value) reports.tryEmit(line.put("macId", mac))
                         }
-                        publishState(mac, LiveStatus.CONNECTED)
-                        ready()
-                        events.await()
+                        if (visible.value) events.add(line)
                     }
-                } finally {
-                    arrangement.close()
+                }) { daemon ->
+                    val capabilities = daemon.request("identify").optJSONArray("capabilities")
+                    val features = buildSet<String> {
+                        if (capabilities != null) {
+                            for (i in 0 until capabilities.length()) add(capabilities.optString(i))
+                        }
+                    }
+                    daemon.request("subscribe", JSONObject().put("tree_events", "deltas"))
+                    val tree = held?.takeIf { it.capabilities == features }
+                        ?: LiveTree(mac, features).also { held = it }
+                    val agents = LiveAgents()
+                    var raw = emptyList<JSONObject>()
+                    val arrangement = LiveArrangement(
+                        features,
+                        sidebar = { doc -> if (current()) documents.update { it + (mac to doc) } },
+                        personal = { data -> if (current()) arrangements.update { it + (mac to data) } },
+                    )
+                    try {
+                        while (currentCoroutineContext().isActive && current()) {
+                            if (!visible.value) awaitCancellation()
+                            val batch = events.drain()
+                            if (batch.reread) {
+                                try { agents.reset(daemon.request("list-agents")) }
+                                catch (_: LiveError) { agents.reset(JSONObject()) }
+                            }
+                            val changes = batch.changes.filter { it.text("event") == "agent-changed" }
+                            if (!batch.reread) changes.forEach(agents::update)
+                            if (batch.tree) raw = tree.refresh { fields -> daemon.request("list-workspaces", fields) }
+                            currentCoroutineContext().ensureActive()
+                            if (!current()) break
+                            if (!visible.value) awaitCancellation()
+                            arrangement.update(batch, daemon)
+                            if (!current()) break
+                            if (!visible.value) awaitCancellation()
+                            if (batch.tree || changes.isNotEmpty()) {
+                                val updated = agents.decorate(raw)
+                                rows.update { all -> replaceLiveWorkspaceRows(devices.value, all, mac, updated) }
+                            }
+                            publishState(mac, LiveStatus.CONNECTED)
+                            ready()
+                            events.finish(batch)
+                            events.await()
+                        }
+                    } finally {
+                        arrangement.close()
+                    }
                 }
+            } finally {
+                lists.remove(mac, events)
+                events.close()
             }
         }
     }

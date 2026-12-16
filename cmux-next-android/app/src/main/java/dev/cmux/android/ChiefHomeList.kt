@@ -28,6 +28,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -211,7 +212,7 @@ private fun HomeCell(
                 onDismissRequest = { confirmHide = false },
                 title = { Text("Hide conversation?") },
                 text = { Text("This hides “${row.title}” from this list. Your messages stay on your Mac.") },
-                dismissButton = { TextButton(onClick = { confirmHide = false }) { Text("Cancel") } },
+                dismissButton = { TextButton(onClick = { confirmHide = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
                 confirmButton = {
                     TextButton(onClick = { confirmHide = false; hide(row) }) { Text("Hide") }
                 },

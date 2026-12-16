@@ -22,6 +22,7 @@ internal class TerminalDisplay(
     val light: Boolean,
     val font: String,
     val size: Float,
+    private val backgroundArgb: Int,
 ) {
     private var web: WebView? = null
     var viewport by mutableStateOf<TerminalGrid?>(null)
@@ -84,6 +85,7 @@ internal class TerminalDisplay(
 
     suspend fun write(event: TerminalEvent.Bytes) = withContext(Dispatchers.Main.immediate) {
         if (event.reset != null) sink?.missedOutput(clock())
+        event.resize?.let { script("localResize(" + it.cols + "," + it.rows + ")") }
         sink?.output(event.data, clock())
         // This acknowledgment bounds the amount of PTY data waiting in the WebView.
         // Each chunk is well below Android's Binder transaction size.
@@ -160,7 +162,7 @@ internal class TerminalDisplay(
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context): WebView = WebView(context).apply {
         web = this
-        setBackgroundColor(if (light) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+        setBackgroundColor(backgroundArgb)
         settings.apply {
             javaScriptEnabled = true
             blockNetworkLoads = true
@@ -196,7 +198,8 @@ internal class TerminalDisplay(
                     }
                     script("window.vtSource=''")
                     wasm.chunked(100_000).forEach { script("window.vtSource+='$it';void 0") }
-                    script("init(window.vtSource,$size,$light,'$face'); delete window.vtSource")
+                    val rgb = (backgroundArgb and 0xffffff).toString(16).padStart(6, '0')
+                    script("init(window.vtSource,$size,$light,'$face','#$rgb'); delete window.vtSource")
                 }
             }
         }

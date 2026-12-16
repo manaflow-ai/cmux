@@ -30,7 +30,7 @@ class ChiefHistoryTest {
     }
 
     @Test fun pageRoundTripHandlesRetractionAndDropsPendingQuestion() {
-        val retracted = ChiefBubble("gone", "Message unsent", mine = true, seq = 7)
+        val retracted = ChiefBubble("gone", "Original body", mine = true, seq = 7, retracted = true)
         val pending = ChiefBubble(
             "ask", "Pick one", pendingQuestions = listOf(ChiefQuestion(0, emptyList())),
         )
@@ -39,6 +39,27 @@ class ChiefHistoryTest {
         assertEquals("conversation", decoded.id)
         assertEquals(1, decoded.rows.size)
         assertEquals("Message unsent", decoded.rows.single().body)
+        assertTrue(decoded.rows.single().retracted)
+        assertFalse(chiefHistoryPageEncode(page).toString().contains("Original body"))
+        val literal = ChiefBubble("literal", "Message unsent", seq = 8)
+        val literalJson = requireNotNull(chiefHistoryEncode(literal))
+        assertFalse(requireNotNull(chiefHistoryDecode(literalJson)).retracted)
+    }
+
+    @Test fun compactCountsUnicodeAndKeepsNewestRowsWithinBudget() {
+        val body = "☀\n\"".repeat(12_000)
+        val rows = (1L..40L).map { ChiefBubble("m$it", body, seq = it) }
+        val owner = JSONObject().put("pending", "draft")
+        val source = listOf(ChiefHistoryPage("primary", true, 1, rows))
+        val compacted = chiefHistoryCompact(owner, "key", source)
+        val kept = compacted.single().rows
+        assertTrue(kept.size in 1 until rows.size)
+        assertEquals(rows.takeLast(kept.size), kept)
+        val bytes = JSONObject(owner.toString()).put("key", JSONArray(compacted.map(::chiefHistoryPageEncode)))
+            .toString().toByteArray().size
+        assertTrue(bytes <= 1_200_000)
+        val full = JSONObject().put("pending", "x".repeat(1_200_000))
+        assertTrue(chiefHistoryCompact(full, "key", source).isEmpty())
     }
 
     @Test fun compactKeepsNewestConversationAndRespectsBudget() {

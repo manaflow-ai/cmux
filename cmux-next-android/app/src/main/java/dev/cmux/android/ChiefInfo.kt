@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -273,7 +274,7 @@ internal fun ChiefInfo(session: ChiefSession, title: String, open: (String) -> U
         TextButton(onClick = {
             val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:founders@cmux.com?subject=Report%20a%20Chief%20response"))
             runCatching { context.startActivity(intent) }.onFailure { session.notice = "Contact support at cmux.com/support." }
-        }, modifier = Modifier.align(Alignment.Start)) { Text("Report a Response…") }
+        }, modifier = Modifier.align(Alignment.Start)) { Text(stringResource(R.string.ios_chief_mobile_chief_report_title)) }
         Spacer(Modifier.height(24.dp))
     }
     if (avatarEditor) AlertDialog(
@@ -293,7 +294,7 @@ internal fun ChiefInfo(session: ChiefSession, title: String, open: (String) -> U
                 setEngine("avatar", avatarDraft.trim())
             }) { Text("Save") }
         },
-        dismissButton = { TextButton(enabled = !saving, onClick = { avatarEditor = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = { avatarEditor = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }
 

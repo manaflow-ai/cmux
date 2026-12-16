@@ -14,10 +14,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uniffi.cmux_mobile_link_ffi.ClosedTabPlace
 import uniffi.cmux_mobile_link_ffi.closeLandingTab
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -50,7 +52,11 @@ private fun landing(closed: String, before: List<WsTab>, after: List<WsTab>): St
 }
 
 /** Session-local draft and viewer state. Scoped to the signed-in team, Mac and workspace. */
-internal class WorkspaceLocalTabs {
+internal class WorkspaceLocalTabs(
+    val generation: String? = null,
+    val session: String? = null,
+    val publicId: String? = null,
+) {
     val panes = WorkspacePaneMemory()
     val agents = mutableStateMapOf<String, AgentConfig>()
     val bindings = mutableStateMapOf<String, String>()
@@ -90,6 +96,16 @@ internal fun WsItem.partitionTabUpdate(next: WsItem): TabUpdate {
     return TabUpdate(next.copy(tabs = mac, active = remoteActive), phone, picked)
 }
 
+/** A restarted daemon can reuse a numeric surface. Never attach a prior
+ * draft, pane history, or tab preview to that new surface. */
+internal fun WorkspaceSource.tabMemory(workspace: WsItem): WorkspaceLocalTabs {
+    val id = workspace.macId to workspace.id
+    val saved = localTabs[id]
+    if (saved != null && saved.generation == workspace.generation &&
+        saved.session == workspace.session && saved.publicId == workspace.publicId) return saved
+    return WorkspaceLocalTabs(workspace.generation, workspace.session, workspace.publicId).also { localTabs[id] = it }
+}
+
 private enum class TabPage { Detail, Overview, New, Panes }
 
 @Composable
@@ -104,18 +120,17 @@ internal fun WorkspaceTabs(
     val demo = LocalDemo.current
     val source = workspaceSource()
     val live = LocalLive.current
-    val additions = remember(source, workspace.macId, workspace.id) {
-        source.localTabs.getOrPut(workspace.macId to workspace.id) { WorkspaceLocalTabs() }
-    }
+    val additions = remember(source, workspace.macId, workspace.id, workspace.generation,
+        workspace.session, workspace.publicId) { source.tabMemory(workspace) }
     val agents = additions.agents
     val bindings = additions.bindings
     var local by additions.local
-    var picked by remember(source, workspace.macId, workspace.id) { mutableStateOf<String?>(null) }
+    var picked by remember(additions) { mutableStateOf<String?>(null) }
     val combined = workspace.copy(tabs = workspace.withPhoneTabs(local), active = picked ?: workspace.active)
 
     // The phone owns Screen Sharing and unsent agent drafts. Keep their IDs out of
     // daemon requests. A started chat joins the Mac's list under its real session ID.
-    LaunchedEffect(workspace.tabs, bindings.toMap()) {
+    LaunchedEffect(additions, workspace.tabs, bindings.toMap()) {
         for ((draft, real) in bindings.toMap()) {
             val bound = workspace.tabs.firstOrNull { it.kind == "agent" && (it.agentSession ?: it.id) == real }
                 ?: continue
@@ -145,26 +160,28 @@ internal fun WorkspaceTabs(
         picked = selection
         if (remote != workspace) onChange(remote)
     }
-    CompositionLocalProvider(LocalTerminalChatMenus provides remember { TerminalChatMenus() }) {
-        WorkspaceTabHost(
-            combined, start, onBack, ::changed, toggleList,
-            configure = { id, choice -> agents[id] = choice },
-            content = { kind, tabId ->
-                val bind: ((String) -> Unit)? =
-                    if (!demo && kind == "agent" && tabId.startsWith("new-")) {
-                        { id ->
-                            if (id.isNotBlank() && !id.startsWith("new-") && bindings[tabId] != id) {
-                                bindings[tabId] = id
-                                live.refresh()
+    key(workspace.session, workspace.generation, workspace.publicId) {
+        CompositionLocalProvider(LocalTerminalChatMenus provides remember { TerminalChatMenus() }) {
+            WorkspaceTabHost(
+                combined, start, onBack, ::changed, toggleList,
+                configure = { id, choice -> agents[id] = choice },
+                content = { kind, tabId ->
+                    val bind: ((String) -> Unit)? =
+                        if (!demo && kind == "agent" && tabId.startsWith("new-")) {
+                            { id ->
+                                if (id.isNotBlank() && !id.startsWith("new-") && bindings[tabId] != id) {
+                                    bindings[tabId] = id
+                                    live.relistWorkspaces(workspace.macId)
+                                }
                             }
-                        }
-                    } else null
-                CompositionLocalProvider(
-                    LocalNewAgentSettings provides agents[tabId],
-                    LocalAgentTabBound provides bind,
-                ) { content(kind, tabId) }
-            },
-        )
+                        } else null
+                    CompositionLocalProvider(
+                        LocalNewAgentSettings provides agents[tabId],
+                        LocalAgentTabBound provides bind,
+                    ) { content(kind, tabId) }
+                },
+            )
+        }
     }
 }
 
@@ -180,6 +197,7 @@ private fun WorkspaceTabHost(
 ) {
     val demo = LocalDemo.current
     val prefs = LocalPrefs.current
+    val source = workspaceSource()
     val live = LocalLive.current
     val focus = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
@@ -188,7 +206,7 @@ private fun WorkspaceTabHost(
     val actions = remember(workspace.id) { WorkspaceQuickActions() }
     val dock = remember(workspace.id) { WorkspaceQuickDock() }
     val previewScope = rememberCoroutineScope()
-    val previews = remember(workspace.id, demo) { if (demo) WorkspaceTabPreviews() else null }
+    val previews = rememberWorkspaceTabPreviews(workspace.id)
     val tabs = workspace.tabs
     val ink = MaterialTheme.colorScheme
     val index = tabs.indexOfFirst { it.id == workspace.active }.coerceAtLeast(0)
@@ -207,13 +225,17 @@ private fun WorkspaceTabHost(
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var closing by remember { mutableStateOf(emptySet<String>()) }
     var previous by remember { mutableStateOf(workspace) }
+    var moving by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(workspace) {
         val before = previous
         previous = workspace
         val ids = tabs.mapTo(hashSetOf()) { it.id }
-        before.tabs.filterNot { it.id in ids }.forEach { pages.removeState(it.id) }
+        before.tabs.filterNot { it.id in ids }.forEach {
+            pages.removeState(it.id)
+            previews.forget(it.id)
+        }
         if (menuId?.let { it !in ids } == true) menuId = null
         if (closing.isNotEmpty()) closing = closing.intersect(ids)
         val closed = before.active
@@ -222,7 +244,7 @@ private fun WorkspaceTabHost(
                 val choice = landing(closed, before.tabs, tabs)
                 if (choice != null && choice != workspace.active) onChange(workspace.copy(active = choice))
             }
-            if (!closed.startsWith("new-")) snackbar.showSnackbar("Tab closed", duration = SnackbarDuration.Short)
+            if (!closed.startsWith("new-") && closed != moving) snackbar.showSnackbar("Tab closed", duration = SnackbarDuration.Short)
         }
     }
     LaunchedEffect(selected?.id) {
@@ -248,7 +270,7 @@ private fun WorkspaceTabHost(
             }
         }
         if (to != TabPage.Detail) dock.clear()
-        previews?.freeze(previewScope)
+        previews.freeze(previewScope)
         dismissKeyboard()
         if (to == TabPage.New) returnPage = page
         page = to
@@ -279,6 +301,29 @@ private fun WorkspaceTabHost(
     fun menu(tab: WsTab) {
         dismissKeyboard()
         menuId = tab.id
+    }
+    fun moveTab(tab: WsTab, destination: WsItem?) {
+        if (moving != null) return
+        moving = tab.id
+        previewScope.launch {
+            try {
+                val name = if (demo) {
+                    source.moveDemoTab(workspace, tab, destination).name
+                } else {
+                    live.moveWorkspaceTab(workspace, tab, destination)
+                    live.relistWorkspaces(workspace.macId)
+                    destination?.name ?: "a new workspace"
+                }
+                if (tabs.size == 1) back()
+                else snackbar.showSnackbar("Moved ${tab.title} to $name.", duration = SnackbarDuration.Short)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snackbar.showSnackbar("Couldn't move this tab. Refresh the workspace list and try again.")
+            } finally {
+                moving = null
+            }
+        }
     }
     fun renderUpdate(next: WsItem) {
         menuId = null
@@ -386,6 +431,8 @@ private fun WorkspaceTabHost(
             update = ::renderUpdate, close = ::close,
             pageActive = page == TabPage.Detail && selected?.id == tab.id,
             quickActions = actions[tab.id],
+            destinations = workspace.moveDestinations(source.rows),
+            move = { destination -> moveTab(tab, destination) },
             showHistory = { historyOpen = true }, showPanes = { navigate(TabPage.Panes) },
             showOverview = { navigate(TabPage.Overview) },
             newTab = { navigate(TabPage.New) },
@@ -406,7 +453,7 @@ private fun WorkspaceTabHost(
                     renderUpdate(workspace.copy(tabs = survivors, active = active))
                 }) { Text("Close", color = ink.error) }
             },
-            dismissButton = { TextButton(onClick = { closing = emptySet() }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { closing = emptySet() }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

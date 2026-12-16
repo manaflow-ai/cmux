@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,52 +22,67 @@ private val streamMacOnlyCommands = setOf(
     112L, 113L, 114L, 131L,
 )
 
-private fun isStreamSeparator(item: JSONObject) = item.optString("type") == "separator"
+/** Chromium uses a single ampersand for a keyboard mnemonic, and doubles a literal one. */
+private fun withoutMnemonic(label: String) = buildString {
+    var pending = false
+    for (letter in label) {
+        if (letter == '&' && !pending) pending = true
+        else {
+            pending = false
+            append(letter)
+        }
+    }
+}
 
-/** Apply RemoteBrowserMenu.phoneRows to a JSON menu. Separators are kept only between rows, and
- * submenu children are filtered recursively. The returned objects are copies, so a stale page
- * event cannot be changed by a later recomposition. */
-internal fun streamPhoneMenuRows(items: JSONArray): JSONArray {
+/** Keep a separator only between visible rows. CEF sometimes renumbers system submenus
+ * such as Speech into the low command-ID range. HTML select indices must stay unchanged. */
+internal fun streamPhoneMenuRows(items: JSONArray, depth: Int = 0): JSONArray {
     val output = JSONArray()
+    if (depth > 32) return output
     var pendingSeparator = false
     for (index in 0 until items.length()) {
         val source = items.optJSONObject(index) ?: continue
-        if (isStreamSeparator(source)) {
+        val type = source.optString("type")
+        if (type == "separator") {
             if (output.length() > 0) pendingSeparator = true
             continue
         }
-        val type = source.optString("type")
-        if (source.optLong("id", Long.MIN_VALUE) in streamMacOnlyCommands) continue
-        val item = JSONObject(source.toString())
+        if (type !in setOf("command", "check", "radio", "submenu")) continue
+        val id = (source.opt("id") as? Number)?.toLong() ?: continue
+        if (id in streamMacOnlyCommands) continue
+        val item = JSONObject().put("type", type).put("id", id)
+            .put("label", withoutMnemonic(source.optString("label")))
+            .put("enabled", source.optBoolean("enabled", true)).put("checked", source.optBoolean("checked"))
         if (type == "submenu") {
-            val children = streamPhoneMenuRows(source.optJSONArray("items") ?: JSONArray())
-            // The Swift viewer hides a submenu whose rows all disappeared, including rows that
-            // were only separators.
+            val raw = source.optJSONArray("items") ?: continue
+            val macOnly = (0 until raw.length()).all { child ->
+                val row = raw.optJSONObject(child)
+                row == null || row.optString("type") == "separator" || row.optLong("id") in 0L..999L
+            }
+            if (macOnly) continue
+            val children = streamPhoneMenuRows(raw, depth + 1)
             if (children.length() == 0) continue
             item.put("items", children)
         }
-        if (pendingSeparator && output.length() > 0) output.put(JSONObject().put("type", "separator"))
+        if (pendingSeparator) output.put(JSONObject().put("type", "separator"))
         pendingSeparator = false
         output.put(item)
     }
     return output
 }
 
-/** IDs accepted from a context menu after phone-only filtering. A submenu itself is not a
- * command, but command/check/radio descendants remain selectable. */
-internal fun streamPhoneCommandIds(items: JSONArray): Set<Long> {
-    val ids = linkedSetOf<Long>()
-    for (index in 0 until items.length()) {
-        val item = items.optJSONObject(index) ?: continue
-        when (item.optString("type")) {
-            "command", "check", "radio" -> {
-                val id = item.optLong("id", Long.MIN_VALUE)
-                if (id != Long.MIN_VALUE && id !in streamMacOnlyCommands) ids += id
+internal fun streamPhoneCommandIds(items: JSONArray): Set<Long> = buildSet {
+    fun collect(rows: JSONArray) {
+        for (index in 0 until rows.length()) {
+            val item = rows.getJSONObject(index)
+            if (!item.optBoolean("enabled", true)) continue
+            when (item.optString("type")) {
+                "command", "check", "radio" -> add(item.getLong("id"))
+                "submenu" -> collect(item.getJSONArray("items"))
             }
-            "submenu" -> ids += streamPhoneCommandIds(item.optJSONArray("items") ?: JSONArray())
         }
     }
-    return ids
+    collect(streamPhoneMenuRows(items))
 }
 
 internal fun streamContextMenuRows(menu: JSONObject): JSONArray =
@@ -85,11 +101,11 @@ internal fun StreamDialog(event: JSONObject, send: (JSONObject) -> Unit) {
     val token = event.optLong("token")
     val dialog = event.optJSONObject("dialog")
     val menu = event.optJSONObject("menu")
-    key(token) {
+    key(event, token) {
         when {
             dialog != null -> {
                 val kind = dialog.optString("kind")
-                var value by remember { mutableStateOf(dialog.optString("default_text", "")) }
+                var value by remember { mutableStateOf(dialog.text("default_text").orEmpty()) }
                 fun reply(yes: Boolean) {
                     send(StreamWire.message("dialog.result").put("token", token).put("accept", yes)
                         .put("text", if (kind == "prompt" && yes) value else JSONObject.NULL))
@@ -112,15 +128,19 @@ internal fun StreamDialog(event: JSONObject, send: (JSONObject) -> Unit) {
                         }
                     },
                     dismissButton = {
-                        if (kind != "alert") TextButton({ reply(false) }) { Text("Cancel") }
+                        if (kind != "alert") TextButton({ reply(false) }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
                     })
             }
             menu != null -> {
-                val items = remember(menu) { streamContextMenuRows(menu) }
-                val multiple = menu.optBoolean("multiple")
+                val root = remember(menu) { streamContextMenuRows(menu) }
+                val commands = remember(menu) { streamContextCommandIds(menu) }
+                val path = remember(menu) { mutableStateListOf<JSONObject>() }
+                val items = path.lastOrNull()?.optJSONArray("items") ?: root
+                val select = menu.optString("kind") == "select"
+                val multiple = select && menu.optBoolean("multiple")
                 var selected by remember {
-                    mutableStateOf((0 until items.length()).filter {
-                        items.optJSONObject(it)?.optBoolean("checked") == true || it == menu.optInt("selected", -1)
+                    mutableStateOf((0 until root.length()).filter {
+                        root.optJSONObject(it)?.optBoolean("checked") == true || it == menu.optInt("selected", -1)
                     }.toSet())
                 }
                 fun result(choice: String, id: Long = -1) {
@@ -129,37 +149,44 @@ internal fun StreamDialog(event: JSONObject, send: (JSONObject) -> Unit) {
                     if (choice == "command") value.put("id", id)
                     send(StreamWire.message("menu.result").put("token", token).put("choice", value))
                 }
-                AlertDialog(onDismissRequest = { result("cancel") }, text = {
+                fun back() {
+                    if (path.isEmpty()) result("cancel") else path.removeAt(path.lastIndex)
+                }
+                AlertDialog(onDismissRequest = ::back, text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
+                        path.lastOrNull()?.let { Text(it.optString("label"), style = MaterialTheme.typography.titleMedium) }
+                        if (items.length() == 0) Text("No actions available")
                         for (index in 0 until items.length()) {
                             val row = items.optJSONObject(index) ?: continue
                             val type = row.optString("type")
                             if (type == "separator") HorizontalDivider()
                             else TextButton(onClick = {
-                                if (menu.optString("kind") == "select") {
+                                if (select) {
                                     if (multiple) {
                                         selected = if (index in selected) selected - index else selected + index
                                     } else {
                                         selected = setOf(index)
                                         result("indices")
                                     }
+                                } else if (type == "submenu") {
+                                    path.add(row)
                                 } else {
-                                    val commandIds = streamContextCommandIds(menu)
                                     val id = row.optLong("id", Long.MIN_VALUE)
-                                    if (row.optString("type") in setOf("command", "check", "radio") &&
-                                        id in commandIds) result("command", id)
-                                    else result("cancel")
+                                    if (id in commands) result("command", id) else result("cancel")
                                 }
-                            }, enabled = row.optBoolean("enabled", true) && type !in setOf("group", "submenu")) {
-                                if (index in selected) Text("✓ ", Modifier.padding(end = 4.dp))
+                            }, enabled = row.optBoolean("enabled", true) && type != "group") {
+                                if (if (select) index in selected else row.optBoolean("checked")) {
+                                    Text("✓ ", Modifier.padding(end = 4.dp))
+                                }
                                 Text(row.optString("label"))
+                                if (type == "submenu") Text("  ›")
                             }
                         }
                     }
                 }, confirmButton = {
                     if (multiple) TextButton({ result("indices") }) { Text("Done") }
                 }, dismissButton = {
-                    TextButton({ result("cancel") }) { Text("Cancel") }
+                    TextButton(::back) { Text(if (path.isEmpty()) "Cancel" else "Back") }
                 })
             }
         }

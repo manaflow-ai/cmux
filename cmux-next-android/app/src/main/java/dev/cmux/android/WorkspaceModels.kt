@@ -46,6 +46,9 @@ internal data class WsTab(
     val notification: Long? = null,
     val notificationAt: Long? = null,
     val groupId: String? = null,
+    val screenLabel: String? = null,
+    val groupColor: String? = null,
+    val groupIcon: String? = null,
 )
 
 internal data class WsSection(
@@ -87,7 +90,13 @@ internal fun findWorkspace(
     val section = route.substringBefore(':')
     if (target.isNotBlank()) {
         if (section == "workspace") {
-            return rows.find { it.id == target || it.publicId == target } ?: rows.find { it.name == target }
+            // Prefer the global resource to a local daemon key. Never route an
+            // ambiguous local key or display name to the first matching Mac.
+            val public = rows.filter { it.publicId == target }
+            if (public.isNotEmpty()) return public.singleOrNull()
+            val keyed = rows.filter { it.id == target }
+            if (keyed.isNotEmpty()) return keyed.singleOrNull()
+            return rows.singleOrNull { it.name == target }
         }
         val match: (WsTab) -> Boolean = {
             when (section) {
@@ -103,7 +112,8 @@ internal fun findWorkspace(
         return row.copy(active = row.tabs.first(match).id)
     }
     val kind = workspaceKind(route)
-    if (route !in listOf("overview", "new-tab", "panes", "workspace-empty", "workspace-detail") && kind == null) return null
+    if (route !in listOf("workspace", "group", "overview", "new-tab", "panes", "workspace-empty", "workspace-detail") && kind == null) return null
+    if (route == "group") return rows.firstOrNull { !it.offline && it.tabs.any { tab -> tab.group != null } }
     if (demo && route == "workspace-empty") {
         return rows.firstOrNull { it.tabs.isEmpty() }
     }
@@ -128,31 +138,39 @@ internal fun arrangeWorkspaceSections(
     emptyGroups: List<String>,
 ): List<WsSection> = buildList {
     val seen = plan.mapNotNull { it.group }.toMutableSet()
+    val groups = linkedMapOf<String, MutableList<WsSection>>()
+    val folders = linkedMapOf<String, MutableList<WsItem>>()
     for (section in plan) {
-        if (section.group != null || section.title == "Needs You" || section.title == "Pinned") {
+        if (section.group == null && section.title in listOf("Needs You", "Pinned")) {
             add(section)
-            continue
-        }
-        val (grouped, loose) = section.rows.partition { it.group != null }
-        for ((name, members) in grouped.groupBy { it.group.orEmpty() }) {
-            seen += name
-            add(WsSection("group/${section.id}/$name", name, members, name))
-        }
-        if (!byFolder) {
-            if (loose.isNotEmpty()) add(section.copy(rows = loose))
-            continue
-        }
-        val byMac = loose.groupBy { it.macId }
-        for ((mac, rows) in byMac) {
-            val buckets = rows.groupBy { it.folder.trim() }
-            for (folder in buckets.keys.sortedBy { it.isEmpty() }) {
-                val title = when (folder) {
-                    "" -> "No Folder"
-                    "/" -> "/"
-                    else -> folder.trimEnd('/').substringAfterLast('/')
+        } else if (!byFolder) {
+            add(section)
+        } else if (section.group != null) {
+            groups.getOrPut(section.macId.orEmpty()) { mutableListOf() }.add(section)
+        } else {
+            // The Rust plan may split loose rows around a group. Group by
+            // Folder combines every such run on one Mac before bucketing.
+            for ((mac, rows) in section.rows.groupBy { it.macId }) {
+                val named = groups.getOrPut(mac) { mutableListOf() }
+                val (grouped, loose) = rows.partition { it.group != null }
+                for ((name, members) in grouped.groupBy { it.group.orEmpty() }) {
+                    seen += name
+                    named += WsSection("group/${section.id}/$mac/$name", name, members, name)
                 }
-                add(WsSection("folder/${section.id}/$mac/$folder", title, buckets.getValue(folder)))
+                folders.getOrPut(mac) { mutableListOf() }.addAll(loose)
             }
+        }
+    }
+    for ((mac, sections) in groups) {
+        addAll(sections)
+        val buckets = folders[mac].orEmpty().groupBy { it.folder.trim() }
+        for (folder in buckets.keys.sortedBy { it.isEmpty() }) {
+            val title = when (folder) {
+                "" -> "No Folder"
+                "/" -> "/"
+                else -> folder.trimEnd('/').substringAfterLast('/')
+            }
+            add(WsSection("folder/$mac/$folder", title, buckets.getValue(folder)))
         }
     }
     for (name in emptyGroups.distinct()) {

@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -239,7 +240,7 @@ private fun TeamDrawer(select: (String) -> Unit) {
         if (sent) Text("Invitation sent", color = palette.onBackground)
         error?.let {
             Text(it, color = palette.error)
-            TextButton(onClick = { reload++ }) { Text("Retry") }
+            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
         }
         val current = selected
         if (current != null && !current.startsWith("personal-")) {
@@ -299,7 +300,7 @@ private fun TeamDrawer(select: (String) -> Unit) {
                     ) { Text(if (item == TeamAction.INVITE) "Send invite" else item.label) }
                 }
             },
-            dismissButton = { TextButton(onClick = { action = null }, enabled = !busy) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { action = null }, enabled = !busy) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

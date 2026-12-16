@@ -23,6 +23,7 @@ class WorkspaceDaemonCreateWireTest {
 
     private fun exchange(
         refusal: String? = null,
+        refusalMethod: String = "new-conversation-tab",
         operation: suspend (LiveDaemon) -> WsItem,
     ): WsItem = runBlocking {
         val responses = Channel<ByteArray>(Channel.UNLIMITED)
@@ -40,7 +41,7 @@ class WorkspaceDaemonCreateWireTest {
                 else -> error("Unexpected method $method")
             }
             val reply = JSONObject().put("id", packet.getString("id"))
-            if (method == "new-conversation-tab" && refusal != null) {
+            if (method == refusalMethod && refusal != null) {
                 reply.put("ok", false).put("error_code", refusal)
             } else reply.put("ok", true).put("data", data)
             responses.send((reply.toString() + "\n").toByteArray())
@@ -118,7 +119,8 @@ class WorkspaceDaemonCreateWireTest {
     }
 
     @Test fun terminalAndBrowserWritesAreScopedToTheCreatedSurfaceAndPane() {
-        exchange { createWorkspace(it, "test-mac", "browser", directory = "/Users/test/project") }
+        val created = exchange { createWorkspace(it, "test-mac", "browser", directory = "/Users/test/project") }
+        assertEquals("13", created.active)
         val change = transcript.single { it.text("cmd") == "send" }
         assertEquals(12, change.getInt("surface"))
         assertEquals("cd '/Users/test/project' && clear\n", change.getString("text"))
@@ -126,6 +128,30 @@ class WorkspaceDaemonCreateWireTest {
         assertEquals(32, browser.getInt("pane"))
         assertEquals("about:blank", browser.getString("url"))
         assertTrue(transcript.none { it.has("cwd") })
+    }
+
+    @Test fun unavailableBrowserKeepsCreatedTerminalWithoutReplaying() {
+        for (code in listOf("no_browser_host", "unsupported", "unknown_command")) {
+            transcript.clear()
+            val created = exchange(code, "new-browser-tab") { createWorkspace(it, "test-mac", "browser") }
+            assertEquals("12", created.active)
+            assertEquals(1, transcript.count { it.text("cmd") == "new-workspace" })
+            assertEquals(1, transcript.count { it.text("cmd") == "new-browser-tab" })
+            assertTrue(transcript.none { it.text("cmd") == "close-workspace" })
+        }
+    }
+
+    @Test fun lostBrowserReplyAndDeniedAccessAreNeverTreatedAsUnavailable() {
+        for (code in listOf("closed", "reply_timeout", "forbidden", "refused")) {
+            transcript.clear()
+            val error = runCatching {
+                exchange(code, "new-browser-tab") { createWorkspace(it, "test-mac", "browser") }
+            }.exceptionOrNull()
+            assertEquals(code, (error as LiveError).code)
+            assertEquals(1, transcript.count { it.text("cmd") == "new-workspace" })
+            assertEquals(1, transcript.count { it.text("cmd") == "new-browser-tab" })
+            assertTrue(transcript.none { it.text("cmd") == "close-workspace" })
+        }
     }
 
     @Test fun staleSourceCannotCreateDuplicateAfterDaemonRestarts() {

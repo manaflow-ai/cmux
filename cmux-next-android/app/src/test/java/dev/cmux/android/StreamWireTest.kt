@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,16 +49,52 @@ class StreamWireTest {
         assertEquals(64, StreamRect(30, 30).screen(2f).getInt("css_width"))
     }
 
-    @Test fun newPageRequestsRequireUserGestureAndAWebUrl() {
-        val event = org.json.JSONObject().put("url", "https://example.org/docs")
-        assertEquals(null, StreamWire.newTabUrl(event))
-        event.put("user_gesture", true)
+    @Test fun newPageRequestsRespectTheMacViewerUrlPolicy() {
+        val event = JSONObject().put("url", "https://example.org/docs").put("user_gesture", false)
         assertEquals("https://example.org/docs", StreamWire.newTabUrl(event))
-        for (bad in listOf("file:///demo", "intent://demo", "https://name@example.org", "not a URL")) {
+        val viewSource = "view-source:https://example.org/docs?x=1"
+        assertEquals(viewSource, StreamWire.newTabUrl(event.put("url", viewSource).put("user_gesture", true)))
+        for (bad in listOf("file:///demo", "intent://demo", "https://name@example.org", "not a URL",
+            "view-source:file:///demo", "view-source:view-source:https://example.org", "http://localhost:0")) {
             assertEquals(null, StreamWire.newTabUrl(event.put("url", bad)))
         }
         assertEquals("s123", StreamWire.surface("123"))
         assertEquals("s123", StreamWire.surface("s123"))
+    }
+
+    @Test fun findResultsAreBoundedAndIgnoredAfterClosing() {
+        val event = JSONObject().put("matches", 3).put("active", 12)
+        assertEquals(null, StreamWire.findResult(event, false, "term"))
+        assertEquals(null, StreamWire.findResult(event, true, ""))
+        assertEquals("3 of 3", StreamWire.findResult(event, true, "term"))
+        assertEquals("0 of 0", StreamWire.findResult(event.put("matches", -1), true, "term"))
+        event.remove("active")
+        assertEquals(null, StreamWire.findResult(event, true, "term"))
+    }
+
+    @Test fun visibleOnlyWhileBothTheTabAndActivityAreShown() {
+        assertEquals(true, StreamWire.visible(true, true))
+        assertEquals(false, StreamWire.visible(true, false))
+        assertEquals(false, StreamWire.visible(false, true))
+        assertEquals(false, StreamWire.visible(false, false))
+    }
+
+    @Test fun pageExitCodesDismissStaleUi() {
+        for (state in listOf("closed", "crashed")) {
+            assertTrue(StreamWire.closesPage(StreamWire.message("state").put("state", state)))
+        }
+        assertTrue(StreamWire.closesPage(StreamWire.message("closed")))
+        assertEquals(false, StreamWire.closesPage(StreamWire.message("state").put("state", "loading")))
+    }
+
+    @Test fun cancellationMatchesBothPromptKindAndToken() {
+        val dialog = StreamWire.message("dialog.show").put("token", 17)
+            .put("dialog", JSONObject().put("kind", "confirm"))
+        assertEquals(dialog, StreamWire.prompt(null, dialog))
+        assertEquals(dialog, StreamWire.prompt(dialog, StreamWire.message("menu.cancel").put("token", 17)))
+        assertEquals(dialog, StreamWire.prompt(dialog, StreamWire.message("dialog.cancel").put("token", 16)))
+        assertEquals(null, StreamWire.prompt(dialog, StreamWire.message("dialog.cancel").put("token", 17)))
+        assertEquals(null, StreamWire.prompt(null, StreamWire.message("dialog.show").put("token", 17)))
     }
 
     @Test fun releaseDoesNotLeaveAButtonDown() {

@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -305,7 +306,7 @@ internal fun FeedCard(
                                 onDismissRequest = { confirm = false },
                                 title = { Text("Always allow this action?") },
                                 text = { Text(post.row.detail.ifBlank { post.row.text }) },
-                                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                                dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
                                 confirmButton = {
                                     TextButton(onClick = { confirm = false; action(FeedAction.ALWAYS_ALLOW) }) {
                                         Text("Always allow")
@@ -403,7 +404,7 @@ private fun FeedReply(id: String, sending: Boolean, send: (String) -> Unit) {
         )
         IconButton(onClick = { send(draft.trim()) }, modifier = Modifier.testTag("feed.reply.send.$id"),
             enabled = draft.isNotBlank() && !sending) {
-            Icon(Icons.Outlined.ArrowCircleUp, "Send", tint = palette.primary)
+            Icon(Icons.Outlined.ArrowCircleUp, stringResource(R.string.ios_voice_chieflive_button_send), tint = palette.primary)
         }
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.contentDescription
@@ -110,7 +111,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text("New Message", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                 }
-                IconButton(onClick = onBack) { Icon(Icons.Filled.Close, "Cancel") }
+                IconButton(onClick = onBack) { Icon(Icons.Filled.Close, stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +279,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                         refusal = true
                     }
                 }, modifier = Modifier.background(palette.primary, CircleShape)) {
-                    Icon(Icons.Filled.ArrowUpward, "Send", tint = palette.onPrimary)
+                    Icon(Icons.Filled.ArrowUpward, stringResource(R.string.ios_voice_chieflive_button_send), tint = palette.onPrimary)
                 }
             }
         }

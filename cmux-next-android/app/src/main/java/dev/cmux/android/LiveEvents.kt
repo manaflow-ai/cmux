@@ -1,6 +1,10 @@
 package dev.cmux.android
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.PersonalRowsFollower
@@ -15,19 +19,56 @@ import uniffi.cmux_mobile_link_ffi.sidebarDocFollower
  * falling back to fresh snapshots if their queue fills. */
 internal class LiveEvents {
     class Batch(
-        val reread: Boolean = false,
+        var reread: Boolean = false,
         var tree: Boolean = false,
         val changes: MutableList<JSONObject> = mutableListOf(),
-    )
+    ) {
+        var completion: CompletableDeferred<Unit>? = null
+    }
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var batch = Batch(reread = true, tree = true)
+    private var active: Batch? = null
+    private var ended = false
+
+    /** A pull joins an unfinished read. A mutation needs the next read to start after it.
+     * All requests for that next read share a single completion. */
+    @Synchronized
+    fun request(joining: Boolean): Deferred<Unit> {
+        if (ended) return CompletableDeferred(Unit)
+        val target = if (joining) active ?: batch else batch
+        val completion = target.completion ?: CompletableDeferred<Unit>().also { target.completion = it }
+        if (target === batch) {
+            target.tree = true
+            if (!joining) target.reread = true
+            wake.trySend(Unit)
+        }
+        return completion
+    }
+
+    @Synchronized
+    fun finish(done: Batch) {
+        if (active === done) active = null
+        done.completion?.complete(Unit)
+    }
+
+    @Synchronized
+    fun close() {
+        ended = true
+        active?.completion?.complete(Unit)
+        batch.completion?.complete(Unit)
+        wake.close()
+    }
 
     @Synchronized
     fun add(line: JSONObject) {
         when (line.text("event")) {
             "agent-changed", "sidebar-doc-changed", "personal-changed" -> {
-                if (batch.changes.size >= 256) batch = Batch(reread = true, tree = true)
+                if (batch.changes.size >= 256) {
+                    batch.changes.clear()
+                    batch.reread = true
+                    batch.tree = true
+                }
                 batch.changes.add(line)
             }
             "surface-output", "mac-starting" -> return
@@ -41,7 +82,28 @@ internal class LiveEvents {
     @Synchronized
     fun drain(): Batch {
         wake.tryReceive()
-        return batch.also { batch = Batch() }
+        return batch.also { started ->
+            if (started.tree) active = started
+            batch = Batch()
+        }
+    }
+}
+
+internal const val WORKSPACE_PULL_WAIT_MS = 2_000L
+
+/** Ask every Mac before waiting. The timeout only ends the gesture. Each independent
+ * subscriber still publishes its answer, even if the Mac responds after the pull ends. */
+internal suspend fun pullWorkspaceMacs(macs: Collection<LiveEvents>, waitMs: Long = WORKSPACE_PULL_WAIT_MS) {
+    val requests = macs.map { it.request(joining = true) }
+    withTimeoutOrNull(waitMs) { requests.awaitAll() }
+}
+
+internal fun replaceLiveWorkspaceRows(
+    order: List<IdentityMac>, all: List<JSONObject>, mac: String, updated: List<JSONObject>,
+): List<JSONObject> {
+    val held = all.groupBy { it.text("macId") }
+    return order.flatMap { device ->
+        if (device.id == mac) updated else held[device.id].orEmpty()
     }
 }
 

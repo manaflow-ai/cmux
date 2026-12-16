@@ -13,11 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -39,6 +41,14 @@ internal data class TerminalPalette(
 
 internal val LocalTerminalPalette = staticCompositionLocalOf { TerminalPalette() }
 
+internal fun terminalPalette(theme: String?): TerminalPalette = when (theme) {
+    "light" -> TerminalPalette(Color.White, Color(0xff18181a), Color(0xffe9e9ed), Color(0xff666668))
+    "catppuccin-frappe" -> TerminalPalette(Color(0xff303446), Color(0xffc6d0f5), Color(0xff20222f), Color(0xffa5adce))
+    "tomorrow-night-blue" -> TerminalPalette(Color(0xff002451), Color.White, Color(0xff0d1c32), Color(0xff99c2ff))
+    "selenized-dark" -> TerminalPalette(Color(0xff103c48), Color(0xffcad8d9), Color(0xff112731), Color(0xffadbcbc))
+    else -> TerminalPalette()
+}
+
 @Composable
 internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit) {
     val prefs = LocalPrefs.current
@@ -58,24 +68,27 @@ internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit)
     }
     // iOS's demo terminal stays black even in a light app. Its explicit light
     // terminal theme is an independent choice.
-    val light = prefs.getString("terminalTheme", "system") == "light"
+    val theme = if (demo && start.startsWith("terminal-theme-")) start.removePrefix("terminal-theme-")
+        else prefs.getString("terminalTheme", "system")
+    val light = theme == "light"
     val font = prefs.getString("terminalFont", "monospace").orEmpty()
     val size = prefs.getInt("terminalFontSize", 12).coerceIn(9, 24) * LocalDensity.current.fontScale
-    val palette = if (light) TerminalPalette(Color.White, Color(0xff18181a), Color(0xffe9e9ed), Color(0xff666668))
-        else TerminalPalette()
+    val palette = terminalPalette(theme)
     var restart by remember { mutableIntStateOf(0) }
+    var renderer by remember { mutableIntStateOf(0) }
     val scene = if (demo && restart == 0) start.substringBefore(':') else "terminal"
     val pair = rememberTerminalChatPair(place?.surface?.toString() ?: if (pinned == null) surface else "",
         demo && scene == "terminal-chat", revealTerminal = start == "terminal:$surface")
     CompositionLocalProvider(LocalTerminalPalette provides palette) {
-        key(light, font, size, demo, mac, surface, place?.terminal, restart) {
-            val screen = remember { TerminalDisplay(light, font, size) }
+        key(theme, font, size, demo, mac, surface, renderer) {
+            val screen = remember { TerminalDisplay(light, font, size, palette.background.toArgb()) }
             val controller = remember { TerminalController() }
-            TerminalAttachment(screen, place, controller, scene, prefs, pair.shown)
+            TerminalAttachment(screen, place, controller, scene, prefs, pair.shown, restart)
             TerminalPage(
                 scene, pair, place, screen, controller, open,
                 retry = {
                     if (!demo) live.refresh()
+                    if (screen.failed) renderer++
                     restart++
                 },
             )
@@ -111,6 +124,7 @@ private fun TerminalAttachment(
     scene: String,
     prefs: SharedPreferences,
     chat: Boolean,
+    restart: Int,
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -151,7 +165,7 @@ private fun TerminalAttachment(
     LaunchedEffect(screen.failed) {
         if (screen.failed) controller.phase = TerminalPhase.RENDER_ERROR
     }
-    LaunchedEffect(ready, shown, place?.generation, place?.surface, connected, controller.history) {
+    LaunchedEffect(ready, shown, place?.generation, place?.surface, place?.terminal, connected, controller.history, restart) {
         if (!ready || !shown) return@LaunchedEffect
         screen.enablePrediction(!demo && prefs.getBoolean("predictiveEcho", false))
         if (demo) {
@@ -206,9 +220,10 @@ private fun TerminalAttachment(
             return@LaunchedEffect
         }
         var failures = 0u
+        var hybrid = prefs.getBoolean("agentCLIHybrid", false)
         while (isActive) {
             try {
-                val next = TerminalSession(live, place, controller.history, identity.deviceId())
+                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid)
                 next.viewport.value = currentClaim
                 controller.session = next
                 coroutineScope {
@@ -232,6 +247,7 @@ private fun TerminalAttachment(
                 break
             } catch (failure: Exception) {
                 ensureActive()
+                if (failure is TerminalHybridLost) hybrid = false
                 if (failure is LiveError && failure.code in setOf("refused", "unpaired", "permission_denied")) {
                     controller.phase = TerminalPhase.REFUSED
                     break
@@ -266,7 +282,8 @@ private fun TerminalPage(
     val prefs = LocalPrefs.current
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
-    val browser = rememberFeedArtifactBrowser(open)
+    var artifacts by remember { mutableStateOf(scene == "terminal-files" || scene == "terminal-files-empty") }
+    val browser = rememberFeedArtifactBrowser { artifacts = true }
     val clipboard = LocalClipboardManager.current
     val mac by LocalLive.current.macId.collectAsState()
     var find by remember { mutableStateOf(scene == "terminal-find") }
@@ -281,6 +298,13 @@ private fun TerminalPage(
     var link by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val enabled = controller.phase == TerminalPhase.READY
     val filesAllowed = demo || place != null && place.mac == mac
+    val waitingForLink = controller.phase == TerminalPhase.OFFLINE || controller.phase == TerminalPhase.RECONNECTING ||
+        controller.phase == TerminalPhase.CONNECTING && display.presented
+    val delayNotice = !demo && waitingForLink && display.presented
+    var showNotice by remember(delayNotice) { mutableStateOf(!delayNotice) }
+    LaunchedEffect(delayNotice) {
+        if (delayNotice) { delay(3_500); showNotice = true }
+    }
     fun input(bytes: ByteArray) {
         if (bytes.isEmpty() || pair.shown) return
         if (!demo && enabled) display.sent(bytes)
@@ -323,6 +347,7 @@ private fun TerminalPage(
             "Paste" to { if (dock) paste++ else { dock = true; scope.launch { withFrameNanos { }; paste++ } }; Unit },
             "Find…" to { dock = true; find = true },
             "Clear" to { input(byteArrayOf(12)) },
+            "Files and Links" to ::files,
         )
     }
     LaunchedEffect(scene, enabled, display.presented) {
@@ -355,7 +380,7 @@ private fun TerminalPage(
                 modifier = Modifier.fillMaxSize().alpha(if (pair.shown) 0f else 1f).testTag("terminal-grid"),
             )
             if (pair.shown) TerminalChatContent(pair, open, enabled)
-            if (!enabled && !pair.shown) {
+            if (!enabled && !pair.shown && showNotice) {
                 val status = when (controller.phase) {
                     TerminalPhase.CONNECTING -> "Connecting…"
                     TerminalPhase.RECONNECTING -> "Reconnecting…"
@@ -366,7 +391,12 @@ private fun TerminalPage(
                     TerminalPhase.RENDER_ERROR -> "Can’t display the terminal."
                     TerminalPhase.READY -> ""
                 }
-                Surface(Modifier.align(Alignment.Center), shape = CircleShape, color = palette.surface) {
+                val loading = controller.phase == TerminalPhase.CONNECTING && !display.presented
+                Surface(
+                    Modifier.align(if (loading) Alignment.Center else Alignment.TopCenter)
+                        .padding(12.dp).testTag("terminal-connection"),
+                    shape = MaterialTheme.shapes.large, color = palette.surface,
+                ) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (controller.phase in listOf(TerminalPhase.CONNECTING, TerminalPhase.RECONNECTING)) {
                             CmuxSpinner(Modifier.size(18.dp), role = "connecting")
@@ -375,7 +405,7 @@ private fun TerminalPage(
                         Text(status, Modifier.weight(1f, fill = false), color = palette.foreground)
                         if (controller.phase == TerminalPhase.CONNECTING || controller.phase == TerminalPhase.CLOSED) {
                             TextButton(onClick = { open("workspaces") }) { Text(if (controller.phase == TerminalPhase.CLOSED) "Back" else "Cancel") }
-                        } else TextButton(onClick = retry) { Text("Retry") }
+                        } else TextButton(onClick = retry) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                     }
                 }
             }
@@ -425,13 +455,15 @@ private fun TerminalPage(
             focusRequest = focusRequest,
             onFocus = { editing = it },
             notice = { controller.notice = it },
-            send = { bytes, ack ->
-                val bareReturn = bytes.isEmpty() && display.alternate
-                val data = if (bareReturn) byteArrayOf(13) else bytes
-                if (data.isEmpty()) ack(false)
-                else controller.send(TerminalSend(data, !bareReturn) { accepted -> scope.launch { ack(accepted) } }, demo)
+            send = { item ->
+                controller.send(item.copy(acknowledge = { accepted ->
+                    scope.launch { item.acknowledge?.invoke(accepted) }
+                }), demo)
             },
         )
+    }
+    if (!pair.shown && artifacts && filesAllowed) {
+        TerminalFiles(scene == "terminal-files-empty") { artifacts = false }
     }
     if (!pair.shown) link?.let { (destination, tapped) ->
         TerminalLinkMenu(
@@ -469,5 +501,35 @@ private fun TerminalPage(
             },
             confirmButton = { TextButton(onClick = { sizing = false }) { Text("Done") } },
         )
+    }
+}
+
+/** Keep the terminal, cursor position and unsent draft mounted under either sheet height. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TerminalFiles(empty: Boolean, close: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = state,
+        dragHandle = {
+            val expanded = state.currentValue == SheetValue.Expanded
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        if (expanded && state.hasPartiallyExpandedState) state.partialExpand() else state.expand()
+                    }
+                },
+                modifier = Modifier.testTag("terminal-files-handle"),
+            ) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                    if (expanded) "Collapse Files and Links" else "Expand Files and Links",
+                )
+            }
+        },
+    ) {
+        FeedArtifacts(if (empty) "feed-artifacts-empty" else "feed-artifacts", close)
     }
 }

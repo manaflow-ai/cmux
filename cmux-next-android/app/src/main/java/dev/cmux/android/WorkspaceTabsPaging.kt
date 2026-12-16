@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -25,11 +27,16 @@ import kotlin.math.roundToInt
 
 /** Touch ownership, page travel and release match CmuxTabsKit ContentPaging, in dp. */
 internal object WorkspaceSwipe {
-    fun keepsDrag(kind: String, fromBottom: Float): Boolean = when (kind) {
-        "terminal", "terminal-chat" -> fromBottom <= 104f
-        "browser", "stream-browser" -> fromBottom > 62f
-        "screen-sharing", "simulator" -> true
-        else -> false
+    fun keepsDrag(kind: String, fromBottom: Float): Boolean {
+        val accessory = when (kind) {
+            "terminal", "terminal-chat" -> fromBottom <= 104f
+            "browser", "stream-browser" -> fromBottom <= 62f
+            else -> false
+        }
+        // Terminal keys and streamed simulator surfaces own their horizontal drags.
+        if (kind == "terminal" || kind == "terminal-chat") return accessory
+        if (kind == "simulator" || kind == "screen-sharing") return true
+        return !WorkspaceContentPaging.allows(kind, accessory, inKeptRegion = false)
     }
 
     fun offset(dx: Float, index: Int, count: Int, width: Float): Float {
@@ -80,6 +87,7 @@ internal fun WorkspaceSwipeArea(
     val drop by rememberUpdatedState(onDrop)
     val select by rememberUpdatedState(onSelect)
     val back by rememberUpdatedState(onBack)
+    val dispatcher by rememberUpdatedState(LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher)
     val newTab by rememberUpdatedState(onNew)
     val pages by rememberUpdatedState(tabs)
     var travel by remember(tab.id, index) { mutableFloatStateOf(0f) }
@@ -96,7 +104,7 @@ internal fun WorkspaceSwipeArea(
                 val fromBottom = (size.height - down.position.y) / density
                 val leading = if (rtl) size.width - down.position.x else down.position.x
                 val edge = !rail && leading <= 20.dp.toPx()
-                if ((!edge && !enabled) || (!rail && WorkspaceSwipe.keepsDrag(tab.kind, fromBottom))) {
+                if ((!edge && !enabled) || (!edge && !rail && WorkspaceSwipe.keepsDrag(tab.kind, fromBottom))) {
                     return@awaitEachGesture
                 }
                 val velocity = VelocityTracker()
@@ -107,7 +115,10 @@ internal fun WorkspaceSwipeArea(
                 var pick = index
                 try {
                     while (true) {
-                        val changes = awaitPointerEvent().changes
+                        // Let a nested scroller (code, tables, terminal keys) claim a
+                        // non-edge drag before the workspace pager starts moving.
+                        val pass = if (edge || rail) PointerEventPass.Initial else PointerEventPass.Main
+                        val changes = awaitPointerEvent(pass).changes
                         val point = changes.singleOrNull { it.id == down.id } ?: break
                         if (changes.size > 1 || point.isConsumed) break
                         val delta = point.position - down.position
@@ -120,7 +131,18 @@ internal fun WorkspaceSwipeArea(
                                 else if (pick == pages.size) newTab?.invoke()
                                 else if (pick != index) pages.getOrNull(pick)?.let(select)
                             } else if (edge) {
-                                if (dx > 0 && (dx >= width * .35f || speed >= 300f)) back()
+                                val downX = down.position.x / density
+                                val downY = down.position.y / density
+                                val pointX = point.position.x / density
+                                val pointY = point.position.y / density
+                                if (WorkspaceEdgeBackSwipe.shouldBegin(
+                                        downX, downY, pointX, pointY, size.width / density,
+                                        rightToLeft = rtl, canPop = true,
+                                    ) && (dx >= width * .35f || speed >= 300f)
+                                ) {
+                                    // Honor page handlers such as web history before exiting.
+                                    dispatcher?.onBackPressed() ?: back()
+                                }
                             } else {
                                 val target = if (quick == "fling" && rail && abs(speed) > 850f) {
                                     (index - (speed / 580f).roundToInt()).coerceIn(0, count - 1)
@@ -183,7 +205,7 @@ internal object WorkspaceContentPaging {
         if (inKeptRegion) return false
         return when (kind) {
             "browser", "stream-browser", "simulator" -> onAccessory
-            "agent", "terminal", "terminal-chat", "screen-sharing", null -> true
+            "agent", "terminal", "terminal-chat", null -> true
             else -> true
         }
     }

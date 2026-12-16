@@ -183,7 +183,9 @@ The full write-up is in the report. The device build runs in the xcodebuild tab.
         "agent-streaming" -> history + intro
         "agent-tools" -> listOf(intro) + tools
         "agent-subagent" -> history + intro + AgentRow(
-            "subagent", AgentRowKind.SUBAGENT, "Review the dialer", "Two attempts completed. No new failures.",
+            "subagent", AgentRowKind.SUBAGENT, "Review the dialer", "Compare transports on cellular.",
+            resolved = "completed", childRows = listOf(tools.first(), tools[1],
+                AgentRow("child-final", AgentRowKind.RESPONSE, "Two attempts completed. No new failures.")),
         )
         "agent-incoming" -> listOf(AgentRow(
             "incoming", AgentRowKind.RESPONSE, "Please check the report.", sender = "Chief",

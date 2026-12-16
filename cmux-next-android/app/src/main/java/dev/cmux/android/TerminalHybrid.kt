@@ -66,6 +66,7 @@ internal data class TerminalHybridFrame(
         fun from(event: JSONObject): TerminalHybridFrame? {
             val stream = event.text("stream") ?: return null
             val frame = event.longOrNull("frame") ?: return null
+            if (!event.isNull("base") && event.longOrNull("base") == null) return null
             val columns = event.optInt("cols", -1)
             val rows = event.optInt("rows", -1)
             if (columns <= 0 || rows <= 0) return null
@@ -103,7 +104,7 @@ internal data class TerminalHybridFrame(
                 span.cells.forEachIndexed { index, cell ->
                     val x = span.column + index
                     if (skip) { skip = false; return@forEachIndexed }
-                    val ascii = cell.text.toByteArray().let { it.size == 1 && it[0].toInt() in 0x20..0x7e }
+                    val ascii = cell.text.length == 1 && cell.text[0].code in 0x20..0x7e
                     if (!ascii && cell.text.isNotEmpty() && index + 1 < span.cells.size && span.cells[index + 1].text.isEmpty()) {
                         out.append("\u001b[").append(span.row + 1).append(';').append(x + 2).append('H')
                         use(span.cells[index + 1].style)
@@ -146,82 +147,181 @@ internal data class TerminalHybridFrame(
 
     private fun drawable(text: String): Boolean = text.codePoints().allMatch { it >= 0x20 && it !in 0x7f..0x9f }
     private fun runs(spans: List<HybridSpan>): List<HybridSpan> {
+        // Coalesce adjacent cells in one pass. Wide glyphs can straddle two source spans.
         val out = ArrayList<HybridSpan>(spans.size)
-        spans.forEach { span ->
-            if (span is HybridSpan.Set && out.lastOrNull() is HybridSpan.Set) {
-                val last = out.last() as HybridSpan.Set
-                if (last.row == span.row && last.column + last.cells.size == span.column) {
-                    out[out.lastIndex] = HybridSpan.Set(last.row, last.column, last.cells + span.cells)
-                    return@forEach
-                }
+        var active: HybridSpan.Set? = null
+        var cells = mutableListOf<HybridCell>()
+        for (span in spans) {
+            if (span is HybridSpan.Clear) {
+                active = null
+                out += span
+                continue
             }
-            out += span
+            span as HybridSpan.Set
+            if (active == null || active.row != span.row || active.column + cells.size != span.column) {
+                cells = mutableListOf()
+                active = HybridSpan.Set(span.row, span.column, cells)
+                out += active
+            }
+            cells.addAll(span.cells)
         }
         return out
     }
-
 }
 
-private fun JSONObject.longOrNull(key: String): Long? = if (!has(key) || isNull(key)) null else optLong(key, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }
+private fun JSONObject.longOrNull(key: String) = (opt(key) as? Number)?.toLong()?.takeIf { it >= 0 }
 
-private class HybridReader(val bytes: ByteArray) {
-    var position = 0
-    fun byte(): Int? = if (position < bytes.size) bytes[position++].toInt() and 0xff else null
-    fun varint(): Long? {
+private class HybridReader(private val bytes: ByteArray) {
+    private var position = 0
+    private var remainingCells = 262_144
+    private var remainingText = 4 * 1024 * 1024
+
+    fun finished() = position == bytes.size
+
+    private fun byte(): Int {
+        require(position < bytes.size)
+        return bytes[position++].toInt() and 0xff
+    }
+
+    // Unsigned LEB128. An overlong tenth byte would discard its high bits on a JVM shift.
+    fun varint(): Long {
         var value = 0L
-        var shift = 0
-        while (true) {
-            val b = byte() ?: return null
-            if (shift == 63 && b > 1) return null
-            value = value or ((b and 0x7f).toLong() shl shift)
-            if (b and 0x80 == 0) return value
-            shift += 7
-            if (shift > 63) return null
+        for (shift in 0..63 step 7) {
+            val b = byte()
+            require(shift < 63 || b < 2)
+            value = value or ((b and 127).toLong() shl shift)
+            if (b < 128) return value
         }
+        throw IllegalArgumentException()
     }
-    fun color(): HybridColor? { return when (byte()) {
+
+    fun bounded(limit: Int = 65_535): Int = varint().also { require(it in 0L..limit.toLong()) }.toInt()
+
+    fun string(limit: Int): String {
+        val length = bounded(minOf(limit, bytes.size - position))
+        require(length <= bytes.size - position)
+        val result = bytes.decodeToString(position, position + length, throwOnInvalidSequence = true)
+        position += length
+        return result
+    }
+
+    private fun color(): HybridColor = when (byte()) {
         0 -> HybridColor.Standard
-        1 -> byte()?.let(HybridColor::Palette)
-        2 -> { val r = byte() ?: return null; val g = byte() ?: return null; val b = byte() ?: return null; HybridColor.Rgb(r, g, b) }
-        else -> null
+        1 -> HybridColor.Palette(byte())
+        2 -> HybridColor.Rgb(byte(), byte(), byte())
+        else -> throw IllegalArgumentException()
     }
+
+    private fun style(styles: MutableList<HybridStyle>?): HybridStyle {
+        if (styles != null) {
+            val index = bounded(styles.size)
+            if (index < styles.size) return styles[index]
+            require(styles.size < 65_536)
+        }
+        return HybridStyle(color(), color(), bounded()).also { styles?.add(it) }
     }
-    fun text(): String? { return when (val tag = byte()) {
-        in 0x20..0x7e -> tag?.toChar()?.toString()
-        2 -> ""
-        1 -> { val n = varint()?.toInt() ?: return null; if (n < 0 || n > bytes.size - position) return null; val s = bytes.copyOfRange(position, position + n).toString(Charsets.UTF_8); position += n; s }
-        else -> null
-    }
+
+    fun delta(styles: MutableList<HybridStyle>? = null): HybridDelta {
+        val lean = styles != null
+        val emptyTag = if (lean) 0 else 2
+        val seq = if (lean) 0L else varint()
+        val at = if (lean) 0L else varint()
+        val zig = bounded(if (lean) 65_535 else 131_071)
+        val shift = (zig ushr 1) xor -(zig and 1)
+        val count = bounded(minOf(65_536, (bytes.size - position) / 3))
+        val spans = ArrayList<HybridSpan>(count)
+        repeat(count) {
+            val row = bounded()
+            val col = bounded()
+            val length = bounded(131_071)
+            val n = length ushr 1
+            require(n in 1..remainingCells)
+            remainingCells -= n
+            if (length and 1 == 0) {
+                spans += HybridSpan.Clear(row, col, n)
+            } else {
+                val style = style(styles)
+                val cells = ArrayList<HybridCell>(n)
+                while (cells.size < n) {
+                    var tag = byte()
+                    val repeats = if (lean && tag == 2) {
+                        val times = bounded(n - cells.size)
+                        require(times > 0)
+                        tag = byte()
+                        times
+                    } else 1
+                    val text = when (tag) {
+                        in 0x20..0x7e -> tag.toChar().toString()
+                        emptyTag -> ""
+                        1 -> string(4_096)
+                        else -> throw IllegalArgumentException()
+                    }
+                    remainingText -= text.length * repeats
+                    require(remainingText >= 0)
+                    val cell = HybridCell(text, style)
+                    repeat(repeats) { cells.add(cell) }
+                }
+                spans += HybridSpan.Set(row, col, cells)
+            }
+        }
+        require(finished())
+        return HybridDelta(seq, at, shift, spans)
     }
 }
 
-private fun decodeHybridDelta(bytes: ByteArray): HybridDelta? {
-    val r = HybridReader(bytes)
-    val seq = r.varint() ?: return null
-    val at = r.varint() ?: return null
-    val zig = r.varint() ?: return null
-    if (zig ushr 1 > 65535) return null
-    val shift = ((zig ushr 1).toInt()) xor -((zig and 1).toInt())
-    val count = r.varint()?.toInt() ?: return null
-    if (count < 0 || count > 1_000_000) return null
-    val spans = ArrayList<HybridSpan>(count)
-    repeat(count) {
-        val row = r.varint()?.toInt() ?: return null
-        val col = r.varint()?.toInt() ?: return null
-        val length = r.varint() ?: return null
-        if (row > 65535 || col > 65535 || length ushr 1 > 65535) return null
-        val n = (length ushr 1).toInt()
-        if ((length and 1L) == 0L) spans += HybridSpan.Clear(row, col, n)
-        else {
-            val fg = r.color() ?: return null; val bg = r.color() ?: return null
-            val attrs = r.varint()?.toInt() ?: return null
-            if (attrs > 65535) return null
-            val style = HybridStyle(fg, bg, attrs)
-            val cells = ArrayList<HybridCell>(n)
-            repeat(n) { cells += HybridCell(r.text() ?: return null, style) }
-            spans += HybridSpan.Set(row, col, cells)
+private inline fun <T> decodeFrame(read: () -> T): T? = try {
+    read()
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: java.nio.charset.CharacterCodingException) {
+    null
+}
+
+private fun decodeHybridDelta(bytes: ByteArray) = decodeFrame { HybridReader(bytes).delta() }
+
+/** The style table and omitted header fields belong to a single attach. Only commit
+ * them when the complete lean frame and its base have passed validation. */
+internal class TerminalHybridStream {
+    private var previous: TerminalHybridFrame? = null
+    private val styles = mutableListOf<HybridStyle>()
+
+    fun decode(event: JSONObject): TerminalHybridFrame? {
+        val start = styles.size
+        val frame = decodeFrame {
+            val prior = previous
+            val next = when (event.text("event")) {
+                "agent-cli-frame" -> requireNotNull(TerminalHybridFrame.from(event))
+                "agent-cli-lean" -> lean(HybridReader(Base64.getDecoder().decode(requireNotNull(event.text("f")))), prior)
+                else -> throw IllegalArgumentException()
+            }
+            require(next.invalidReason() == null)
+            require(next.columns <= 2048 && next.rows <= 2048 && next.columns * next.rows <= 262_144)
+            if (next.base != null) {
+                require(prior != null && next.stream == prior.stream && next.base == prior.frame)
+                require(prior.rows == next.rows && prior.columns == next.columns)
+            }
+            next
         }
+        if (frame != null) previous = frame else styles.subList(start, styles.size).clear()
+        return frame
     }
-    if (r.position != bytes.size) return null
-    return HybridDelta(seq, at, shift, spans)
+
+    private fun lean(input: HybridReader, prior: TerminalHybridFrame?): TerminalHybridFrame {
+        val flags = input.bounded(31)
+        val header = flags and 2 != 0
+        val stream = if (header) input.string(4096) else requireNotNull(prior).stream
+        val cols = if (header) input.bounded(2048) else requireNotNull(prior).columns
+        val rows = if (header) input.bounded(2048) else requireNotNull(prior).rows
+        val numbered = flags and 4 != 0
+        val number = if (numbered) input.varint() else requireNotNull(prior).frame + 1
+        val base = when {
+            !numbered -> requireNotNull(prior).frame
+            flags and 1 != 0 -> null
+            else -> input.varint()
+        }
+        require(number >= 0 && (base == null || base >= 0))
+        val x = if (flags and 8 != 0) input.bounded() else prior?.cursorX ?: 0
+        val y = if (flags and 8 != 0) input.bounded() else prior?.cursorY ?: 0
+        return TerminalHybridFrame(stream, number, base, cols, rows, input.delta(styles), x, y, flags and 16 != 0)
+    }
 }

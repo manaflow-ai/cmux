@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -435,10 +436,10 @@ private fun SettingsSignOut(confirm: () -> Unit) {
         SettingsItem("Sign out", destructive = true) { prompting = true }
     }
     if (prompting) AlertDialog(
-        onDismissRequest = { prompting = false }, title = { Text("Sign out of cmux?") },
+        onDismissRequest = { prompting = false }, title = { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_title)) },
         confirmButton = { TextButton(onClick = { prompting = false; confirm() }) {
             Text("Sign out", color = MaterialTheme.colorScheme.error)
         } },
-        dismissButton = { TextButton(onClick = { prompting = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { prompting = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }

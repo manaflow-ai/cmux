@@ -45,7 +45,7 @@ class WorkspaceTabsOverviewDeviceTest {
         try {
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 compose.waitUntilAtLeastOneExists(
-                    hasTestTag(if (scene == "overview") "workspace.tabs.grid" else "workspace.tabs.page"),
+                    hasTestTag(if (scene in listOf("overview", "group")) "workspace.tabs.grid" else "workspace.tabs.page"),
                     15_000,
                 )
                 test(scenario)
@@ -215,5 +215,19 @@ class WorkspaceTabsOverviewDeviceTest {
         compose.onNodeWithContentDescription("Done").performClick()
         assertEquals(after, frames())
         assertEquals(after.first().top, after.last().top, 1f)
+    }
+
+    @Test fun groupCardsStackAboveTheScreenAndLeaveTheCloseTargetFree() {
+        val id = WorkspaceDemo.items.first().tabs.first().id
+        for (theme in listOf("light", "dark")) launch("group", theme) {
+            val group = frame("workspace.grid.group.$id")
+            val screen = frame("workspace.grid.screen.$id")
+            val close = frame("workspace.grid.badge.$id")
+            assertTrue(group.bottom <= screen.top)
+            assertEquals(group.left, screen.left, 1f)
+            assertTrue(group.right <= close.left)
+            node("workspace.grid.group.$id").assertContentDescriptionEquals("In tab group Development")
+            node("workspace.grid.screen.$id").assertContentDescriptionEquals("On Main")
+        }
     }
 }

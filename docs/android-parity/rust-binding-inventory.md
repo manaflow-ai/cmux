@@ -1,191 +1,105 @@
-# Android parity Rust and binding inventory
+# Rust interfaces used by the mobile apps
 
-This inventory is a source-of-truth map for making `cmux-next-android` a peer of
-`cmux-next-ios`. It was derived from the checked-in iOS package, the Rust
-workspaces and the Android AAR workflow. The Android app must consume these
-Rust contracts. It must not reimplement protocol, parsing, synchronization,
-terminal sizing, auth-token, or retry decisions in Kotlin.
+The iOS and Android builds share the source of `cmux-mobile-link-ffi` and its dependencies.
+Android also consumes `cmux-mobile-ffi` from the main Rust workspace. Both workspaces use
+UniFFI 0.31.1. The packages have different responsibilities. Keep one implementation of each
+rule and generate the wrappers for each language from the corresponding Rust revision.
 
-## Current architecture
+This is an inventory of source paths and callers. The [parity matrix](ios-parity-matrix.md)
+tracks behavior. A packaged symbol establishes availability. A caller, an executed test and a
+verified end-to-end flow each need separate evidence.
 
-There are three relevant Rust surfaces today.
+## Which library ships where
 
-| Surface | Location | What is already shared | Binding status |
-| --- | --- | --- | --- |
-| Mobile core | `cmux-tui/crates/cmux-mobile-core` | `cmux.wire/1` object mirror, read-first store, background delta catch-up, terminal sizing re-export | Sans-I/O Rust. Bound by `cmux-mobile-ffi`. |
-| Mobile FFI | `cmux-tui/crates/cmux-mobile-ffi` | Terminal sizing object and wire records, ownership mirror, screen stream JSON reducer, feed push JSON reducer, install-auth JSON step machine | `staticlib` for Apple and `cdylib` for Android. Existing CI generates Swift and Kotlin bindings and tests an AAR. |
-| iOS link | `cmux-next-ios/rust/crates/cmux-mobile-link` plus `cmux-mobile-link-ffi` | WebRTC/WireGuard/Tailnet/relay link, channels, bandwidth/keepalive, browser stream, VNC, workspaces list, terminal/chat rules, outbox, API client | UniFFI Swift bindings are generated in the iOS build. The crate has no Android AAR integration yet. |
-
-The Rust iOS workspace is `cmux-next-ios/rust/Cargo.toml`. It owns
-`cmux-mobile-api`, `cmux-mobile-host`, `cmux-mobile-link`, and
-`cmux-mobile-link-ffi`, and directly reuses shared `cmux-tui` crates. The
-`cmux-tui/crates/cmux-mobile-ffi/android` Gradle project is the existing
-reference for Android packaging.
-
-## Binding pipeline
-
-The existing Android FFI workflow is authoritative and should be extended,
-not replaced.
-
-1. Build the host library from `cmux-tui`.
-
-   ```sh
-   cd cmux-tui
-   cargo build --locked -p cmux-mobile-ffi --lib
-   ```
-
-2. Generate Kotlin from the same library with UniFFI 0.31.1.
-
-   ```sh
-   cargo run --locked -p cmux-mobile-ffi --features bindgen \
-     --bin uniffi-bindgen -- generate \
-     --library target/debug/libcmux_mobile_ffi.so \
-     --language kotlin --no-format --out-dir "$OUT/uniffi-kotlin"
-   ```
-
-3. Build `arm64-v8a` and `x86_64` shared objects using `cargo-ndk`, platform
-   24, NDK r27c. The existing workflow uses cargo-ndk 3.5.4 and Gradle 8.13.
-
-   ```sh
-   cargo ndk -t arm64-v8a -t x86_64 --platform 24 -o "$OUT/jniLibs" \
-     build --locked --release -p cmux-mobile-ffi --lib
-   ```
-
-4. Pass generated Kotlin and JNI directories to
-   `cmux-tui/crates/cmux-mobile-ffi/android`, then run
-   `:ffi:testDebugUnitTest :ffi:assembleRelease`. The resulting
-   `ffi-release.aar` is the artifact that `cmux-next-android` should consume.
-
-The source of this pipeline is `.github/workflows/cmux-mobile-ffi.yml`,
-Android job, and `cmux-tui/crates/cmux-mobile-ffi/android/ffi/build.gradle.kts`.
-The app should use a SHA-pinned AAR produced from the same commit as the Rust
-source, or include the generated binding project in a controlled build. It
-must never check in a Kotlin binding generated from a different Rust commit.
-
-## Shared contract map
-
-| Behavior | Rust authority | Kotlin/Swift boundary | Required parity proof |
-| --- | --- | --- | --- |
-| Terminal grid selection (`latest`, `smallest`, `largest`, `priority`, `fixed`) | `cmux-terminal-sizing` through `cmux-mobile-core::sizing` | `TerminalSizingEngine`, `TerminalSizingPolicy`, `TerminalSizingState` | `schemas/terminal-sizing/fixtures.json`, Rust tests, Swift fixture tests, Kotlin fixture tests |
-| Terminal device identity and size ownership | `cmux-terminal-sizing` and `cmux-mobile-ffi` | `TerminalSizingParticipant`, `TerminalSizingParticipantState` | Same fixture corpus and generation monotonicity checks |
-| `cmux.wire/1` stream and object ownership | `cmux-cloud-wire`, `cmux-mobile-core::wire`, `ownership.rs` | `OwnershipMirror` and records | `cmux-mobile-ffi/tests/ownership_vectors.rs`, Kotlin equivalent |
-| Screen stream state/delta operations | `cmux-rd-screen` through `screen_json` | `screenJson(operation, request)` | `screen_tests.rs`, screen fixture replay on both platforms |
-| Feed push and notification reduction | `cmux-feed-push-core` through `feed_push_json` | `feedPushJson(operation, request)` | `feed_push_tests.rs`, event replay and redaction checks |
-| Cloud install auth token mint/revoke step machine | `cmux-cloud-config` through `install_auth_json` | `installAuthJson(operation, request, now)` | `install_auth_tests.rs`, signature/JWT fixture vectors |
-| Link transport and route choice | `cmux-mobile-link` | `LinkHandle`, `ChannelHandle`, `connect*`, `LinkEvent` | Link loopback, roaming, corporate-network, relay and seeded-secret tests |
-| Link API discovery and strict request checking | `cmux-mobile-api` | JSON API document, digest, list/describe/check | `phone-api.json` and compat rules. Unknown request fields fail. Unknown response fields are ignored. |
-| Workspaces list paging/diff/reordering | `cmux-mobile-workspaces-list` via `cmux-mobile-link-ffi::workspaces_list` | `WorkspacesListStore`, `ListFrame`, `ListStructure` | `workspaces_list_tests.rs`, snapshot and move vectors |
-| Terminal/chat tab choice and close focus | `terminal_chat.rs`, `close_landing.rs`, `cmux-window-rules`, `cmux-focus-core` | records/enums and pure functions | Rust unit tests, iOS parity fixtures, Kotlin replay |
-| Terminal predictive echo | `cmux-terminal-prediction` via `terminal_prediction.rs` | `TerminalPrediction` and `PredictionLayout` | prediction latency and exact glyph vectors |
-| Chat send outbox and bounded retry | `send_outbox.rs` | `SendOutbox`, `OutboxPlan`, `SendFailure` | retry-delay vectors, offline/reconnect and duplicate suppression |
-| Browser/VNC streams | `browser.rs`, `vnc.rs`, `cmux-rd-*`, `cmux-vnc` | `BrowserStream`, observer callbacks, `vncJson` | browser frame/key/mouse/close and VNC request vectors |
-| API event envelopes and host capabilities | `cmux-mobile-api` and `cmux-mobile-host` | JSON transport adapter | Contract digest, capability gating and version-compat tests |
-
-`cmux-mobile-link-ffi` is currently an iOS-facing crate, but its public
-UniFFI types are platform-neutral records, enums, async objects, and callback
-interfaces. The next step is to add an Android build target/AAR for this same
-crate or fold the relevant exports into the existing `cmux-mobile-ffi` crate.
-There must be one Rust implementation and one generated Kotlin surface. Do
-not make an `android-link` fork.
-
-## iOS Swift logic that must not be duplicated in Kotlin
-
-The following source areas contain deterministic state, protocol, parsing, or
-retry policy. Move them into an existing Rust crate or add a Rust module before
-wiring the Android UI.
-
-| iOS source area | Examples | Destination and boundary |
+| Library | Swift | Kotlin |
 | --- | --- | --- |
-| `CmuxMobileModel` | account/session state, workspace and tab snapshots, selection, persistence keys | `cmux-mobile-core` reducers and `cmux.wire/1` records. Swift/Kotlin retain only observable adapters. |
-| `CmuxMobileRealtime` | event stream, reconnect/catch-up cursor, lifecycle buffering | `cmux-mobile-core::catch_up` plus a platform-neutral event pump. Native layers provide sockets and app lifecycle. |
-| `CmuxMobileTransport` | link state, route labels, keepalive, deadline, deflate framing, upload pacing | `cmux-mobile-link` and `cmux-mobile-link-ffi`; native layers provide network path and secure storage hooks. |
-| `CmuxMobileTerminal` | terminal byte/event decoding, scrollback window, size claims, fit-to-phone, keyboard input policy | terminal protocol/sizing crates and `cmux-mobile-ffi`; native layers render cells and own IME/accessibility. |
-| `CmuxMobileBrowserStream` | Annex-B/frame parsing, remote page events, key/mouse wire messages | `cmux-rd-*` and a new browser-stream protocol module if a function is still Swift-only. Native layers decode/display video. |
-| `CmuxMobileAgentChat` and `CmuxMobileChief` | JSON envelope decode, transcript pagination, diff/plan/tool state, send queue, cloud/local event merge | `cmux-mobile-api`, `cmux-mobile-core`, and `cmux-mobile-link-ffi`. UI keeps layout and text composition only. |
-| `CmuxMobileWorkspaces` and `CmuxMobileFeed` | list snapshots, pagination, row identity, unread/read markers, feed push reduction | `cmux-mobile-workspaces-list`, `cmux-mobile-core`, `cmux-mobile-ffi::feed_push`. |
-| `CmuxMobileAuth` | auth state transitions and install/revoke request payloads | `cmux-mobile-ffi::install_auth` and a small auth state reducer. Keychain/OAuth SDK calls stay native. |
-| `CmuxMobileArtifacts` | upload chunking/resume and preview metadata | `cmux-mobile-link` upload state machine. File picker, filesystem and media preview remain native. |
-| `CmuxMobileSettings` | validated setting values, defaults, migrations, feature compatibility | Rust schema/reducer shared with Mac. Swift/Kotlin expose controls and persistence adapters. |
-| `CmuxMobileOnboarding` and `CmuxMobileScreenSharing` | pairing state machine, QR/code validation, approval transitions | `cmux-mobile-host-core`/`cmux-mobile-link`; camera, QR renderer, and OS permission prompts remain native. |
+| [cmux-mobile-link-ffi](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi) | [CmuxMobileKit](../../cmux-next-ios/CmuxMobileKit/Package.swift) links `Frameworks/CmuxMobileLinkFFI.xcframework` on iOS. Its C module is `CmuxMobileLinkFFIFFI`. The [generated Swift module](../../cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI) is `CmuxMobileLinkFFI`. | [build-link-ffi.sh](../../cmux-next-android/scripts/build-link-ffi.sh) builds `libcmux_mobile_link_ffi.so` and generates `uniffi.cmux_mobile_link_ffi` from the Android library metadata. |
+| [cmux-mobile-ffi](../../cmux-tui/crates/cmux-mobile-ffi) | The [workflow](../../.github/workflows/cmux-mobile-ffi.yml) produces Swift bindings. At this revision the shared [package pin](../../Packages/Shared/CmuxMobileFFI/mobile-ffi-pin.json) is empty, the [package](../../Packages/Shared/CmuxMobileFFI/Package.swift) exposes no product and CmuxMobileKit has no dependency on it. | [build-shared-ffi.sh](../../cmux-next-android/scripts/build-shared-ffi.sh) generates `com.cmuxterm.mobile.ffi` and builds `libcmux_mobile_ffi.so`. [RustMobileApi.kt](../../cmux-next-android/app/src/main/java/dev/cmux/android/RustMobileApi.kt) calls the JSON exports directly. |
 
-The UI-only areas can remain in platform code. This includes SwiftUI versus
-Compose layout, navigation stacks, animation, accessibility semantics, Android
-back handling, iOS scene phases, Keychain/Keystore calls, Apple/Google auth
-SDKs, Photos/Camera pickers, AVFoundation/MediaCodec, and OS notification
-registration. Platform code should translate those effects into the Rust
-records/events rather than decide protocol behavior.
+[build-xcframework.sh](../../cmux-next-ios/rust/scripts/build-xcframework.sh) produces the iOS
+link framework and generates its Swift source. Regenerate the Swift file, the Android bindings
+and the corresponding native libraries together after changing this interface. Never hand-edit
+generated code. Android uses generated Kotlin and shared objects directly. The separate AAR
+project in the main Rust workspace exercises its own packaging and Kotlin fixtures.
 
-## Android integration order
+The [link workspace](../../cmux-next-ios/rust/Cargo.toml) imports the main workspace's
+transport, tunnel, egress, remote display, workspace, prediction, focus and window crates by
+path. The [client link](../../cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml) and
+[FFI manifest](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml) define the
+client boundary. Workspace membership alone overcounts it. For example, `cmux-mobile-host`
+runs on the host and is a development dependency of the binding. The workspace's API schema
+and region selection tools also have their own consumers.
 
-1. Consume the existing `cmux-mobile-ffi` AAR for terminal sizing, ownership,
-screen, feed, and install-auth. Delete Kotlin reducers that duplicate these
-functions.
-2. Add Kotlin bindings for `cmux-mobile-link-ffi` from the same Rust commit.
-Start with `Transport`, `LinkEvent`, `connectWithOptions`, channel send/receive,
-workspaces list, terminal/chat, and outbox. Keep callback delivery on a
-coroutine dispatcher and close every UniFFI object from a lifecycle owner.
-3. Add `cmux-mobile-api` discovery and strict request validation at the one
-   channel adapter. Cache the digest and invalidate cached descriptions when it
-   changes.
-4. Replace mock Android models with `cmux-mobile-core` wire records and the
-   read-first store. The UI should render state snapshots and send intents.
-5. Add browser, VNC, artifact upload, and cloud/Chief surfaces, each guarded by
-   a capability from `api list` and covered by a fixture replay.
+## Link and client rules
 
-## Test matrix for shared Rust
+The [Rust binding sources](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src),
+[Swift sources](../../cmux-next-ios/CmuxMobileKit/Sources) and
+[Android sources](../../cmux-next-android/app/src/main/java/dev/cmux/android) contain the
+following boundaries. Entries that name an export describe the available contract. The final
+column identifies behavior that needs its own consumer or verification.
 
-Run these at the Rust source commit before publishing an AAR.
+| Contract | Swift and Android touchpoints | Scope and verification |
+| --- | --- | --- |
+| `LinkHandle`, `ChannelHandle`, `DialCancel`, `connectCancellable` | `FFIMacLink.swift`, `LinkTransport.kt`, `LiveSession.kt` | Rust handles signaling, route selection, multiplexing and channel bytes. Exercise cancellation during dial, route changes, closing during receive and reopening on a new Mac. Verify input, chat, body, list and bulk channel selection. |
+| Path, keepalive, prewarm, report, bandwidth, proof and repair events | `NetworkPathMonitor.swift`, `KeepaliveBeat.swift`, `LinkBandwidthTimeline.swift`, `LinkRepairLog.swift`, `LinkTransport.kt` | Android supplies connectivity facts and can reset warm state. Check each diagnostics view and event subscription separately, including a link surviving backgrounding. |
+| `WorkspacesListStore`, `SidebarDocFollower`, `PersonalRowsFollower`, `AcpmuxSplitHandle` | `ArrangementReads.swift`, `FFIMacLink.swift`, `LiveTree.kt`, `WorkspaceProvider.kt`, `AgentConnection.kt` | List ordering, sidebar and personal row deltas, and chat lane splitting have separate contracts. Android still collects pages and holds cursors in Kotlin. Check revision gaps, snapshot expiry and switching visible chats. |
+| `closeLandingTab`, `terminalChat*`, `linkOpenSide` | `WorkspaceTabsSource+ClosedUnderYou.swift`, `WorkspaceTabsSource+TerminalChat.swift`, `TerminalModel.swift`, Android workspace and terminal routes | Check stable tab identity, closure under the current selection, an ambiguous terminal/chat pair and local versus remote URL handling. The close rule alone covers only one of these decisions. |
+| `TerminalPrediction` | `TerminalSurfacePrediction.swift`, Android terminal rendering path | The Rust engine accepts input, output and monotonic timestamps and returns speculative glyphs. Verify confirmation, rollback and suppression at password prompts and in full-screen programs. |
+| `ChiefOrder`, `SendOutbox`, `retryDelayMs` | `ChiefShownChannel.swift`, `ChiefSendOutbox.swift`, `ChiefSession.swift`, `ChiefCloudBackend.swift`, `ChiefSession.kt`, `LiveSession.kt` | Ordering, send retry and delay rules are reusable. Native code owns clocks, persistence, recovery triggers and failure classification. Replay delayed acknowledgments, duplicate delivery, expiry and manual retry. |
+| `approvalBytes`, `approvalDigest` | `ApprovalPayload.swift`, `ChiefAnswerPayload.swift`, `IdentityApproval.kt`, `AgentDecision.kt`, `ChiefSession.kt` | Rust joins domain and ordered fields, and hashes canonical answer JSON. Verify the field order for local, peer and Chief signatures separately. |
+| `BrowserStream`, `BrowserObserver`, `openBrowser`, `openSurface` | `FFIMacLink.swift`, `StreamSurface.kt`, `StreamWire.kt` | Rust reassembles the media stream. Platform code decodes frames and builds input messages. Verify keyframe recovery, pointer mapping, IME commit and disposal. |
+| `vncJson`, screen gestures and screen policy | `ScreenSharingVNCRules.swift`, `CmuxScreenKit`, `StreamTrackpad.kt`, `StreamDesktop.kt`, `StreamInput.kt` | Android calls `vncJson` to translate HID usage codes to keysyms. VNC negotiation, the trackpad state machine and the screen policy API are distinct. The Android demo desktop cannot establish a live VNC session, permissions or control. |
+| `classicCleanup*` | `ClassicLeftovers.swift` | The Rust plan targets legacy Apple Keychain entries. Keep it available through the shared binding. Only the Apple adapter can enumerate and remove those entries. |
 
-```sh
-cd cmux-tui
-cargo fmt --check -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi
-cargo clippy --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi --all-targets -- -D warnings
-cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
-```
+### Other native entry points
 
-For the iOS link workspace, run the focused Rust tests before generating the
-Android library.
+- The [link binding configuration](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/uniffi.toml)
+  gives Kotlin the name `disconnect()` for link and browser shutdown. Kotlin `close()` releases
+  the wrapper. Channel protocol shutdown takes a code and reason. Cancellation must also
+  signal the running Rust dial.
+- [android.rs](../../cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/android.rs) takes the
+  application context from `LinkTransport.init` for Android certificate verification. The
+  link script checks the verifier AAR version and digest. Apple uses its platform trust store.
+- [CmuxScreenKit](../../Packages/Shared/CmuxScreenKit) and Android's `StreamTrackpad.kt`
+  use the [screen C ABI](../../cmux-tui/crates/cmux-rd-core/include/cmux_screen_kit.h).
+  Android uses JNA for trackpad events, deadlines, acceleration and cleanup. Test long press,
+  cancellation and multitouch handoff with timestamps.
+- Android's `DeepLinks.kt` uses `cmux_deep_link_call` and `cmux_deep_link_free` from the
+  [action catalog](../../cmux-tui/crates/cmux-action-catalog/src/ffi.rs) through JNA.
+  Swift's `CmuxLink.swift` still has its own grammar. Replay both parsers against the same
+  valid, malformed and scoped links.
 
-```sh
-cd cmux-next-ios/rust
-cargo test --locked -p cmux-mobile-link
-cargo test --locked -p cmux-mobile-link-ffi
-cargo test --locked -p cmux-mobile-host
-cargo test --locked -p cmux-mobile-api
-```
+## Additional mobile FFI exports
 
-The Android binding gate is the existing Gradle invocation below. The Kotlin
-fixture tests must be expanded to cover every generated object used by the
-app, not only terminal sizing.
+| Contract | Source and consumption |
+| --- | --- |
+| `TerminalSizingEngine`, sizing records, wire conversion | [lib.rs](../../cmux-tui/crates/cmux-mobile-ffi/src/lib.rs) exposes the shared sizing policy and state. Android's `TerminalSession.kt` calls `terminalSizingPolicy` and `terminalSizingStateFromJson`. Check the [sizing fixtures](../../schemas/terminal-sizing/fixtures.json) and the separate [size claim table](../../schemas/terminal-size-claim/table.json). The policy, ownership of a claim and rendering of a measured viewport require separate checks. |
+| `OwnershipMirror` | [ownership.rs](../../cmux-tui/crates/cmux-mobile-ffi/src/ownership.rs) mirrors `cmux.wire/1` objects. The [ownership vectors](../../cmux-tui/crates/cmux-mobile-ffi/tests/ownership_vectors.rs) exercise that contract. [cmux-mobile-core](../../cmux-tui/crates/cmux-mobile-core/src) also has `catch_up` and `read_store`. The current FFI does not expose those modules. |
+| `screenJson(operation, request)` | [screen.rs](../../cmux-tui/crates/cmux-mobile-ffi/src/screen.rs) dispatches screen policy operations. Android's `StreamWire.kt` and `StreamDesktop.kt` use them for choices including quality and input. |
+| `feedPushJson(operation, request)` | [feed_push.rs](../../cmux-tui/crates/cmux-mobile-ffi/src/feed_push.rs) dispatches feed push operations. See `FeedNotificationPolicy.kt`. Delivery, permission, preview redaction and action handling require platform tests. |
+| `installAuthJson(operation, request)` | [install_auth.rs](../../cmux-tui/crates/cmux-mobile-ffi/src/install_auth.rs) exposes mint/revoke steps for an installation principal. `now_ms` belongs inside the `step` JSON request. The known profiles are `ios` and `mac`. The Android device test exercises the `ios` profile to check linkage only. Android needs a supported profile before using this flow. |
 
-```sh
-cd cmux-tui/crates/cmux-mobile-ffi/android
-gradle --no-daemon --stacktrace \
-  -PuniffiKotlinDir="$OUT/uniffi-kotlin" \
-  -PjniLibsDir="$OUT/jniLibs" \
-  -PhostLibDir="$ROOT/cmux-tui/target/debug" \
-  -PsizingFixtures="$ROOT/schemas/terminal-sizing/fixtures.json" \
-  :ffi:testDebugUnitTest :ffi:assembleRelease
-```
+User sign-in, Mac pairing and approval proofs have separate lifecycles. On iOS,
+`PhoneKeys.swift` and `MacPins.swift` own the platform key operations. Android's
+`IdentityProof.kt` uses distinct identity and approval keys in Android Keystore.
+`IdentityVault.kt` encrypts stored session data with AES-GCM. Debug keys can use the emulator fallback. Verify hardware backing on a release device separately.
+Keep private keys, OAuth
+credentials and raw peer responses out of the test evidence. APK signing is a separate
+distribution step.
 
-For each fixture family, compare Swift and Kotlin JSON/state outputs against
-Rust golden vectors. A green Android compile alone is insufficient because it
-can still hide a protocol fork.
+## Verification sequence
 
-## Known gaps and acceptance criteria
+1. Follow [the Android FFI build guide](../../cmux-next-android/FFI.md) for both libraries.
+   The optional source-checked prebuilt artifact covers only `cmux-mobile-ffi`.
+   [Gradle](../../cmux-next-android/app/build.gradle.kts) checks generated Kotlin and native
+   ELF headers for `arm64-v8a` and `x86_64`. Inspect the APK for all four native entries.
+2. Run the [Android device tests](../../cmux-next-android/app/src/androidTest/java/dev/cmux/android)
+   including `RustMobileApiTest` and `DeepLinksDeviceTest`. Run the [iOS binding and app
+   tests](../../cmux-next-ios/CmuxMobileKit/Tests) with matching generated sources. A host
+   SwiftPM test can exercise a Swift fallback when the iOS framework is absent.
+3. Compare both apps on the same synthetic data and then on a paired session. Record the
+   build revision, ABI, route, device, state and expected effect. Verify disconnect and
+   relaunch. Keep demo screenshots separate from live-session evidence.
 
-* `cmux-next-android` currently has a mock-data Compose shell and does not
-  consume an AAR. Acceptance requires a real AAR dependency or a reproducible
-  generated-binding step in its build.
-* The existing `cmux-mobile-ffi` Android AAR covers only a subset of the iOS
-  link. Full parity requires Android artifacts for the `cmux-mobile-link-ffi`
-  exports or an equivalent single merged crate. The Kotlin API names must be
-  generated from the same Rust source as Swift.
-* The iOS link uses callback interfaces and async UniFFI objects. Android must
-  test callback lifetime, cancellation, and coroutine cancellation. A dropped
-  Activity must close/cancel the link and all channel handles.
-* Device-only cryptography/storage and media APIs stay native behind explicit
-  traits. No secret or private key crosses logs, fixtures, or generated source.
-* The final parity matrix must mark each screen and state as `shared-contract`,
-  `platform-rendered`, or `blocked`, with a Rust fixture/test reference for
-  every `shared-contract` row.
+The [migration recommendations](rust-logic-recommendation.md) identify the remaining
+deterministic Swift and Kotlin decisions and estimate the cost of sharing them.

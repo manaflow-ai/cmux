@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -61,8 +62,8 @@ internal fun ChiefColorSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { change(ChiefColors()) }, enabled = colors != ChiefColors()) { Text("Reset") }
-                Text("Chat Colors", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { change(ChiefColors()) }, enabled = colors != ChiefColors()) { Text(stringResource(R.string.ios_chief_mobile_chief_colors_reset)) }
+                Text(stringResource(R.string.ios_chief_mobile_chief_colors_title), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = close) { Text("Done") }
             }
             for (mine in listOf(true, false)) {
@@ -71,7 +72,7 @@ internal fun ChiefColorSheet(
                 val swatches = if (mine) sentSwatches else receivedSwatches
                 val owner = if (mine) "My Messages" else "Their Messages"
                 Text(owner, Modifier.padding(top = 18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Bubble", Modifier.padding(vertical = 8.dp))
+                Text(stringResource(R.string.ios_chief_mobile_chief_colors_bubble), Modifier.padding(vertical = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (entry in listOf(null) + swatches) {
                         val color = entry?.chiefColor() ?: MaterialTheme.colorScheme.surface
@@ -99,7 +100,7 @@ internal fun ChiefColorSheet(
                         }
                     }, singleLine = true, label = { Text("Text color") }, prefix = { Text("#") },
                         isError = input.length in 1..5, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { input = ""; setText(null) }, enabled = input.isNotEmpty()) { Text("Automatic") }
+                    TextButton(onClick = { input = ""; setText(null) }, enabled = input.isNotEmpty()) { Text(stringResource(R.string.ios_chief_mobile_chief_colors_automatic)) }
                 }
             }
             Text("Only this chat changes on this device.", Modifier.padding(vertical = 20.dp),

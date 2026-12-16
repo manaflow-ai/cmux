@@ -12,11 +12,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val MAC_RETRY_NOTICE =
+    "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
+
 /** Do not surface Mac error strings. They can contain arguments, paths or secrets. */
 internal class LiveError(val code: String) : IOException(when (code) {
     "unpaired" -> "Pair with this Mac first."
     "offline" -> "This Mac is offline."
-    "reply_timeout" -> "The Mac didn’t answer in time."
+    "reply_timeout" -> MAC_RETRY_NOTICE
     "closed" -> "The connection to this Mac ended."
     "invalid_reply" -> "The Mac sent an unreadable response."
     else -> "The Mac couldn’t complete the request."

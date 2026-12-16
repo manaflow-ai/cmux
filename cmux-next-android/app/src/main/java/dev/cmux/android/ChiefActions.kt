@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -137,7 +138,7 @@ internal fun ChiefActions(
                     Text("Undo Send", Modifier.padding(start = 12.dp))
                 }
             }
-            TextButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+            TextButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
         }
     }
 
@@ -158,7 +159,7 @@ internal fun ChiefActions(
                     quote(chosen)
                 }) { Text("Reply") }
             },
-            dismissButton = { TextButton(onClick = { selection = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { selection = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 
@@ -172,7 +173,7 @@ internal fun ChiefActions(
                     Text("Undo Send")
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmRetract = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmRetract = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
 }

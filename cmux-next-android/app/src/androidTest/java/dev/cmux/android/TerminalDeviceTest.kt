@@ -81,6 +81,19 @@ class TerminalDeviceTest {
         assertEquals("true", app.evaluate("main.firstChild.firstChild.style.color !== main.lastChild.firstChild.style.color"))
     }
 
+    @Test fun replacementsAtDifferentWidthsStartWithBlankCells() = launch("terminal") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val url = "https://example.com/docs/this-url-wraps-onto-another-row-at-different-widths"
+        for (width in listOf(20, 37, 44, 66)) {
+            val payload = "replay-$width\r\n$url"
+            val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
+            assertEquals("true", app.evaluate("write('$encoded',$width,15,true,true)"))
+            app.await("lines()[0]==='replay-$width' && lines().slice(1).join('')==='$url' && linkAt(2,2)==='$url'")
+            app.evaluate("localResize($width+1,19)")
+            app.await("lines().length===19 && lines().slice(-5).every(s=>s==='')")
+        }
+    }
+
     @Test fun scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail() = launch("terminal-streaming") { app ->
         app.await("historyRows>60 && nearBottom()")
         ui.onNodeWithTag("terminal-grid").performTouchInput { swipeDown(durationMillis = 450) }

@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -447,7 +448,7 @@ private fun NativeBrowserRoute(
                         }) { Text("Mirror from Mac") }
                     }
                 },
-                dismissButton = { TextButton(cancel) { Text("Cancel") } },
+                dismissButton = { TextButton(cancel) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             )
         }
         if (signInPrompt || consent.waiting) {

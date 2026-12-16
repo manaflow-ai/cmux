@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -308,7 +309,7 @@ private fun Timeline(
             Box(Modifier.align(Alignment.CenterEnd)) {
                 IconButton(onClick = { filtering = true }, modifier = Modifier.size(44.dp)
                     .background(palette.surface, CircleShape)) {
-                    Icon(Icons.Outlined.FilterList, "Filter", Modifier.size(22.dp))
+                    Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter), Modifier.size(22.dp))
                 }
                 DropdownMenu(filtering, { filtering = false }) {
                     FeedFilter.entries.forEach { kind ->
@@ -374,7 +375,7 @@ private fun Timeline(
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.WarningAmber, null, tint = muted)
                                 Text(explanation, Modifier.weight(1f).padding(start = 8.dp), color = muted, fontSize = 13.sp)
-                                TextButton(onClick = { shell.launch { model.refresh() } }) { Text("Retry") }
+                                TextButton(onClick = { shell.launch { model.refresh() } }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                                 IconButton(onClick = { model.clearError() }) { Icon(Icons.Outlined.Close, "Dismiss") }
                             }
                         }

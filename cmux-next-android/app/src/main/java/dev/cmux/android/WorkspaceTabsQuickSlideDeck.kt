@@ -57,7 +57,7 @@ internal fun WorkspaceQuickSlideDeck(
     val item = tabs.getOrNull(index) ?: return
     val ink = MaterialTheme.colorScheme
     val style = TabPictureStyle(ink.background, ink.primary, LocalDensity.current.fontScale)
-    val image = remember(id) { previews?.image(id, style) }
+    val image = previews?.image(id, style)
     val progress = remember(id) { Animatable(0f) }
     val landed = dock.landing == id
     LaunchedEffect(landed, id) {

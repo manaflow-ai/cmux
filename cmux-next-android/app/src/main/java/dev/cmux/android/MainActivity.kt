@@ -10,6 +10,9 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.lifecycle.ViewModel
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,11 +38,18 @@ internal val LocalLaunchPrefs = staticCompositionLocalOf<SharedPreferences> { er
 internal val LocalPrefs = staticCompositionLocalOf<SharedPreferences> { error("Missing preferences") }
 internal val LocalIdentity = staticCompositionLocalOf<IdentityService> { error("Missing identity service") }
 
+// These inputs can outlive recreation, but links must never be written to saved instance state.
+internal class LaunchInputs : ViewModel() {
+    var link by mutableStateOf<Uri?>(null)
+    var authSequence by mutableIntStateOf(0)
+}
+
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("cmux", Context.MODE_PRIVATE) }
     private val identity by lazy { IdentityService(applicationContext) }
     private var locked by mutableStateOf(true)
-    private var incoming by mutableStateOf<Uri?>(null)
+    private val inputs by viewModels<LaunchInputs>()
+    private var missingCredential by mutableStateOf(false)
     private var scene by mutableStateOf<String?>(null)
     private var look by mutableStateOf<String?>(null)
     private var sequence by mutableIntStateOf(0)
@@ -58,16 +68,32 @@ class MainActivity : ComponentActivity() {
         updatePrivacy()
         receive(intent)
         setContent {
+            val restored = rememberSaveableStateHolder()
             if (locked) {
                 Surface(Modifier.fillMaxSize(), color = Color.Black) {
                     Box(contentAlignment = Alignment.Center) {
-                        Button(onClick = ::authenticate) { Text("Unlock cmux") }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (missingCredential) {
+                                Text("Set up a screen lock in Android Settings, then unlock cmux.",
+                                    color = Color.White, modifier = Modifier.padding(24.dp))
+                            }
+                            Button(onClick = ::authenticate) { Text("Unlock cmux") }
+                            if (missingCredential) {
+                                TextButton(onClick = {
+                                    startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
+                                }) { Text("Security settings") }
+                            }
+                        }
                     }
                 }
             } else {
                 CompositionLocalProvider(LocalIdentity provides identity) {
-                    key(sequence) {
-                        AppRoot(scene, look, preferences, incoming, consume = { incoming = null })
+                    if (scene == null) {
+                        restored.SaveableStateProvider("account") {
+                            AppRoot(null, null, preferences, inputs)
+                        }
+                    } else key(sequence) {
+                        AppRoot(scene, look, preferences, inputs)
                     }
                 }
             }
@@ -88,8 +114,8 @@ class MainActivity : ComponentActivity() {
         val guard = getSystemService(KeyguardManager::class.java) ?: return
         // Supports the device passcode fallback on API 28 as well as biometrics.
         val challenge = guard.createConfirmDeviceCredentialIntent("Unlock cmux", null)
+        missingCredential = challenge == null
         if (challenge != null) unlock.launch(challenge)
-        else if (!guard.isDeviceSecure) locked = false
     }
 
     override fun onStop() {
@@ -109,14 +135,23 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(input: Intent) {
         if (input.action == Intent.ACTION_VIEW) {
-            incoming = input.data
+            val link = input.data
+            if (link?.scheme == "stack-auth-mobile-oauth-url") {
+                if (scene == null) {
+                    identity.startCallback(link)
+                    inputs.authSequence++
+                }
+            } else inputs.link = link
             // A provider code or single-use invite must never be restored on recreation.
             setIntent(Intent(Intent.ACTION_MAIN))
         } else {
             val selectedDemo = if (BuildConfig.DEBUG && preferences.getBoolean("developer.mock", false)) {
                 preferences.getString("developer.demo", "chief")
             } else null
+            val previous = scene
             scene = demoScene(BuildConfig.DEBUG, input.getStringExtra("screen") ?: selectedDemo)
+            setIntent(input)
+            if (previous != scene) inputs.link = null
             look = if (scene != null) input.getStringExtra("appearance") else null
             if (scene != null) sequence++
         }
@@ -128,17 +163,27 @@ private fun AppRoot(
     scene: String?,
     look: String?,
     preferences: SharedPreferences,
-    incoming: Uri?,
-    consume: () -> Unit,
+    inputs: LaunchInputs,
 ) {
     val identity = LocalIdentity.current
     val view = LocalView.current
     val context = view.context
-    var demo by rememberSaveable { mutableStateOf(scene != null) }
-    var reviewAccount by rememberSaveable { mutableStateOf(false) }
-    var entry by rememberSaveable { mutableStateOf(scene ?: "loading") }
+    val incoming = inputs.link
+    // Neither an authenticated shell nor the review account can be restored from a Bundle.
+    var demo by remember { mutableStateOf(scene != null) }
+    var reviewAccount by remember { mutableStateOf(false) }
+    var entry by remember { mutableStateOf(scene ?: "loading") }
+    var restoredEntry by rememberSaveable { mutableStateOf<String?>(null) }
+    var restoredOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    var verifiedOwner by remember { mutableStateOf<String?>(null) }
+    SideEffect {
+        if (entry != "loading" && (!demo || reviewAccount)) {
+            restoredEntry = entry
+            restoredOwner = verifiedOwner
+        }
+    }
     var linkSequence by remember { mutableIntStateOf(0) }
-    var pendingLink by remember { mutableStateOf<String?>(null) }
+    var pendingLink by rememberSaveable { mutableStateOf<String?>(null) }
     var invite by remember { mutableStateOf<Uri?>(null) }
     var authError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -181,20 +226,23 @@ private fun AppRoot(
         }
     }
 
-    LaunchedEffect(demo) {
-        if (!demo) {
+    LaunchedEffect(inputs.authSequence) {
+        if (scene == null) {
             try {
-                entry = if (identity.accountEmail() != null) {
-                    if (identity.isReviewDemo()) {
-                        reviewAccount = true
-                        demo = true
-                        if (preferences.getBoolean("setupFinished", false)) "chief" else "setup"
-                    } else if (!prefs.getBoolean("setupFinished", false)) {
-                        "setup"
-                    } else pendingLink ?: prefs.getString("tab", "chief") ?: "chief"
-                } else "welcome"
+                val signedIn = identity.awaitCallback()
+                val session = identity.launchSession()
+                if (entry != "loading" && !signedIn && verifiedOwner == session?.ownerId &&
+                    reviewAccount == (session?.review == true)
+                ) return@LaunchedEffect
+                reviewAccount = session?.review == true
+                demo = reviewAccount
+                verifiedOwner = session?.ownerId
+                entry = verifiedLaunchRoute(
+                    session, signedIn, preferences.getBoolean("setupFinished", false),
+                    restoredOwner, restoredEntry, prefs.getString("tab", null),
+                )
             } catch (e: IdentityError) {
-                entry = "welcome"
+                if (entry == "loading") entry = "welcome"
                 authError = e.message
             }
         }
@@ -207,13 +255,6 @@ private fun AppRoot(
                 BuildConfig.DEBUG && uri.scheme == "cmux-dev" && uri.host == "switch" -> {
                     applyDevSwitchLink(uri, prefs)
                 }
-                uri.scheme == "stack-auth-mobile-oauth-url" -> {
-                    if (!demo && identity.acceptCallback(uri)) {
-                        reviewAccount = identity.isReviewDemo()
-                        demo = reviewAccount
-                        entry = "setup"
-                    }
-                }
                 uri.scheme == "https" && uri.path == "/pair" -> invite = uri
                 else -> withContext(Dispatchers.Default) { destinationForLink(uri) }?.let {
                     if (isOnboarding(entry)) pendingLink = it else {
@@ -224,16 +265,18 @@ private fun AppRoot(
             }
         } catch (e: IdentityError) {
             authError = e.message
-        } finally {
-            consume()
         }
+        // Cancellation leaves this link pending. A newer delivery has its own effect.
+        if (inputs.link === uri) inputs.link = null
     }
     val clearSession: () -> Unit = {
-        clearFeedArtifactCopies(context)
-        clearFeedNotifications(context)
-        prefs.edit().clear().apply()
-        if (reviewAccount) preferences.edit().clear().apply()
-        if (demo && !reviewAccount) preferences.edit().remove("developer.mock").apply()
+        if (demo && !reviewAccount) {
+            prefs.edit().clear().apply()
+            preferences.edit().remove("developer.mock").apply()
+        }
+        verifiedOwner = null
+        restoredOwner = null
+        restoredEntry = null
         reviewAccount = false
         pendingLink = null
         invite = null
@@ -242,13 +285,16 @@ private fun AppRoot(
     }
     val expired by identity.sessionExpired.collectAsState()
     LaunchedEffect(expired, demo) {
-        if (expired && !demo) clearSession()
+        if (expired && (!demo || reviewAccount) && entry != "loading") clearSession()
     }
     CompositionLocalProvider(
         LocalPrefs provides prefs,
         LocalLaunchPrefs provides preferences,
         LocalDemo provides demo,
         LocalOnSignOut provides clearSession,
+        // The root draws behind translucent controls. Set the same default
+        // foreground that Surface would otherwise give their text and icons.
+        LocalContentColor provides palette.onBackground,
     ) {
         MaterialTheme(colorScheme = palette) {
             Box(Modifier.fillMaxSize().background(palette.background).navigationBarsPadding().imePadding()) {
@@ -262,7 +308,13 @@ private fun AppRoot(
                         signedIn = {
                             scope.launch {
                                 try {
-                                    if (!demo && identity.isReviewDemo()) {
+                                    val current = if (!demo) identity.launchSession() else null
+                                    if (!demo && current == null) {
+                                        clearSession()
+                                        return@launch
+                                    }
+                                    if (current != null) verifiedOwner = current.ownerId
+                                    if (current?.review == true) {
                                         reviewAccount = true
                                         demo = true
                                         entry = "setup"
@@ -277,7 +329,7 @@ private fun AppRoot(
                         },
                         tryDemo = { if (BuildConfig.DEBUG) { demo = true; entry = "chief" } },
                     )
-                    else -> LiveProvider {
+                    else -> key(verifiedOwner, demo) { LiveProvider {
                         ParityShell(entry, linkSequence, exit = { route ->
                             when (route) {
                                 "pair" -> entry = "pair-settings"
@@ -295,7 +347,7 @@ private fun AppRoot(
                                 else -> entry = route
                             }
                         })
-                    }
+                    } }
                 }
                 if (BuildConfig.DEBUG) DeveloperMonitor()
                 invite?.let { MachineInviteDialog(it) { invite = null } }

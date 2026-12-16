@@ -19,6 +19,20 @@ class WorkspaceModelsTest {
         assertNull(findWorkspace(emptyList(), "agent", false))
     }
 
+    @Test fun openingGroupSceneKeepsPreviewLabelsOutOfOtherWorkspaces() {
+        val grouped = WorkspaceDemo.withTabGroup(rows)
+        val active = requireNotNull(findWorkspace(grouped, "group", true))
+        assertEquals("cmux", active.id)
+        assertEquals(active, findWorkspace(grouped, "workspace", true))
+        assertEquals(active, findWorkspace(grouped, "group:demo-group", true))
+        assertEquals(listOf("agent", "terminal", "browser"),
+            active.tabs.filter { it.group == "Development" }.map { it.kind })
+        assertTrue(active.tabs.take(3).all { it.screenLabel == "Main" && it.groupIcon == "terminal" })
+        assertTrue(active.tabs.drop(3).all { it.group == null && it.screenLabel == "Preview" })
+        assertEquals(rows.drop(1), grouped.drop(1))
+        assertNull(findWorkspace(rows, "group", true))
+    }
+
     @Test fun linksSelectOnlyTheAddressedWorkspaceOrTab() {
         val ws = rows.first().copy(publicId = "public-ws", tabs = listOf(
             WsTab("session", "Agent", "agent", pane = "pane1", publicId = "pub", group = "group1"),
@@ -84,6 +98,58 @@ class WorkspaceActionsTest {
             live.applyDemoAction("create", "terminal", null, mac, null)
         }
         assertTrue(live.rows.isEmpty())
+    }
+
+    @Test fun closingOneWorkspaceForgetsItsPhoneStateAndKeepsOtherMacs() {
+        val first = source.rows.first()
+        val sameKeyOnAnotherMac = first.copy(macId = "other")
+        val otherTab = first.tabs.last().id
+        source.rememberTab(first)
+        source.rememberTab(sameKeyOnAnotherMac.copy(active = otherTab))
+        source.tabMemory(first)
+        source.tabMemory(sameKeyOnAnotherMac)
+        source.macBrowserTabs[first.browserKey("9")] = true
+        source.macBrowserTabs[sameKeyOnAnotherMac.browserKey("9")] = true
+        source.applyDemoAction("close", "", first, mac, null)
+        assertEquals(mapOf(("other" to first.id) to otherTab), source.selectedTabs.toMap())
+        assertEquals(setOf("other" to first.id), source.localTabs.keys)
+        assertEquals(setOf(sameKeyOnAnotherMac.browserKey("9")), source.macBrowserTabs.keys)
+    }
+
+    @Test fun explicitlySelectedAndClosedTabsWinWhenTheInitialReadArrivesLate() {
+        val live = WorkspaceSource("team", false)
+        val (chosen, closed, untouched) = source.rows
+        val picked = chosen.copy(waiting = false, active = chosen.tabs.last().id)
+        val selectedKey = chosen.macId to chosen.id
+        val closedKey = closed.macId to closed.id
+        val untouchedKey = untouched.macId to untouched.id
+        live.rememberTab(picked)
+        live.forgetWorkspaces(listOf(closed))
+        val changes = mutableMapOf<Pair<String, String>, String?>()
+        live.restoreTabs(mapOf(
+            selectedKey to chosen.tabs.first().id,
+            closedKey to closed.tabs.first().id,
+            untouchedKey to untouched.tabs.last().id,
+        )) { key, tab -> changes[key] = tab }
+        assertEquals(picked.active, live.opening(picked.copy(active = chosen.active)).active)
+        assertEquals(untouched.tabs.last().id, live.opening(untouched).active)
+        assertFalse(live.selectedTabs.containsKey(closedKey))
+        assertEquals(mapOf(selectedKey to picked.active, closedKey to null), changes)
+        changes.clear()
+        live.rememberTab(picked)
+        assertTrue(changes.isEmpty())
+        live.rememberTab(chosen)
+        assertEquals(mapOf(selectedKey to chosen.active), changes)
+        live.forgetWorkspaces(listOf(chosen))
+        assertTrue(changes.containsKey(selectedKey))
+        assertNull(changes[selectedKey])
+    }
+
+    @Test fun reviewAccountNeverLoadsOrWritesRealSelections() {
+        val first = source.rows.first()
+        source.restoreTabs(mapOf((first.macId to first.id) to "private")) { _, _ -> fail() }
+        assertTrue(source.selectedTabs.isEmpty())
+        source.rememberTab(first)
     }
 
     @Test fun waitingTabWinsOverLastUsedOnThisPhone() {

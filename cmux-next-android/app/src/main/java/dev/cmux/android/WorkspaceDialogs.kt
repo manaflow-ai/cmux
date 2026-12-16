@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -89,7 +90,7 @@ private fun WorkspacePrompt(
                 Text(label)
             }
         },
-        dismissButton = { TextButton(cancel) { Text("Cancel") } },
+        dismissButton = { TextButton(cancel) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }
 
@@ -126,7 +127,7 @@ private fun closePrompt(mac: String, action: String, value: String, targets: Lis
 }
 
 @Composable
-private fun WorkspaceLaunchers(mac: WsMac, preferred: String?, act: (String, String) -> Unit) {
+internal fun WorkspaceLaunchers(mac: WsMac, act: (String, String) -> Unit) {
     val demo = LocalDemo.current
     val live = LocalLive.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -147,9 +148,10 @@ private fun WorkspaceLaunchers(mac: WsMac, preferred: String?, act: (String, Str
         failed -> WorkspaceOption("Retry", Icons.Outlined.Refresh, "Couldn’t load agents on ${mac.name}") { attempt++ }
         available == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         available.isNullOrEmpty() -> Text("No agents on ${mac.name}", Modifier.padding(18.dp))
-        else -> for (option in available.orEmpty().sortedByDescending { it.id == preferred }) {
-            WorkspaceOption(option.title, Icons.Outlined.Terminal, if (option.unavailable) "Unavailable" else "In a terminal",
-                selected = preferred == option.id, enabled = !option.unavailable) { act("agent-harness", option.id) }
+        else -> for (option in available.orEmpty()) {
+            WorkspaceComposeChild("workspaces.newAgentWorkspace.${option.id}", Icons.Outlined.Terminal,
+                option.title, if (option.unavailable) "Unavailable" else "In a terminal",
+                enabled = !option.unavailable) { act("agent-harness", option.id) }
         }
     }
 }
@@ -163,16 +165,15 @@ internal fun WorkspaceDialogs(
     groups: List<String>,
     dismiss: () -> Unit,
     act: (String, String) -> Unit,
-    folders: suspend (String) -> List<String>,
-    agent: String? = null,
+    scene: String = "",
     folded: Boolean = false,
     groupId: String? = null,
+    createAgentOn: ((String, String) -> Unit)? = null,
 ) {
     val prefs = LocalPrefs.current
     val availableMacs = workspaceSource().macs.filter { it.online }
     val group = page.removePrefix("group:").takeIf { page.startsWith("group:") }
-    val initial = if (agent != null && page == "create") "agents" else page
-    var trail by remember(page, row?.id, mac?.id) { mutableStateOf(listOf(initial)) }
+    var trail by remember(page, row?.id, mac?.id) { mutableStateOf(listOf(page)) }
     var confirmation by remember(page, row?.id, mac?.id) { mutableStateOf<WorkspaceConfirmation?>(null) }
     val step = trail.last()
     fun go(next: String) { trail = trail + next }
@@ -196,12 +197,12 @@ internal fun WorkspaceDialogs(
             },
             confirmButton = {
                 if (mac == null) TextButton({ send("pair") }) { Text("Pair a Mac") }
-                else if (!offline) TextButton({ send("retry") }) { Text("Retry") }
+                else if (!offline) TextButton({ send("retry") }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
             },
             dismissButton = {
                 Row {
                     if (row != null) TextButton({ send("mac", row.macId) }) { Text("Show ${row.mac}") }
-                    TextButton(dismiss) { Text("Cancel") }
+                    TextButton(dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
                 }
             },
         )
@@ -210,10 +211,21 @@ internal fun WorkspaceDialogs(
     val members = rows.filterNot { it.isHome }
     val groupRows = members.filter { it.group == group && (groupId == null || it.groupId == groupId) }
     val otherGroups = members.filter { it.group != null && it.group != group }
-    val recents = members.map { it.folder }.filter { it.isNotBlank() }.distinct()
     val index = members.indexOfFirst { it.id == row?.id }
     val mode = settingsFolderMode(mac.id, prefs.getString("folderAccess.${mac.id}", null),
         prefs.getBoolean("folderAllowAll", false))
+    val demo = LocalDemo.current
+    val live = LocalLive.current
+    var supportsFolders by remember(mac.id, demo, scene) {
+        mutableStateOf(demo && scene != "workspace-new-folders-older")
+    }
+    // Folder browsing is a host service. The agent action depends on the
+    // connected daemon's separate app-tab capability.
+    LaunchedEffect(mac.id, mode, page) {
+        if (!demo && mode != "deny" && page == "create") {
+            supportsFolders = workspaceFolderOffered(live, mac.id)
+        }
+    }
     val bulk = linkedMapOf(
         "others" to "Close Other Workspaces",
         "othersInGroup" to "Close Other Workspaces in Group",
@@ -231,11 +243,13 @@ internal fun WorkspaceDialogs(
             confirmButton = {
                 TextButton({ send(ask.action, ask.value) }) { Text(ask.label, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(cancel) { Text("Cancel") } },
+            dismissButton = { TextButton(cancel) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
         return
     }
     when (step) {
+        "create" -> return WorkspaceComposePanel(mac, members, availableMacs, mode != "deny" && supportsFolders,
+            dismiss, ::go, act, createAgentOn)
         "rename" -> return WorkspacePrompt("Rename Workspace", "Rename", row?.name.orEmpty(), null, ::back) {
             send("rename", it)
         }
@@ -245,14 +259,32 @@ internal fun WorkspaceDialogs(
         "group-create" -> return WorkspacePrompt("New Workspace Group", "Create", "", groups, ::back) {
             send("group-create", it)
         }
-        "browse", "path" -> return WorkspaceFolderDialog(mac, step == "browse", ::back, { send("directory", it) }, folders)
+        "browse", "path" -> {
+            var agents by remember(mac.id, demo, scene) {
+                mutableStateOf(demo && scene != "workspace-new-folders-terminal")
+            }
+            LaunchedEffect(mac.id, step, mode) {
+                if (!demo && step == "browse" && mode != "deny") {
+                    agents = try {
+                        supportsAppTabStart(daemonCapabilities(live.request("identify", macId = mac.id)))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
+            return WorkspaceFolderDialog(
+                mac, step == "browse", dismiss, { send("directory", it) },
+                folders = { path, hidden, first ->
+                    if (demo) WorkspaceFolderDemo.load(path, hidden, scene)
+                    else workspaceFolderListing(live, path, mac.id, hidden, first)
+                },
+                openAgent = if (agents) ({ path: String -> send("agent-directory", path) }) else null,
+            )
+        }
     }
     val title = when (step) {
-        "create" -> "New Workspace"
-        "agents" -> "New Agent Workspace"
-        "agent-folders" -> "New Agent Chat"
-        "recent" -> "Open Recent"
-        "macs" -> "Mac"
         "placement" -> "New"
         "copy" -> "Copy"
         "group" -> "Move Workspace to Group"
@@ -275,7 +307,7 @@ internal fun WorkspaceDialogs(
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::back) {
                         if (trail.size > 1) Icon(Icons.Outlined.ChevronLeft, "Back")
-                        else Icon(Icons.Outlined.Close, "Cancel")
+                        else Icon(Icons.Outlined.Close, stringResource(R.string.ios_settings_mobile_signout_confirm_cancel))
                     }
                     Column(Modifier.weight(1f)) {
                         Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
@@ -294,40 +326,6 @@ internal fun WorkspaceDialogs(
                 } else key(step) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         when (step) {
-                            "create" -> {
-                                if (recents.isNotEmpty()) WorkspaceOption("New Agent Chat", Icons.Outlined.ChatBubbleOutline,
-                                    "In a folder on ${mac.name}", more = true) { go("agent-folders") }
-                                WorkspaceOption("New Terminal Workspace", Icons.Outlined.Terminal,
-                                    "A shell on ${mac.name}") { send("create", "terminal") }
-                                WorkspaceOption("New Agent Workspace", Icons.Outlined.Code,
-                                    "In a terminal", more = true) { go("agents") }
-                                WorkspaceOption("New Browser Workspace", Icons.Outlined.Language,
-                                    "A web page on ${mac.name}") { send("create", "browser") }
-                                HorizontalDivider()
-                                if (recents.isNotEmpty()) WorkspaceOption("Open Recent", Icons.Outlined.History,
-                                    more = true) { go("recent") }
-                                if (mode == "deny") {
-                                    WorkspaceOption("Open Folder…", Icons.Outlined.CreateNewFolder, "Type a path", tag = "workspaces.openFolder") { go("path") }
-                                } else {
-                                    WorkspaceOption("Browse Folders…", Icons.Outlined.Folder,
-                                        "Any folder on ${mac.name}", tag = "workspaces.browseFolders") { go("browse") }
-                                }
-                                WorkspaceOption("New Workspace Group…", Icons.Outlined.CreateNewFolder,
-                                    "Keep workspaces together") { go("group-create") }
-                                if (availableMacs.size > 1) WorkspaceOption("Mac", Icons.Outlined.Computer,
-                                    mac.name, more = true) { go("macs") }
-                            }
-                            "agents" -> WorkspaceLaunchers(mac, agent, act)
-                            "agent-folders", "recent" -> for (path in recents) {
-                                WorkspaceOption(path.substringAfterLast('/').ifBlank { path }, Icons.Outlined.Folder, path) {
-                                    send(if (step == "agent-folders") "agent-directory" else "directory", path)
-                                }
-                            }
-                            "macs" -> for (candidate in availableMacs) {
-                                WorkspaceOption(candidate.name, Icons.Outlined.Computer, selected = candidate.id == mac.id) {
-                                    send("create-mac", candidate.id)
-                                }
-                            }
                             "group-color", "color" -> for ((name, hex) in wsSwatches) {
                                 val swatch = hex.drop(1).toLong(16) or 0xff000000L
                                 WorkspaceOption(name.replaceFirstChar { it.uppercaseChar() }, swatch = swatch,
@@ -433,22 +431,6 @@ internal fun WorkspaceDialogs(
                                 }
                             }
                         }
-                    }
-                }
-                // Keep the activation target on the pill alone. The options above
-                // scroll independently and never inherit this click action.
-                if (step == "create") {
-                    Button(
-                        onClick = {
-                            val directory = workspacePillFolder(members)
-                            if (directory != null) send("agent-directory", directory)
-                            else send("create", "terminal")
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
-                            .heightIn(min = 48.dp).testTag("workspaces.new.primary"),
-                    ) {
-                        Icon(Icons.Outlined.Add, null)
-                        Text("New Workspace", Modifier.padding(start = 8.dp))
                     }
                 }
             }

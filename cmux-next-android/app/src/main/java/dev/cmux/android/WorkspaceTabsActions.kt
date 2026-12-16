@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,9 +52,10 @@ internal fun WsItem.editTab(tab: WsTab): WsItem = copy(tabs = tabs.map { if (it.
 internal fun WsItem.moveTabToGroup(tab: WsTab, name: String?): WsItem {
     val value = name?.trim()?.ifBlank { null }
     val target = value?.let { title ->
-        tabs.firstOrNull { it.pane == tab.pane && it.group == title }?.groupId
+        tabs.firstOrNull { it.pane == tab.pane && it.group == title }
     }
-    return editTab(tab.copy(group = value, groupId = target))
+    return editTab(tab.copy(group = value, groupId = target?.groupId, groupColor = target?.groupColor,
+        groupIcon = target?.groupIcon))
 }
 
 internal fun WsItem.nameTabGroup(member: WsTab, name: String?): WsItem {
@@ -61,7 +63,8 @@ internal fun WsItem.nameTabGroup(member: WsTab, name: String?): WsItem {
     if (member.group == null) return this
     return copy(tabs = tabs.map {
         if (it.pane == member.pane && it.groupId == member.groupId && it.group == member.group) {
-            it.copy(group = next, groupId = if (next == null) null else member.groupId)
+            if (next == null) it.copy(group = null, groupId = null, groupColor = null, groupIcon = null)
+            else it.copy(group = next)
         } else it
     })
 }
@@ -109,7 +112,7 @@ internal fun WorkspaceTabHistory(tabs: List<WsTab>, history: List<String>, selec
 internal enum class TabCommand(val group: Int, val drawer: Boolean = false) {
     Page(0, true), New(1), Overview(1), History(1), Panes(1),
     Copy(2), Rename(3, true), Pin(3, true), Duplicate(3, true),
-    Left(4), Right(4), NewGroup(4, true), AddGroup(4, true), RemoveGroup(4, true),
+    Left(4), Right(4), Move(4, true), Promote(4), NewGroup(4, true), AddGroup(4, true), RemoveGroup(4, true),
     RenameGroup(4), Ungroup(4), CloseOthers(5), CloseLeft(5), CloseRight(5), Close(6, true),
 }
 
@@ -122,6 +125,7 @@ internal fun WsItem.tabCommands(
     canRename: Boolean = true,
     canMove: Boolean = true,
     canClose: Boolean = true,
+    hasDestinations: Boolean = false,
 ): List<TabCommandRow> = buildList {
     val at = tabs.indexOfFirst { it.id == tab.id }
     if (at < 0) return@buildList
@@ -159,6 +163,10 @@ internal fun WsItem.tabCommands(
         row(TabCommand.Duplicate, "Duplicate Tab")
     }
     if (canMove) {
+        if (demo || tab.surface != null) {
+            if (hasDestinations) row(TabCommand.Move, "Move Tab to Workspace…")
+            if (!isHome) row(TabCommand.Promote, "Move Tab to New Workspace")
+        }
         if (at > 0) row(TabCommand.Left, "Move Left")
         if (at < tabs.lastIndex) row(TabCommand.Right, "Move Right")
         if (tab.group != null) {
@@ -203,6 +211,8 @@ private fun TabCommandRow.icon() = when (command) {
     TabCommand.Rename, TabCommand.RenameGroup -> Icons.Default.Edit
     TabCommand.Pin -> Icons.Default.PushPin
     TabCommand.Duplicate -> Icons.Default.ContentCopy
+    TabCommand.Move -> Icons.Default.OpenInNew
+    TabCommand.Promote -> Icons.Default.Add
     TabCommand.Left -> Icons.Default.ArrowBack
     TabCommand.Right -> Icons.Default.ArrowForward
     TabCommand.NewGroup -> Icons.Default.CreateNewFolder
@@ -227,6 +237,8 @@ internal fun WorkspaceTabActions(
     newTab: () -> Unit,
     pageActive: Boolean,
     quickActions: List<Pair<String, () -> Unit>>,
+    destinations: List<WsItem>,
+    move: (WsItem?) -> Unit,
 ) {
     val prefs = LocalPrefs.current
     val clipboard = LocalClipboardManager.current
@@ -241,7 +253,8 @@ internal fun WorkspaceTabActions(
     var palette by rememberSaveable(tab.id) { mutableStateOf(!prefs.getBoolean("horizontalTabs", true)) }
     val actions = if (pageActive) quickActions.toMap() else emptyMap()
     val all = workspace.tabCommands(tab, demo, actions.keys.toList(),
-        settingsMenuShown(prefs, "tab.Rename"), settingsMenuShown(prefs, "tab.Move"), settingsMenuShown(prefs, "tab.Close"))
+        settingsMenuShown(prefs, "tab.Rename"), settingsMenuShown(prefs, "tab.Move"), settingsMenuShown(prefs, "tab.Close"),
+        hasDestinations = destinations.isNotEmpty())
     val quick = all.filter { it.command == TabCommand.Page }.take(3)
     val visible = when {
         palette -> all.filter { it.title.contains(query.trim(), ignoreCase = true) }
@@ -272,6 +285,8 @@ internal fun WorkspaceTabActions(
                     surface = if (demo) null else tab.surface, unread = false)
                 update(workspace.insertingTab(copy, tab.id))
             }
+            TabCommand.Move -> edit = TabCommand.Move
+            TabCommand.Promote -> { dismiss(); move(null) }
             TabCommand.Left -> update(workspace.reorderTab(tab.id, tabs[position - 1].id))
             TabCommand.Right -> update(workspace.reorderTab(tab.id, tabs[position + 1].id))
             TabCommand.RemoveGroup -> update(workspace.moveTabToGroup(tab, null))
@@ -288,7 +303,7 @@ internal fun WorkspaceTabActions(
             }
         }
     }
-    if (edit != null && edit != TabCommand.AddGroup) {
+    if (edit != null && edit != TabCommand.AddGroup && edit != TabCommand.Move) {
         AlertDialog(
             onDismissRequest = { edit = null },
             title = { Text(all.find { it.command == edit }?.title?.removeSuffix("…").orEmpty()) },
@@ -302,15 +317,29 @@ internal fun WorkspaceTabActions(
                     })
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { edit = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { edit = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
         return
     }
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text(if (edit == TabCommand.AddGroup) "Add Tab to Group" else if (palette) "Command Palette" else tab.title,
+        Text(when (edit) {
+            TabCommand.Move -> "Move Tab to Workspace"
+            TabCommand.AddGroup -> "Add Tab to Group"
+            else -> if (palette) "Command Palette" else tab.title
+        },
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
         LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+            if (edit == TabCommand.Move) {
+                if (destinations.isEmpty()) item { Text("No other workspaces on this Mac.", Modifier.padding(20.dp)) }
+                items(destinations, key = { it.id }) { destination ->
+                    TabOption(destination.name, Icons.Default.Folder, enabled = changeable) {
+                        dismiss()
+                        move(destination)
+                    }
+                }
+                return@LazyColumn
+            }
             if (edit == TabCommand.AddGroup) {
                 items(tabs.filter { it.pane == tab.pane }.mapNotNull { it.group }.distinct()) { group ->
                     TabOption(group, Icons.Default.Folder, enabled = changeable) {

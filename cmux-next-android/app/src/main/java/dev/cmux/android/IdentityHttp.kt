@@ -3,7 +3,14 @@ package dev.cmux.android
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 internal enum class IdentityServer(val base: String) {
@@ -33,6 +40,42 @@ internal class IdentityReply(val status: Int, val json: JSONObject, val retryAft
 internal object IdentityHttp {
     val buildSpace: String? get() = if (BuildConfig.DEBUG) "dev:android-parity" else null
 
+    private fun stackHeaders(session: JSONObject?, header: (String, String) -> Unit) {
+        header("x-hexclave-project-id", BuildConfig.IDENTITY_PROJECT)
+        header("x-hexclave-access-type", "client")
+        header("x-hexclave-random-nonce", UUID.randomUUID().toString())
+        if (BuildConfig.IDENTITY_PUBLIC_KEY.isNotEmpty()) {
+            header("x-hexclave-publishable-client-key", BuildConfig.IDENTITY_PUBLIC_KEY)
+        }
+        if (session != null) {
+            header("x-hexclave-access-token", session.getString("access"))
+            header("x-hexclave-refresh-token", session.getString("refresh"))
+        }
+    }
+
+    // A per-read timeout alone cannot bound the lifetime of a removed bearer.
+    private val revocations by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(3, TimeUnit.SECONDS).build()
+    }
+
+    suspend fun revoke(removed: JSONObject) = suspendCancellableCoroutine<Unit> { pending ->
+        val request = Request.Builder().url(IdentityServer.STACK.base + "/auth/sessions/current")
+            .delete().header("Accept", "application/json")
+        stackHeaders(removed) { name, value -> request.header(name, value) }
+        val call = revocations.newCall(request.build())
+        pending.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            // Best effort, with no retries, token refresh, response body or user diagnostics.
+            override fun onFailure(call: Call, e: java.io.IOException) = pending.resumeWith(Result.success(Unit))
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                pending.resumeWith(Result.success(Unit))
+            }
+        })
+    }
+
     fun call(
         server: IdentityServer,
         path: String,
@@ -53,16 +96,7 @@ internal object IdentityHttp {
                 requestMethod = method
                 setRequestProperty("Accept", "application/json")
                 if (server == IdentityServer.STACK) {
-                    setRequestProperty("x-hexclave-project-id", BuildConfig.IDENTITY_PROJECT)
-                    setRequestProperty("x-hexclave-access-type", "client")
-                    setRequestProperty("x-hexclave-random-nonce", UUID.randomUUID().toString())
-                    if (BuildConfig.IDENTITY_PUBLIC_KEY.isNotEmpty()) {
-                        setRequestProperty("x-hexclave-publishable-client-key", BuildConfig.IDENTITY_PUBLIC_KEY)
-                    }
-                    if (session != null) {
-                        setRequestProperty("x-hexclave-access-token", session.getString("access"))
-                        setRequestProperty("x-hexclave-refresh-token", session.getString("refresh"))
-                    }
+                    stackHeaders(session) { name, value -> setRequestProperty(name, value) }
                 } else {
                     requireNotNull(session)
                     setRequestProperty("Authorization", "Bearer " + session.getString("access"))

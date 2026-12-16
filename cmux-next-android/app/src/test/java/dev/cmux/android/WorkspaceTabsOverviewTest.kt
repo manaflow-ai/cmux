@@ -1,5 +1,9 @@
 package dev.cmux.android
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,5 +78,78 @@ class WorkspaceTabsOverviewTest {
         assertTrue(gesture(false, 93f, 68f).commit(0f))
         assertTrue(gesture(false, 86f).commit(-1f))
         assertFalse(gesture(false, 44f).commit(3f))
+    }
+
+    @Test
+    fun pausedAndLockedCachesCancelWorkAndForgetPicturesBeforeResume() = runBlocking {
+        val cache = WorkspaceStillCache<Int>()
+        var reads = 0
+        cache.capture("agent", this) { ++reads }
+        assertEquals(0, reads)
+        cache.setVisible(true)
+        cache.capture("agent", this) { ++reads }
+        assertEquals(1, cache["agent"])
+        val cancelled = CompletableDeferred<Unit>()
+        cache.capture("terminal", this) {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        cache.setVisible(false)
+        cache.capture("browser", this) { ++reads }
+        cache.setVisible(true)
+        yield()
+        assertTrue(cancelled.isCompleted)
+        assertEquals(1, reads)
+        for (id in listOf("terminal", "browser", "agent")) assertEquals(null, cache[id])
+    }
+
+    @Test
+    fun previewEvictionReleasesClosedTabsAndRejectsLateReadback() = runBlocking {
+        val cache = WorkspaceStillCache<String>()
+        cache.setVisible(true)
+        repeat(9) { i -> cache.capture("tab-$i", this) { "frame-$i" } }
+        assertEquals(null, cache["tab-0"])
+        assertEquals("frame-1", cache["tab-1"])
+        val frame = CompletableDeferred<String>()
+        cache.capture("tab-1", this) { frame.await() }
+        cache.forget("tab-1")
+        frame.complete("late")
+        yield()
+        assertEquals(null, cache["tab-1"])
+        val frames = WorkspaceStillSource<Any>()
+        frames.publish("tab-1", Any())
+        frames.forget("tab-1")
+        assertEquals(null, frames.take())
+        assertEquals("frame-8", cache["tab-8"])
+    }
+
+    @Test
+    fun cardShowsTheGroupThenTheMacScreenAndNeverAUsageEstimate() {
+        val tab = WsTab("one", "zsh", "terminal", group = "Development", groupColor = "blue",
+            groupIcon = "terminal", screenLabel = "Main")
+        assertEquals(listOf(
+            TabCardChip("Development", 0xff007affL, "terminal", false),
+            TabCardChip("Main", 0x8c000000L, "square.stack", true),
+        ), tab.cardChips())
+        assertEquals(listOf("In tab group Development", "On Main"), tab.cardChips().map { it.accessibility })
+        assertEquals(listOf("Main"), tab.copy(group = null).cardChips().map { it.title })
+        assertTrue(tab.copy(group = null, screenLabel = null).cardChips().isEmpty())
+        assertTrue(tab.copy(pinned = true).cardChips().isEmpty())
+        assertEquals(listOf(tab), overviewRows(listOf(tab), "main", null, null))
+    }
+
+    @Test
+    fun customColorAndPictureIconsMatchTheMacCardFallbacks() {
+        val tab = WsTab("one", "shell", "terminal", group = "Design", groupColor = "#4499Af",
+            groupIcon = "image:material")
+        val chip = tab.cardChips().single()
+        assertEquals(0xff4499afL, chip.color)
+        assertEquals("photo", chip.icon)
+        assertEquals("photo", tab.copy(groupIcon = "svg:icon").cardChips().single().icon)
+        assertEquals(0xff8e8e93L, tab.copy(groupColor = "#XYZXYZ").cardChips().single().color)
+        assertEquals("✨", tab.copy(groupIcon = "✨").cardChips().single().icon)
     }
 }

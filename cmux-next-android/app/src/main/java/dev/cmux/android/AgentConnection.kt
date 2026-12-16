@@ -60,6 +60,7 @@ internal class AgentRpc(
         val timeout = when (method) {
             "session/prompt" -> 24L * 60 * 60 * 1000
             "session/new" -> 90_000L
+            "session/fork", "acp.session.fork" -> 60_000L
             else -> 30_000L
         }
         val id = ++requestId

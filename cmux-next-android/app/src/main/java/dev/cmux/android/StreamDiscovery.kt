@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -253,7 +254,7 @@ private fun StreamPending(name: String, phase: String, close: () -> Unit) {
             else -> "Connecting to $name…"
         }, style = MaterialTheme.typography.titleMedium)
         if (phase == "waiting") Text("Allow this phone on the Mac to start sharing.")
-        TextButton(close) { Text("Cancel") }
+        TextButton(close) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
     }
 }
 

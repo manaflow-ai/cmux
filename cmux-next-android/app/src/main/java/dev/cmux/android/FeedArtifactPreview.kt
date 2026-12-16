@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -313,7 +314,7 @@ private fun PreviewBar(
             }
             Box {
                 IconButton({ more = true }, Modifier.testTag("artifact.more")) {
-                    Icon(Icons.Outlined.MoreHoriz, "More")
+                    Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more))
                 }
                 DropdownMenu(more, onDismissRequest = { more = false }) {
                     if (available && (link != null || uri != null)) DropdownMenuItem({ Text("Open in…") }, {

@@ -30,3 +30,20 @@ internal fun isOnboarding(route: String) = route.substringBefore('-') in setOf(
 // privileges from launch extras, saved navigation or links from other apps.
 internal fun demoScene(debug: Boolean, scene: String?): String? =
     scene?.takeIf { debug && it.matches(Regex("[a-z][a-z0-9-]{0,65}")) }
+
+/** The vault decides who owns restored state. Saved routes alone grant no access. */
+internal fun verifiedLaunchRoute(
+    session: LaunchSession?,
+    signedIn: Boolean,
+    setupComplete: Boolean,
+    savedOwner: String?,
+    savedRoute: String?,
+    lastTab: String?,
+): String {
+    if (session == null) return "welcome"
+    if (signedIn || !setupComplete) return "setup"
+    if (session.ownerId == savedOwner && savedRoute != null &&
+        savedRoute != "loading" && (!isOnboarding(savedRoute) || savedRoute == "pair-settings")
+    ) return savedRoute
+    return lastTab?.takeIf { name -> RootTab.entries.any { it.route == name } } ?: "chief"
+}

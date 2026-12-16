@@ -205,10 +205,14 @@ private class ToolOutput {
                 && argv.optString(1).startsWith("-") -> argv.opt(2) as? String
             else -> input.agentCommand()
         }
+        val failed = (exit ?: 0) != 0 || status == "failed"
+        val heading = update.text("title") ?: row.text
+        val failedEdit = failed && (heading.startsWith("Edited", true) || heading.startsWith("Edit ", true) ||
+            update.text("kind") == "edit" || patchIds.isNotEmpty())
         return row.copy(
-            text = update.text("title") ?: row.text,
+            text = if (failedEdit) "Edit failed" else heading,
             detail = content.ifEmpty { raw ?: terminal.toString() },
-            resolved = if ((exit ?: 0) != 0) "failed" else status,
+            resolved = if (failed) "failed" else status,
             toolCommand = command,
             toolImages = blocks?.agentImages() ?: row.toolImages,
         )
@@ -464,7 +468,8 @@ internal class AgentRecords {
                 pending.forEach { id -> byId[id]?.let { byId[id] = it.copy(resolved = "Closed") } }
                 pending.clear()
                 when (msg.text("status")) {
-                    "failed" -> byId[key] = AgentRow(key, AgentRowKind.FAILED, "The turn failed.", turnId = turn)
+                    "failed" -> byId[key] = AgentRow(key, AgentRowKind.FAILED,
+                        agentFailureCopy(msg.text("errorText") ?: msg.text("error")), turnId = turn)
                     "cancelled" -> notice(key, "Stopped")
                 }
             }
@@ -616,7 +621,13 @@ internal class AgentRecords {
                 val row = if (event == "tool_call") AgentRow(id, AgentRowKind.TOOL, "Tool", turnId = activeTurn)
                     else before ?: return
                 val tool = outputs[id] ?: return
-                putItem(tool.apply(update, row))
+                val applied = tool.apply(update, row)
+                putItem(applied)
+                if (applied.resolved == "failed") {
+                    tool.patchIds.forEach { byId.remove(it) }
+                    tool.patchIds.clear()
+                    return
+                }
                 val blocks = update.optJSONArray("content") ?: return
                 val replaced = tool.patchIds.toMutableSet()
                 tool.patchIds.clear()
@@ -670,4 +681,20 @@ internal fun agentPatch(id: String, path: String, old: String, new: String): Age
         before.subList(before.size - tail, before.size - tail + minOf(tail, 3)).forEach { add(" $it") }
     }
     return AgentRow(id, AgentRowKind.EDIT, path, patch.joinToString("\n"), inserted = inserted.size, removed = removed.size)
+}
+
+/** Error bodies are untrusted. Labels come from the app, never a raw endpoint or JSON payload. */
+internal fun agentFailureCopy(message: String?): String {
+    val reason = message.orEmpty().take(8192).lowercase()
+    return when {
+        "trust.pending" in reason || "trust.untrusted" in reason -> "This folder isn’t trusted for agents yet."
+        "429" in reason || "rate limit" in reason || "capacity" in reason ->
+            "The agent is at capacity. Try again in a moment or switch models."
+        "401" in reason || "unauthorized" in reason || "authentication" in reason ->
+            "Sign in to the agent on your Mac, then try again."
+        "context length" in reason || "context window" in reason -> "The chat is too long. Compact it and try again."
+        "timeout" in reason || "timed out" in reason || "unreachable" in reason ->
+            "The agent couldn’t reach its server. Try again in a moment."
+        else -> "The turn ended with an error."
+    }
 }

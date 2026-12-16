@@ -74,7 +74,9 @@ class ChiefComposerDeviceTest {
         val after = tag("chief.field").fetchSemanticsNode().boundsInRoot.height
         assertTrue("multiline composer grows", after > before)
         tag("chief.controls").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Send").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        text("first line\nsecond line").assertIsDisplayed()
     }
 
     /** CH-02 chief-field-glass-over-messages */

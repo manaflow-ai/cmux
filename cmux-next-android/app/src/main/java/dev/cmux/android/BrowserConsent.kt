@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,7 +98,7 @@ internal fun BrowserSignInDialog(macName: String, site: String, answer: (Browser
         dismissButton = {
             Column {
                 TextButton({ answer(BrowserConsent.Never) }) { Text("Don’t Allow") }
-                TextButton({ answer(BrowserConsent.Cancel) }) { Text("Cancel") }
+                TextButton({ answer(BrowserConsent.Cancel) }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
             }
         },
     )

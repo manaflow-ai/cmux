@@ -160,7 +160,8 @@ class SceneCaptureTest {
             wantsIme -> 750L
             else -> 450L
         }
-        repeat(6) { attempt ->
+        val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-")
+        repeat(if (requiresTerminal) 48 else 6) { attempt ->
             waitForFrame(if (attempt == 0) animationMs else 250L)
             var ready = false
             scenario.onActivity { activity ->
@@ -181,6 +182,7 @@ class SceneCaptureTest {
             }
             val root = automation.rootInActiveWindow
             if (!ready || root == null || root.packageName != app.packageName) return@repeat
+            if (requiresTerminal && !root.hasTerminalKeyboard()) return@repeat
             if (scene == "agent-list-refreshing" && !root.hasUpdatingStatus()) return@repeat
             val raw = automation.takeScreenshot() ?: return@repeat
             val image = if (raw.config == Bitmap.Config.HARDWARE) {
@@ -196,6 +198,12 @@ class SceneCaptureTest {
 
     // Compose provides virtual accessibility nodes. Text search on the host
     // Android view can skip these, so inspect the visible semantics directly.
+    // On a cold WebView a single frame can still show the transient connecting overlay.
+    private fun AccessibilityNodeInfo.hasTerminalKeyboard(): Boolean {
+        if (isVisibleToUser && isEnabled && contentDescription == "Keyboard") return true
+        return (0 until childCount).any { getChild(it)?.hasTerminalKeyboard() == true }
+    }
+
     private fun AccessibilityNodeInfo.hasUpdatingStatus(): Boolean {
         if (isVisibleToUser && text?.contains("Updating…") == true) return true
         return (0 until childCount).any { getChild(it)?.hasUpdatingStatus() == true }

@@ -1,23 +1,25 @@
-# Android platform baseline
+# Android platform and verification targets
 
-The Android twin lives in `cmux-next-android` and uses a single application ID for development and release unless a future distribution lane declares an explicit suffix.
+The [Android app](../../cmux-next-android/README.md) runs in a single activity with Jetpack Compose Material 3. Its [Gradle configuration](../../cmux-next-android/app/build.gradle.kts) and [manifest](../../cmux-next-android/app/src/main/AndroidManifest.xml) define the supported platform.
 
-| Setting | Value | Rationale |
-|---|---|---|
-| Namespace | `dev.cmux.android` | Development namespace matching the cmux mobile family without colliding with the iOS bundle. |
-| Application ID | `dev.cmux.android` | Stable identity for emulator installs, deep links and local proof artifacts. A signed store build may add a flavor suffix later. |
-| Compile SDK | 35 | Current Android API level supported by the checked-in Android Gradle Plugin. |
-| Target SDK | 35 | Enables current edge-to-edge and notification behavior while preserving the documented minimum. |
-| Minimum SDK | 28 (Android 9) | Covers the Android devices supported by the Compose app and keeps the emulator matrix practical. |
-| Android Gradle Plugin | 8.7.3 | Matches the checked-in Gradle wrapper and Kotlin Compose plugin. |
-| Kotlin | 2.0.21 | Matches the Compose compiler plugin in the root build script. |
-| Java bytecode | 17 | Required by AGP 8.7 and configured in `app/build.gradle.kts`. |
-| UI | Jetpack Compose Material 3 | Parity implementation is declarative and keeps state transitions testable. |
+| Setting | Value |
+|---|---|
+| Namespace and application ID | `dev.cmux.android` |
+| Android version | Android 9 (API 28) minimum, API 35 compile and target |
+| Packaged ABIs | `arm64-v8a` and `x86_64` |
+| Toolchain | JDK 17, Gradle 8.10.2, Android Gradle Plugin 8.7.3 and Kotlin 2.0.21 |
+| Native libraries | [Mobile core and Mac link](../../cmux-next-android/FFI.md), both required |
+| Shared assets | iOS launch mark, onboarding images and font, Ghostty VT WebAssembly and license notices |
 
-## Manifest capabilities
+## Platform behavior
 
-The app declares internet and network-state access for the shared mobile transport and pairing flow, and notification permission for agent asks. Cleartext traffic is denied through `network_security_config.xml`. The launcher activity handles rotation and keyboard resize without recreating the process, and the app theme keeps the true-black cmux surface while Compose supplies the detailed color scheme.
+- **Navigation** uses the launcher activity for both new and resumed intents. The manifest registers cmux schemes, selected HTTPS paths and OAuth return URLs. Test incoming links on cold launch and while the target screen is open. HTTPS handling also depends on Android App Links verification for the installed signing identity.
+- **Privacy** uses Android Keystore for the key that encrypts account records. The manifest disables app backup and cleartext traffic through the Android network security configuration. When app lock is enabled, the activity sets `FLAG_SECURE` and requests device authentication after leaving the app. Check this flow separately from screenshot collection.
+- **Hardware and permissions** include network state, internet access, notifications, biometrics, camera and microphone. Camera and microphone hardware are optional. Exercise both denial and retry. The non-exported file provider grants access to selected camera and preview cache files.
+- **Layout** handles screen size, orientation, keyboard and system appearance changes in the activity. Check restoration after process recreation separately from rotation.
 
-## Emulator matrix
+## Coverage to establish
 
-The baseline proof should cover one API 35 emulator at phone size and one API 35 emulator at a large/foldable width. Repeat the parity matrix in light and dark system appearance, portrait and landscape, signed-out and signed-in states, with an empty/error/loading fixture. API 28 remains the minimum smoke target. The project currently has no Java runtime on this workstation, so Gradle verification is recorded as pending until a JDK 17 environment is available.
+Use an API 35 phone for the regular comparison, a wide or foldable device for split layouts, and an API 28 emulator for minimum-version smoke tests. Run the native tests on both packaged ABIs. For each relevant flow, record the device, OS, orientation, appearance, font scale, motion setting, keyboard state and data source. Include signed-out, empty, loading, error, offline, reconnecting and populated states.
+
+A successful debug launch covers only that configuration. Demo scenes cannot establish live authentication, notification delivery, transport fallback or input round trips. Keep unverified cases visible in the [parity matrix](ios-parity-matrix.md) and the [side-by-side report](README.md).

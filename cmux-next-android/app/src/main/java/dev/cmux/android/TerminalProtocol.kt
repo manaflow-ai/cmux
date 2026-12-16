@@ -83,6 +83,7 @@ internal data class TerminalPlace(
 }
 
 internal class TerminalEnded : IOException()
+internal class TerminalHybridLost : IOException()
 
 internal data class TerminalGrid(val cols: Int, val rows: Int) {
     init {
@@ -97,7 +98,12 @@ internal fun terminalClaim(
 ): TerminalGrid? = view?.takeIf { (fit || alternate) && resumed && focused && tabVisible && !chat }
 
 internal sealed interface TerminalEvent {
-    data class Bytes(val data: ByteArray, val reset: TerminalGrid? = null, val omitted: Int = 0) : TerminalEvent
+    data class Bytes(
+        val data: ByteArray,
+        val reset: TerminalGrid? = null,
+        val omitted: Int = 0,
+        val resize: TerminalGrid? = null,
+    ) : TerminalEvent
     data class Sizing(val data: JSONObject) : TerminalEvent
     data object Ended : TerminalEvent
     data object Resync : TerminalEvent
@@ -106,6 +112,7 @@ internal sealed interface TerminalEvent {
 /** Control adapter for DaemonTerminalEvents. Ghostty owns all byte/escape interpretation. */
 internal class TerminalStream(private val surface: Int) {
     private var size: TerminalGrid? = null
+    private val hybrid = TerminalHybridStream()
 
     fun read(event: JSONObject): TerminalEvent? {
         if (event.has("surface") && event.optInt("surface", -1) != surface) return null
@@ -125,7 +132,16 @@ internal class TerminalStream(private val surface: Int) {
             "output" -> TerminalEvent.Bytes(event.bytes("data"))
             "size-state" -> event.optJSONObject("state")?.let { TerminalEvent.Sizing(it) }
             "detached" -> TerminalEvent.Ended
-            "overflow", "agent-cli-frame", "agent-cli-lean" -> TerminalEvent.Resync
+            "overflow" -> TerminalEvent.Resync
+            "agent-cli-frame", "agent-cli-lean" -> {
+                val frame = hybrid.decode(event) ?: throw TerminalHybridLost()
+                val next = TerminalGrid(frame.columns, frame.rows)
+                val resize = next.takeIf { it != size }
+                size = next
+                // A hybrid keyframe redraws cells without resetting bracketed paste,
+                // application cursor mode, the alternate screen or scrollback.
+                TerminalEvent.Bytes(frame.terminalBytes() ?: throw TerminalHybridLost(), resize = resize)
+            }
             else -> null
         }
     }
@@ -141,9 +157,9 @@ internal fun terminalCapabilities(info: JSONObject): Set<String> {
     return (0 until list.length()).map { list.getString(it) }.toSet()
 }
 
-internal fun terminalClientInfo(): JSONObject = JSONObject()
+internal fun terminalClientInfo(hybrid: Boolean = false): JSONObject = JSONObject()
     .put("name", "cmux Android").put("kind", "android").put("device_kind", "android")
     .put("capabilities", JSONArray(listOf(
         "size-lease-v2", "size-lease-v1", "shared-sizing-v1", "host-grid-view-v1",
         "terminal-pending-sequence-v1", "open-device-kinds-v1",
-    )))
+    ) + if (hybrid) listOf("agent-cli-hybrid-v1", "agent-cli-hybrid-v2") else emptyList()))

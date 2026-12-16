@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -27,175 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.net.URI
 import java.util.UUID
-import kotlin.math.roundToInt
-
-/** Layout geometry for the diagram. A live workspace only displays the Mac's tree. */
-internal sealed interface PaneNode {
-    data class Leaf(val id: String) : PaneNode
-    data class Split(
-        val vertical: Boolean,
-        val first: PaneNode,
-        val second: PaneNode,
-        val percent: Int = 50,
-    ) : PaneNode {
-        fun stepped(steps: Int) = copy(percent = (percent + 5 * steps).coerceIn(10, 90))
-    }
-
-    fun ids(): List<String> = when (this) {
-        is Leaf -> listOf(id)
-        is Split -> first.ids() + second.ids()
-    }
-
-    fun splits(): List<Split> = when (this) {
-        is Leaf -> emptyList()
-        is Split -> listOf(this) + first.splits() + second.splits()
-    }
-
-    fun keep(ids: Set<String>): PaneNode? = when (this) {
-        is Leaf -> takeIf { id in ids }
-        is Split -> {
-            val a = first.keep(ids)
-            val b = second.keep(ids)
-            if (a == null) b else if (b == null) a else copy(first = a, second = b)
-        }
-    }
-
-    fun replacing(change: (PaneNode) -> PaneNode?): PaneNode = change(this) ?: when (this) {
-        is Leaf -> this
-        is Split -> copy(first = first.replacing(change), second = second.replacing(change))
-    }
-
-    fun span(vertical: Boolean): Int =
-        if (this is Split && this.vertical == vertical) first.span(vertical) + second.span(vertical) else 1
-
-    fun equalized(): PaneNode = when (this) {
-        is Leaf -> this
-        is Split -> copy(
-            first = first.equalized(), second = second.equalized(),
-            percent = (100f * first.span(vertical) / span(vertical)).roundToInt().coerceIn(10, 90),
-        )
-    }
-}
-
-internal data class PaneView(
-    val root: PaneNode?,
-    val focus: String?,
-    val names: Map<String, String> = emptyMap(),
-    val zoomed: Set<String> = emptySet(),
-    val shown: Set<String> = emptySet(),
-) {
-    fun title(id: String) = names[id]?.takeIf { it.isNotBlank() } ?: "Pane ${names.keys.indexOf(id) + 1}"
-}
-
-private const val DEMO_FIRST = "1"
-private fun WsTab.demoPane() = pane ?: DEMO_FIRST
-
-/** Demo geometry and undo belong to the current team, Mac and workspace. Measuring
- * or recomposing neighbouring agent tabs must never persist state or cause invalidation. */
-internal class WorkspacePaneMemory {
-    private data class Edit(val before: PaneView, val tabs: List<WsTab>, val after: List<WsTab>, val active: String?)
-    private var layout by mutableStateOf<PaneView?>(null)
-    private var history by mutableStateOf(emptyList<Edit>())
-
-    fun project(ws: WsItem): PaneView {
-        val groups = ws.tabs.groupBy { it.demoPane() }
-        val last = layout
-        var root = last?.root?.keep(groups.keys)
-        // The three-pane review scene uses a primary column and two stacked neighbours.
-        if (root == null && groups.keys == setOf("1", "2", "3")) {
-            root = PaneNode.Split(false, PaneNode.Leaf("1"),
-                PaneNode.Split(true, PaneNode.Leaf("2"), PaneNode.Leaf("3")))
-        }
-        val present = root?.ids().orEmpty().toSet()
-        for (id in groups.keys - present) {
-            val leaf = PaneNode.Leaf(id)
-            root = root?.let { PaneNode.Split(false, it, leaf) } ?: leaf
-        }
-        val selected = ws.tabs.firstOrNull { it.id == ws.active }?.demoPane()
-        val names = root?.ids().orEmpty().associateWith { last?.names?.get(it).orEmpty() }
-        val shown = groups.values.map { group -> (group.find { it.id == ws.active } ?: group.first()).id }
-        return PaneView(root, selected ?: names.keys.firstOrNull(), names,
-            last?.zoomed.orEmpty().intersect(groups.keys), shown.toSet())
-    }
-
-    fun edit(ws: WsItem, next: PaneView, changed: WsItem) {
-        val before = project(ws)
-        if (before == next && ws == changed) return
-        val entry = Edit(before, ws.tabs, changed.tabs, ws.active)
-        history = (if (canUndo(ws)) history.takeLast(19) else emptyList()) + entry
-        layout = next
-    }
-
-    fun canUndo(ws: WsItem) = history.lastOrNull()?.after == ws.tabs
-
-    fun undo(ws: WsItem): WsItem? {
-        if (!canUndo(ws)) return null
-        val entry = history.last()
-        history = history.dropLast(1)
-        layout = entry.before
-        return ws.copy(tabs = entry.tabs, active = entry.active)
-    }
-}
-
-private fun JSONObject.paneNumber(name: String) = (opt(name) as? Number)?.toLong()?.toString()
-
-private fun JSONObject.paneObjects(name: String): List<JSONObject> {
-    val values = optJSONArray(name) ?: return emptyList()
-    return (0 until values.length()).mapNotNull(values::optJSONObject)
-}
-
-private fun paneTree(json: JSONObject?, ids: Set<String>, depth: Int = 0): PaneNode? {
-    if (json == null || depth >= 48) return null
-    return when (json.optString("type")) {
-        "leaf" -> json.paneNumber("pane")?.takeIf(ids::contains)?.let { PaneNode.Leaf(it) }
-        "stack" -> {
-            val panes = json.optJSONArray("panes") ?: return null
-            val kept = (0 until panes.length()).mapNotNull { (panes.opt(it) as? Number)?.toLong()?.toString() }
-                .filter { it in ids }
-            (json.paneNumber("expanded")?.takeIf { it in kept } ?: kept.firstOrNull())?.let { PaneNode.Leaf(it) }
-        }
-        "split" -> {
-            val a = paneTree(json.optJSONObject("a"), ids, depth + 1)
-            val b = paneTree(json.optJSONObject("b"), ids, depth + 1)
-            val ratio = json.optDouble("ratio", .5).takeIf { it.isFinite() } ?: .5
-            if (a == null) b else if (b == null) a else PaneNode.Split(
-                json.optString("dir") == "down", a, b, (100 * ratio).roundToInt().coerceIn(5, 95),
-            )
-        }
-        else -> null
-    }
-}
-
-internal fun livePaneView(ws: WsItem, rows: List<JSONObject>): PaneView {
-    val row = rows.singleOrNull { raw ->
-        raw.text("macId") == ws.macId && (raw.text("key") ?: raw.paneNumber("id")?.let { "w$it" }) == ws.id &&
-            raw.text("registry_id") == ws.session && raw.text("generation") == ws.generation &&
-            raw.text("resource_id") == ws.publicId
-    }
-    val screens = row?.paneObjects("screens").orEmpty()
-    val active = screens.firstOrNull { it.optBoolean("active") }
-    val names = linkedMapOf<String, String>()
-    val zoomed = mutableSetOf<String>()
-    val shown = mutableSetOf<String>()
-    val tabs = ws.tabs.groupBy { it.pane }
-    for (screen in screens) {
-        val prefix = screen.text("name")?.takeIf { screens.size > 1 && it.isNotBlank() }?.let { "$it · " }.orEmpty()
-        for (pane in screen.paneObjects("panes")) {
-            if (pane.optBoolean("dead")) continue
-            val id = pane.paneNumber("id") ?: continue
-            names[id] = prefix + (pane.text("name")?.takeIf(String::isNotBlank) ?: "Pane ${names.size + 1}")
-            if (screen.paneNumber("zoomed_pane") == id) zoomed += id
-            val surface = pane.optJSONArray("tabs")?.optJSONObject(pane.optInt("active_tab", -1))
-                ?.paneNumber("surface") ?: continue
-            tabs[id]?.find { it.surface == surface }?.let { shown += it.id }
-        }
-    }
-    return PaneView(paneTree(active?.optJSONObject("layout"), names.keys),
-        active?.paneNumber("active_pane"), names, zoomed, shown)
-}
 
 @Composable
 internal fun WorkspacePanePage(
@@ -208,9 +44,39 @@ internal fun WorkspacePanePage(
     content: @Composable (kind: String, tabId: String) -> Unit,
     onChange: (WsItem) -> Unit,
 ) {
+    // A restored workspace can reuse pane numbers. A pending question, action or
+    // tab selection must stay with the daemon generation that supplied it.
+    key(workspace.macId, workspace.id, workspace.session, workspace.generation, workspace.publicId) {
+        PaneContents(workspace, onSelect, onClose, onMenu, onNew, onBack, content, onChange)
+    }
+}
+
+private sealed interface PaneQuestion {
+    data class Close(val pane: String, val title: String, val seen: WsItem) : PaneQuestion
+    data class Undo(val pending: PendingLayoutUndo? = null) : PaneQuestion
+}
+
+@Composable
+private fun PaneContents(
+    workspace: WsItem,
+    onSelect: (WsTab) -> Unit,
+    onClose: (WsTab) -> Unit,
+    onMenu: (WsTab) -> Unit,
+    onNew: () -> Unit,
+    onBack: () -> Unit,
+    content: @Composable (kind: String, tabId: String) -> Unit,
+    onChange: (WsItem) -> Unit,
+) {
     val source = workspaceSource()
     val demo = LocalDemo.current
-    val editable = demo && !workspace.offline
+    val live = LocalLive.current
+    val scope = rememberCoroutineScope()
+    val service = remember(live) { WorkspacePaneDaemon(live) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val statuses by live.status.collectAsState()
+    val connected = demo || statuses[workspace.macId] == LiveStatus.CONNECTED
+    val editable = connected && !workspace.offline && !workspace.isHome && !busy
     val prefs = LocalPrefs.current
     val memory = source.localTabs.getValue(workspace.macId to workspace.id).panes
     val view = if (demo) memory.project(workspace) else {
@@ -220,28 +86,77 @@ internal fun WorkspacePanePage(
     val ink = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
-    var question by remember { mutableStateOf<String?>(null) }
+    var question by remember { mutableStateOf<PaneQuestion?>(null) }
+    var opened by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(opened, workspace.tabs) {
+        val id = opened ?: return@LaunchedEffect
+        val listed = workspace.tabs.firstOrNull { it.id == id && it.surface != null } ?: return@LaunchedEffect
+        opened = null
+        val next = workspace.copy(active = listed.id)
+        source.rememberTab(next)
+        onChange(next)
+    }
     val groups = workspace.tabs.groupBy { if (demo) it.demoPane() else it.pane }
     val root = view.root
-    val focused = view.focus
+    val focused = view.focus ?: view.screens.entries.firstOrNull { it.value == view.screen }?.key
     val ids = view.names.keys.toList()
     val canClose = settingsMenuShown(prefs, "tab.Close")
     val canMove = settingsMenuShown(prefs, "tab.Move")
-    val depthLimit = ids.size >= 32
+    val depthLimit = demo && ids.size >= 32
     val zoom = if (demo) view.zoomed.singleOrNull() else null
     val preview = zoom?.let { groups[it]?.find { tab -> tab.id in view.shown } }
 
+    fun issue(send: suspend () -> Unit) {
+        if (!editable || demo || busy) return
+        busy = true
+        notice = null
+        scope.launch {
+            try {
+                send()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: LiveError) {
+                notice = when (error.code) {
+                    "layout-undo-unavailable" -> "There’s no layout change to undo."
+                    "only_tab" -> "This is the pane’s only tab. Split the pane instead."
+                    "only_pane" -> "This is the only pane left."
+                    "stale_pane", "stale_layout", "stale_workspace", "stale_tab", "stale_split",
+                    "layout-undo-stale" -> "The layout changed on the Mac. Check the panes and try again."
+                    else -> error.message
+                }
+            } catch (_: Exception) {
+                notice = "Check the connection to your Mac and try again."
+            } finally {
+                busy = false
+                live.relistWorkspaces(workspace.macId)
+            }
+        }
+    }
+    fun remote(
+        action: String, pane: String, value: String = "", tab: WsTab? = null,
+        confirming: PendingLayoutUndo? = null, seen: WsItem = workspace,
+    ) {
+        issue {
+            val result = service.perform(seen, action, pane, value, tab, confirming)
+            result.pending?.let { question = PaneQuestion.Undo(it) }
+            opened = result.opened
+            if (action == "move-pane-to-workspace") notice = "Moved ${view.title(pane)} to a new workspace."
+        }
+    }
     fun commit(next: PaneView, changed: WsItem = workspace) {
-        if (!editable) return
+        if (!demo || !editable) return
         memory.edit(workspace, next, changed)
         if (workspace != changed) onChange(changed)
     }
     fun focus(id: String) {
         val shown = groups[id]?.firstOrNull { it.id in view.shown } ?: return
-        if (editable && workspace.active != shown.id) onChange(workspace.copy(active = shown.id))
-        if (!demo) onSelect(shown)
+        if (demo && editable && workspace.active != shown.id) onChange(workspace.copy(active = shown.id))
     }
     fun split(id: String, side: String, moved: WsTab? = null) {
+        if (!demo) {
+            remote(if (moved == null) "split" else "move-split", id, side.lowercase(), moved)
+            return
+        }
         if (root == null || depthLimit) return
         val newId = generateSequence(1) { it + 1 }.first { it.toString() !in ids }.toString()
         val newPane = PaneNode.Leaf(newId)
@@ -259,6 +174,7 @@ internal fun WorkspacePanePage(
         commit(view.copy(root = next, zoomed = emptySet()), updated)
     }
     fun swap(id: String, other: String) {
+        if (!demo) return remote("swap", id, other)
         val next = root?.replacing { node ->
             when (node) {
                 PaneNode.Leaf(id) -> PaneNode.Leaf(other)
@@ -269,11 +185,12 @@ internal fun WorkspacePanePage(
         commit(view.copy(root = next))
     }
     fun changeZoom(id: String) {
+        if (!demo) return remote("zoom", id)
         val next = if (zoom == id) emptySet() else setOf(id)
         val active = groups[id]?.firstOrNull { it.id in view.shown }?.id
         commit(view.copy(zoomed = next), workspace.copy(active = active ?: workspace.active))
     }
-    if (preview != null && zoom != null && editable) {
+    if (preview != null && editable) {
         BackHandler { changeZoom(zoom) }
         Column(Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -293,11 +210,21 @@ internal fun WorkspacePanePage(
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (editable) {
                 PaneMenu("Layout", "panes.layout") { done ->
-                    DropdownMenuItem({ Text("Undo Layout Change") }, enabled = memory.canUndo(workspace),
-                        onClick = { done(); question = "undo" })
-                    if (root is PaneNode.Split) {
-                        DropdownMenuItem({ Text("Equalize Splits") },
-                            onClick = { done(); commit(view.copy(root = root.equalized())) })
+                    DropdownMenuItem({ Text("Undo Layout Change") },
+                        enabled = if (demo) memory.canUndo(workspace) else focused != null,
+                        onClick = {
+                            done()
+                            if (demo) question = PaneQuestion.Undo()
+                            else if (focused != null) remote("undo", focused)
+                        })
+                    if (view.dividers.isNotEmpty()) {
+                        DropdownMenuItem({ Text("Equalize Splits") }, onClick = {
+                            done()
+                            if (demo) commit(view.copy(root = root?.equalized()))
+                            else issue {
+                                if (!live.resizePanes(workspace, view)) notice = "The splits are already equal."
+                            }
+                        })
                     }
                 }
                 PaneMenu("Add Pane", "panes.add", Icons.Default.Add) { done ->
@@ -305,17 +232,32 @@ internal fun WorkspacePanePage(
                         for (side in directions) {
                             DropdownMenuItem({ Text("Split $side") }, onClick = { done(); split(focused, side) })
                         }
-                        DropdownMenuItem({ Text("New Pane") }, onClick = { done(); split(focused, "Down") })
-                        DropdownMenuItem({ Text("New Column") }, onClick = { done(); split(focused, "Right") })
+                        view.autoSplit?.let { (target, direction) ->
+                            DropdownMenuItem({ Text("New Pane") }, onClick = {
+                                done()
+                                split(target, direction.replaceFirstChar { it.uppercase() })
+                            })
+                        }
+                        DropdownMenuItem({ Text("New Column") }, onClick = {
+                            done()
+                            if (demo) split(focused, "Right") else remote("new-column", focused)
+                        })
                     }
                     DropdownMenuItem({ Text("New Tab") }, onClick = { done(); onNew() })
                 }
             }
         }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        notice?.let { message ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(message, Modifier.weight(1f), color = ink.onSurfaceVariant)
+                IconButton(onClick = { notice = null }) { Icon(Icons.Default.Close, "Dismiss") }
+            }
+        }
         if (ids.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                    if (source.loading && !demo) {
+                    if (!demo && (source.loading || statuses[workspace.macId] == LiveStatus.CONNECTING)) {
                         CircularProgressIndicator(Modifier.testTag("panes.loading"))
                         Text("Loading panes from ${workspace.mac}…", Modifier.padding(top = 12.dp))
                     } else {
@@ -331,47 +273,59 @@ internal fun WorkspacePanePage(
             if (root is PaneNode.Split) {
                 item {
                     Surface(Modifier.fillMaxWidth().height(174.dp), shape = RoundedCornerShape(16.dp), color = ink.surface) {
-                        PaneDiagram(root, view, Modifier.padding(12.dp).fillMaxSize(), ::focus)
+                        PaneDiagram(root, view, Modifier.testTag("panes.diagram").padding(12.dp).fillMaxSize(),
+                            if (demo) ::focus else null)
                     }
                 }
-                if (editable) {
-                    item { Text("Resize Pane", Modifier.padding(top = 20.dp, bottom = 8.dp), color = ink.onSurfaceVariant) }
-                    items(root.splits()) { divider ->
-                        PaneResize(divider, view) { steps ->
-                            commit(view.copy(root = root.replacing { if (it === divider) divider.stepped(steps) else null }))
-                        }
+            }
+            if (view.dividers.isNotEmpty() && connected && !workspace.offline) {
+                item { Text("Resize Pane", Modifier.padding(top = 20.dp, bottom = 8.dp), color = ink.onSurfaceVariant) }
+                items(view.dividers) { divider ->
+                    PaneResize(divider, view, editable) { steps ->
+                        if (demo) commit(view.copy(root = root?.replacing {
+                            if (it === divider) divider.stepped(steps) else null
+                        })) else issue { live.resizePanes(workspace, view, divider, steps) }
                     }
-                    item { Text("Each step moves the divider by 5%.", Modifier.padding(top = 6.dp),
-                        fontSize = 12.sp, color = ink.onSurfaceVariant) }
                 }
+                item { Text("Each step moves the divider by 5%.", Modifier.padding(top = 6.dp),
+                    fontSize = 12.sp, color = ink.onSurfaceVariant) }
             }
             items(ids, key = { it }) { id ->
                 val tabs = groups[id].orEmpty()
-                val title = view.title(id)
+                val title = view.heading(id)
+                val neighbours = ids.filter { it != id && (demo || view.screens[it] == view.screens[id]) }
                 Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = ink.onSurfaceVariant)
                     if (id in view.zoomed) PaneBadge("Zoomed")
-                    if (id == focused) PaneBadge("Focused")
+                    if (id == view.focus) PaneBadge("Focused")
                     if (editable) {
                         PaneMenu("$title Actions", "panes.menu.$id") { done ->
                             if (!depthLimit) for (side in directions) {
                                 DropdownMenuItem({ Text("Split $side") }, onClick = { done(); split(id, side) })
                             }
-                            if (id != focused) DropdownMenuItem({ Text("Focus Pane") },
+                            if (demo && id != focused) DropdownMenuItem({ Text("Focus Pane") },
                                 onClick = { done(); focus(id) })
-                            if (ids.size > 1) {
-                                DropdownMenuItem({ Text("Zoom Pane") }, onClick = { done(); changeZoom(id) })
-                                for (other in ids - id) {
+                            if (neighbours.isNotEmpty()) {
+                                DropdownMenuItem({ Text(if (id in view.zoomed) "Unzoom Pane" else "Zoom Pane") },
+                                    onClick = { done(); changeZoom(id) })
+                                if (demo) for (other in neighbours) {
                                     DropdownMenuItem({ Text("Swap with ${view.title(other)}") },
                                         onClick = { done(); swap(id, other) })
+                                } else for (direction in view.swapsFor(id)) {
+                                    DropdownMenuItem({ Text("Swap Pane ${direction.replaceFirstChar { it.uppercase() }}") },
+                                        onClick = { done(); swap(id, direction) })
                                 }
                             }
                             DropdownMenuItem({ Text("Rename Pane…") },
-                                onClick = { done(); name = view.names[id].orEmpty(); editing = id })
-                            if (ids.size > 1 && canClose) DropdownMenuItem({ Text("Close Pane", color = ink.error) },
-                                onClick = { done(); question = id })
+                                onClick = { done(); name = view.customNames[id].orEmpty(); editing = id })
+                            if (!demo && canMove && ids.size > 1 && tabs.any { it.surface != null }) {
+                                DropdownMenuItem({ Text("Move Pane to New Workspace") },
+                                    onClick = { done(); remote("move-pane-to-workspace", id) })
+                            }
+                            if (neighbours.isNotEmpty() && canClose) DropdownMenuItem({ Text("Close Pane", color = ink.error) },
+                                onClick = { done(); question = PaneQuestion.Close(id, title, workspace) })
                         }
                     }
                 }
@@ -380,20 +334,50 @@ internal fun WorkspacePanePage(
                         if (tabs.isEmpty()) Text("No tabs this phone shows", Modifier.padding(16.dp),
                             color = ink.onSurfaceVariant)
                         for (tab in tabs) key(tab.id) {
-                            PaneTabRow(tab, tab.id in view.shown, onSelect, onMenu, editable) { done ->
-                                if (canMove && tabs.size > 1 && !depthLimit) {
-                                    for (side in directions) DropdownMenuItem({ Text("Move to New Split $side") },
+                            PaneTabRow(tab, tab.id in view.shown, onSelect, onMenu, editable) { sub, push, done ->
+                                val movable = canMove && (demo || tab.surface != null)
+                                when (sub) {
+                                    "split" -> for (side in directions) DropdownMenuItem({ Text("Split $side") },
                                         onClick = { done(); split(id, side, tab) })
+                                    "dock" -> for (side in listOf("Left", "Right", "Top", "Bottom")) {
+                                        DropdownMenuItem({ Text(side) },
+                                            onClick = { done(); remote("move-dock", id, side.lowercase(), tab) })
+                                    }
+                                    "move" -> for (other in neighbours) {
+                                        DropdownMenuItem({ Text(view.title(other)) }, onClick = {
+                                            done()
+                                            if (demo) commit(view, workspace.editTab(tab.copy(pane = other)))
+                                            else remote("move", other, tab = tab)
+                                        })
+                                    }
+                                    "fork" -> for ((destination, label) in forkChoices) {
+                                        DropdownMenuItem({ Text(label) }, onClick = {
+                                            done()
+                                            issue {
+                                                opened = live.forkToPane(workspace, tab, destination)
+                                                if (destination == "workspace") notice = "Forked the conversation to a new workspace."
+                                            }
+                                        })
+                                    }
+                                    else -> {
+                                        if (movable && (view.tabCounts[id] ?: tabs.size) > 1 && !depthLimit) {
+                                            DropdownMenuItem({ Text("Move Tab to New Split") }, onClick = { push("split") })
+                                        }
+                                        if (movable && !demo) {
+                                            DropdownMenuItem({ Text("Move Tab to New Column") },
+                                                onClick = { done(); remote("move-column", id, tab = tab) })
+                                            DropdownMenuItem({ Text("Move Tab to New Dock Column") }, onClick = { push("dock") })
+                                        }
+                                        if (movable && neighbours.isNotEmpty()) {
+                                            DropdownMenuItem({ Text("Move Tab to Pane") }, onClick = { push("move") })
+                                        }
+                                        if (!demo && tab.kind == "agent" && tab.agentSession != null && tab.surface != null) {
+                                            DropdownMenuItem({ Text("Fork Conversation") }, onClick = { push("fork") })
+                                        }
+                                        if (canClose) DropdownMenuItem({ Text("Close Tab", color = ink.error) },
+                                            onClick = { done(); onClose(tab) })
+                                    }
                                 }
-                                if (canMove) for (other in ids - id) {
-                                    DropdownMenuItem({ Text("Move to ${view.title(other)}") }, onClick = {
-                                        done()
-                                        val moved = workspace.editTab(tab.copy(pane = other))
-                                        commit(view, moved)
-                                    })
-                                }
-                                if (canClose) DropdownMenuItem({ Text("Close Tab", color = ink.error) },
-                                    onClick = { done(); onClose(tab) })
                             }
                         }
                     }
@@ -411,31 +395,70 @@ internal fun WorkspacePanePage(
             }
         }, confirmButton = {
             TextButton(onClick = {
-                commit(view.copy(names = view.names + (id to name.trim())))
+                if (demo) commit(view.copy(names = view.names + (id to name.trim())))
+                else if (name.trim() != view.customNames[id]) remote("rename", id, name.trim())
                 editing = null
             }) { Text("Rename") }
-        }, dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+        }, dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } })
     }
-    question?.let { id ->
-        val undo = id == "undo"
-        AlertDialog(onDismissRequest = { question = null },
-            title = { Text(if (undo) "Undo Layout Change?" else "Close ${view.title(id)}?") },
-            text = { Text(if (undo) "This restores the previous layout and its tabs."
-                else "This closes every tab in this pane, including running programs and agent sessions.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    question = null
-                    if (undo) memory.undo(workspace)?.let(onChange) else {
-                        val survivors = workspace.tabs.filterNot { it.demoPane() == id }
+    question?.let { request ->
+        PaneConfirmation(request, editable, dismiss = { question = null }) {
+            question = null
+            when (request) {
+                is PaneQuestion.Undo -> {
+                    val pending = request.pending
+                    if (pending != null) remote("undo", pending.pane, confirming = pending)
+                    else if (demo) memory.undo(workspace)?.let(onChange)
+                }
+                is PaneQuestion.Close -> {
+                    if (demo) {
+                        val survivors = workspace.tabs.filterNot { it.demoPane() == request.pane }
                         val active = survivors.find { it.id == workspace.active } ?: survivors.firstOrNull()
-                        val kept = root?.keep((ids - id).toSet())
+                        val kept = root?.keep((ids - request.pane).toSet())
                         commit(view.copy(root = kept), workspace.copy(active = active?.id, tabs = survivors))
-                    }
-                }) { Text(if (undo) "Undo" else "Close", color = ink.error) }
-            },
-            dismissButton = { TextButton(onClick = { question = null }) { Text("Cancel") } })
+                    } else remote("close", request.pane, seen = request.seen)
+                }
+            }
+        }
     }
 }
+
+@Composable
+private fun PaneConfirmation(
+    request: PaneQuestion,
+    enabled: Boolean,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+) {
+    val title = when (request) {
+        is PaneQuestion.Undo -> "Undo Layout Change?"
+        is PaneQuestion.Close -> "Close ${request.title}?"
+    }
+    val detail = when (request) {
+        is PaneQuestion.Undo -> when (val count = request.pending?.closing) {
+            null -> "This restores the previous layout and its tabs."
+            1 -> "This closes 1 pane on the Mac."
+            else -> "This closes $count panes on the Mac."
+        }
+        is PaneQuestion.Close -> "This closes every tab in this pane, including running programs and agent sessions."
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(title) },
+        text = { Text(detail) },
+        confirmButton = {
+            TextButton(enabled = enabled, onClick = confirm) {
+                Text(if (request is PaneQuestion.Undo) "Undo" else "Close", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
+    )
+}
+
+private val forkChoices = listOf(
+    "right" to "To the Right", "left" to "To the Left", "up" to "Above", "down" to "Below",
+    "column" to "In a New Column", "tab" to "In a New Tab", "workspace" to "In a New Workspace",
+)
 
 @Composable
 private fun PaneMenu(
@@ -459,7 +482,7 @@ private fun PaneBadge(title: String) {
 }
 
 @Composable
-private fun PaneResize(split: PaneNode.Split, layout: PaneView, change: (Int) -> Unit) {
+private fun PaneResize(split: PaneNode.Split, layout: PaneView, enabled: Boolean, change: (Int) -> Unit) {
     fun side(node: PaneNode): String {
         val ids = node.ids()
         return if (ids.size <= 2) ids.joinToString(", ", transform = layout::title)
@@ -467,17 +490,18 @@ private fun PaneResize(split: PaneNode.Split, layout: PaneView, change: (Int) ->
     }
     val title = side(split.first) + (if (split.vertical) " / " else " | ") + side(split.second)
     val label = if (split.vertical) "Top side" else "Left side"
-    Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp), shape = RoundedCornerShape(12.dp)) {
+    Surface(Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        .testTag("panes.resize.${split.split ?: split.ids().joinToString("-")}"), shape = RoundedCornerShape(12.dp)) {
         Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).semantics { stateDescription = "${split.percent} percent" }) {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("$label ${split.percent}%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
-            IconButton(enabled = split.percent >= 15, onClick = { change(-1) }) {
+            IconButton(enabled = enabled && split.canStep(-1), onClick = { change(-1) }) {
                 Icon(Icons.Default.Remove, "Decrease $label by 5%")
             }
-            IconButton(enabled = split.percent <= 85, onClick = { change(1) }) {
+            IconButton(enabled = enabled && split.canStep(1), onClick = { change(1) }) {
                 Icon(Icons.Default.Add, "Increase $label by 5%")
             }
         }
@@ -485,7 +509,7 @@ private fun PaneResize(split: PaneNode.Split, layout: PaneView, change: (Int) ->
 }
 
 @Composable
-private fun PaneDiagram(node: PaneNode, layout: PaneView, modifier: Modifier, focus: (String) -> Unit) {
+private fun PaneDiagram(node: PaneNode, layout: PaneView, modifier: Modifier, focus: ((String) -> Unit)?) {
     val ink = MaterialTheme.colorScheme.onBackground
     when (node) {
         is PaneNode.Leaf -> {
@@ -493,7 +517,8 @@ private fun PaneDiagram(node: PaneNode, layout: PaneView, modifier: Modifier, fo
             val shape = RoundedCornerShape(6.dp)
             Box(modifier.clip(shape).background(ink.copy(alpha = if (focused) .16f else .07f))
                 .border(if (focused) 2.dp else 1.dp, ink.copy(alpha = if (focused) .70f else .15f), shape)
-                .clickable(role = Role.Button) { focus(node.id) }, contentAlignment = Alignment.Center) {
+                .then(if (focus != null) Modifier.clickable(role = Role.Button) { focus(node.id) } else Modifier),
+                contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(layout.title(node.id), Modifier.padding(4.dp), fontSize = 13.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
@@ -522,10 +547,15 @@ private fun PaneTabRow(
     open: (WsTab) -> Unit,
     menu: (WsTab) -> Unit,
     editable: Boolean,
-    actions: @Composable (() -> Unit) -> Unit,
+    actions: @Composable (String?, (String) -> Unit, () -> Unit) -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme
     var expanded by remember { mutableStateOf(false) }
+    var sub by remember { mutableStateOf<String?>(null) }
+    fun done() {
+        expanded = false
+        sub = null
+    }
     Box {
         Row(Modifier.fillMaxWidth().testTag("panes.tab.${tab.id}")
             .combinedClickable(onClick = { open(tab) }, role = Role.Button,
@@ -543,11 +573,19 @@ private fun PaneTabRow(
             if (shown) Text("Shown", fontSize = 12.sp, color = ink.onSurfaceVariant)
             IconButton(onClick = { expanded = true }) { Icon(Icons.Default.MoreHoriz, "Actions for ${tab.title}") }
         }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem({ Text("Open Tab") }, onClick = { expanded = false; open(tab) })
+        DropdownMenu(expanded, onDismissRequest = ::done) {
+            if (sub == null || !editable) {
+                DropdownMenuItem({ Text("Open Tab") }, onClick = { done(); open(tab) })
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Back") },
+                    leadingIcon = { Icon(Icons.Default.ChevronLeft, null) },
+                    onClick = { sub = null },
+                )
+            }
             if (editable) {
-                actions { expanded = false }
-                DropdownMenuItem({ Text("More Actions…") }, onClick = { expanded = false; menu(tab) })
+                actions(sub, { sub = it }, ::done)
+                if (sub == null) DropdownMenuItem({ Text("More Actions…") }, onClick = { done(); menu(tab) })
             }
         }
     }

@@ -20,28 +20,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -73,6 +71,9 @@ internal fun WorkspaceList(
     onGroup: (WsSection) -> Unit,
     createTarget: WsMac? = selectedMac ?: macs.firstOrNull { it.online },
     knownEmpty: Boolean = false,
+    onPull: () -> Unit = onRefresh,
+    pullReading: Boolean = loading,
+    disconnected: Boolean = false,
 ) {
     val palette = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -98,28 +99,6 @@ internal fun WorkspaceList(
     var filters by remember { mutableStateOf(false) }
     var swiped by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val pull = with(LocalDensity.current) { 56.dp.toPx() }
-    val refresh by rememberUpdatedState(onRefresh)
-    val revealSearch by rememberUpdatedState(onSearch)
-    val pullSearch = remember(pull, state) {
-        object : NestedScrollConnection {
-            private var distance = 0f
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    distance = if (state.canScrollBackward) 0f else (distance + available.y).coerceAtLeast(0f)
-                }
-                return Offset.Zero
-            }
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                when {
-                    distance > pull * 2 -> refresh()
-                    distance > pull -> revealSearch(true)
-                }
-                distance = 0f
-                return Velocity.Zero
-            }
-        }
-    }
     if (demo) DeveloperStressScroll(state)
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(Modifier.fillMaxSize()) {
@@ -170,15 +149,16 @@ internal fun WorkspaceList(
                     .padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     color = palette.onBackground, fontSize = 14.sp)
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(Modifier.fillMaxSize().nestedScroll(pullSearch).testTag("workspaces.list"), state = state,
+            WorkspacePullRefresh(Modifier.weight(1f).fillMaxWidth(), state, pullReading, onPull, { onSearch(true) }) {
+                LazyColumn(Modifier.fillMaxSize().testTag("workspaces.list"), state = state,
                     contentPadding = PaddingValues(bottom = 92.dp)) {
                     if (page != WorkspaceInbox.Rows) {
                         item(key = "message") {
                             when (page) {
-                                WorkspaceInbox.Loading -> ListSkeleton(starting)
+                                WorkspaceInbox.Loading -> ListSkeleton(if (disconnected) "Waiting for a connection…" else starting)
                                 WorkspaceInbox.Error -> WorkspaceMessage("Couldn't load workspaces",
-                                    "cmux couldn't reach the service. It tries again on its own.", "Retry", onRefresh)
+                                    if (disconnected) "This phone is offline. Workspaces load when it’s back online."
+                                    else "cmux couldn't reach the service. It tries again on its own.", "Retry", onRefresh)
                                 WorkspaceInbox.NoSearchResults -> WorkspaceMessage("No results", "Try another name or branch.", "Clear Search") { onQuery("") }
                                 WorkspaceInbox.NoMacs -> WorkspaceMessage("Connect your Mac", "Sign in to cmux on your Mac with the same account.", "Connect Mac", onPair)
                                 WorkspaceInbox.Offline -> WorkspaceMessage("${selectedMac?.name} is offline",
@@ -239,15 +219,15 @@ internal fun WorkspaceList(
                 WorkspaceScroll(state)
             }
         }
-        if (macs.isNotEmpty() && !searching && !failed) {
+        if (!searching) {
             // An unavailable target still owns the whole touch area. In particular, a tap
             // while the connection is updating must never open the row behind the button.
-            val canCreate = createTarget?.online == true && !loading && notice == null
+            val canCreate = createTarget?.online == true && !loading && !failed && notice == null
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 4.dp).size(56.dp)
                 .clip(CircleShape).background(palette.surface).border(1.dp, palette.onBackground.copy(alpha = .1f), CircleShape)
                 .testTag("workspaces.new").clickable(role = Role.Button) { onDialog(if (canCreate) "create" else "unavailable", null) },
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Add, "New Workspace", tint = palette.onBackground.copy(alpha = if (canCreate) 1f else .35f))
+                Icon(Icons.Default.Add, stringResource(R.string.ios_workspaces_mobile_workspaces_new), tint = palette.onBackground.copy(alpha = if (canCreate) 1f else .35f))
             }
         }
     }
@@ -274,7 +254,7 @@ private fun WorkspaceSearch(query: String, onQuery: (String) -> Unit, done: () -
             singleLine = true, shape = CircleShape, placeholder = { Text("Search workspaces") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, "Clear") } })
-        TextButton(onClick = done) { Text("Cancel") }
+        TextButton(onClick = done) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
     }
     LaunchedEffect(focus) {
         focus.requestFocus()
@@ -326,7 +306,10 @@ private fun WorkspaceInboxRow(
             onHorizontalDrag = { _, dx -> drag += dx },
         )
     }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(actions)) {
+    // Only the revealed action buttons need the intrinsic row height. The
+    // accessible title below measures against the true available width.
+    val largeType = LocalDensity.current.fontScale >= 1.3f && !swiped
+    Row(Modifier.fillMaxWidth().then(if (swiped) Modifier.height(IntrinsicSize.Min) else Modifier).then(actions)) {
         Column(
             Modifier.weight(1f).testTag("workspaces.${row.listKey}").alpha(if (row.offline) .60f else 1f)
                 .background(if (selected) p.primary.copy(alpha = .18f) else Color.Transparent)
@@ -364,12 +347,61 @@ private fun WorkspaceInboxRow(
                     else Box(Modifier.size(11.dp).clip(CircleShape).background(color))
                     Spacer(Modifier.width(6.dp))
                 }
-                Text(row.name, Modifier.weight(1f), fontSize = 17.sp, lineHeight = 21.sp,
-                    fontWeight = FontWeight.SemiBold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(row.currentAge(now), fontSize = 13.sp, lineHeight = 16.sp, color = if (row.waiting) p.onBackground else p.onSurfaceVariant)
+                val age = row.currentAge(now)
+                val ageColor = if (row.waiting) p.onBackground else p.onSurfaceVariant
+                if (!largeType) {
+                    Text(row.name, Modifier.weight(1f), fontSize = 17.sp, lineHeight = 21.sp,
+                        fontWeight = FontWeight.SemiBold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(age, fontSize = 13.sp, lineHeight = 16.sp, color = ageColor)
+                } else BoxWithConstraints(Modifier.weight(1f)) {
+                    val nameStyle = LocalTextStyle.current.copy(
+                        fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp,
+                    )
+                    val ageStyle = LocalTextStyle.current.copy(fontSize = 13.sp, lineHeight = 16.sp)
+                    val measurer = rememberTextMeasurer()
+                    val width = constraints.maxWidth
+                    // Match WorkspaceRow.accessibleNameLine. Android also allows
+                    // line breaks at a dot or within an oversized word. Reject
+                    // those layouts before the row is drawn.
+                    fun fits(room: Int, lines: Int): Boolean {
+                        if (room <= 0) return false
+                        val result = measurer.measure(row.name, nameStyle,
+                            constraints = Constraints(maxWidth = room), maxLines = lines)
+                        if (result.hasVisualOverflow) return false
+                        return (1 until result.lineCount).all { line ->
+                            val index = result.getLineStart(line)
+                            val before = row.name.getOrNull(index - 1)
+                            val after = row.name.getOrNull(index)
+                            before?.isWhitespace() == true || after?.isWhitespace() == true ||
+                                (before == '-' && after?.isLetter() == true &&
+                                    row.name.getOrNull(index - 2)?.isWhitespace() == false)
+                        }
+                    }
+                    val gap = if (age.isEmpty()) 0.dp else 12.dp
+                    val ageWidth = measurer.measure(age, ageStyle, maxLines = 1).size.width
+                    val inline = fits(width - ageWidth - with(LocalDensity.current) { gap.roundToPx() }, 2)
+                    if (inline) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                            Text(row.name, Modifier.weight(1f), style = nameStyle, color = p.onBackground, maxLines = 2)
+                            Spacer(Modifier.width(gap))
+                            if (age.isNotEmpty()) Text(age, style = ageStyle, color = ageColor)
+                        }
+                    } else {
+                        val full = fits(width, 3)
+                        val scale = if (full) 1f else {
+                            val measured = measurer.measure(row.name, nameStyle, maxLines = 1).size.width
+                            (.98f * width / measured.coerceAtLeast(1)).coerceIn(.5f, 1f)
+                        }
+                        Column {
+                            Text(row.name, style = nameStyle, fontSize = (17 * scale).sp, color = p.onBackground,
+                                maxLines = if (full) 3 else 1, overflow = TextOverflow.Ellipsis)
+                            if (age.isNotEmpty()) Text(age, style = ageStyle, color = ageColor)
+                        }
+                    }
+                }
             }
             if (!compact) {
-                val detail = row.task.ifBlank { row.branch.ifBlank { row.mac } }
+                val detail = row.task.ifBlank { row.branch.ifBlank { row.folder.ifBlank { row.mac } } }
                 val text = buildAnnotatedString {
                     if (row.status.isNotBlank()) {
                         withStyle(SpanStyle(
@@ -380,8 +412,9 @@ private fun WorkspaceInboxRow(
                     }
                     append(detail)
                 }
-                Text(text, Modifier.padding(start = 33.dp, end = 16.dp, top = 1.dp), fontSize = 15.sp,
-                    lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.onSurfaceVariant)
+                if (text.isNotBlank()) Text(text,
+                    Modifier.padding(start = 33.dp, end = 16.dp, top = 1.dp), fontSize = 15.sp, lineHeight = 19.sp,
+                    maxLines = if (largeType) 2 else 1, overflow = TextOverflow.Ellipsis, color = p.onSurfaceVariant)
             }
             HorizontalDivider(Modifier.padding(start = 33.dp, end = 15.dp, top = 9.dp), thickness = .5.dp,
                 color = p.onBackground.copy(alpha = .18f))

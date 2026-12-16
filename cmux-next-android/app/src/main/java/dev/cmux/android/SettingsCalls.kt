@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -159,7 +160,7 @@ internal fun SettingsCalls(open: (String) -> Unit) {
             confirmButton = {
                 TextButton(onClick = { save(draft); draft = "" }, enabled = !busy && draft.isNotBlank()) { Text("Save Key") }
             },
-            dismissButton = { TextButton(onClick = { editing = false }, enabled = !busy) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { editing = false }, enabled = !busy) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
     if (removing) AlertDialog(
@@ -168,6 +169,6 @@ internal fun SettingsCalls(open: (String) -> Unit) {
         confirmButton = { TextButton(onClick = { removing = false; save(null) }) {
             Text("Remove Key", color = MaterialTheme.colorScheme.error)
         } },
-        dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { removing = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
     )
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -56,12 +57,27 @@ internal class StreamReceiver : BrowserObserver {
     val video = packets.receiveAsFlow()
     @Volatile var requestFrame: (() -> Unit)? = null
     private var needKeyframe = true
+    @Volatile private var shown: Boolean? = null
+
+    @Synchronized
+    fun visibility(source: BrowserStream, visible: Boolean) {
+        if (shown == visible) return
+        shown = visible
+        if (!visible) needKeyframe = true
+        source.setVisible(visible)
+        source.sendMessage(StreamWire.message("visibility").put("visible", visible).toString())
+        if (visible) source.requestKeyframe()
+    }
+
+    fun keyframe() {
+        if (shown != false) requestFrame?.invoke()
+    }
 
     @Synchronized
     override fun onFrame(frame: BrowserFrame) {
-        if (frame.stream.toInt() != 0 || (needKeyframe && !frame.keyframe)) return
+        if (shown == false || frame.stream.toInt() != 0 || (needKeyframe && !frame.keyframe)) return
         needKeyframe = !packets.trySend(frame.accessUnit).isSuccess
-        if (needKeyframe) requestFrame?.invoke()
+        if (needKeyframe) keyframe()
     }
 
     override fun onMessage(json: String) {
@@ -100,6 +116,7 @@ private fun VideoViewer(start: String, tabId: String) {
     var generation by remember { mutableIntStateOf(0) }
     var viewport by remember { mutableStateOf(StreamRect(0, 0)) }
     var picture by remember { mutableStateOf<StreamRect?>(null) }
+    var applied by remember { mutableStateOf(false) }
     var stream by remember { mutableStateOf<BrowserStream?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var url by remember { mutableStateOf("") }
@@ -123,6 +140,7 @@ private fun VideoViewer(start: String, tabId: String) {
     LaunchedEffect(receiver, ready, demo) {
         if (!ready) return@LaunchedEffect
         picture = null
+        applied = false
         problem = null
         if (demo) {
             // The simulator needs a running Mac. Do not show a fabricated frame in its absence.
@@ -154,12 +172,13 @@ private fun VideoViewer(start: String, tabId: String) {
             }
             stream = source
             source.sendMessage(StreamWire.open(tab, viewport.screen(density)).toString())
-            val shown = visible && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            source.setVisible(shown)
-            source.sendMessage(StreamWire.message("visibility").put("visible", shown).toString())
+            receiver.visibility(source, StreamWire.visible(visible,
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)))
             for (event in receiver.messages) {
                 val json = JSONObject(event)
+                if (StreamWire.closesPage(json)) break
                 when (json.optString("t")) {
+                    "rb.screen_applied" -> applied = true
                     "rb.page" -> {
                         url = json.optString("url")
                         canBack = json.optBoolean("can_go_back")
@@ -172,18 +191,11 @@ private fun VideoViewer(start: String, tabId: String) {
                         keyboard = type != "none"
                         password = type == "password"
                     }
-                    "rb.menu.show", "rb.dialog.show" -> prompt = json
-                    "rb.menu.cancel", "rb.dialog.cancel" -> if (prompt?.optLong("token") == json.optLong("token")) prompt = null
-                    "rb.find.result" -> if (find && query.isNotEmpty()) {
-                        results = "${json.optInt("active")} of ${json.optInt("matches")}"
-                    }
-                    "rb.state" -> if (json.optString("state") in setOf("crashed", "closed")) {
-                        prompt = null
-                        keyboard = false
-                        password = false
-                        problem = available
-                    }
+                    "rb.menu.show", "rb.dialog.show", "rb.menu.cancel", "rb.dialog.cancel" ->
+                        prompt = StreamWire.prompt(prompt, json)
+                    "rb.find.result" -> StreamWire.findResult(json, find, query)?.let { results = it }
                     "rb.open_tab" -> launch {
+                        val request = (json.opt("request") as? Number)?.toLong() ?: return@launch
                         val target = StreamWire.newTabUrl(json)
                         val result = if (!simulator && target != null) {
                             try {
@@ -193,7 +205,7 @@ private fun VideoViewer(start: String, tabId: String) {
                             } catch (_: Exception) { null }
                         } else null
                         if (stream === source) message(StreamWire.message("open_tab.result")
-                            .put("request", json.optLong("request"))
+                            .put("request", request)
                             .put("refused", if (result == null) "refused" else JSONObject.NULL)
                             .put("tab", result?.let(StreamWire::surface) ?: JSONObject.NULL))
                     }
@@ -202,9 +214,8 @@ private fun VideoViewer(start: String, tabId: String) {
                         problem = "The Mac stopped responding."
                     } else {
                         problem = null
-                        source.requestKeyframe()
+                        receiver.keyframe()
                     }
-                    "refused", "ended", "rb.closed" -> break
                 }
             }
             problem = available
@@ -219,7 +230,10 @@ private fun VideoViewer(start: String, tabId: String) {
                 keyboard = false
                 password = false
                 find = false
+                query = ""
                 results = ""
+                address = false
+                applied = false
             }
             receiver.dispose()
             connection?.let { current ->
@@ -234,12 +248,8 @@ private fun VideoViewer(start: String, tabId: String) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (current != null && (event == androidx.lifecycle.Lifecycle.Event.ON_START ||
                 event == androidx.lifecycle.Lifecycle.Event.ON_STOP)) {
-                val shown = visible && event == androidx.lifecycle.Lifecycle.Event.ON_START
-                runCatching {
-                    current.setVisible(shown)
-                    current.sendMessage(StreamWire.message("visibility").put("visible", shown).toString())
-                    if (shown) current.requestKeyframe()
-                }
+                val shown = StreamWire.visible(visible, event == androidx.lifecycle.Lifecycle.Event.ON_START)
+                runCatching { receiver.visibility(current, shown) }
                 if (!shown) keyboard = false
             }
         }
@@ -261,7 +271,7 @@ private fun VideoViewer(start: String, tabId: String) {
                     StreamVideo(receiver.video, frame, { width, height ->
                         picture = StreamRect(width, height)
                     }, onError = { problem = "This phone couldn’t decode the video." },
-                        onDrop = { receiver.requestFrame?.invoke() },
+                        onDrop = receiver::keyframe,
                         onDecode = { us -> runCatching { stream?.noteDecode(us.coerceAtLeast(0).toUInt()) } })
                 }
             }
@@ -333,9 +343,13 @@ private fun VideoViewer(start: String, tabId: String) {
             } else {
                 Column(Modifier.padding(16.dp).background(Color(0xFF1C1C1E), RoundedCornerShape(18.dp))
                     .padding(14.dp, 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(problem ?: if (simulator) "Opening the simulator on your Mac…" else "Opening the browser on your Mac…",
+                    Text(problem ?: when {
+                        applied -> "Waiting for the first frame…"
+                        simulator -> "Opening the simulator on your Mac…"
+                        else -> "Opening the browser on your Mac…"
+                    },
                         color = Color.LightGray, fontSize = 14.sp)
-                    if (problem != null) TextButton(onClick = { generation++ }) { Text("Retry") }
+                    if (problem != null) TextButton(onClick = { generation++ }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                 }
             }
         }
@@ -401,10 +415,10 @@ private fun VideoViewer(start: String, tabId: String) {
                 }
             }
             IconButton({ keyboard = !keyboard }, Modifier.background(Color(0xFF212121), CircleShape),
-                enabled = stream != null) { Icon(Icons.Default.Keyboard, "Keyboard", tint = Color.White) }
+                enabled = stream != null) { Icon(Icons.Default.Keyboard, stringResource(R.string.ios_voice_chieflive_button_keyboard), tint = Color.White) }
         }
     }
-    prompt?.let { event ->
+    if (visible) prompt?.let { event ->
         StreamDialog(event) { reply ->
             message(reply)
             prompt = null
@@ -421,6 +435,6 @@ private fun VideoViewer(start: String, tabId: String) {
                     address = false
                 }, enabled = draft.isNotBlank()) { Text("Go") }
             },
-            dismissButton = { TextButton({ address = false }) { Text("Cancel") } })
+            dismissButton = { TextButton({ address = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } })
     }
 }

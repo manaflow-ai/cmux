@@ -52,9 +52,6 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
         return index.decorate(data)
     }
 
-    suspend fun folders(path: String, macId: String): List<String> =
-        workspaceDirectories(live, path, macId)
-
     private suspend fun snapshot(daemon: LiveDaemon, mac: String): WorkspaceSnapshot {
         val raw = daemonRows(daemon, mac)
         val doc = if (mac in live.sidebar.value) daemon.resource("sidebar.get") else null
@@ -92,6 +89,7 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
         groupId: String? = null,
         creationKey: String? = null,
         confirmed: List<WsItem>? = null,
+        onClosed: (WsItem) -> Unit = {},
     ): String? {
         val mac = macId ?: throw LiveError("unpaired")
         if (ws != null && (ws.macId != mac || ws.offline || ws.isHome)) throw LiveError("offline")
@@ -121,7 +119,7 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
                 ?: live.workspaces.value.filter { it.text("macId") == mac }.mapNotNull(::parse)
             val state = snapshot(daemon, mac)
             val subject = ws?.let(state::current)
-            val edits = WorkspaceEdits(daemon, mac, state, cached)
+            val edits = WorkspaceEdits(daemon, mac, state, cached, onClosed)
             if (action.startsWith("group-")) {
                 return@withDaemon edits.group(action, subject, value, group, groupId)
             }
@@ -169,6 +167,7 @@ private class WorkspaceEdits(
     val mac: String,
     val state: WorkspaceSnapshot,
     val cached: List<WsItem>,
+    private val onClosed: (WsItem) -> Unit = {},
 ) {
     private val personalOrder = state.sidebar.personalOrder.toMutableList()
     private val daemonOrder = state.rows.map { it.id }.toMutableList()
@@ -179,6 +178,7 @@ private class WorkspaceEdits(
 
     suspend fun close(row: WsItem) {
         daemon.request("close-workspace", row.address())
+        onClosed(row)
     }
 
     suspend fun metadata(row: WsItem, key: String, value: Any) {

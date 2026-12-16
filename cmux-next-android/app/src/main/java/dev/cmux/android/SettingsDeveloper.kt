@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1163,7 +1164,7 @@ private fun EventInspector() {
     var selected by remember { mutableStateOf<String?>(null) }
     val records = recorder.events.asReversed().filter { it.contains(filter.trim(), ignoreCase = true) }
     OutlinedTextField(filter, { filter = it; copied = false }, Modifier.fillMaxWidth(),
-        placeholder = { Text("Filter") }, singleLine = true)
+        placeholder = { Text(stringResource(R.string.ios_workspaces_mobile_workspaces_filter)) }, singleLine = true)
     SettingsGroup("${records.size} events", "Only frame and local benchmark events appear here.") {
         if (records.isEmpty()) {
             SettingsItem(if (filter.isEmpty()) "No events" else "No matches",

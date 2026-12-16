@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -216,7 +217,7 @@ internal fun AgentMessage(
             AgentRowKind.FAILED -> {
                 Row(card.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(row.text, Modifier.weight(1f), color = palette.error)
-                    TextButton(onClick = { act(AgentAction.RETRY) }) { Text("Retry") }
+                    TextButton(onClick = { act(AgentAction.RETRY) }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                 }
             }
             AgentRowKind.PERMISSION -> {
@@ -259,7 +260,7 @@ internal fun AgentMessage(
                     Icon(Icons.Outlined.IosShare, "Share", Modifier.size(19.dp), tint = muted)
                 }
                 IconButton(onClick = { act(AgentAction.MORE) }) {
-                    Icon(Icons.Outlined.MoreHoriz, "More", Modifier.size(19.dp), tint = muted)
+                    Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more), Modifier.size(19.dp), tint = muted)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(row.duration, color = muted.copy(.65f), fontSize = 13.sp)

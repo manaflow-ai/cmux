@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -238,7 +239,8 @@ internal fun AgentComposer(
                 } else {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         TextButton(onClick = options, modifier = Modifier.testTag("agent.composer.model")) {
-                            Text(model.ifBlank { "Model" }, color = colors.onSurface, maxLines = 1,
+                            Text(model.ifBlank { "Model" }, color = colors.onSurface,
+                                maxLines = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) 3 else 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                         }
@@ -483,6 +485,6 @@ internal fun AgentVoiceInput(append: (String) -> Unit, end: () -> Unit, error: (
             }) { Icon(Icons.Outlined.Stop, "Finish recording", tint = MaterialTheme.colorScheme.error) }
             Dictation.TRANSCRIBING -> CmuxSpinner(Modifier.size(24.dp), strokeWidth = 2.dp, role = "thinking")
         }
-        IconButton(onClick = { release(); end() }) { Icon(Icons.Outlined.Close, "End Voice Mode") }
+        IconButton(onClick = { release(); end() }) { Icon(Icons.Outlined.Close, stringResource(R.string.ios_voice_voicemode_button_end)) }
     }
 }

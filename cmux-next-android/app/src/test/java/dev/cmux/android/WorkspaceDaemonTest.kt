@@ -69,6 +69,28 @@ class WorkspaceDaemonTest {
         assertTrue(row.tabs.all { it.agentSession == "same" })
     }
 
+    @Test fun overviewLabelsFollowTheMacScreenBarAndPaneScopedGroupMetadata() {
+        val row = workspace(shell)
+        val screens = row.getJSONArray("screens")
+        val first = screens.getJSONObject(0).put("id", 15).put("name", "  Build  ")
+        assertNull(requireNotNull(daemonWorkspace(row)).tabs.single().screenLabel)
+        screens.put(JSONObject("""{"panes":[{"id":4,"tabs":[{"kind":"pty","surface":21}]}]}"""))
+        assertTrue(requireNotNull(daemonWorkspace(row)).tabs.all { it.screenLabel == null })
+        val pane = first.getJSONArray("panes").getJSONObject(0)
+        pane.getJSONArray("tabs").getJSONObject(0).put("group", "g")
+        pane.put("tab_groups", org.json.JSONArray("""[{"id":"g","name":"Logs","color":"purple","icon":"doc.text"}]"""))
+        screens.put(JSONObject("""{"id":8,"name":"   ","panes":[{"id":6,
+            "tab_groups":[{"id":"g","name":" ","color":"#129ABC"},{"id":"b","color":"cyan"}],
+            "tabs":[{"kind":"pty","surface":22,"group":"g"},{"kind":"pty","surface":23,"group":"b"},
+                    {"kind":"pty","surface":24,"group":"missing"}]}]}"""))
+        val tabs = requireNotNull(daemonWorkspace(row)).tabs
+        assertEquals(listOf("Build", null, "Screen 2", "Screen 2", "Screen 2"), tabs.map { it.screenLabel })
+        assertEquals(listOf("Logs", null, "Tab group", "Cyan group", "Grey group"), tabs.map { it.group })
+        assertEquals(listOf("purple", null, "#129ABC", "cyan", "grey"), tabs.map { it.groupColor })
+        assertEquals(listOf("doc.text", null, null, null, null), tabs.map { it.groupIcon })
+        assertEquals(listOf("g", null, "g", "b", "missing"), tabs.map { it.groupId })
+    }
+
     @Test fun sidebarBindsThePublicResourceAndRejectsAmbiguousGroupNames() {
         val doc = WorkspaceSidebar(JSONObject("""{"items":[
             {"id":"itm_g_1","section":"sec_m_session","body":{"type":"group","name":"Build"}},

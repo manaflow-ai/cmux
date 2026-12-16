@@ -1,0 +1,85 @@
+package dev.cmux.android
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class WorkspaceTabMemoryDeviceTest {
+    private fun isolated(test: suspend (Context) -> Unit) = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(app.noBackupFilesDir, "workspace-test-${UUID.randomUUID()}")
+        check(directory.mkdir())
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getNoBackupFilesDir(): File = directory
+        }
+        try {
+            test(context)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun selectionSurvivesReopenWithoutCrossingMacTeamOrAccount() = isolated { app ->
+        val store = WorkspaceTabMemory(app, "account-a", "team-a")
+        val team = WorkspaceTabMemory(app, "account-a", "team-b")
+        val account = WorkspaceTabMemory(app, "account-b", "team-a")
+        store.set("studio", "w1", "old")
+        store.set("studio", "w1", "new")
+        store.set("book", "w1", "book-tab")
+        team.set("studio", "w1", "team-tab")
+        account.set("studio", "w1", "other-tab")
+        val restored = WorkspaceTabMemory(app, "account-a", "team-a")
+        assertEquals(mapOf(("studio" to "w1") to "new", ("book" to "w1") to "book-tab"), restored.load())
+        restored.set("studio", "w1", null)
+        assertEquals(mapOf(("book" to "w1") to "book-tab"), store.load())
+        assertEquals("team-tab", team.load()["studio" to "w1"])
+        assertEquals("other-tab", account.load()["studio" to "w1"])
+        val file = File(app.noBackupFilesDir, "workspace-tabs.db")
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT account, team FROM last_tab", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertNotEquals("account-a", cursor.getString(0))
+                assertNotEquals("team-a", cursor.getString(1))
+            }
+        }
+    }
+
+    @Test fun accountDeletionFencesOldWritersOnEveryTeam() = isolated { app ->
+        val first = WorkspaceTabMemory(app, "deleted", "first")
+        val second = WorkspaceTabMemory(app, "deleted", "second")
+        val other = WorkspaceTabMemory(app, "kept", "first")
+        first.set("mac", "w", "1")
+        second.set("mac", "w", "2")
+        other.set("mac", "w", "3")
+        WorkspaceTabMemory.forget(app, "deleted")
+        first.set("mac", "w", "late-write")
+        assertTrue(WorkspaceTabMemory(app, "deleted", "first").load().isEmpty())
+        assertTrue(WorkspaceTabMemory(app, "deleted", "second").load().isEmpty())
+        assertEquals("3", other.load()["mac" to "w"])
+        val fresh = WorkspaceTabMemory(app, "deleted", "first")
+        fresh.set("mac", "w", "new-owner")
+        first.set("mac", "w", null)
+        assertTrue(first.load().isEmpty())
+        assertEquals("new-owner", fresh.load()["mac" to "w"])
+    }
+
+    @Test fun blankAccountsAndTeamsNeverWriteTheDatabase() = isolated { app ->
+        for (store in listOf(WorkspaceTabMemory(app, "", "team"), WorkspaceTabMemory(app, "user", ""))) {
+            store.set("mac", "w", "1")
+            assertTrue(store.load().isEmpty())
+        }
+        assertTrue(app.noBackupFilesDir.listFiles().orEmpty().isEmpty())
+    }
+}

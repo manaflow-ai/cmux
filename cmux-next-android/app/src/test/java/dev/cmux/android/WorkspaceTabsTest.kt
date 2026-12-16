@@ -178,4 +178,13 @@ class WorkspaceTabsTest {
         val hidden = workspace.tabCommands(shell, true, emptyList(), canClose = false, canRename = false, canMove = false)
         assertFalse(hidden.any { it.command in setOf(TabCommand.Close, TabCommand.Rename, TabCommand.NewGroup) })
     }
+
+    @Test
+    fun restoredDaemonCannotReuseOldTabState() {
+        val source = WorkspaceSource("team", false)
+        val previous = source.tabMemory(workspace.copy(generation = "1"))
+        assertSame(previous, source.tabMemory(workspace.copy(generation = "1", age = "now")))
+        assertNotSame(previous, source.tabMemory(workspace.copy(generation = "2")))
+        assertNotSame(previous, source.tabMemory(workspace.copy(macId = "unrelated", generation = "1")))
+    }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,14 +205,14 @@ internal fun FeedArtifactStrip(uploads: FeedArtifactUploads, remove: (Uri) -> Un
                 }
                 when (file.phase) {
                     FeedArtifactPhase.CANCELLED, FeedArtifactPhase.FAILED -> IconButton({ uploads.retry(file.uri) }) {
-                        Icon(Icons.Outlined.Refresh, "Retry", tint = palette.primary)
+                        Icon(Icons.Outlined.Refresh, stringResource(R.string.ios_design_recovery_retry), tint = palette.primary)
                     }
                     FeedArtifactPhase.READY -> Unit
                     else -> IconButton({ uploads.cancel(file.uri) }) {
                         Box(contentAlignment = Alignment.Center) {
                             if (file.percent == null) CmuxSpinner(Modifier.size(26.dp), strokeWidth = 2.dp, role = "button")
                             else CircularProgressIndicator(progress = { file.percent / 100f }, modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
-                            Icon(Icons.Outlined.Stop, "Cancel", Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Stop, stringResource(R.string.ios_settings_mobile_signout_confirm_cancel), Modifier.size(16.dp))
                         }
                     }
                 }
