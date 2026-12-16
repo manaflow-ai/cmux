@@ -1,0 +1,125 @@
+import XCTest
+
+/// Settings > Appearance > App Icon: each icon can be picked and reaches the Home Screen, Automatic
+/// goes back to the primary icon, and the choice survives a relaunch. One frame per state, light and
+/// dark, plus the Home Screen after each pick (`cmux-next-ios-sim.sh test ui=AppIconPickerUITests`).
+final class AppIconPickerUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    /// The picker's tiles, by their accessibility ids (`settings.appIcon.<alternate name>`), in page order.
+    static let choices = ["AppIcon-Light", "AppIcon-Dark", "AppIcon-Mono", "AppIcon-Nightly", "AppIcon-RC", "AppIcon-Debug", "AppIcon"]
+
+    @MainActor func testPickEveryIconLight() { pickEvery("light") }
+    @MainActor func testPickEveryIconDark() { pickEvery("dark") }
+
+    /// The choice is iOS's own (`alternateIconName`): a relaunch shows it chosen, on the page, on
+    /// Appearance's row and in About's header.
+    @MainActor func testChoiceSurvivesRelaunch() {
+        var app = launch("light", page: "appIcon")
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        pick(app, "AppIcon-Mono")
+        app.terminate()
+
+        app = launch("light", page: "appIcon")
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        XCTAssertTrue(tile(app, "AppIcon-Mono").isSelected, "Mono is not chosen after a relaunch")
+        XCTAssertFalse(tile(app, "AppIcon").isSelected)
+        shot(app, "relaunch-mono-picker")
+        app.terminate()
+
+        app = launch("light", page: "appearance")
+        let row = app.buttons["settings.appIcon"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertTrue(row.label.contains("Mono"), "Appearance's row says \(row.label)")
+        shot(app, "relaunch-mono-appearance")
+        app.terminate()
+
+        app = launch("light", page: "about")
+        XCTAssertTrue(app.descendants(matching: .any)["settings.about.header"].waitForExistence(timeout: 30))
+        shot(app, "relaunch-mono-about")
+        app.terminate()
+
+        // Back to Automatic: the primary icon again.
+        app = launch("light", page: "appIcon")
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        pick(app, "AppIcon")
+        XCTAssertTrue(tile(app, "AppIcon").isSelected)
+        app.terminate()
+    }
+
+    /// The page at the largest accessibility text size: one icon per row beside its name.
+    @MainActor func testPickerAX5() {
+        let app = launch("dark", page: "appIcon", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        pause(1)
+        shot(app, "ax5-dark-top")
+        app.swipeUp()
+        pause(1)
+        shot(app, "ax5-dark-bottom")
+        app.terminate()
+    }
+
+    @MainActor private func pickEvery(_ appearance: String) {
+        let app = launch(appearance, page: "appIcon")
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30), "\(appearance): App Icon page")
+        pause(1)
+        shot(app, "\(appearance)-initial")
+        for name in Self.choices {
+            pick(app, name)
+            XCTAssertTrue(tile(app, name).isSelected, "\(appearance): \(name) is not chosen")
+            shot(app, "\(appearance)-picked-\(name)")
+            // The Home Screen with the icon iOS now shows.
+            XCUIDevice.shared.press(.home)
+            pause(2)
+            shot(nil, "\(appearance)-home-\(name)")
+            app.activate()
+            pause(1)
+        }
+        app.terminate()
+    }
+
+    /// Tap a tile and accept iOS's "You have changed the icon" alert.
+    @MainActor private func pick(_ app: XCUIApplication, _ name: String) {
+        let button = tile(app, name)
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no tile \(name)")
+        button.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let ok = springboard.alerts.buttons["OK"]
+        if ok.waitForExistence(timeout: 5) {
+            pause(0.5)
+            shot(nil, "alert-\(name)")
+            ok.tap()
+        }
+        pause(1)
+    }
+
+    private func tile(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.buttons["settings.appIcon.\(name)"]
+    }
+
+    @MainActor private func launch(_ appearance: String, page: String?, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
+                                "-cmuxMobile.settings.appearance", appearance]
+        if let page { app.launchArguments += ["-cmux-mobile-settings-page", page] }
+        app.launchArguments += extra
+        app.launch()
+        app.passFirstRunSetup()
+        return app
+    }
+
+    /// The app's screen, or the whole screen (Home Screen, alerts) when `app` is nil.
+    @MainActor private func shot(_ app: XCUIApplication?, _ name: String) {
+        let screenshot = app?.screenshot() ?? XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = "appicon-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
