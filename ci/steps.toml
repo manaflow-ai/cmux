@@ -1706,6 +1706,23 @@ inputs = [
   "tests/test_xcode_build_timeline.py",
   "tests/test_dev_landing_place.py",
   "tests/test_dev_build_stop.py",
+  # The scripts the group's tests run, not only read: test_cmux_next_release_build_retention.py runs the DEV compile
+  # (2026-12-14: #80238 made compile-dev-release.sh call dev-product-components.sh, which no fixture had, and only
+  # the base push saw it).
+  "scripts/cmux-next/compile-dev-release.sh",
+  "scripts/cmux-next/dev-product-components.sh",
+  "scripts/cmux-next/release-derived-data-path.sh",
+  "scripts/cmux-next/release-compile-fleet-cas.sh",
+  "scripts/cmux-next/check-cmux-scheme-compile.sh",
+  "scripts/cmux-next/check-release-compile.sh",
+  "scripts/cmux-next/host_build_lock.py",
+  "scripts/cmux-next/dev_cas_seed.py",
+  "scripts/cmux-next/dev-cas-holder.sh",
+  "scripts/cmux-next/hybrid_ref_capture.py",
+  "scripts/cmux-next/fast-tier-cache-key.sh",
+  "scripts/cmux-next/fast-tier.py",
+  "scripts/cmux-next/fast-tier.json",
+  "scripts/cmux-next/check-app-ffi-pin.sh",
 ]
 run = '''
 group() { awk -v g=checks-structure '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }

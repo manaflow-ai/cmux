@@ -40,7 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 # pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
-LINUX_JOB_CEILING_MINUTES = 2880
+LINUX_JOB_CEILING_MINUTES = 2940
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
@@ -280,6 +280,49 @@ class GuardStepsReachedTest(unittest.TestCase):
         "scripts/cmux-next/check-menu-actions.py": "base red until ComputerUseMenuBarExtra.swift's 4 inline rows move "
                                                    "to registered actions; then a step",
     }
+
+    # scripts/ci/cmux-next-slow-checks.txt groups: cmux-next.yml's checks job runs them, and a feat-cmux-next pull request
+    # skips that job without full-ci, so a group no step-table step runs is first run on the base push. 2026-12-14 (run
+    # 49442464641): Checks job structure, Script tests and Tier routing were red there for days, from changes whose own
+    # pull requests never ran them. A group no step runs yet, with why; this list only shrinks.
+    SLOW_GROUP_NOT_ON_A_PULL_REQUEST = {
+        "base-red-classifier": "not routed yet (follow-up); next-base-red-classifier runs only test_base_red_excuse.py",
+        "companion-workflows": "not routed yet (follow-up): 36 workflow contract tests",
+        "concurrency": "not routed yet (follow-up)",
+        "conn-notices": "not routed yet (follow-up)",
+        "flag-default-drift": "not routed yet (follow-up)",
+        "motion-tokens": "not routed yet (follow-up)",
+        "no-process-scan": "not routed yet (follow-up)",
+        "overlay-glass": "not routed yet (follow-up)",
+        "package-dependency-lists": "not routed yet (follow-up)",
+        "retry-prompts": "not routed yet (follow-up)",
+        "swift-duplicate-types": "not routed yet (follow-up)",
+        "web-bundle-key-inputs": "not routed yet (follow-up)",
+    }
+
+    def test_every_checks_job_slow_group_runs_on_the_pull_request(self) -> None:
+        table = (ROOT / "ci/steps.toml").read_text(encoding="utf-8") + "".join(
+            p.read_text(encoding="utf-8") for p in sorted((ROOT / "ci/steps.d").glob("*.toml")))
+        script = re.compile(r"(?:scripts|tests|webviews/scripts)/[\w./-]+\.(?:py|sh|mjs|js)(?![\w.])")
+        whole = set(re.findall(r"awk -v g=([\w-]+)", table))
+        groups: dict[str, list[str]] = {}
+        group = ""
+        for line in (ROOT / "scripts/ci/cmux-next-slow-checks.txt").read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            named = re.fullmatch(r"\[([\w-]+)\]", line.strip())
+            if named:
+                group = named.group(1)
+                groups.setdefault(group, [])
+            else:
+                groups.setdefault(group, []).extend(script.findall(line))
+        # A group runs on the pull request when a step runs it whole, or every script it runs is in some step's run.
+        on_pr = {g for g, paths in groups.items() if g in whole or all(p in table for p in paths)}
+        self.assertEqual(sorted(set(groups) - on_pr - set(self.SLOW_GROUP_NOT_ON_A_PULL_REQUEST)), [])
+        self.assertEqual(sorted(set(self.SLOW_GROUP_NOT_ON_A_PULL_REQUEST) - (set(groups) - on_pr)), [],
+                         "a listed group now runs on the pull request (or is gone): drop it from the list")
+        for g in ("checks-structure", "tier-routing", "script-tests"):
+            self.assertIn(g, whole)
 
     def test_a_guard_a_pull_request_skips_runs_its_scripts_on_the_pull_request(self) -> None:
         # hosted#1651's class: a change to what a skipped guard reads merged untested. Every script those jobs run is
@@ -814,7 +857,7 @@ class NightlyGateTest(unittest.TestCase):
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         sh = "scripts/cmux-next/generate-third-party-notices.sh"
         start, why, (jobs, only) = self.landing([sh])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", *self.reading_parts([sh]),
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "next-script-tests", *self.reading_parts([sh]),
                  "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
