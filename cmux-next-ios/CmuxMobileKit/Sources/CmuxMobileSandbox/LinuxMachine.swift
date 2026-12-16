@@ -86,6 +86,9 @@ public final class LinuxMachine {
     /// Boots the machine if it is not running. Safe to call from every view that needs it.
     public func start() {
         guard !phase.isRunning else { return }
+        // A failed machine stays failed (its reason on screen) until `restart()`: the terminal and the agent
+        // both ask for it, and a second boot would print the reason twice.
+        if case .failed = phase { return }
         guard let folder = Self.guestFolder else {
             setPhase(.failed(String(localized: "This build doesn't include Linux. It comes with Debug and Demo builds only.")))
             return

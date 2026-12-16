@@ -106,7 +106,8 @@ struct OnDeviceLinuxScreen: View {
         .environment(space.store)
         .onAppear {
             space.configure(auth: auth, teams: accountStore.teams.map(\.id).filter { !$0.isEmpty })
-            LinuxMachine.shared.start()
+            // Opening the page again retries a failed boot.
+            if case .failed = LinuxMachine.shared.phase { LinuxMachine.shared.restart() } else { LinuxMachine.shared.start() }
         }
         .accessibilityIdentifier("ondevice-linux.screen")
     }
