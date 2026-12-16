@@ -74,6 +74,9 @@ public struct SidebarTeamRow: View {
 /// Up to five 7 pt dots, 4 pt apart, then "+N"; "No Macs" when empty.
 public struct MacPresenceDots: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Settings › Accessibility › Display & Text Size › Differentiate Without Color: an offline Mac
+    /// is a hollow ring, not only a grey dot beside green ones (WCAG 1.4.1).
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     let dots: [Bool]
     let overflow: Int
 
@@ -86,14 +89,20 @@ public struct MacPresenceDots: View {
         self.overflow = overflow
     }
 
+    /// An offline Mac's dot is drawn hollow when the person asked not to rely on color alone.
+    public nonisolated static func isHollow(online: Bool, withoutColor: Bool) -> Bool { !online && withoutColor }
+
     public var body: some View {
         HStack(spacing: theme.metrics.macDotSpacing) {
             if dots.isEmpty {
                 Text(verbatim: Self.noMacs).font(theme.type.meta).foregroundStyle(theme.colors.label2)
             }
             ForEach(Array(dots.enumerated()), id: \.offset) { _, online in
+                let hollow = Self.isHollow(online: online, withoutColor: withoutColor)
+                // One shape either way: a border as wide as the radius fills the dot.
                 Circle()
-                    .fill(online ? theme.colors.success : theme.colors.offline)
+                    .strokeBorder(hollow ? theme.colors.label2.color : (online ? theme.colors.success.color : theme.colors.offline.color),
+                                  lineWidth: hollow ? 1.5 : theme.metrics.macDot / 2)
                     .frame(width: theme.metrics.macDot, height: theme.metrics.macDot)
                     .animation(theme.motion.snap.animation.unlessReduceMotion, value: online)
             }
