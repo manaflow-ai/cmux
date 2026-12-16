@@ -62,7 +62,9 @@ function holding() {
 
 // Rows a gesture cannot write from the page alone: each one opens its own confirmation or picker
 // first (a person answers it), so its value moves only when that answer comes. Each says why.
-const ASKS_FIRST: Readonly<Record<string, string>> = {};
+const ASKS_FIRST: Readonly<Record<string, string>> = {
+  "app.sendAnonymousTelemetry": "turning it on asks for consent first (ConsentPrompt)",
+};
 
 type Sample = { pane: string; key: string; kind: string; ms: number; shown: boolean };
 
@@ -216,6 +218,8 @@ const drain = async () => {
 /** A value the row takes that differs from its default, for the store sweep (the store does not
  * validate; the owner does). */
 function otherValue(row: (typeof schema.rows)[number]): unknown {
+  // The page draws this row's value through its own resolver (composeState), which reads a placement.
+  if (row.key === "agentPane.display.harnessPlacement") return "left";
   if (typeof row.default === "boolean") return !row.default;
   if (typeof row.default === "number") return row.default + 1;
   if (typeof row.default === "string") return `${row.default}-probe`;

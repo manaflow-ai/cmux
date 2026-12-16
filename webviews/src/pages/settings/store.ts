@@ -1780,7 +1780,12 @@ export class SettingsStore {
     ];
     const before = read();
     afterBefore?.();
-    const head = await this.durableHead();
+    // Writes made while the head is read (a card's write the shown value set off) are sent after
+    // it, so the step's own history entries all come after its head, as when nothing showed early.
+    const headRead = this.durableHead();
+    this.headRead = headRead;
+    const head = await headRead;
+    if (this.headRead === headRead) this.headRead = null;
     this.tracking += 1;
     let result: T;
     try {
@@ -2207,6 +2212,8 @@ export class SettingsStore {
    */
   private staged: Staged[] = [];
   private stagedSeq = 0;
+  /** An Appearance step's read of the durable history's head, while it runs (`trackAppearance`). */
+  private headRead: Promise<number | null> | null = null;
   /** The staged list as of `stagedVersion`, laid over which read (`overlaid`). */
   private stagedVersion = 0;
   private overlay: { base: ScopeData | undefined; version: number; scope: ScopeData | undefined } | null = null;
@@ -2273,6 +2280,7 @@ export class SettingsStore {
       if (this.lanes.get(lane) === mine) this.lanes.delete(lane);
     };
     if (turn) await turn;
+    while (this.headRead) await this.headRead;
     if (this.disposed) {
       leave();
       return { ok: true };
