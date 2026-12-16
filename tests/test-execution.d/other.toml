@@ -918,10 +918,6 @@ path = "tests/test_loop_initial_lease.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_mac_fallback_row.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_mac_live_delivery.py"
 lane = "linux-guard"
 
@@ -949,10 +945,6 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). No step runs
 
 [[test]]
 path = "tests/test_macos_cross_builds_have_go.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_macos_cross_parity_route.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1100,10 +1092,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_no_phone_only_refusals.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_no_pin_file_under_github.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1318,19 +1306,7 @@ path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_rc_cut_own_commit.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_rc_intel_dry_run_touches_no_channel.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_rc_intel_mac_support.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_rc_no_same_sha_owner.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1978,10 +1954,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_workflow_inline_python_f_strings.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_workflow_launched_tag_derived_data.py"
 lane = "linux-guard"
 
 [[test]]

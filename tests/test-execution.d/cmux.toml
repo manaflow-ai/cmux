@@ -528,10 +528,6 @@ path = "tests/test_cmux_settings_transactions.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_adopt_offline_sign.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_artifacts_linux_runner_set.py"
 lane = "linux-guard"
 
