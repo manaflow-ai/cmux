@@ -59,7 +59,9 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { headerState, useHeaderState } from "./headerState";
 import { PullRequestChip } from "./PullRequestChip";
-import { NativeRowMenuPopup, nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./NativeRowPopups";
+import { NativeRowMenuPopup } from "./NativeRowPopups";
+import { nativeFoldedRows } from "./nativeFoldedRows";
+import { nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./useNativeRowPopup";
 import type { NativeRowPopupRequest } from "./nativeRowPopup";
 import { TopRightLayouts } from "./TopRightLayouts";
 import { usePullRequestOps } from "./pullRequestOps";
@@ -437,7 +439,13 @@ function ChatHeaderToolsView({
   const nativePopups =
     native && nativePopup ? (
       nativePopup.id === "chat-menu" ? (
-        <ChatMenu items={rows} onOpen={onMenuOpen} anchored={nativePopup} registerPickerLabel={null} />
+        <ChatMenu
+          // The row's buttons folded into "..." lead it, with their own icon and label (nativeFoldedRows.ts).
+          items={() => menuGroups(nativeFoldedRows(nativePopup.folded, nativePopup.bindings, tools), rows())}
+          onOpen={onMenuOpen}
+          anchored={nativePopup}
+          registerPickerLabel={null}
+        />
       ) : nativePopup.id === "pullRequest" && pullRequest ? (
         <PullRequestChip
           ops={pullRequestOps}

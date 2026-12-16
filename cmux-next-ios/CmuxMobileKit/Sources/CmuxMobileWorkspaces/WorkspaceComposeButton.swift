@@ -1,9 +1,11 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
+private let newWorkspaceTitle = String(localized: "mobile.workspaces.new", defaultValue: "New Workspace", bundle: .module)
 
 /// New Workspace: the compose button at the bottom trailing corner of Workspaces, above the tab bar,
 /// where Slack puts its compose button (Aziz, 2026-12-07: "make the + button at the bottom right the
@@ -20,7 +22,7 @@ private let theme = CmuxMobileTheme.standard
 struct WorkspaceComposeButton: View, Equatable {
     let creator: WorkspaceCreator
     /// The Mac a tap creates on: the filtered Mac, else the preferred one. Nil: no Mac can take a
-    /// workspace now, so the button shows dimmed and does nothing.
+    /// workspace now, so the button shows dimmed and a tap on it says why (`unavailable`).
     let target: MacDevice?
     /// The Mac row is offered only under All Macs; with one Mac filtered, the filter menu is where
     /// the Mac changes.
@@ -43,6 +45,8 @@ struct WorkspaceComposeButton: View, Equatable {
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
     /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
     var browsesFolders = false
+    /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
+    var unavailable: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -79,6 +83,17 @@ struct WorkspaceComposeButton: View, Equatable {
     static let panelRadius: CGFloat = pillHeight / 2 + pillInset
     /// The panel's widest, on an iPad or an unfolded phone (Slack's is a phone's width there too).
     static let panelMaxWidth: CGFloat = 400
+    /// The list left in view above the open panel, so a tap there closes it: a quarter of the room,
+    /// never less than 120 pt (Aziz, 2026-12-10: with Open Recent open the panel reached the top
+    /// bar and left nothing to tap out on).
+    static let tapOutShare: CGFloat = 0.25
+    static let tapOutMin: CGFloat = 120
+
+    /// The open panel's tallest in a room `height` high: the room less the gap under it and the
+    /// tap-out space above it; past that its options scroll.
+    static func maxPanelHeight(in height: CGFloat) -> CGFloat {
+        max(height - gap - max(height * tapOutShare, tapOutMin), size)
+    }
 
     /// The morph. Measured from Slack's (Aziz's recording, 2026-12-07, at 60 fps, each frame's distance
     /// to the settled one): it opens 96% of the way in about 200 ms, overshoots a little and settles by
@@ -99,7 +114,7 @@ struct WorkspaceComposeButton: View, Equatable {
                     .allowsHitTesting(isOpen)
                     .accessibilityHidden(true)
                 morph(panelWidth: max(panelWidth, Self.size),
-                      maxPanelHeight: max(proxy.size.height - Self.gap - 8, Self.size))
+                      maxPanelHeight: Self.maxPanelHeight(in: proxy.size.height))
                     .padding(.trailing, theme.metrics.sideMargin)
                     .padding(.bottom, Self.gap)
             }
@@ -172,10 +187,17 @@ struct WorkspaceComposeButton: View, Equatable {
                 .accessibilityHidden(!open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
+                // Its own accessibility container, so the pill keeps its own frame: without it, the
+                // glass the panel is drawn in gives the pill the whole panel's frame on iOS 27, and
+                // VoiceOver's focus and activation land mid-panel, on another option.
+                .accessibilityElement(children: .contain)
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .glassEffect(.regular.interactive(!open), in: shape)
+        // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
+        // lost its own, and the tap fell to the workspace row under it.
+        .contentShape(shape)
         .shadow(color: .black.opacity(open ? 0.18 : 0), radius: 24, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(open ? .isModal : [])
@@ -191,7 +213,7 @@ struct WorkspaceComposeButton: View, Equatable {
                 let current = creator.tapStart(on: mac.id)
                 run { create(current.start, current.directory) }
             } else {
-                guard target != nil else { return }
+                guard target != nil else { return unavailable() }
                 theme.haptics.impactLight()
                 setOpen(true)
             }
@@ -211,23 +233,29 @@ struct WorkspaceComposeButton: View, Equatable {
                 .contentShape(.capsule)
         }
         .buttonStyle(ComposePressStyle())
-        .disabled(target == nil)
+        // Dimmed with no Mac to take a workspace, never disabled: a disabled button takes no touch,
+        // so a tap on it went through to the row under it (Aziz, 2026-12-09: "clicks go to the
+        // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
+        // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
-        .accessibilityLabel("New Workspace")
+        .accessibilityLabel(newWorkspaceTitle)
         .accessibilityHint(pillHint)
         .accessibilityIdentifier(open ? "workspaces.new.primary" : "workspaces.new")
     }
 
     private var pillHint: String {
         guard let mac = target else { return "No Mac can take a new workspace now" }
-        guard isOpen else { return "Shows the ways to start a workspace" }
+        guard isOpen else {
+            return String(localized: "mobile.workspaces.new.hint", defaultValue: "Shows the ways to start a workspace", bundle: .module)
+        }
         return tap?.opensAgentChat == true
             ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
             : "Creates a workspace with a terminal on \(displayName(mac))"
     }
 
-    /// The options at their natural height, measured so the panel grows to it; past the room above
-    /// the button (a short screen, Accessibility sizes) they scroll.
+    /// The options at their natural height, measured so the panel grows to it; past its tallest (a
+    /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
+    /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
     @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
         let options = optionsStack
             .fixedSize(horizontal: false, vertical: true)
@@ -240,9 +268,16 @@ struct WorkspaceComposeButton: View, Equatable {
                 }
             }
         if scrolls {
-            ScrollView { options }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: height)
+            ScrollViewReader { reader in
+                ScrollView { options }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: height)
+                    .onChange(of: expanded) { _, section in
+                        guard let section else { return }
+                        withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+                    }
+            }
         } else {
             options
         }
@@ -266,7 +301,7 @@ struct WorkspaceComposeButton: View, Equatable {
                                         detail: "A web page on \(displayName(mac))") { run { create(.browser, nil) } }
                         .accessibilityIdentifier("workspaces.newBrowser")
                 }
-                // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
+                // 2. Open a place: a recent folder, or the Mac's folders (where a typed path goes too).
                 if !recents.isEmpty || options.directories {
                     ComposeOptionDivider()
                     if !recents.isEmpty { openRecent }
@@ -278,8 +313,10 @@ struct WorkspaceComposeButton: View, Equatable {
                         }
                         .accessibilityIdentifier("workspaces.browseFolders")
                     }
-                    if options.directories {
-                        // The Mac's Open Folder… (⌘O): a typed path.
+                    if options.directories, !browsesFolders {
+                        // The Mac's Open Folder… (⌘O), a typed path: only where the Mac's folders can't
+                        // be browsed (Don't Allow, an older Mac). Otherwise it is Browse Folders…'s Go to
+                        // Folder…, not a row of its own (Aziz, 2026-12-10).
                         ComposeOptionButton(symbol: "folder.badge.plus", title: "Open Folder…", detail: "Type a path") {
                             run {
                                 folderText = ""
@@ -314,6 +351,7 @@ struct WorkspaceComposeButton: View, Equatable {
                                      : "In a folder on one of your Macs",
                                  isExpanded: expanded == .agentChat) { toggle(.agentChat) }
                 .accessibilityIdentifier("workspaces.newAgentChatOn")
+                .id(ComposeSection.agentChat)
             if expanded == .agentChat {
                 VStack(spacing: 0) {
                     if destinations.count == 1, let only = destinations.first {
@@ -344,18 +382,19 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            ComposeOptionButton(symbol: "sparkle", title: "New \(Self.agentName(harness)) Workspace",
-                                detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
+            ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
+                                detail: "\(Self.agentName(harness)) in a terminal", agent: harness) { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            ComposeDisclosureRow(symbol: "sparkle", title: "New Agent Workspace",
+            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
+                .id(ComposeSection.agentWorkspace)
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: "sparkle", title: Self.agentName(harness), detail: "In a terminal") {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal", agent: harness) {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -373,6 +412,7 @@ struct WorkspaceComposeButton: View, Equatable {
                              detail: recents.prefix(3).map(Self.folderName).joined(separator: ", "),
                              isExpanded: expanded == .recent) { toggle(.recent) }
             .accessibilityIdentifier("workspaces.openRecent")
+            .id(ComposeSection.recent)
         if expanded == .recent {
             VStack(spacing: 0) {
                 ForEach(recents, id: \.self) { directory in
@@ -392,6 +432,7 @@ struct WorkspaceComposeButton: View, Equatable {
         ComposeDisclosureRow(symbol: "desktopcomputer", title: "Mac", detail: displayName(mac),
                              isExpanded: expanded == .mac) { toggle(.mac) }
             .accessibilityIdentifier("workspaces.compose.mac")
+            .id(ComposeSection.mac)
         if expanded == .mac {
             VStack(spacing: 0) {
                 ForEach(macs) { candidate in
@@ -503,7 +544,7 @@ struct ComposePillLabel: View {
                     .opacity(fades.swapped ? 1 : Self.hidden)
             }
             .accessibilityHidden(true)
-            Text("New Workspace")
+            Text(newWorkspaceTitle)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -561,11 +602,13 @@ private struct ComposeOptionButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): the row draws its brand mark instead of `symbol`.
+    var agent: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil, agent: agent)
         }
         .buttonStyle(ComposeOptionStyle())
     }
@@ -596,9 +639,20 @@ private struct ComposeOptionLabel: View {
     let detail: String
     /// Nil: a plain option. False or true: the row opens in place, and is open.
     let disclosure: Bool?
+    /// A harness whose brand mark the tile draws instead of `symbol`.
+    var agent: String? = nil
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
+    @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
+    /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
+    @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
+
+    /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
+    private var style: ComposeIconStyle {
+        iconSwitch.isEmpty && ComposeGlyphFamily(glyphSwitch) != .symbols ? .soft : ComposeIconStyle(iconSwitch)
+    }
 
     var body: some View {
         Group {
@@ -612,6 +666,13 @@ private struct ComposeOptionLabel: View {
                         chevron
                     }
                     words.lineLimit(4)
+                }
+            } else if style == .baseline {
+                // The glyph sits on the title's line, not centered between title and subtitle.
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    tileView
+                    words.lineLimit(1)
+                    chevron
                 }
             } else {
                 HStack(spacing: 14) {
@@ -627,16 +688,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(theme.colors.label.color)
-            .frame(width: tile, height: tile)
-            .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
-            }
-            .accessibilityHidden(true)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, column: tile)
     }
 
     private var words: some View {
@@ -664,11 +716,105 @@ private struct ComposeOptionLabel: View {
     }
 }
 
+/// The New Workspace panel's row icon treatments (Developer > Switches > New Workspace Icons). Every one
+/// keeps the same column width, so titles, child rows and the Mac header stay aligned.
+enum ComposeIconStyle: String, CaseIterable {
+    /// A filled rounded square with a hairline border (today).
+    case tile
+    /// A: no tile, a regular-weight glyph in the secondary label color, centered in its column.
+    case bare
+    /// B: a borderless, quieter rounded square with a regular-weight glyph.
+    case soft
+    /// C: a borderless circular plate.
+    case circle
+    /// D: no tile, the glyph on the title's baseline, in the title's color.
+    case baseline
+    /// E: no tile, the symbol's fill variant, hierarchical.
+    case filled
+
+    init(_ raw: String) { self = Self(rawValue: raw) ?? .tile }
+}
+
+/// A row's icon in one `ComposeIconStyle`.
+struct ComposeOptionIcon: View {
+    let symbol: String
+    let style: ComposeIconStyle
+    var family: ComposeGlyphFamily = .symbols
+    /// A harness (`claude`, `codex`): its own brand mark, in its colors, instead of `symbol`.
+    var agent: String? = nil
+    let column: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        icon.accessibilityHidden(true)
+    }
+
+    /// The custom glyph family's mark for this row; empty for none. The agent rows keep buddy
+    /// (`CmuxSymbol.agent`) in every family: it is the agent's mark everywhere.
+    private var parts: [ComposeGlyphPart] {
+        guard let role = ComposeGlyphRole(symbol: symbol), role != .agent else { return [] }
+        return family.parts(role)
+    }
+
+    /// The row's mark: its custom glyph, or the SF Symbol in `font` when it has none.
+    @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
+        if let agent, ComposeAgentMark.has(agent) {
+            AgentBrandMark(agent: agent, size: (column * (large ? 0.66 : 0.56)).rounded(), style: .brand)
+        } else if !parts.isEmpty {
+            // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
+            ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
+        } else {
+            Image(symbol: symbol).font(font).imageScale(large ? .large : .medium)
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch style {
+        case .tile:
+            mark(.subheadline.weight(.medium))
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+                }
+        case .bare:
+            mark(.body, large: true)
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: column, height: column)
+        case .soft:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
+        case .circle:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .circle)
+        case .baseline:
+            mark(.callout, large: true)
+                .foregroundStyle(theme.colors.label.color)
+                // On its own line at Accessibility sizes, it takes the column's height like the others.
+                .frame(width: column, height: typeSize.isAccessibilitySize ? column : nil)
+        case .filled:
+            mark(.body)
+                .symbolVariant(.fill)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+        }
+    }
+}
+
 /// A choice under an open row: indented to the titles above, no tile, a check on the chosen one.
 private struct ComposeChildButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): its own brand mark instead of `symbol`.
+    var agent: String? = nil
     var checked = false
     let action: () -> Void
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
@@ -679,11 +825,17 @@ private struct ComposeChildButton: View {
             HStack(spacing: 14) {
                 // The icon only decorates; at Accessibility sizes its column goes to the words.
                 if !typeSize.isAccessibilitySize {
-                    Image(systemName: symbol)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(theme.colors.label2.color)
-                        .frame(width: tile)
-                        .accessibilityHidden(true)
+                    Group {
+                        if let agent, ComposeAgentMark.has(agent) {
+                            AgentBrandMark(agent: agent, size: (tile * 0.53).rounded(), style: .brand)
+                        } else {
+                            Image(symbol: symbol)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.colors.label2.color)
+                        }
+                    }
+                    .frame(width: tile)
+                    .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -775,5 +927,11 @@ struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
     var body: some View { host.composeButton() }
+}
+
+/// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
+/// Code and Codex icons"): a harness with a mark draws it; any other keeps buddy.
+enum ComposeAgentMark {
+    static func has(_ harness: String) -> Bool { AgentBrandCatalog.spec(forAgent: harness, pointSize: 16) != nil }
 }
 #endif

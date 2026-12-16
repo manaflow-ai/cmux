@@ -61,6 +61,10 @@ import tomllib
 
 
 LIST = ".github/rust-workspaces.toml"
+# cargo-fuzz workspaces: cmux-tui/crates/<crate>/fuzz has a [workspace] of its own and builds only on nightly with
+# cargo-fuzz. .github/workflows/fuzz-pr.yml and fuzz-sanitizer-nightly.yml run every one (scripts/fuzz/fuzzctl.py
+# finds them), so a new fuzz dir needs no entry in LIST.
+FUZZ_ROOT = re.compile(r"^cmux-tui/crates/[^/]+/fuzz$")
 # A change to these plans every workspace.
 EVERYTHING = frozenset({
     LIST,
@@ -81,7 +85,7 @@ INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*(concat!\(\s*)?"([^"]+)"')
 AFFECTED_READS = re.compile(r"//\s*affected-reads:([^\n]*)")
 PARENT_LITERAL = re.compile(r'"((?:\.\./)+[^"\s{}*]+)"')
 MANIFEST_DIR = re.compile(
-    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)"([^"]+)"')
+    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*|\bmanifest_path\(\s*)"([^"]+)"')
 
 
 def git(repo: Path, *args: str) -> str:
@@ -334,7 +338,7 @@ def check(repo: Path) -> list[str]:
     for root in sorted({r for r in listed if listed.count(r) > 1}):
         problems.append(f"{root} is listed more than once")
     actual = tree.roots()
-    for root in sorted(actual - set(listed)):
+    for root in sorted(r for r in actual - set(listed) if not FUZZ_ROOT.match(r)):
         problems.append(f"{root} is a Cargo workspace with no entry in {LIST}: add one with run = true, "
                         "covered_by = \"<workflow>\" or skip = \"<why>\"")
     for entry in entries:
@@ -369,11 +373,23 @@ def under(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory + "/")
 
 
-def plan(repo: Path, base: str, own_only: bool = False, reads_only: bool = False) -> list[dict]:
-    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only)
+def plan(
+    repo: Path,
+    base: str,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
+    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only, only_root=only_root)
 
 
-def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, reads_only: bool = False) -> list[dict]:
+def plan_paths(
+    repo: Path,
+    paths: list[str] | None,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
     """The `run = true` workspaces these changed paths reach (None: every one). scripts/ci/affected_tests.py
     plans the same workspaces for a change, so `cmux-ci test --affected` runs what this workflow would.
     OWN_ONLY: a workspace counts only when a path is its own (its packages, what they read, its `inputs`), not a
@@ -388,6 +404,8 @@ def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, read
         if entry.get("run") is not True:
             continue
         root = entry["root"]
+        if only_root and root != only_root:
+            continue
         reach = tree.reach(root)
         if paths is not None:
             own = tree.members(root) | {root}
@@ -793,7 +811,7 @@ def dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Pa
             print(f"rust-workspaces: {LIST} lists every Cargo workspace")
         return 1 if problems else 0
     if args.command == "plan":
-        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only)))
+        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only, only_root=args.root)))
         return 0
     if not args.root:
         parser.error("run needs a workspace root")

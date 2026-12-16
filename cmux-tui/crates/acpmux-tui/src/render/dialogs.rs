@@ -125,13 +125,11 @@ pub(super) fn draw_permission_card(
     }
     // The whole command, wrapped at word breaks (cmux#49116), never cut to the head's width.
     let chips_y = area.y + area.height.saturating_sub(2);
-    let mut y = area.y + 2;
-    for line in super::question::wrap_text(title, inner_w) {
+    for (y, line) in (area.y + 2..).zip(super::question::wrap_text(title, inner_w)) {
         if y >= chips_y {
             break;
         }
         buf.set_stringn(area.x + 2, y, &line, inner_w, Style::default());
-        y += 1;
     }
     let mut x = area.x + 2;
     let y = chips_y.max(area.y + 2);

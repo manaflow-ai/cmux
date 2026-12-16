@@ -19,7 +19,10 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-import workload_entrypoints
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+import workload_entrypoints  # noqa: E402
 
 
 GUARD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci-guards.yml"
@@ -193,8 +196,6 @@ PATH_OWNERS = {
     # route, so the ci group's router tests observe an edit to it even though
     # no guard step names it in a `run:`.
     "scripts/ci/select_package_tests.py": frozenset(("ci",)),
-    # test_ci_delta_since_green.py imports it; ci.yml runs the base copy.
-    "scripts/ci/delta_since_green.py": frozenset(("ci",)),
     # test_ci_package_interface_fingerprint.py imports it; the package lane runs it.
     "scripts/ci/package_interface_fingerprint.py": frozenset(("ci",)),
     "scripts/ci/swift_incremental_diagnostics.py": frozenset(("preflight",)),
@@ -214,6 +215,8 @@ ROUTING_POLICY_PATHS = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/ci-guards.yml",
     "scripts/ci/detect_ci_change_areas.py",
+    "scripts/ci/ci_source_refs.py",
+    "scripts/ci/ci_package_closure.py",
     "scripts/ci/detect_linux_guard_changes.py",
     "scripts/ci/workflow_guard_groups.py",
     "scripts/ci/workload_entrypoints.py",

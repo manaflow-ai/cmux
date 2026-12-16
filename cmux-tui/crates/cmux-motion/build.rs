@@ -53,14 +53,18 @@ const LOOPS: [&str; 3] = ["spinner", "pulse", "flash"];
 fn main() {
     let path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join(TOKENS);
-    println!("cargo:rerun-if-changed={}", path.display());
+    // Package-relative path so warm targets reused across checkouts/slots stay fresh.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={TOKENS}");
     println!("cargo:rerun-if-changed=build-support/json.rs");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let doc = json::parse(&text).unwrap_or_else(|e| panic!("design-tokens.json: {e}"));
     let motion = doc.get("motion").unwrap_or_else(|| panic!("design-tokens.json: no motion"));
     let code = generate(motion).unwrap_or_else(|e| panic!("design-tokens.json motion.{e}"));
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("tokens.rs");
-    std::fs::write(&out, code).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    if std::fs::read(&out).ok().as_deref() != Some(code.as_bytes()) {
+        std::fs::write(&out, code).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    }
 }
 
 fn at<'a>(v: &'a json::Value, path: &[&str]) -> Result<&'a json::Value, String> {

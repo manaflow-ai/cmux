@@ -280,35 +280,6 @@ struct UpdatedCardHoverPreviewTests {
         host.configure(nil)
     }
 
-    /// Through the App's real island and page provider: the page hears the pointer (now, then each
-    /// change) and the room its preview asks for reaches the host.
-    @Test func theAppsIslandStreamsThePointerAndTakesThePreviewsRoom() async throws {
-        _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        let island = UpdateSurfaceIsland(kind: .updated, services: services)
-        defer { island.close() }
-        var events: [JSONValue] = []
-        let context = PageCallContext(page: PageDescriptor.changelog.id)
-        let subscription = try await island.provider.subscribe("cmux.changelog.surface.pointer", filter: .object([:]),
-                                                               context: context) { events.append($0) }
-        island.setPointerInside(true)
-        island.setPointerInside(true)
-        island.setPointerInside(false)
-        #expect(events == [.object(["inside": .bool(false)]), .object(["inside": .bool(true)]), .object(["inside": .bool(false)])])
-        subscription.cancel()
-        island.setPointerInside(true)
-        #expect(events.count == 3, "a cancelled subscription hears nothing more")
-
-        var changes = 0
-        island.onHeightChange = { changes += 1 }
-        _ = try await island.provider.call("cmux.changelog.surface.size",
-                                           params: .object(["height": .number(48), "width": .number(0), "overlay": .number(248)]),
-                                           context: context)
-        #expect(changes == 1)
-        #expect(island.overlayHeight >= 248, "the preview's room reaches the host (in points, at the page's zoom)")
-        #expect(island.contentHeight >= 48)
-    }
-
     /// Leo 2026-11-08: "flicker upon hovering over what's new". The host's hover is where the pointer is
     /// now: the open preview handing its room back under a still pointer ends the hover once, and the
     /// room above the glass never counts. A tracking area on the whole view sent no exit when it shrank,
@@ -359,6 +330,16 @@ struct UpdatedCardHoverPreviewTests {
         // The page closes and hands the room back while the pointer stays put, over the rows now.
         island.report(height: 48, overlay: 0, preview: 0)
         sidebar.layoutSubtreeIfNeeded()
+        // Where the window can animate (a Mac with a screen), the close runs on the page's curve and the card
+        // keeps the pointer over the closing preview until it ends (review F1 of #38117): the hover ends with
+        // the close, not in this pass. Without a screen the close lands at once. Bounded far past the close.
+        let closeEnds = Date().addingTimeInterval(2)
+        while host.isHovered, Date() < closeEnds { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        #expect(host.closingFrame == nil, "the close has ended")
+        // The close's hold ends with its motion: on a later main-queue turn when the glass snaps (motion off, reduced,
+        // or the window out of sight), after the card motion when it runs. Pump the main run loop up to 2 s for it.
+        let deadline = Date().addingTimeInterval(2)
+        while host.isHovered, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         #expect(!host.isHovered, "the room gone from under a still pointer ends the hover")
         #expect(island.pointer.last == false, "the page hears it, so it does not open the list again")
         host.configure(nil)

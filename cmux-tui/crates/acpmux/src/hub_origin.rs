@@ -38,7 +38,7 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
     crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(10)) // timeout: the hub HTTP client must yield on an unavailable origin
         .build()
         .context("build hub client")
 }

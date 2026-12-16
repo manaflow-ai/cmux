@@ -709,6 +709,101 @@ def test_pinned_manifest_digest_matches_the_collector() -> None:
     assert digest == collector.PINNED_MANIFEST_SHA256, digest
 
 
+def test_license_walk_preserves_inventory() -> None:
+    spec = importlib.util.spec_from_file_location("ghostty_collector_walk", COLLECTOR)
+    assert spec is not None and spec.loader is not None
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+
+    with tempfile.TemporaryDirectory(prefix="cmux-ghostty-license-walk-") as raw:
+        work = Path(raw)
+        root = work / "source"
+        for directory in ("nested", ".git", "nested/.git", "LICENSE.directory"):
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        for name in ("LICENSE", "nested/notice.txt", "nested/AUTHORS", ".git/LICENSE",
+                     "nested/.git/COPYING", "nested/file.c", "LICENSE.directory/LICENCE"):
+            (root / name).write_text("fixture")
+        (root / "COPYING.large").write_bytes(b"x" * (collector.MAX_LICENSE_BYTES + 1))
+        expected = ["LICENSE", "LICENSE.directory/LICENCE", "nested/AUTHORS", "nested/notice.txt"]
+        if sys.platform != "win32":
+            (root / "NOTICE").symlink_to(root / "LICENSE")
+            (root / "LICENSE.broken").symlink_to(root / "missing")
+            (root / "LICENSE.link").symlink_to(root / "nested", target_is_directory=True)
+            expected.append("NOTICE")
+        original = sorted(
+            (p for p in root.rglob("*") if collector.LICENSE_NAME.match(p.name)
+             and ".git" not in p.parts and p.is_file()
+             and p.stat().st_size <= collector.MAX_LICENSE_BYTES),
+            key=lambda p: p.relative_to(root).as_posix(),
+        )
+        found = collector.license_files(root)
+        assert found == original
+        assert [p.relative_to(root).as_posix() for p in found] == sorted(expected)
+        assert collector.license_files(root / ".git") == []
+        assert collector.license_files(root / "missing") == []
+
+
+def test_zon_discovery_skips_excluded_trees() -> None:
+    spec = importlib.util.spec_from_file_location("ghostty_collector_zon", COLLECTOR)
+    assert spec is not None and spec.loader is not None
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+
+    with tempfile.TemporaryDirectory(prefix="cmux-ghostty-zon-walk-") as raw:
+        root = Path(raw)
+        source, cache = root / "source", root / "cache"
+        url = "https://example.invalid/pkg.tar.gz"
+
+        def manifest(path, name, package_hash):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                f'.{{ .dependencies = .{{ .{name} = .{{ .hash = "{package_hash}", .url = "{url}" }}, }} }}\n'
+            )
+
+        manifest(source / "build.zig.zon", "source", "shared")
+        manifest(source / "zig-pkg/p/build.zig.zon", "aaa", "shared")
+        manifest(cache / "p/build.zig.zon", "aaa", "shared")
+        manifest(cache / "p/nested/build.zig.zon", "transitive", "deep")
+        manifest(source / "nested/build.zig.zon", "nested", "nested")
+        manifest(source / "nested/.git/build.zig.zon", "ignored", "ignored")
+        manifest(source / ".git/refs/build.zig.zon", "ignored", "ignored2")
+        expected = {"shared": ("source", url), "deep": ("transitive", url),
+                    "nested": ("nested", url)}
+        (source / "directory-name/build.zig.zon").mkdir(parents=True)
+        if sys.platform != "win32":
+            manifest(root / "outside/build.zig.zon", "outside", "outside")
+            (source / "linked-dir").symlink_to(root / "outside", target_is_directory=True)
+            manifest(root / "linked-file", "linked", "linked")
+            (source / "file-link").mkdir()
+            (source / "file-link/build.zig.zon").symlink_to(root / "linked-file")
+            (source / "broken").mkdir()
+            (source / "broken/build.zig.zon").symlink_to(root / "missing")
+            expected["linked"] = ("linked", url)
+
+        # Audit actual filesystem enumeration, including pathlib's internal
+        # scandir calls. Disable the hook's observation after this test.
+        scans = []
+        observing = True
+
+        def audit(event, args):
+            if observing and event == "os.scandir" and isinstance(args[0], (str, Path)):
+                scans.append(Path(args[0]))
+
+        sys.addaudithook(audit)
+        try:
+            found = collector.zon_declarations([source, cache, root / "missing-root"])
+        finally:
+            observing = False
+        assert found == expected, found
+        assert scans, "the traversal was not observed"
+        assert not any(".git" in p.parts for p in scans), scans
+
+    assert collector.strip_zon_comments('plain\n    // ignored\n"https://x/y" // comment\n') == (
+        'plain\n    \n"https://x/y" '
+    )
+    assert collector.strip_zon_comments(r'"escaped\"//literal" // trailing') == r'"escaped\"//literal" '
+
+
 def test_collector_requires_a_release_source_offer() -> None:
     with tempfile.TemporaryDirectory(prefix="cmux-ghostty-path-budget-") as raw:
         work = Path(raw)
@@ -725,6 +820,8 @@ def test_collector_requires_a_release_source_offer() -> None:
 
 def main() -> int:
     test_pinned_manifest_digest_matches_the_collector()
+    test_license_walk_preserves_inventory()
+    test_zon_discovery_skips_excluded_trees()
     test_collector_requires_a_release_source_offer()
     test_bounded_round_trip()
     test_zig_package_index()

@@ -5,7 +5,7 @@ use serde_json::json;
 use std::path::Path;
 
 fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -157,21 +157,22 @@ async fn synthetic_full_access_suppresses_in_flight_and_active_standin_echo() {
             "currentModeId": "default",
             "availableModes": [
                 {"id": "default", "name": "Ask"},
+                {"id": "accept-edits", "name": "Accept edits"},
                 {"id": "auto", "name": "Auto"},
                 {"id": "plan", "name": "Plan"},
             ],
         }))],
     );
 
-    // While cmux has a synthetic `full-access` `session/set_mode` (wire `auto`) in flight, an
-    // inbound `current_mode_update("auto")` from the harness must be suppressed so it cannot race
+    // While cmux has a synthetic `full-access` `session/set_mode` (wire `accept-edits`) in flight, an
+    // inbound `current_mode_update("accept-edits")` from the harness must be suppressed so it cannot race
     // ahead of or overwrite the `full-access` write.
     let guard = session.begin_synthetic_full_access();
-    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("accept-edits"))]);
     assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
 
     // Committing `full-access` and its `mode_set_by_cmux` mark atomically keeps `full-access`
-    // across subsequent `auto` echoes once the in-flight guard drops.
+    // across subsequent `accept-edits` echoes once the in-flight guard drops.
     hub.write_mode_state(
         &session,
         [
@@ -183,7 +184,7 @@ async fn synthetic_full_access_suppresses_in_flight_and_active_standin_echo() {
     assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
     assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
 
-    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("accept-edits"))]);
     assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
     assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
 

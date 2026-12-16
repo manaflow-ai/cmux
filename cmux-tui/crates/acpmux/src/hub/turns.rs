@@ -103,6 +103,23 @@ impl Hub {
             }
             return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
         }
+        // The person's own words while one question waits on them are its answer, not a prompt
+        // the agent would refuse (`prompt_while_asking.rs`).
+        let persons = opts.human_authenticated
+            && !super::inbox::is_notice(opts.provenance.as_ref())
+            && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
+                .is_none();
+        if persons
+            && session.has_pending_permissions()
+            && let Some(answered) = self.prompt_answers_question(session, &blocks, control).await
+        {
+            let receipt = json!({"sessionId": session.id, "promptId": prompt_id, "queued": false,
+                                     "state": "answered", "answeredPermission": answered});
+            if let Some(accept) = opts.on_accepted.take() {
+                accept(receipt.clone());
+            }
+            return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
+        }
         let mut on_accepted = self.with_host_pressure(opts.on_accepted);
         // The prompts this one replaced (`supersede.rs`), named in its acceptance: set where it
         // is committed (queued, started, or steered in), never before a refusal.
@@ -112,8 +129,8 @@ impl Hub {
         // turn its notice (`turn_cap.rs`): the timer may have looked at the queue just before.
         // An unclassified notice is informational by default, so use its effective class for
         // cap checks and routing before any path can treat it as a result.
-        let notice_class = super::inbox::is_notice(opts.provenance.as_ref())
-            .then_some(crate::prompt_class::PromptClass::Fyi);
+        let notice = super::inbox::is_notice(opts.provenance.as_ref());
+        let notice_class = notice.then_some(crate::prompt_class::PromptClass::Fyi);
         let effective_class = opts.class.or(notice_class);
         let fyi = effective_class == Some(crate::prompt_class::PromptClass::Fyi);
         let from_agent =
@@ -215,10 +232,11 @@ impl Hub {
             && self.turn_cap_holds(session, opts.provenance.as_ref(), opts.agent.as_deref(), fyi);
         // An inbox notice steers in only while the turn is under its cap and no prompt waits
         // (`inbox.rs`), checked again here at dispatch.
-        let notice_held = steer
-            && running.is_some()
-            && super::inbox::is_notice(opts.provenance.as_ref())
-            && super::inbox::notice_held(session);
+        let notice_held =
+            steer && running.is_some() && notice && super::inbox::notice_held(session);
+        // Direct reports and digests can bypass the inbox. Neither may steer into a retry
+        // or interrupt it. An explicit Send now is the person's own action.
+        let rate_held = (from_agent || notice) && session.rate_hold.limited();
         // A review box's turn takes no other agent's steer: its message waits behind the review,
         // as the inbox leaves it (`inbox.rs`). The person's own steer and Send now still go in.
         // Read with or without a running turn: one that starts before this reaches the queue is
@@ -264,6 +282,7 @@ impl Hub {
             && running.is_some()
             && !capped
             && !notice_held
+            && !rate_held
             && !review_held
             && !prompt_held
             && !codex_held
@@ -287,38 +306,16 @@ impl Hub {
         let agent = super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref());
         // What it asks of this chat: another agent's only, `result` when it named none.
         let class = crate::prompt_class::of_message(effective_class, agent.is_some());
-        // A question no caller reads the reply of, from a session that did not start this chat
-        // and that the inbox did not take: its reply goes back when the turn that answers it ends
-        // (`question_replies.rs`). It is due under this prompt until its turn is known: its steer
-        // is written into the running turn (`steer_end.rs`), or its own turn starts (below).
-        // Dropped with this request when neither happened.
-        let _reply_due = {
-            let provenance = opts.provenance.as_ref();
-            let subagent = provenance
-                .and_then(|p| p.get(crate::prompt_provenance::FROM_SUBAGENT))
-                .filter(|s| s.is_object())
-                .cloned();
-            let reads = opts.reply_reader.is_some() || opts.wake_or_fail;
-            let asker = super::question_replies::asker_of(provenance);
-            self.question_reply_pending(session, &prompt_id, asker, subagent, class, reads)
-        };
         if steer_now {
             let turn_id = running.map(|t| t.turn_id).unwrap_or_default();
-            let steer_id = prompt_id.clone();
             // Steer setup can still wait on the child or family gate. Its first write and
             // acceptance happen together, and the acceptance callback commits the admission.
             admission.enter("steer");
             let opts = PromptOptions { prompt_id: Some(prompt_id), on_accepted: None, ..opts };
             // Boxed: the steer's future stays out of this one, which every prompt's caller holds
             // on its stack (a debug build's test thread has little room).
-            let steered =
-                Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
-                    .await;
-            // A steer refused or taken back unread answers no question in that turn.
-            if steered.is_err() {
-                self.question_replies_settled(session, &steer_id, false);
-            }
-            return steered;
+            return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
+                .await;
         }
         // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
@@ -457,7 +454,12 @@ impl Hub {
             // Held past the cap, it waits: it stops no turn (`turn_cap.rs`); nor does another
             // agent's message stop a review box's review, or go ahead of the person's prompt that
             // waits (`inbox.rs`).
-            interrupt: opts.interrupt && !capped && !review_held && !prompt_held && !persons_held,
+            interrupt: opts.interrupt
+                && !capped
+                && !rate_held
+                && !review_held
+                && !prompt_held
+                && !persons_held,
             interrupt_turn: opts.interrupt_turn.as_deref(),
             provenance: opts.provenance.as_ref(),
             agent: agent.as_deref(),
@@ -718,11 +720,6 @@ impl Hub {
         // The message that leads it goes back with them when the account's limit refuses the
         // turn before its model read it (`digest.rs` `requeue_unread`).
         joined.lead(&prompt_id, client, &run);
-        // This turn answers the questions its prompt and the joined ones carry
-        // (`question_replies.rs`).
-        for id in std::iter::once(&prompt_id).chain(parts.iter().map(|part| &part.prompt_id)) {
-            self.question_reply_in_turn(session, id, &turn_id);
-        }
         let team_prompt_ids: Vec<_> = std::iter::once(prompt_id.clone())
             .chain(parts.iter().map(|part| part.prompt_id.clone()))
             .collect();
@@ -1150,6 +1147,12 @@ impl Hub {
             self.clear_deferred_unread(session);
         }
         self.end_foreground_subagents(session);
+        // An agent still waiting on a permission or a question refuses a new prompt (Antigravity),
+        // or takes it only once answered (Claude Code): it is written once nothing is pending
+        // (`prompt_while_asking.rs`).
+        if !resumed {
+            self.hold_while_asking(session).await;
+        }
         self.set_status(session, NotWaiting::Running);
         self.watch_silent_turn(session, &turn_id).await;
         // Tests only: a pause right before the write (`full_access_bound::WriteSeam`).
@@ -1273,10 +1276,8 @@ impl Hub {
                 self.hold_stalled_count(session);
                 // The conversation the chat's own profile resumes, if the fallback cannot start.
                 let kept = super::fallback_start::ConversationMark::of(session);
-                let turn = session.turn();
-                self.detach_child(session).await;
+                self.detach_child_keeping_turn(session).await;
                 self.resume_before_turn();
-                *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
                 self.set_status(session, NotWaiting::Running);
                 {
                     let mut m = session.meta.lock().unwrap();
@@ -1434,10 +1435,8 @@ impl Hub {
                     // An agent its failed start left behind is not the chat's, and the
                     // conversation is the one it had.
                     (Err(e2), _) => {
-                        let turn = session.turn();
-                        self.detach_child(session).await;
+                        self.detach_child_keeping_turn(session).await;
                         self.resume_before_turn();
-                        *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
                         self.set_status(session, NotWaiting::Running);
                         kept.restore(session);
                         self.move_profile(session, &from, &e2.message, &turn_id, true);

@@ -84,36 +84,40 @@ async function mount(payload: ImmersivePayload) {
 
 test("StepDots dynamically toggles gated onboarding stages on and off via featureFlags", async () => {
   const offPayload = makePayload({
-    featureFlags: { pricingWall: false, mobileQR: false, cloud: false },
+    featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 
   await push(
     makePayload({
-      featureFlags: { pricingWall: true, mobileQR: true, cloud: true },
+      featureFlags: { pricingWall: true, mobileQR: true },
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
   expect(labels.length).toBe(6);
   expect(labels[1]).toContain("iPhone");
   expect(labels[4]).toContain("Plans");
+  expect(labels.some((l) => l?.includes("Agents"))).toBe(false);
   expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, and PricingWall actions", async () => {
+test("renders MobileQR with cmux.com/ios caption, App Store QR target, and PricingWall actions", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
       stageIndex: 7,
-      featureFlags: { pricingWall: false, mobileQR: true, cloud: false },
+      featureFlags: { pricingWall: false, mobileQR: true },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
     }),
   );
-  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/FFa4a52f");
+  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(defaultQr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id6783338052",
+  );
 
   const qr = await mount(
     makePayload({
@@ -122,16 +126,22 @@ test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, an
       featureFlags: {
         pricingWall: false,
         mobileQR: true,
-        cloud: false,
-        mobileQRURL: "https://testflight.apple.com/join/Custom99",
+        mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
       },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
-      mobileQRURL: "https://testflight.apple.com/join/Custom99",
+      mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
     }),
   );
-  expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("cmux on iPhone");
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/Custom99");
+  expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("Get cmux on your phone");
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id9999999999",
+  );
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
+  expect(qr.root.querySelector<HTMLImageElement>(".imm-mobile-phone-img")).not.toBeNull();
+  expect(qr.root.querySelector(".imm-quiet-link")).toBeNull();
+  await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-mobile-copy-btn")?.click());
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("Copied");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 
@@ -139,7 +149,7 @@ test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, an
     makePayload({
       stage: "Plans",
       stageIndex: 8,
-      featureFlags: { pricingWall: true, mobileQR: false, cloud: false },
+      featureFlags: { pricingWall: true, mobileQR: false },
       isSignedInToCmux: false,
     }),
   );
@@ -166,4 +176,20 @@ test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, an
   const freeBtn = pricing.root.querySelector<HTMLButtonElement>(".imm-plans-free-btn");
   await act(async () => freeBtn?.click());
   expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
+});
+
+test("does not offer GitHub Copilot in the Agents stage", async () => {
+  const agents = await mount(
+    makePayload({
+      stage: "Agents",
+      stageIndex: 2,
+      agentsLoaded: true,
+      agents: [
+        { id: "github-copilot", name: "GitHub Copilot", installed: true, signedIn: true },
+        { id: "claude", name: "Claude", installed: true, signedIn: true },
+      ],
+    }),
+  );
+  expect(agents.root.textContent).toContain("Claude Code");
+  expect(agents.root.textContent).not.toContain("GitHub Copilot");
 });

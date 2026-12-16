@@ -21,10 +21,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-JOBS = workflow_jobs.jobs(WORKFLOW)
+# Read with its moved step scripts put back inline: "Fetch the published span" runs
+# scripts/ci/nightly-steps/inline-33-fetch-the-published-span.sh.
+JOBS = workflow_jobs.jobs(nightly_text())
 
 
 def step(job: str, name: str) -> dict:

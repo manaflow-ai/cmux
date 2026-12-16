@@ -1,11 +1,11 @@
 public import AppKit
+import CmuxNextBrowserImport
 import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation
 import ImageIO
 public import Observation
-import ServiceManagement
 
 /// Host seam that lets `CmuxNextOnboarding` orchestrate the REAL cmux app window
 /// without introducing a circular dependency from `CmuxNextOnboarding` to `CmuxNextApp`.
@@ -17,8 +17,8 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     func recoverFeaturedWindow() async -> NSWindow?
     /// True when onboarding runs in its own fresh temporary window instead of the user's window.
     var ownsDedicatedOnboardingWindow: Bool { get }
-    /// Called when a newly spawned dedicated onboarding window first becomes available.
     var onDedicatedWindowReady: (@MainActor () -> Void)? { get set }
+    var onNewMessageSpotlight: (@MainActor (NewMessageSpotlightCircle?) -> Void)? { get set }
     /// Restores focus to the user's untouched window after closing a dedicated onboarding window.
     func restoreUserWindowAfterDedicatedExit()
     /// Ensures the preview window + real user settings are ready before showing `Make cmux yours`.
@@ -124,7 +124,7 @@ public extension ImmersiveOnboardingHost {
     func notifyPostOnboardingAgentsReady() {}
 }
 
-/// Onboarding stages. Base cases preserve raw values 0...6; feature-flagged stages sit at 7...9
+/// Onboarding stages. Base cases preserve raw values 0...6; the feature-flagged stages sit at 7...8
 /// and are spliced into `ImmersiveOnboardingState.activeStages` in their presentation order.
 public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case splash = 0
@@ -136,7 +136,6 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case welcomeCard = 6
     case mobileQR = 7
     case pricingWall = 8
-    case cloud = 9
 
     public var id: Int { rawValue }
 
@@ -151,7 +150,6 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
         case .welcomeCard: "Card"
         case .mobileQR: "iPhone"
         case .pricingWall: "Plans"
-        case .cloud: "Cloud"
         }
     }
 }
@@ -212,6 +210,8 @@ public final class ImmersiveOnboardingState {
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
     public var launchAtLogin = false
+    /// The person's own toggle wins over the status read that started at init.
+    @ObservationIgnored private var didToggleLaunchAtLogin = false
     /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry
     /// (since `acpmux` reports Keychain-backed Claude auth as `.unknown` until a session runs).
     public var claudeCLISignedIn = false
@@ -222,8 +222,8 @@ public final class ImmersiveOnboardingState {
     public var agentIcons: [String: NSImage] = [:]
     public var appIcon: NSImage
     public var computerUseIcon: NSImage?
-    /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
+    public private(set) var isSplashGetStartedVisible = false
     public var tourStatusHint: String?
     public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
@@ -256,6 +256,7 @@ public final class ImmersiveOnboardingState {
 
     @ObservationIgnored public let sound = OnboardingSoundEngine()
     @ObservationIgnored public let model: OnboardingModel
+    let importImages = OnboardingPageImages()
     @ObservationIgnored public weak var host: (any ImmersiveOnboardingHost)?
     @ObservationIgnored public var onStageChange: ((ImmersiveStage, TourBeat) -> Void)?
     @ObservationIgnored public var onSpotlightRefresh: (() -> Void)?
@@ -263,11 +264,13 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onShortcutHUDFlash: ((String, String, Int) -> Void)?
     @ObservationIgnored public var onSplashPreviewReady: (() -> Void)?
     @ObservationIgnored public var onSplashWindowAlpha: ((Double, Double) -> Void)?
-    @ObservationIgnored public var onSplashIntroMounted: (() -> Void)?
+    /// The Splash intro's timeline, which the page and the app share (``SplashIntroTimeline``).
+    @ObservationIgnored let splashIntro = SplashIntroTimeline()
     @ObservationIgnored public var onSplashTypingFinished: (() -> Void)?
     @ObservationIgnored public var onSplashSettled: (() -> Void)?
     @ObservationIgnored public var onSplashSidebarAnimateSync: (() -> Void)?
     @ObservationIgnored public var onBeginSplashExpansion: (() -> Void)?
+    @ObservationIgnored public var onClickSidebarNewWorkspace: ((@MainActor () -> Void) async -> Void)?
     @ObservationIgnored public var onRunCalculatorDemo: (() async -> Bool)?
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
     @ObservationIgnored public var onRefreshFeatureFlags: (@MainActor () -> Void)?
@@ -305,12 +308,17 @@ public final class ImmersiveOnboardingState {
         self.host = host
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
-        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
+        let images = importImages
+        model.importer.browserFilter = { browser, appURL in
+            browser.listsForBookmarks && !browser.isFoundOnDisk
+                && images.installedBrowserURL(browser, appURL: appURL) != nil
+        }
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready
         }
+        LaunchAtLoginItem.readOffMain { [weak self] enabled in if let self, !self.didToggleLaunchAtLogin { self.launchAtLogin = enabled } }
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -373,11 +381,10 @@ public final class ImmersiveOnboardingState {
     /// Exact set of cmux `ActionID`s permitted by `ActionRegistry` right now.
     /// Scoped strictly to the single active Beat 2 sub-step so users cannot double-split
     /// (e.g. pressing ⇧⌘D again on Step 5) or trigger out-of-order shortcuts from menus or keys.
+    public var isBeat4WorkspaceRevealed: Bool { tourBeat == .jumpBack && (tourBeatInteractiveComplete || tourStatusHint != nil) }
     public var allowedOnboardingActionIDs: Set<String> {
         guard stage == .tour else { return [] }
-        if tourBeat == .jumpBack {
-            return tourBeatInteractiveComplete ? [] : ["jumpToUnread"]
-        }
+        if tourBeat == .jumpBack { return isBeat4WorkspaceRevealed ? [] : ["jumpToUnread"] }
         guard tourBeat == .shortcuts else { return [] }
         switch nextRequiredShortcutID {
         case "splitRight":
@@ -425,7 +432,7 @@ public final class ImmersiveOnboardingState {
             default: return "Complete \(next.label)"
             }
         case .jumpBack:
-            return tourBeatInteractiveComplete ? nil : "Click checkout-api or press ⇧⌘U"
+            return isBeat4WorkspaceRevealed ? nil : "Click checkout-api or press ⇧⌘U"
         case .chat, .browser:
             return nil
         }
@@ -446,6 +453,7 @@ public final class ImmersiveOnboardingState {
         deferredWarmTask = nil
 
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         isAgentsInlineSignInActive = false
         completedShortcuts = []
         nudgeMessage = nil
@@ -601,31 +609,15 @@ public final class ImmersiveOnboardingState {
     }
 
     public func toggleLaunchAtLogin() {
-        let next = !launchAtLogin
-        do {
-            if next {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            // Unsigned dev builds may refuse SMAppService registration; still reflect UI toggle.
-        }
-        launchAtLogin = next
+        didToggleLaunchAtLogin = true
+        launchAtLogin.toggle()
+        LaunchAtLoginItem.set(launchAtLogin)
         sound.play(.interact)
     }
 
-    public func notifySplashIntroMounted() {
-        onSplashIntroMounted?()
-    }
-
-    public func notifySplashTypingFinished() {
-        onSplashTypingFinished?()
-    }
-
-    public func notifySplashSettled() {
-        onSplashSettled?()
-    }
+    public func notifySplashTypingFinished() { onSplashTypingFinished?() }
+    public func notifySplashGetStartedVisible() { isSplashGetStartedVisible = true }
+    public func notifySplashSettled() { isSplashGetStartedVisible = true; onSplashSettled?() }
 
     /// Warms post-Splash models and Beat 1 background workspaces once Splash finishes settling
     /// (zero CPU/MainActor contention during Splash cursor blinks, typing, and domino break).
@@ -659,7 +651,7 @@ public final class ImmersiveOnboardingState {
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         isExpandingFromSplash = true
-        sound.play(.stepForward)
+        sound.play(.tourBeat1)
         // Simultaneously optically zooms the REAL cmux `NSWindow` from `splashRect` -> `showcaseAppRect`
         // at 120fps while Splash chrome dissolves cleanly out; `completeSplashExpansion()` is invoked
         // directly from the `CADisplayLink` completion tick for a zero-gap landing into Beat 1.
@@ -680,39 +672,35 @@ public final class ImmersiveOnboardingState {
         guard stage == .splash, isExpandingFromSplash else { return }
         expansionTask?.cancel()
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         stage = .tour
         tourBeat = .chat
         tourBeatInteractiveComplete = false
         tourStatusHint = nil
         nudgeMessage = nil
-        sound.play(.tourBeat1)
         recordStageTransition(to: .tour, isStart: false); onStageChange?(.tour, .chat)
 
         expansionTask = Task { [weak self] in
             guard let self else { return }
-            // Brief 320ms hold on the full-size 1.00x real 3-pane `cmux` window before `⌘ N | New Workspace`.
-            await OnboardingClock.pause(milliseconds: 320)
+            // Calm 480ms hold on the full-size 1.00x real 3-pane `cmux` window before clicking sidebar `+`.
+            await OnboardingClock.pause(milliseconds: 480)
             guard !Task.isCancelled, self.stage == .tour, self.tourBeat == .chat else { return }
+
+            if let clickSidebarPlus = self.onClickSidebarNewWorkspace {
+                await clickSidebarPlus { [weak self] in self?.sound.play(.mouseClick) }
+                guard !Task.isCancelled, self.stage == .tour, self.tourBeat == .chat else { return }
+            }
 
             self.tourTask?.cancel()
             self.tourTask = Task { [weak self] in
                 guard let self, !Task.isCancelled, self.stage == .tour, self.tourBeat == .chat else { return }
                 await self.host?.runRealNewWorkspaceAndBeat1(
-                    onCommandN: { [weak self] in
-                        guard let self, self.stage == .tour, self.tourBeat == .chat else { return }
-                        self.sound.play(.interact)
-                    },
-                    onKeystroke: { [weak self] in
-                        self?.sound.play(.keystroke)
-                    },
-                    onReturn: { [weak self] in
-                        self?.sound.play(.keyReturn)
-                    },
+                    onCommandN: {},
+                    onKeystroke: { [weak self] in self?.sound.play(.keystroke) },
+                    onReturn: { [weak self] in self?.sound.play(.keyReturn) },
                     onCompleted: { [weak self] in
                         guard let self, self.stage == .tour, self.tourBeat == .chat else { return }
-                        self.tourBeatInteractiveComplete = true
-                        self.sound.play(.notification)
-                        self.onSpotlightRefresh?()
+                        self.tourBeatInteractiveComplete = true; self.sound.play(.notification); self.onSpotlightRefresh?()
                     }
                 )
                 guard !Task.isCancelled, self.stage == .tour, self.tourBeat == .chat, self.tourBeatInteractiveComplete else { return }
@@ -754,7 +742,7 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
-        guard classicImport.phase != .importing else { return }
+        guard classicImport.phase != .importing, stage == target || !(model.handoff.isAwaiting || model.importer.requestingAccess || model.importer.authorizing) else { return }
         if target != .splash { ensureDeferredModelsStarted() }
         let currentPos = Self.presentationIndex(of: stage)
         let targetPos = Self.presentationIndex(of: target)
@@ -765,6 +753,7 @@ public final class ImmersiveOnboardingState {
         tourTask?.cancel(); tourTask = nil
         stagePrepTask?.cancel(); stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         tourStatusHint = nil
         nudgeMessage = nil
         tourBeatInteractiveComplete = false
@@ -826,6 +815,7 @@ public final class ImmersiveOnboardingState {
         }
 
         if target == .splash {
+            isSplashGetStartedVisible = false
             splashReplayNonce += 1
             splashPreviewStartedForCurrentLaunch = true
             startSplashLivePreviewCapture()
@@ -843,6 +833,7 @@ public final class ImmersiveOnboardingState {
     /// incomplete required action, fires a tactile shake + flash nudge instead of advancing.
     public func advance(respectGate: Bool = true) {
         if stage == .splash {
+            if respectGate, !isSplashGetStartedVisible { return }
             beginTourFromSplash()
             return
         }
@@ -861,7 +852,7 @@ public final class ImmersiveOnboardingState {
         if stage == .importData {
             if classicImport.phase == .importing { return }
             let importer = model.importer
-            if importer.justStarted || importer.phase == .detecting {
+            if importer.justStarted || importer.isImporting || importer.phase == .detecting || importer.requestingAccess || importer.authorizing {
                 return
             }
             if importer.explainingAccess != nil {
@@ -900,11 +891,10 @@ public final class ImmersiveOnboardingState {
     }
 
     public func triggerGatedNudge() {
-        // On Beat 4 (notification step), shake the ring/square around the `checkout-api`
-        // notification row instead of showing the bottom nudge banner.
-        if stage == .tour, tourBeat == .jumpBack, !tourBeatInteractiveComplete {
-            sound.play(.nudge)
-            onNotificationRingShake?()
+        // On Beat 4 (notification step), shake the ring around `checkout-api` while waiting for
+        // the click; swallow silently while the `"1 new message"` spotlight finishes before `Next`.
+        if stage == .tour, tourBeat == .jumpBack {
+            if !isBeat4WorkspaceRevealed { sound.play(.nudge); onNotificationRingShake?() }
             return
         }
         nudgeToken += 1
@@ -926,10 +916,10 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goBack() {
-        // Never allow stepping back during Splash or the interactive Live Tour demo.
-        if stage == .splash || stage == .tour { return }
+        // Never allow stepping back during Splash, the interactive Live Tour demo, or an awaited OS prompt.
+        if stage == .splash || stage == .tour || model.handoff.isAwaiting { return }
         if stage == .importData {
-            if classicImport.phase == .importing { return }
+            if classicImport.phase == .importing || model.importer.isImporting { return }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {
@@ -959,6 +949,7 @@ public final class ImmersiveOnboardingState {
         stagePrepTask?.cancel()
         stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         tourBeatInteractiveComplete = false
         tourStatusHint = nil
         nudgeMessage = nil
@@ -993,6 +984,7 @@ public final class ImmersiveOnboardingState {
         stagePrepTask?.cancel()
         stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         isAgentsInlineSignInActive = false
         completedShortcuts = []
         tourBeatInteractiveComplete = false
@@ -1065,6 +1057,11 @@ public final class ImmersiveOnboardingState {
         }
     }
 
+    public func completeJumpBackSpotlight() {
+        guard stage == .tour, tourBeat == .jumpBack, isBeat4WorkspaceRevealed, !tourBeatInteractiveComplete else { return }
+        tourBeatInteractiveComplete = true; onSpotlightRefresh?()
+    }
+
     public func finish(completed: Bool) {
         guard classicImport.phase != .importing else { return }
         cancelInFlightWork()
@@ -1133,18 +1130,12 @@ public final class ImmersiveOnboardingState {
             case .jumpBack:
                 sound.play(.tourBeat4)
                 await host?.runTourBeat4 { [weak self] in
-                    guard let self, self.stage == .tour, self.tourBeat == .jumpBack else { return }
-                    if !self.tourBeatInteractiveComplete {
-                        self.tourBeatInteractiveComplete = true
-                        self.nudgeMessage = nil
-                        self.tourStatusHint = "Switched to checkout-api."
-                        self.sound.play(.granted)
-                        self.onSpotlightRefresh?()
-                    }
+                    guard let self, self.stage == .tour, self.tourBeat == .jumpBack, !self.isBeat4WorkspaceRevealed else { return }
+                    self.nudgeMessage = nil; self.tourStatusHint = "Switched to checkout-api."
+                    self.sound.play(.granted); self.onSpotlightRefresh?()
                 }
                 guard !Task.isCancelled, self.stage == .tour, self.tourBeat == .jumpBack else { return }
-                self.onSpotlightRefresh?()
-                sound.play(.notification)
+                self.onSpotlightRefresh?(); sound.play(.notification)
             }
         }
     }
