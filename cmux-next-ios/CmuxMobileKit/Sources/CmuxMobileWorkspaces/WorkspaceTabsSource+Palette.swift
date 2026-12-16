@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxTabsKit
 import Foundation
+import Observation
 
 /// Which list the command palette shows (the Mac's palette scopes, `palette.open`).
 public enum PaletteScope: String, Hashable, Identifiable, Sendable {
@@ -61,6 +62,27 @@ extension WorkspaceTabsSource {
         // rebuilds them while it is up (a Mac publish mid-search left it empty, rig run).
         paletteActionRows = scope == .actions ? paletteActions() : []
         palette = scope
+        paletteFollowGeneration += 1
+        if scope == .actions { followPaletteChats(listed: canListAgentChats, generation: paletteFollowGeneration) }
+    }
+
+    /// A palette opened before the Mac's link and agents channel were up (a launch or a simulator
+    /// reboot: an 18-25 s dial) took its rows without Search Agent Chats and kept them for as long as
+    /// it stayed open (phone-sim-34, 2026-12-16 20:34Z and 23:09Z). While it is up on its actions,
+    /// the rows are taken again each time the Mac's agent chats become listable or stop being so; an
+    /// empty take keeps the rows it has (a Mac publish mid-search).
+    func followPaletteChats(listed: Bool, generation: Int) {
+        withObservationTracking { _ = self.canListAgentChats } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.palette == .actions, self.paletteFollowGeneration == generation else { return }
+                let now = self.canListAgentChats
+                if now != listed {
+                    let rows = self.paletteActions()
+                    if !rows.isEmpty { self.paletteActionRows = rows }
+                }
+                self.followPaletteChats(listed: now, generation: generation)
+            }
+        }
     }
 
     /// A row was picked: the sheet closes; a navigation runs now, any other row once the sheet
