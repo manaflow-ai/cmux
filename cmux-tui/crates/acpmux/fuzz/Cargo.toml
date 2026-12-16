@@ -1,0 +1,42 @@
+# cargo-fuzz targets for acpmux's fast paths (fastpath verification, 2026-12-15). Its own
+# workspace, outside cmux-tui's: `cd cmux-tui/crates/acpmux/fuzz && cargo +nightly fuzz run TARGET`.
+# Each target asserts the fast path's differential property against the code it replaced
+# (`src/store/log_line_reference.rs`, `src/hub/history_fold_reference.rs`); a crash file goes to
+# `../tests/fuzz_regressions/TARGET/`, which the crate's tests replay.
+[package]
+name = "acpmux-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+acpmux = { path = "..", default-features = false, features = ["reference"] }
+
+[workspace]
+
+# cmux-tui's patches: acpmux's dependency tree resolves as it does in cmux-tui.
+[patch.crates-io]
+crossterm = { path = "../../../vendor/crossterm" }
+terminput-crossterm = { path = "../../../vendor/terminput-crossterm" }
+smoltcp = { path = "../../../vendor/smoltcp" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "log_line_reverse_scan"
+path = "fuzz_targets/log_line_reverse_scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "history_fold"
+path = "fuzz_targets/history_fold.rs"
+test = false
+doc = false
+bench = false

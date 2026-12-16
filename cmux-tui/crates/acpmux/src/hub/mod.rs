@@ -189,7 +189,7 @@ mod held_lock;
 mod held_mode;
 pub mod here;
 pub(crate) mod history_delete;
-mod history_fold;
+pub mod history_fold;
 #[cfg(test)]
 mod history_fold_tests;
 pub(crate) mod history_search;

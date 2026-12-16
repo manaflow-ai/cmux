@@ -174,6 +174,14 @@ impl HistoryFold {
         out
     }
 
+    /// [`Self::newest`] when the fold holds all of them: None once it dropped turns and `limit`
+    /// asks for more than it keeps (completed and open), which a whole-log read answers.
+    fn held(&self, limit: usize) -> Option<Vec<Value>> {
+        let available = self.turns.len().saturating_add(usize::from(self.cur.is_some()));
+        let short = self.dropped && limit > available;
+        (!short).then(|| self.newest(limit))
+    }
+
     /// Consumes the fold and returns the newest `limit` turns without cloning any turn values.
     fn into_newest(mut self, limit: usize) -> Vec<Value> {
         if limit == 0 {
@@ -245,9 +253,7 @@ impl Hub {
                 true
             })
         });
-        let available = fold.turns.len().saturating_add(usize::from(fold.cur.is_some()));
-        let short = fold.dropped && limit > available;
-        let out = (!short).then(|| fold.newest(limit));
+        let out = fold.held(limit);
         if read.is_err() {
             // A read that failed partway folded only some records: the next starts over.
             *slot = None;
@@ -282,6 +288,12 @@ impl Hub {
         *session.history_fold.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
+
+/// The fold as it was before #84131, the oracle the ring is checked against.
+#[cfg(any(test, fuzzing, feature = "reference"))]
+#[doc(hidden)]
+#[path = "history_fold_reference.rs"]
+pub mod reference;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests {

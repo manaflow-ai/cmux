@@ -502,8 +502,22 @@ pub(super) fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
     end: u64,
     visit: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<()> {
-    use std::io::SeekFrom;
     const BLOCK: u64 = 64 * 1024;
+    for_each_line_rev_blocks(file, start, end, BLOCK, visit)
+}
+
+/// [`for_each_line_rev_between`] reading `block` bytes at a time (64 KiB there): the fast path's
+/// differential and fuzz target (`log_line_reference.rs`) run it with blocks of a few bytes, so
+/// short inputs cross every block boundary a 64 KiB block would need megabytes to reach.
+pub(super) fn for_each_line_rev_blocks<F: Read + std::io::Seek + ?Sized>(
+    file: &mut F,
+    start: u64,
+    end: u64,
+    block: u64,
+    visit: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<()> {
+    use std::io::SeekFrom;
+    let block_len = block.max(1);
     let floor = start;
     let mut end = file.seek(SeekFrom::End(0))?.min(end);
     if end <= floor {
@@ -512,7 +526,7 @@ pub(super) fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
     // Reuse one block buffer, one flat carry buffer (segments stored newest-first with lengths),
     // and one assembled-line buffer so scanning multi-megabyte logs makes zero per-block or
     // per-straddling-line allocations while staying O(line_len) for multi-block lines.
-    let mut block = vec![0u8; (end - floor).min(BLOCK) as usize];
+    let mut block = vec![0u8; (end - floor).min(block_len) as usize];
     let mut carry_buf: Vec<u8> = Vec::new();
     let mut carry_lens: Vec<usize> = Vec::new();
     let mut line_buf: Vec<u8> = Vec::new();
@@ -530,7 +544,7 @@ pub(super) fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
             carry_lens.clear();
         };
     while end > floor {
-        let start = end.saturating_sub(BLOCK).max(floor);
+        let start = end.saturating_sub(block_len).max(floor);
         let chunk_len = (end - start) as usize;
         let slice = &mut block[..chunk_len];
         file.seek(SeekFrom::Start(start))?;
@@ -592,3 +606,9 @@ pub(super) fn first_seq(path: &Path) -> Result<Option<u64>> {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "log_line_tests.rs"]
 mod tests;
+
+/// The readers as they were before #83976, the oracle the fast path is checked against.
+#[cfg(any(test, fuzzing, feature = "reference"))]
+#[doc(hidden)]
+#[path = "log_line_reference.rs"]
+pub mod reference;
