@@ -18,6 +18,9 @@ import sys
 from pathlib import Path
 
 ANCHOR = "ci-infra-scripts"
+# cmux NEXT nightly uses the checked-in, zero-network equivalent after d6f4a94b579.
+# Treat that anchor as coverage too; both forms lay ci-infra scripts over the checkout.
+OVERLAY_ANCHORS = frozenset({ANCHOR, "ci-infra-scripts-local"})
 OVERLAY = Path(__file__).with_name("ci_infra_overlay.sh")
 NAME = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 # What puts cmux's scripts/ci in the workspace.
@@ -188,12 +191,12 @@ def apply(text: str, script: str, once_per_job: bool = False) -> tuple[str, int]
     duplicates: list[int] = []
     previous_overlay_job = None
     jobs: dict[int, dict] = {}  # steps key index -> first tree step, overlays, insert point after its last tree step
-    overlay_alias = f"*{ANCHOR}"
-    overlay_heads = {f"&{ANCHOR}", overlay_alias}
+    overlay_aliases = {f"*{name}" for name in OVERLAY_ANCHORS}
+    overlay_heads = {f"&{name}" for name in OVERLAY_ANCHORS} | overlay_aliases
     for index, (start, end, dash, steps_start) in enumerate(found):
         body = "".join(lines[start:end])
         head = lines[start].strip()[2:].strip()
-        if head == overlay_alias and previous_overlay_job == steps_start:
+        if head in overlay_aliases and previous_overlay_job == steps_start:
             duplicates.append(start)
         previous_overlay_job = steps_start if head in overlay_heads else None
         alias = re.fullmatch(r"\*([\w-]+)", head)
@@ -206,20 +209,21 @@ def apply(text: str, script: str, once_per_job: bool = False) -> tuple[str, int]
                 tree_anchors.add(anchor.group(1))
         job = jobs.setdefault(steps_start, {"first": None, "overlays": [], "last": None, "end": end, "restore": None})
         job["end"] = end
-        if ANCHOR in head:
+        is_overlay = head in overlay_heads
+        if is_overlay:
             job["overlays"].append(start)
-        if is_tree and ANCHOR not in head and job["first"] is None:
+        if is_tree and not is_overlay and job["first"] is None:
             job["first"] = start
         if start in restores:
             job["restore"] = start
-        if not (is_tree or start in restores) or ANCHOR in head:
+        if not (is_tree or start in restores) or is_overlay:
             continue
         covered = False
         for next_index in range(index + 1, len(found)):
             next_start, next_end, _, next_steps_start = found[next_index]
             if next_steps_start != steps_start:
                 break
-            if next_start in restores or ANCHOR in lines[next_start]:
+            if next_start in restores or any(anchor in lines[next_start] for anchor in OVERLAY_ANCHORS):
                 # The restore gets its own check. An overlay there covers both copies of scripts/ci.
                 covered = True
                 break
@@ -240,7 +244,7 @@ def apply(text: str, script: str, once_per_job: bool = False) -> tuple[str, int]
             if not any(at > job["first"] for at in job["overlays"]) or (
                     restore is not None and not any(at > restore for at in job["overlays"])):
                 inserts.append(job["last"])
-    has_def = f"- &{ANCHOR}" in text
+    has_def = any(f"- &{anchor}" in text for anchor in OVERLAY_ANCHORS)
     out = list(lines)
     for index in duplicates:
         out[index] = ""
@@ -258,7 +262,7 @@ def main(argv: list[str]) -> int:
         p = Path(name)
         if check and p.name not in WIRED:
             continue
-        if check and f"- &{ANCHOR}" not in p.read_text():
+        if check and not any(f"- &{anchor}" in p.read_text() for anchor in OVERLAY_ANCHORS):
             print(f"{name}: not wired on this ref yet; skipped")
             continue
         new, n = apply(p.read_text(), script, once_per_job=p.name in ONCE_PER_JOB)

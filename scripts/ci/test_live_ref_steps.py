@@ -80,6 +80,15 @@ class Codemod(unittest.TestCase):
             wf.write_text(M["apply"](WF, SCRIPT)[0])
             self.assertEqual(M["main"](["--check", str(wf)]), 0)
 
+    def test_checked_in_local_overlay_anchor_covers_the_job(self):
+        local = M["apply"](WF, SCRIPT)[0].replace("&ci-infra-scripts", "&ci-infra-scripts-local").replace("*ci-infra-scripts", "*ci-infra-scripts-local")
+        self.assertEqual(M["apply"](local, SCRIPT), (local, 0))
+        with tempfile.TemporaryDirectory() as d:
+            wf = Path(d) / "nightly.yml"
+            wf.write_text(local)
+            self.assertEqual(M["main"](["--check", str(wf)]), 0)
+            self.assertEqual(wf.read_text(), local)
+
     def test_idempotent(self):
         once, _ = M["apply"](WF, SCRIPT)
         twice, n = M["apply"](once, SCRIPT)
