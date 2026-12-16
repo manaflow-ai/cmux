@@ -86,14 +86,18 @@ def job_text(name, end=None):
 class GateRunnerTests(unittest.TestCase):
     def test_the_gate_takes_only_gui_routes_when_an_app_is_handed_on(self):
         runs_on = re.search(r"\n    runs-on: (.*)\n", job_text("crash-ends-app")).group(1)
-        head = "${{ !needs.cmux-scheme-compile.outputs.crash_app && ("
+        head = "${{ needs.cmux-scheme-compile.outputs.crash_app && ("
         self.assertTrue(runs_on.startswith(head), runs_on)
-        no_app, _, gui = runs_on[len(head):].partition(") || (")
-        self.assertIn("fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app']", no_app)
-        for not_gui in ("RUNNER_POOLS", "CI_SIDE_LANE_RUNNER", "mac-std", "cmux-linux", "ubuntu"):
+        gui, _, no_app = runs_on[len(head):].partition(") || ")
+        self.assertTrue(gui.endswith("|| 'mac-gui'"), gui)
+        for not_gui in ("vars.", "RUNNER_POOLS", "CI_SIDE_LANE_RUNNER", "mac-std", "cmux-linux", "ubuntu"):
             self.assertNotIn(not_gui, gui)
-        self.assertTrue(gui.endswith("|| 'mac-gui') }}"), gui)
         self.assertIn("outputs.gui_runner", gui)
+        # The no-app route ends in the sanctioned switch tail, so it adds no Linux variable read
+        # (tests/test_ci_linux_runs_on_no_variable.py).
+        self.assertTrue(no_app.endswith(
+            "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+        ), no_app)
 
     def test_the_compile_packs_the_app_only_off_the_per_push_path(self):
         compile_job = job_text("cmux-scheme-compile", "crash-ends-app")
