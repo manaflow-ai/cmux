@@ -13,6 +13,7 @@ mod alerts;
 mod ax;
 mod capture;
 mod cgwindows;
+mod clicked_field;
 mod displays;
 mod idle;
 mod input;
@@ -895,9 +896,8 @@ impl Desktop for MacDesktop {
         })
     }
 
-    // The person's focus is the active app (NSWorkspace): a non-activating
-    // panel (Spotlight, Raycast) holding the keyboard does not change it,
-    // and restoring "focus" to the panel's app would activate it.
+    // The person's focus is the active app (NSWorkspace): a non-activating panel (Spotlight,
+    // Raycast) holding the keyboard does not change it; restoring it would activate that app.
     fn focus_snapshot(&self) -> Option<FocusSnapshot> {
         let pid = active_pid()?;
         let app_id =

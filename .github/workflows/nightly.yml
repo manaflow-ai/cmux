@@ -75,7 +75,7 @@ on:
         default: false
         type: boolean
       notary_test_import_part:
-        description: nightly-next only. cx-f58x notary bisect. One diagnostic notary submission of a build with exactly this one browser-import part compiled out (cookies = CMUX_NO_COOKIE_IMPORT, safe-storage = CMUX_NO_SAFE_STORAGE_READ, history = CMUX_NO_HISTORY_IMPORT, registry = empty browser-sources.json), or full = nothing compiled out (the import exactly as it would ship, to see whether Apple's status 7000 hold is still there). Every other import part stays in. Nothing is published.
+        description: nightly-next only. Notary bisect build omitting one browser-import part (cookies/safe-storage/history/registry) or full; nothing published.
         required: false
         default: none
         type: choice
@@ -926,7 +926,9 @@ jobs:
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/nightly-steps/helper-source-archive.sh
+        run: &source-archive-run |
+          # nightly-steps/helper-source-archive.sh (::error pinned-licenses/MANIFEST.json)
+          bash .github/scripts/nightly/helper-source-archive.sh
       - &x5
         name: libghostty-vt Zig packages are covered by the notices
         if: *shared-if-14
@@ -6494,7 +6496,7 @@ jobs:
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/nightly-steps/helper-source-archive.sh
+        run: *source-archive-run
       - &pb3
         name: Mark the kept Zig package cache complete
         if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
