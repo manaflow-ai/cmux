@@ -1293,6 +1293,39 @@ def handle_prompt(rid, params):
     # server: it prints its loopback URL to PATH (its output file, named in `_meta.acpmux.outputFile`
     # as the Claude translator names it), then a short reply; the shell is never ended. The test
     # holds PORT open itself, so the hub's preview watch finds it listening.
+    # "temp-doc: PATH" writes a short Markdown document at PATH (a /tmp file, as agents leave them)
+    # and records it as a completed Write with the whole file as its diff, the way Claude Code's
+    # Write reaches acpmux; "rm-file: PATH" then deletes it with a recorded shell rm. Together they
+    # drive the look-flows/chat-outputs-temp-doc.json look: Session Info's Outputs keeps the
+    # document from the chat's record after the file is gone.
+    if text.startswith("temp-doc: "):
+        path = text[len("temp-doc: "):].strip()
+        body = "# Look plan\n\nA temporary document the agent wrote to " + path + ".\n\n- Outputs keeps it\n- after the file is gone\n"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(body)
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td-1", "title": "Write " + path, "kind": "edit",
+                     "status": "in_progress", "locations": [{"path": path}],
+                     "rawInput": {"file_path": path, "content": body}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "td-1", "status": "completed",
+                     "content": [{"type": "diff", "path": path, "oldText": None, "newText": body}]})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "temp doc written"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("rm-file: "):
+        path = text[len("rm-file: "):].strip()
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "rm-1", "title": "rm " + path, "kind": "execute",
+                     "status": "in_progress", "rawInput": {"command": "rm " + path}})
+        try:
+            os.remove(path)
+            out = ""
+        except OSError as e:
+            out = str(e)
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "rm-1", "status": "completed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": out}}]})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "file removed"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if text.startswith("dev-server: "):
         path, port = text[len("dev-server: "):].rsplit(" ", 1)
         with open(path, "w") as f:
