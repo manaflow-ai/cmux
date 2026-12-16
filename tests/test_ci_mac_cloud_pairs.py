@@ -157,6 +157,52 @@ class DaemonReady(unittest.TestCase):
             self.assertIn("bad flag", problem or "")
 
 
+class LinkNeedsAUse(unittest.TestCase):
+    """2026-12-16, cmux-ci jobs b6175d98 and f7d94496: a saved peer is dialed only when something uses it, and
+    `machine ls` never does (cmux-tui peer_demand.rs), so every pair with a 4c81d30 client read `idle` for 30 s.
+    A fake acpmux whose link connects only after `machine status`: the runner must ask, not just list."""
+
+    FAKE = """#!/bin/sh
+dir="$(dirname "$0")"
+case "$1 $2" in
+  "daemon run") echo '{"ready":true,"listen":"127.0.0.1:9"}'; exec sleep 30 ;;
+  "machine add") exit 0 ;;
+  "machine status") touch "$dir/used"; echo '[{"name":"cloud","reachable":true,"build":"b"}]' ;;
+  "machine ls") if [ -f "$dir/used" ]; then s=connected; else s=idle; fi
+    echo "{\\"peers\\":[{\\"name\\":\\"cloud\\",\\"state\\":\\"$s\\",\\"remoteBuild\\":\\"b\\"}]}" ;;
+esac
+"""
+
+    def cell(self, tmp: str) -> pairs.Cell:
+        sides = []
+        for role in ("client", "server"):
+            folder = Path(tmp) / role
+            folder.mkdir()
+            script = folder / "acpmux"
+            script.write_text(self.FAKE)
+            script.chmod(0o755)
+            sides.append(pairs.Side(role, "f" * 40, binary=str(script)))
+        return pairs.Cell("forward", sides[0], sides[1])
+
+    def test_listing_alone_never_links_and_the_runner_asks_for_the_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.cell(tmp)
+            with mock.patch.object(pairs, "LINK_S", 3), \
+                    mock.patch.object(pairs.Daemon, "cli", autospec=True,
+                                      side_effect=lambda self, *args, timeout=20: pairs.subprocess.run(
+                                          [self.acpmux, *args], env=self.env, capture_output=True, text=True,
+                                          timeout=timeout) if args[:2] != ("machine", "status") else
+                                      pairs.subprocess.CompletedProcess(args, 0, "", "")):
+                listed_only = RUN_CELL(cell, str(Path(tmp) / "w1"), 0)
+            self.assertFalse(listed_only.ok)
+            self.assertIn("last state idle", listed_only.reason)
+
+            cell = pairs.Cell("forward", cell.client, cell.server)
+            asked = RUN_CELL(cell, str(Path(tmp) / "w2"), 1)
+            self.assertTrue(asked.ok, asked.reason)
+            self.assertEqual(asked.remote_build, "b")
+
+
 class PeerState(unittest.TestCase):
     def test_finds_the_peer_in_any_shape(self):
         row = {"name": "cloud", "state": "connected", "remoteBuild": "abc"}
