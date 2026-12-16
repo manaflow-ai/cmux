@@ -122,9 +122,14 @@ final class WrappedUITests: XCTestCase {
         app.terminate()
 
         let end = launch(fixture: "full", look: .dark, extra: ["-cmux-mobile-wrapped-card", "summary"])
-        guard story(end) else { end.terminate(); return }
+        // The share card has no Pause, so its Share button is the sign the story opened.
+        guard end.buttons["wrapped.share"].waitForExistence(timeout: 40) else {
+            XCTFail("no share card\n\(end.debugDescription)")
+            end.terminate()
+            return
+        }
+        Self.settle(1.5)
         let endProgress = end.otherElements["wrapped.progress"]
-        XCTAssertTrue(end.buttons["wrapped.share"].waitForExistence(timeout: 10), "not on the share card")
         end.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.45)).tap()
         let back = NSPredicate(format: "label == %@", "Card \(Self.fullDeck.count - 1) of \(Self.fullDeck.count)")
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: endProgress)], timeout: 5),
