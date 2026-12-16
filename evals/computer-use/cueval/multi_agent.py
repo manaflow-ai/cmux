@@ -212,8 +212,12 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
             a.fill(FORM_A, pause=0.0)
             tb = threading.Thread(target=run_b)
             tb.start()
-            # A keeps its page while B waits for it, then ends its session.
-            time.sleep(0.6)
+            # A keeps its page while B waits for it, then ends its session. Read A's page once B has typed or
+            # finished, or after 3 s: a fixed 0.6 s missed the control's interference on a loaded host, where
+            # B's first call can take longer than that.
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and not b.done and not env.read_state("form_a").get("answer"):
+                time.sleep(0.05)
             during = env.read_state("form_a")
             ended["a_ended"] = time.monotonic()
             a_client.close()

@@ -6090,6 +6090,7 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci for the CI pool mint
         id: hybrid-ref-pool-overlay

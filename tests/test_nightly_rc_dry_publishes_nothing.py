@@ -38,6 +38,10 @@ VARS = {"CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"}
 # Labels only the nightly-only and signing runners serve: their admission hook takes protected refs alone, so an
 # rc-dry/** job routed there is refused at runner-preflight (run 48602701934, 2026-12-10).
 NIGHTLY_ONLY = re.compile(r"glaeda-nightly-only|mac-nightly|trusted-next-signing|CI_NIGHTLY_ONLY_RUNNER")
+# An rc/<name> branch is admin-only, and the nightly-only admission takes an rc/* push or dispatch of that ref's own
+# nightly.yml (cmux-ci scripts/glaeda-nightly-only-admit, rc_nightly_push), so #84044 keeps rc/* control jobs there.
+# A signing runner still refuses it and a dry run has nothing to sign, so no job of an rc/<name> dry lane may route to one.
+SIGNING_ONLY = re.compile(r"trusted-next-signing")
 SIGNING_STEP = re.compile(r"notari[sz]|staple|developer id|signing (identity|certificate)|import .*certificate", re.I)
 HARNESS = r"""
 const path = require('path');
@@ -356,6 +360,8 @@ def analyse(ref: str = REF, rc_dry: str = "", variants: str = "auto"):
 class RcDryRunPublishesNothing(unittest.TestCase):
     REF = REF
     RC_DRY = ""
+    # The labels whose admission refuses this ref: every nightly-only label for rc-dry/** and an rc_dry input.
+    REFUSING_LABELS = NIGHTLY_ONLY
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -416,10 +422,10 @@ class RcDryRunPublishesNothing(unittest.TestCase):
             if not NIGHTLY_ONLY.search(text):
                 continue  # names no nightly-only label and reads no variable that does
             value = Evaluator(self.lookup_for(name)).evaluate(strip_expr(runs_on)) if isinstance(runs_on, str) else U
-            if not isinstance(value, str) or NIGHTLY_ONLY.search(value):
+            if not isinstance(value, str) or self.REFUSING_LABELS.search(value):
                 bad.append(f"{name}: {value!r}")
-        self.assertEqual(bad, [], "on rc-dry/** these jobs can land on a nightly-only runner, whose admission refuses "
-                                  "the ref; lead their runs-on with the RC_DRY_POOL clause")
+        self.assertEqual(bad, [], f"on {self.REF} these jobs can land on a runner whose admission refuses the ref "
+                                  "(or on an unknown one); lead their runs-on with the RC_DRY_POOL clause")
 
     def test_no_signing_step_runs(self) -> None:
         running = []
@@ -474,12 +480,14 @@ class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
     """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
     nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""
     REF = "refs/heads/rc/tui-reuse-x86-64-only"
+    REFUSING_LABELS = SIGNING_ONLY
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
     """A non-semver rc/v* lane is still a dry test lane, not a publishing RC branch."""
     REF = "refs/heads/rc/vtest"
+    REFUSING_LABELS = SIGNING_ONLY
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

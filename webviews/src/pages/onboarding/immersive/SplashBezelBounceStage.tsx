@@ -252,8 +252,8 @@ function computeSplashLayout(
 
   const logoX = vw / 2;
   const targetIconX = logoX;
-  const targetIconY = win.y - 124;
-  const logoTop = targetIconY + 40;
+  const targetIconY = win.y - 107;
+  const logoTop = targetIconY + 33;
   const ctaTop = Math.min(vh - safe.bottom - 76, win.y + win.height + 28);
 
   return {
@@ -287,7 +287,7 @@ const CHEV_LIFT_AT = BREAK_STARTED_AT + 640; // 4120
 const VESSEL_IN_AT = BREAK_STARTED_AT + 740; // 4220
 const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 800; // 4280 (as `text-break.wav` dominoes settle cleanly)
 const SIDEBAR_OPEN_DUR = 380; // 4280 -> 4660
-const ARRIVE_AT = BREAK_STARTED_AT + 1140; // 4620 (logo `::` lands in 54x54 vessel)
+const ARRIVE_AT = BREAK_STARTED_AT + 1140; // 4620 (logo `::` lands in 42x42 vessel)
 const SLICE_START_AT = ARRIVE_AT + 30; // 4650 (cleanly after 952ms `text-break.wav` finishes)
 const SLICE_DUR = 360;
 const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 5010
@@ -479,7 +479,7 @@ export function SplashBezelBounceStage({
     const chevCenterX0 = padLeft + 7.5 * charW;
     const chevCenterY = bannerTopY + 3 * lineH;
     const chevRawH = 6 * lineH + fontSize * 0.62;
-    const chevLandScale = 32.2 / chevRawH;
+    const chevLandScale = 25.0 / chevRawH;
     const headY = bannerTopY + 8.3 * lineH;
 
     const particles: GlyphParticle[] = [];
@@ -830,7 +830,7 @@ export function SplashBezelBounceStage({
         introTabGroup.style.opacity = (1 - Math.min(1, expandU * 1.15)).toFixed(3);
       }
 
-      // 1. 54x54 icon vessel + diagonal specular reveal (above the real window)
+      // 1. 42x42 icon vessel + diagonal specular reveal (above the real window)
       const vessel = iconVesselRef.current;
       const img = iconImgRef.current;
       if (vessel) {
@@ -997,7 +997,7 @@ export function SplashBezelBounceStage({
       }
 
       const sl = sliceStateAt(t);
-      const iconSize = 54;
+      const iconSize = 42;
       const iconLeft = tx - iconSize / 2;
       const iconTop = ty - iconSize / 2;
 
@@ -1058,7 +1058,7 @@ export function SplashBezelBounceStage({
 
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 12.5);
+        ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 10);
         ctx.clip();
 
         const grad = ctx.createLinearGradient(cutTopX - 7, iconTop, cutTopX + 4, iconTop);
@@ -1676,7 +1676,7 @@ export function SplashBezelBounceStage({
           cmux
         </h1>
         <p ref={taglineRef} className="imm-bb-logo-tagline">
-          {tr(strings, "onboarding.imm.splash.tagline", "One workspace for your AI agents.")}
+          {tr(strings, "onboarding.imm.splash.tagline", "Code, browse, and run agents side by side")}
         </p>
       </div>
 

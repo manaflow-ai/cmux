@@ -57,8 +57,16 @@ final class OnboardingService {
     var classicFolderDefaults: UserDefaults? { get { classicProjectFolders.defaults } set { classicProjectFolders.defaults = newValue } }
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
-    private var importSettingFollow: Task<Void, Never>?
-    private var cookieBannerFollow: Task<Void, Never>?
+    private var importSettingFollow: Task<Void, Never>?; private var cookieBannerFollow: Task<Void, Never>?
+    // Made on first use, not a `lazy var`: the Linux Swift 6.3.3 compile (warm DEV slots, the Linux build pool) rejects the
+    // lazy initializer ("default argument cannot be both main actor-isolated and actor-isolated").
+    private var madeCookieSyncGate: OnboardingCookieSyncGate?
+    var cookieSyncGate: OnboardingCookieSyncGate {
+        if let gate = madeCookieSyncGate { return gate }
+        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+        madeCookieSyncGate = gate
+        return gate
+    }
 
     /// How `workspace.importClassic` reaches a classic SSH workspace's host:
     /// the daemon for that destination. Nil connects through `SSHService`
@@ -222,7 +230,7 @@ final class OnboardingService {
     }
 
     func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
-        services.featureFlags.refreshInBackground()
+        cookieSyncGate.setHeldForImmersive(true); services.featureFlags.refreshInBackground()
         if let existing = immersiveController, existing.isPresented {
             existing.state.isSignedInToCmux = services.cloud.isSignedIn
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
@@ -276,7 +284,7 @@ final class OnboardingService {
 
     func immersiveOnboardingDidFinish(completed: Bool) {
         FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
-        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        cookieSyncGate.setHeldForImmersive(false); immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
         let cleanupSpace = immersiveDedicatedSpaceID
         immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
         immersiveController = nil; immersiveHost = nil

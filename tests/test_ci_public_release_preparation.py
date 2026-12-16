@@ -225,7 +225,7 @@ class TagRoute(unittest.TestCase):
 
     def test_every_mac_root_requires_an_explicit_build_result(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        for name in ("generate-ios-screenshots", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
+        for name in ("generate-ios-screenshots", "resolve-release-ghostty-cli-helper", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
             self.assertIn("pick-sign-runner", jobs[name]["needs"])
             self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs[name]["if"])
         self.assertEqual(jobs["pick-sign-runner"]["permissions"], {"actions": "read", "contents": "read"})
@@ -440,7 +440,8 @@ class TagPreparedReuseBridge(unittest.TestCase):
             self.assertEqual(parsed["route"], "partial")
 
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        self.assertIn("--reuse-bridge", jobs["pick-sign-runner"]["steps"][1]["run"])
+        tag_route = next(s for s in jobs["pick-sign-runner"]["steps"] if s.get("id") == "tag-route")
+        self.assertIn("--reuse-bridge", tag_route["run"])
         self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
 
@@ -458,8 +459,13 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertEqual(guard_env.get("REUSE_MODE"), "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertEqual(guard_env.get("PREPARED_PLAN"), "${{ needs.pick-sign-runner.outputs.prepared_plan }}")
         self.assertIn("plan.missing_variants.includes(variant)", guard_step["with"]["script"])
-        self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        resolve_step = next(s for s in jobs["resolve-variants"]["steps"] if s.get("id") == "resolve")
+        self.assertEqual(resolve_step["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":

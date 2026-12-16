@@ -245,6 +245,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 15
         with:
           ref: ${{ inputs.sha || '' }}
           # A pull request needs the merge and its two parents (the base is HEAD^1, which the base replay
@@ -317,6 +318,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 15
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
