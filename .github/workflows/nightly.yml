@@ -174,7 +174,6 @@ on:
           - app-token
 
 concurrency:
-  # Why: docs/ci/nightly-workflow-notes.md#note-19
   # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
   group: nightly-build-${{ github.ref_name == 'main' && 'nightly-shared' || github.ref_name }}-${{ inputs.verify_xcode_27_2 && github.run_id || inputs.rc_dry == 'intel' && format('rc-dry-{0}', github.run_id) || github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_ONE_JOB || 'on') != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || format('run-{0}', github.run_id)) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-run-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && format('nightly-next-promote-{0}', github.run_id) || github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && 'cache-seed-scheduled' || inputs.seed_only && 'cache-seed-manual' || github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && format('nightly-measure-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.nightly_next_continue_only && format('continue-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && (inputs.notary_test_without_password_import || inputs.notary_test_without_browser_data_import || inputs.notary_probe_production_identity || (inputs.notary_test_import_part || 'none') != 'none') && format('notary-test-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'fast' || 'full') }}
   cancel-in-progress: false
@@ -866,7 +865,7 @@ jobs:
     permissions: *publish-perms
     needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && (github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || 'mac-std') || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 30 }}
     env:
       NIGHTLY_FAST_BUILD: &same-nightly-fast-build-34 ${{ needs.decide.outputs.fast_build }}
@@ -1380,7 +1379,7 @@ jobs:
       cmux_tui_key: ${{ steps.install_client.outputs.key }}
       browser_data_proven: ${{ steps.browser-data-proof.outcome == 'success' && 'true' || '' }}
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && (github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || 'mac-std') || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     timeout-minutes: ${{ 150 }}
     env:
@@ -2237,7 +2236,7 @@ jobs:
   build-nightly-remote-daemon:
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-build-runner]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && needs.decide.outputs.build_only != 'true'"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && (github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || 'mac-std') || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     permissions:
       contents: read
     timeout-minutes: 20
@@ -2618,32 +2617,7 @@ jobs:
         timeout-minutes: 10
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
-        run: |
-          set -euo pipefail
-          d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
-          t="$d/inputs.tar"
-          for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
-            git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
-          done
-          # Why: docs/ci/nightly-workflow-notes.md#note-56
-          orig="$(git rev-parse HEAD)"
-          trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
-          git checkout --detach "$BUILD_SHA"
-          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            bash scripts/ci/init-submodule.sh ghostty-next
-          fi
-          # Keep the workflow's controls separate even on a resume of an older build.
-          git archive --prefix=.nightly-signing-control/ "$GITHUB_SHA" scripts .github/workflows/nightly.yml | tar -xf - -C "$d"
-          git archive -o "$t" "$BUILD_SHA" LICENSE ':(top,glob)*.entitlements' cmux-tui/build-support/notices scripts \
-            ':(exclude)scripts/verify-app-bundle-licenses.sh' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' \
-            ':(exclude)scripts/gallery-matrix' ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys'
-          # An older build can predate --source-facts: run the current verifier against its pins.
-          cp "$d/.nightly-signing-control/scripts/verify-app-bundle-licenses.sh" scripts/
-          mkdir "$d/.signer"
-          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
-          tar -rf "$t" scripts/verify-app-bundle-licenses.sh -C "$d" .nightly-signing-control .signer/license-source-facts.env
-          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "path=$t" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/nightly-steps/resolve-pack-signing-inputs.sh
       - name: Upload signing inputs
         id: upload-signing-inputs
         if: steps.signing-inputs.outcome == 'success'
@@ -6462,41 +6436,7 @@ jobs:
       - name: Refuse a corrupt runner workspace
         if: inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted'
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          if [ ! -d "$ws/.git" ] || ! git -C "$ws" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
-            if [ -d "$ws/.git" ]; then
-              echo "::warning title=runner workspace reset::incomplete .git without HEAD commit in ${ws}; clearing so warm checkout clones fresh"
-              find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
-            else
-              echo "runner workspace: no checkout yet (the warm checkout below fetches it)"
-            fi
-            exit 0
-          fi
-          why=""
-          if ! git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null; then why="HEAD's tree is not readable (objects missing)"
-          elif [ ! -f "$ws/.git/index" ] && ! { git -C "$ws" read-tree HEAD && git -C "$ws" checkout-index -a -f; }; then
-            why="no .git/index, and HEAD's tree could not be written back"
-          elif git -C "$ws" cat-file -e HEAD:scripts/ci 2>/dev/null && [ ! -d "$ws/scripts/ci" ]; then
-            why="HEAD has scripts/ci and the working tree does not"
-          fi
-          if [ -n "$why" ]; then
-            # Why: 2026-12-12-nightly-next-one.md
-            if git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null \
-                && git -C "$ws" -c core.hooksPath=/dev/null reset -q --hard HEAD 2>/dev/null \
-                && [ -f "$ws/.git/index" ] && { ! git -C "$ws" cat-file -e HEAD:scripts/ci 2>/dev/null || [ -d "$ws/scripts/ci" ]; }; then
-              echo "::warning title=runner workspace recovered::recovered corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) via git reset --hard HEAD"
-              exit 0
-            fi
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
-            if [ ! -e "$ws/.git" ]; then
-              echo "::warning title=runner workspace reset::cleared corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) so warm checkout clones fresh"
-              exit 0
-            fi
-            echo "::error title=runner workspace corrupt::runner workspace corrupt on ${RUNNER_NAME%%-*} (${RUNNER_NAME}): ${why} in ${ws} (recovery failed); the next nightly-next pick skips this host"
-            exit 1
-          fi
-          echo "runner workspace: whole (HEAD $(git -C "$ws" rev-parse --short HEAD), index present, scripts/ci present)"
+        run: bash scripts/ci/nightly-steps/refuse-corrupt-runner-workspace.sh
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -6627,7 +6567,7 @@ jobs:
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
           PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app can supply the stripped arm64 helper and verified license trees. Other builds keep the usual lookup and build.
+      # Prebuilt apps supply helper and license trees; other builds use normal lookup.
       - name: Install Zig
         if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
