@@ -632,6 +632,7 @@ dependencies = [
  "cmux-build-space",
  "cmux-egress",
  "cmux-message-preview",
+ "cmux-mobile-api",
  "cmux-mobile-link",
  "cmux-rd-core",
  "cmux-rd-engine",

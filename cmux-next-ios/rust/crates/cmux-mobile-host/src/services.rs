@@ -135,6 +135,7 @@ pub async fn serve(
         "daemon" => daemon(&config, &peer, machine, &args, &sender, receiver).await,
         "chief" => chief(&config, &peer, machine, &args, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, machine, &args, &sender, receiver).await,
+        "api" => api(&config, &args, &sender).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
         // A phone reads any file the Mac app can, unless the person turned Let iPhones Browse
@@ -251,7 +252,7 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `daemon-deflate-stream-v1`: a `daemon` channel opened with `compression: "deflate-stream"`
 /// gets its lines as one deflate stream (cmux-mobile-link `stream_deflate.rs`). A phone asks
 /// only a host that lists it, so it never has to tell a frame from a line of an older host.
-pub const CAPABILITIES: [&str; 8] = [
+pub const CAPABILITIES: [&str; 9] = [
     "removal-v1",
     "file-preview-v1",
     "localhost-forward-v1",
@@ -259,6 +260,7 @@ pub const CAPABILITIES: [&str; 8] = [
     "cloud-acpmux-v1",
     "needs-you-v1",
     "appearance-v1",
+    crate::api::CAPABILITY,
     DAEMON_DEFLATE_STREAM,
 ];
 /// In [`CAPABILITIES`]: the host frames a `daemon` channel that asks as one deflate stream.
@@ -308,6 +310,13 @@ async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), R
         // `browser-stream-v1`: it streams browser tabs (`browser`).
         "capabilities": capabilities(config),
     });
+    let _ = sender.send(Bytes::from(reply.to_string())).await;
+    Ok(())
+}
+
+async fn api(config: &ServiceConfig, args: &Value, sender: &ChannelSender) -> Result<(), Refusal> {
+    let reply = crate::api::answer(args, &capabilities(config))
+        .map_err(|(code, reason)| Refusal::new(code, reason))?;
     let _ = sender.send(Bytes::from(reply.to_string())).await;
     Ok(())
 }
@@ -2563,6 +2572,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                crate::api::CAPABILITY,
                 DAEMON_DEFLATE_STREAM
             ]
         );
@@ -2580,6 +2590,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                crate::api::CAPABILITY,
                 DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
