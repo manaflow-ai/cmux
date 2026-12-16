@@ -460,6 +460,8 @@ exclude = [
     "vendor/crossterm",
     "vendor/smoltcp",
     "crates/cmux-rd-host",
+    # App FFI workspace member, linked by the phone FFI crate as a path dependency.
+    "crates/cmux-rd-ffi",
     "crates/cmux-codecs",
     "crates/acpmux-hot/guest",
     # Its own workspace and lockfile (a standalone reference plugin); cmux-tui
@@ -512,6 +514,16 @@ cmux-tailnet-front = { path = "crates/cmux-tailnet-front" }
 ghostty-vt-sys = { path = "crates/ghostty-vt-sys" }
 ghostty-vt = { path = "crates/ghostty-vt" }
 cmux-tui-core = { path = "crates/cmux-tui-core" }
+cmux-transport = { path = "crates/cmux-transport" }
+cmux-rd-proto = { path = "crates/cmux-rd-proto", features = ["serde"] }
+cmux-rd-core = { path = "crates/cmux-rd-core" }
+cmux-rd-engine = { path = "crates/cmux-rd-engine" }
+cmux-rd-ffi = { path = "crates/cmux-rd-ffi" }
+cmux-terminal-prediction = { path = "crates/cmux-terminal-prediction" }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+webrtc = "0.17"
 cmux-git = { path = "crates/cmux-git" }
 cmux-git-cache = { path = "crates/cmux-git-cache" }
 cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
@@ -633,6 +645,7 @@ cmux-netwatch = { path = "crates/cmux-netwatch" }
 cmux-fault = { path = "crates/cmux-fault" }
 cmux-composer-send = { path = "crates/cmux-composer-send" }
 cmux-mobile-last-place = { path = "crates/cmux-mobile-last-place" }
+cmux-mobile-link = { path = "../cmux-next-ios/rust/crates/cmux-mobile-link" }
 cmux-duress = { path = "crates/cmux-duress" }
 cmux-remote = { path = "crates/cmux-remote", default-features = false, features = ["wireguard-transport"] }
 cmux-wg = { path = "crates/cmux-wg" }
