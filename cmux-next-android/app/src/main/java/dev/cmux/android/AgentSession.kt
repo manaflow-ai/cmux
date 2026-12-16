@@ -6,6 +6,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -26,6 +28,8 @@ internal class AgentSession(
 ) {
     val controls = AgentControls(live, mac, scope)
     private var history by mutableStateOf<AgentHistory?>(null)
+    var promptImages by mutableStateOf<AgentPromptImages?>(null)
+        private set
     var trust by mutableStateOf<AgentFolderTrust?>(null)
         private set
     private var acceptedFolder: AgentFolderTrust? = null
@@ -85,11 +89,15 @@ internal class AgentSession(
 
     suspend fun follow() {
         val target = sessionId ?: return
+        val team = live.teamId.value
+        val subscription = currentCoroutineContext().job
+        promptImages = null
         loading = rows.isEmpty()
         if (loading) restoreRecent(target)
         followLiveChannel(
             allowed = { mac == live.macId.value },
             onUnavailable = {
+                promptImages = null
                 online = false
                 elevation = null
                 loading = false
@@ -106,6 +114,13 @@ internal class AgentSession(
                         model = detail.optJSONObject("models")?.text("currentModelId").orEmpty(),
                         mode = detail.optJSONObject("modes")?.text("currentModeId").orEmpty(),
                     )
+                }
+                if (history !== attached && team != null) {
+                    // Bind both reads and cache hits to this attach, never the selected tab's next session.
+                    promptImages = AgentPromptImages(target, mac, current = { row ->
+                        subscription.isActive && online && history === attached && sessionId == target &&
+                            live.macId.value == mac && live.teamId.value == team && rows.any { it === row }
+                    }, request = live::agentRequest)
                 }
                 history = attached
                 through = attached.through

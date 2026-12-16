@@ -259,13 +259,30 @@ private fun JSONObject.backgroundTurn(turn: String, prompt: String, provenance: 
     return BackgroundTurn(AgentRow("prompt:$prompt", AgentRowKind.NOTICE, line, promptId = prompt, turnId = turn), failed)
 }
 
-private data class Incoming(val sender: String, val body: String)
+private data class Incoming(
+    val sender: String,
+    val body: String,
+    val parts: List<Pair<String, String>> = emptyList(),
+)
+
+private val chiefID = Regex("agent_[A-Za-z0-9_-]{1,58}")
+private val relayHeader = Regex("""\[message ([a-zA-Z0-9_-]{4,64}) from (.+) \(an agent, not Leo\), relayed by .+""")
+
+// Only strip a complete broker envelope on records attributed to other agents.
+private fun String.withoutRelay(): String {
+    if (!startsWith("[message ")) return this
+    val first = substringBefore('\n')
+    val match = relayHeader.matchEntire(first) ?: return this
+    val end = "[end of message ${match.groupValues[1]}]"
+    if (match.groupValues[2].isBlank() || !first.endsWith("; its text ends at \"$end\"]") || !endsWith("\n$end")) return this
+    return substringAfter('\n').removeSuffix(end).trim()
+}
 
 private fun List<Incoming>.combined(): Incoming {
     if (size == 1) return single()
     val names = map { it.sender }.distinct()
     val heading = names.take(3).joinToString(", ") + if (names.size > 3) " +" + (names.size - 3) else ""
-    return Incoming(heading, joinToString("\n\n") { it.sender + ": " + it.body })
+    return Incoming(heading, joinToString("\n\n") { it.sender + ": " + it.body }, map { it.sender to it.body })
 }
 
 private val digestHeader = Regex("""\[agent message \d+ of \d+] from (.+)""")
@@ -274,7 +291,10 @@ private val digestHeader = Regex("""\[agent message \d+ of \d+] from (.+)""")
 private fun JSONObject.incoming(body: String): Incoming? {
     val from = text("from")
     val name = text("fromName") ?: from
-    val words = body.trim()
+    val words = when (text("kind")) {
+        "agent_message", "session_message", "subsession_message", "task_result", "lane_report" -> body.trim().withoutRelay()
+        else -> body.trim()
+    }
     return when (text("kind")) {
         "person_message", "auto_resume" -> null
         "unverified" -> Incoming("Unverified sender", words)
@@ -323,9 +343,9 @@ private fun JSONObject.incoming(body: String): Incoming? {
                 } else if (author != null) part.appendLine(line)
             }
             if (author != null) parts.add(Incoming(author, part.toString().trim()))
-            if (parts.isNotEmpty()) parts.combined()
+            if (parts.isNotEmpty()) parts.map { it.copy(body = it.body.withoutRelay()) }.combined()
             else optJSONArray("messages").objectsForAgent().mapNotNull { it.text("from")?.let { sender -> Incoming(sender, "") } }
-                .takeIf { it.isNotEmpty() }?.combined()?.copy(body = words)
+                .takeIf { it.isNotEmpty() }?.combined()?.copy(body = words, parts = emptyList())
         }
         else -> if (from != null && (from.startsWith("acp:") || from == "fromAgent")) Incoming(name ?: from, words) else null
     }
@@ -434,11 +454,15 @@ internal class AgentRecords {
                     it.text("kind") == "file" || it.text("type") == "resource_link"
                 }
                 val files = parts.mapNotNull { it.agentFile() }
-                val images = msg.optJSONArray("images").objectsForAgent().mapNotNull { it.text("name") }
                 byId[id] = AgentRow(
                     id, AgentRowKind.PROMPT, incoming?.body ?: words, sender = incoming?.sender,
-                    promptId = prompt, attachments = images + files.map { it.substringAfterLast('/') },
-                    attachmentPaths = files, turnId = turn,
+                    promptId = prompt, attachments = files.map { it.substringAfterLast('/') },
+                    recordedImages = msg.recordedPromptImages(),
+                    attachmentPaths = files, turnId = turn, sentAt = at,
+                    incomingParts = incoming?.parts.orEmpty(),
+                    chief = incoming != null && provenance != null && provenance.text("from") != null &&
+                        provenance.text("kind") in setOf("agent_message", "session_message") &&
+                        chiefID.matches(provenance.text("fromChief").orEmpty()),
                 )
             }
             "turn_started" -> {

@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +50,7 @@ internal fun AgentMessage(
     answer: (Map<String, AgentAnswer>) -> Unit,
     open: (String) -> Unit = {},
     preview: (String) -> Unit = {},
+    promptImages: AgentPromptImages? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val dark = palette.background.luminance() < .5f
@@ -60,18 +63,20 @@ internal fun AgentMessage(
         onClickLabel = "Message actions", onClick = { act(AgentAction.MORE) },
     )
     val sender = row.sender?.takeIf { it.isNotBlank() }
+    val chiefTag = row.chief && sender != null && !chiefWord.containsMatchIn(sender)
     val from = if (sender == null) Modifier else Modifier.semantics {
-        contentDescription = "From $sender: ${row.text}"
+        val name = if (chiefTag) "Chief $sender" else sender
+        contentDescription = "From $name: ${row.text}"
     }
     Column(Modifier.fillMaxWidth().then(from).testTag("agent.row.${row.id}")) {
-        if (sender != null) {
-            val tone = remember(sender) {
-                val hash = sender.fold(2166136261u) { value, ch -> (value xor ch.code.toUInt()) * 16777619u }
-                listOf(Color(0xff3fb950), Color(0xffa371f7), Color(0xffd29922), Color(0xff39c5cf), Color(0xffdb61a2))[(hash % 5u).toInt()]
-            }
-            Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(10.dp).background(tone, CircleShape))
-                Text(sender, Modifier.padding(start = 6.dp), color = muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (sender != null && row.chief) {
+            Row(Modifier.align(Alignment.End).padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(15.dp), tint = Color(0xff0a84ff))
+                Text(sender, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                if (chiefTag) SenderChip("Chief")
+                SentTime(row.sentAt)
             }
         }
         if (bookmarked) Icon(Icons.Outlined.Bookmark, "Bookmarked", Modifier.size(17.dp), tint = palette.primary)
@@ -81,7 +86,11 @@ internal fun AgentMessage(
                 maxLines = 2, overflow = TextOverflow.Ellipsis, color = muted, fontSize = 14.sp,
             )
         }
-        if (row.attachments.isNotEmpty()) {
+        if (row.recordedImages.isNotEmpty()) RecordedPhotoStrip(row, promptImages)
+        val image = row.promptImage
+        if (image != null && row.attachments.size == 1) {
+            AgentToolImages(listOf(image), expanded = false, promptName = row.attachments.single())
+        } else if (row.attachments.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -98,15 +107,28 @@ internal fun AgentMessage(
             }
         }
         when (row.kind) {
-            AgentRowKind.PROMPT -> AgentSelection(Modifier.align(if (sender == null) Alignment.End else Alignment.Start)) {
-                val bubble = if (dark) Color(0xff29292b) else Color(0xffededee)
-                Text(
-                    row.text,
-                    Modifier.padding(start = if (sender == null) 20.dp else 0.dp).clip(RoundedCornerShape(21.dp))
-                        .background(if (query.isNotEmpty() && row.text.contains(query, true)) palette.primary.copy(.25f) else bubble)
-                        .then(more).padding(horizontal = 16.dp, vertical = 10.dp),
-                    fontSize = 17.sp, lineHeight = 22.sp,
-                )
+            AgentRowKind.PROMPT -> when {
+                sender != null && row.chief -> AgentSelection(Modifier.align(Alignment.End).fillMaxWidth(.88f)) {
+                    Text(
+                        agentInline(row.text, query, Color.White.copy(alpha = .12f)),
+                        Modifier.clip(RoundedCornerShape(20.dp))
+                            .background(if (dark) Color(0xff0a84ff) else Color(0xff007aff))
+                            .then(more).padding(horizontal = 16.dp, vertical = 11.dp),
+                        color = Color.White, fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = 0.sp,
+                    )
+                }
+                sender != null -> IncomingCard(row, sender, query, more, open, preview)
+                row.text.isBlank() && row.recordedImages.isNotEmpty() -> Unit
+                else -> AgentSelection(Modifier.align(Alignment.End)) {
+                    val bubble = if (dark) Color(0xff29292b) else Color(0xffededee)
+                    Text(
+                        row.text,
+                        Modifier.padding(start = 20.dp).clip(RoundedCornerShape(21.dp))
+                            .background(if (query.isNotEmpty() && row.text.contains(query, true)) palette.primary.copy(.25f) else bubble)
+                            .then(more).padding(horizontal = 16.dp, vertical = 10.dp),
+                        fontSize = 17.sp, lineHeight = 22.sp,
+                    )
+                }
             }
             AgentRowKind.RESPONSE -> AgentMarkdown(row.text, Modifier.fillMaxWidth().then(more), query, open, preview)
             AgentRowKind.QUESTION -> {
@@ -269,39 +291,135 @@ internal fun AgentMessage(
     }
 }
 
-/** Compressed tool images are already size-limited by AgentRecords. Bound decoded pixels too. */
-private fun decodeAgentImage(image: AgentToolImage): android.graphics.Bitmap? {
-    val bytes = try { Base64.decode(image.data, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return null }
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    if (options.outMimeType != image.mimeType || options.outWidth !in 1..32768 || options.outHeight !in 1..32768) return null
-    options.inJustDecodeBounds = false
-    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 1536) {
-        options.inSampleSize = 2 * options.inSampleSize.coerceAtLeast(1)
-    }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+private val chiefWord = Regex("""(?i)(?<![\p{L}\p{N}])chief(?![\p{L}\p{N}])""")
+
+@Composable
+private fun SentTime(at: Long?) {
+    if (at == null) return
+    val format = android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+    Text(format.format(java.util.Date(at)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(.46f))
 }
 
 @Composable
-private fun AgentToolImages(images: List<AgentToolImage>, expanded: Boolean) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun SenderChip(label: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Text(label, Modifier.background(ink.copy(.08f), CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
+        fontSize = 11.sp, lineHeight = 14.sp, color = ink.copy(.65f))
+}
+
+@Composable
+private fun SenderDot(name: String) {
+    val tone = remember(name) {
+        val hash = name.fold(2166136261u) { value, ch -> (value xor ch.code.toUInt()) * 16777619u }
+        listOf(Color(0xff3fb950), Color(0xffa371f7), Color(0xffd29922), Color(0xff39c5cf), Color(0xffdb61a2))[(hash % 5u).toInt()]
+    }
+    Spacer(Modifier.size(10.dp).background(tone, CircleShape))
+}
+
+@Composable
+private fun IncomingCard(
+    row: AgentRow, sender: String, query: String, more: Modifier,
+    open: (String) -> Unit, preview: (String) -> Unit,
+) {
+    val parts = row.incomingParts
+    var expanded by rememberSaveable(row.id) { mutableStateOf(intArrayOf()) }
+    val all = parts.indices.all { it in expanded }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = ink.copy(.6f)
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().background(ink.copy(.065f), shape)
+        .border(.5.dp, ink.copy(.18f), shape).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        val toggle = if (parts.isEmpty()) more else Modifier.clickable(
+            onClickLabel = if (all) "Close every message" else "Open every message",
+        ) { expanded = if (all) intArrayOf() else IntArray(parts.size) { it } }
+        Row(Modifier.fillMaxWidth().then(toggle), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (parts.isEmpty()) SenderDot(sender) else Icon(Icons.Outlined.Forum, null, Modifier.size(16.dp), tint = muted)
+            Text(if (parts.isEmpty()) sender else "${parts.size} messages", Modifier.weight(1f, fill = false),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sender != "Unverified sender") SenderChip("agent")
+            Spacer(Modifier.weight(1f))
+            SentTime(row.sentAt)
+            if (parts.isNotEmpty()) Icon(if (all) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                null, Modifier.size(16.dp), tint = muted)
+        }
+        Spacer(Modifier.height(8.dp))
+        if (parts.isEmpty()) AgentMarkdown(row.text, Modifier.fillMaxWidth().then(more), query, open, preview)
+        parts.forEachIndexed { index, (name, body) ->
+            val visible = index in expanded
+            if (index > 0) HorizontalDivider(color = ink.copy(.15f))
+            Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (visible) "Close message" else "Open message") {
+                expanded = if (visible) expanded.filterNot { it == index }.toIntArray() else expanded + index
+            }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SenderDot(name)
+                Text(name, Modifier.widthIn(max = 150.dp), fontSize = 13.sp, lineHeight = 17.sp,
+                    maxLines = 1, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+                if (visible) Spacer(Modifier.weight(1f)) else {
+                    val line = remember(body) { body.substringBefore('\n').filterNot { it in "*_`" } }
+                    Text(line, Modifier.weight(1f), color = muted, fontSize = 13.sp, lineHeight = 17.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(if (visible) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+                    null, Modifier.size(16.dp), tint = muted)
+            }
+            if (visible) AgentMarkdown(body, Modifier.fillMaxWidth().then(more).padding(bottom = 8.dp), query, open, preview)
+        }
+    }
+}
+
+/** Compressed tool images are already size-limited by AgentRecords. Bound decoded pixels too. */
+private fun decodeAgentImage(image: AgentToolImage): android.graphics.Bitmap? {
+    val bytes = try { Base64.decode(image.data, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return null }
+    return decodeAgentBitmap(bytes, image.mimeType, 1536)
+}
+
+internal fun decodeAgentBitmap(bytes: ByteArray, mime: String, side: Int): android.graphics.Bitmap? {
+    if (side !in 1..1536) return null
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val actual = options.outMimeType ?: return null
+    if (actual != mime && !(actual == "image/heif" && mime == "image/heic")) return null
+    if (options.outWidth !in 1..32768 || options.outHeight !in 1..32768) return null
+    if (options.outWidth.toLong() * options.outHeight > 64L * 1024 * 1024) return null
+    options.inJustDecodeBounds = false
+    while (maxOf(options.outWidth, options.outHeight) > side * options.inSampleSize.coerceAtLeast(1)) {
+        options.inSampleSize = 2 * options.inSampleSize.coerceAtLeast(1)
+    }
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    if (bitmap.width !in 1..side || bitmap.height !in 1..side || bitmap.allocationByteCount > side * side * 8) {
+        bitmap.recycle()
+        return null
+    }
+    return bitmap
+}
+
+@Composable
+private fun AgentToolImages(images: List<AgentToolImage>, expanded: Boolean, promptName: String? = null) {
+    val tool = promptName == null
+    val frame = if (tool) Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)
+        else Modifier.padding(bottom = 6.dp)
+    Row(Modifier.fillMaxWidth().then(frame),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, if (tool) Alignment.Start else Alignment.End)) {
         images.take(if (expanded) images.size else 1).forEachIndexed { index, image ->
             key(image) {
                 val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, image) {
                     value = withContext(Dispatchers.Default) { decodeAgentImage(image)?.asImageBitmap() }
                 }
                 var full by remember { mutableStateOf(false) }
-                val label = "Tool image ${index + 1}"
+                val label = promptName ?: "Tool image ${index + 1}"
+                val size = if (tool) Modifier.size(96.dp) else Modifier.size(200.dp, 150.dp)
+                if (bitmap == null && !tool) Spacer(size)
                 bitmap?.let { picture ->
-                    Image(picture, label, Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)).clickable { full = true })
+                    Image(picture, label, size.clip(RoundedCornerShape(12.dp)).clickable { full = true },
+                        contentScale = if (tool) ContentScale.Fit else ContentScale.Crop)
                     if (full) Dialog(onDismissRequest = { full = false },
                         properties = DialogProperties(usePlatformDefaultWidth = false)) {
                         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-                            Image(picture, "Expanded tool image", Modifier.fillMaxSize())
+                            Image(picture, if (tool) "Expanded tool image" else label, Modifier.fillMaxSize())
                             IconButton(onClick = { full = false }, modifier = Modifier.align(Alignment.TopEnd)
                                 .background(Color.Black.copy(.6f), CircleShape)) {
-                                Icon(Icons.Outlined.Close, "Close tool image", tint = Color.White)
+                                Icon(Icons.Outlined.Close, if (tool) "Close tool image" else "Close image", tint = Color.White)
                             }
                         }
                     }

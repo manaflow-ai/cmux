@@ -25,10 +25,12 @@ import uniffi.cmux_mobile_link_ffi.ConnectOptions
 import uniffi.cmux_mobile_link_ffi.DialCancel
 import uniffi.cmux_mobile_link_ffi.LinkHandle
 import uniffi.cmux_mobile_link_ffi.LinkReport
+import uniffi.cmux_mobile_link_ffi.TailnetFailure
 import uniffi.cmux_mobile_link_ffi.Transport
 import uniffi.cmux_mobile_link_ffi.connectCancellable
 import uniffi.cmux_mobile_link_ffi.setCellularPath
 import uniffi.cmux_mobile_link_ffi.setKeepaliveAlignment
+import uniffi.cmux_mobile_link_ffi.tailnetFailure
 
 /** Android lifecycle and Kotlin resource ownership around the same link used by FFIMacLink. */
 internal object LinkTransport {
@@ -120,7 +122,7 @@ internal object LinkTransport {
         )
         val dial = DialCancel()
         return try {
-            safeLinkCall {
+            safeLinkCall(tailnet = kind == Transport.TAILNET) {
                 MacLink(
                     connectCancellable(baseUrl, token, teamId, deviceId, macDeviceId, kind, options, null, dial),
                 )
@@ -203,7 +205,7 @@ internal class MacChannel(private val handle: ChannelHandle) {
 }
 
 /** Reasons and transport errors can contain raw peer responses. Only present known categories. */
-internal class LinkFailure(code: String) : IOException(
+internal class LinkFailure(code: String, val tailnet: TailnetFailure? = null) : IOException(
     when (code) {
         "unauthorized" -> "Sign in again to connect."
         "unpaired" -> "Pair with this Mac again."
@@ -211,12 +213,21 @@ internal class LinkFailure(code: String) : IOException(
         "unknown_service" -> "Update cmux on the Mac to use this feature."
         "timeout" -> "The Mac took too long to reply."
         "closed" -> "The Mac disconnected."
-        else -> "Couldn’t connect to the Mac."
+        else -> when (tailnet) {
+            TailnetFailure.PHONE_OFF -> "Connect this device to Tailscale and try again."
+            TailnetFailure.MAC_OFF -> "Connect the Mac to Tailscale and try again."
+            TailnetFailure.UNREACHABLE -> "The Mac is unreachable over Tailscale."
+            TailnetFailure.NO_ANSWER -> "The Mac didn’t answer over Tailscale."
+            TailnetFailure.SERVICE_TOO_OLD -> "Update cmux on the Mac to connect over Tailscale."
+            null -> "Couldn’t connect to the Mac."
+        }
     },
 ) {
     val unauthorized = code == "unauthorized"
     val unpaired = code == "unpaired"
     val unknownService = code == "unknown_service"
+
+    fun allowsFallback(optedIn: Boolean) = optedIn && tailnet != null && !unauthorized && !unpaired
     val cloudDesktopCode: String? = when (code) {
         "asleep", "forbidden", "no_surface_host", "unknown_service", "bad_request", "unavailable" -> code
         else -> null
@@ -227,14 +238,26 @@ internal class LinkFailure(code: String) : IOException(
     }
 }
 
-private inline fun <T> safeLinkCall(block: () -> T): T = try {
+// Match FFIMacLink. Only the Rust classifier can identify a missing Tailscale
+// path. Never retain raw peer text or reinterpret an arbitrary dial failure.
+internal fun CmuxMobileException.linkFailure(tailnet: Boolean): LinkFailure {
+    val code = when (this) {
+        is CmuxMobileException.Refused -> this.code
+        is CmuxMobileException.Timeout -> "timeout"
+        is CmuxMobileException.Closed -> "closed"
+        else -> "transport"
+    }
+    val problem = if (!tailnet) null else when (this) {
+        is CmuxMobileException.Refused -> tailnetFailure(detail)
+        is CmuxMobileException.Signaling -> tailnetFailure(detail)
+        is CmuxMobileException.Transport -> tailnetFailure(detail)
+        else -> null
+    }
+    return LinkFailure(code, problem)
+}
+
+private inline fun <T> safeLinkCall(tailnet: Boolean = false, block: () -> T): T = try {
     block()
-} catch (failure: CmuxMobileException.Refused) {
-    throw LinkFailure(failure.code)
-} catch (_: CmuxMobileException.Timeout) {
-    throw LinkFailure("timeout")
-} catch (_: CmuxMobileException.Closed) {
-    throw LinkFailure("closed")
-} catch (_: CmuxMobileException) {
-    throw LinkFailure("transport")
+} catch (failure: CmuxMobileException) {
+    throw failure.linkFailure(tailnet)
 }

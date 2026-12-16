@@ -155,8 +155,8 @@ class MainActivity : ComponentActivity() {
                 preferences.getString("developer.demo", "chief")
             } else null
             val previous = scene
-            scene = demoScene(BuildConfig.DEBUG, input.getStringExtra("screen") ?: selectedDemo)
-                ?.takeIf { it in demoRoutes }
+            val requested = if (input.hasExtra("screen")) input.getStringExtra("screen").orEmpty() else selectedDemo
+            scene = demoEntry(BuildConfig.DEBUG, requested) { it in demoRoutes }
             setIntent(input)
             if (previous != scene) inputs.link = null
             look = if (scene != null) input.getStringExtra("appearance") else null

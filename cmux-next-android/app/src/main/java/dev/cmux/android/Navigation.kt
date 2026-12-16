@@ -31,6 +31,13 @@ internal fun isOnboarding(route: String) = route.substringBefore('-') in setOf(
 internal fun demoScene(debug: Boolean, scene: String?): String? =
     scene?.takeIf { debug && it.matches(Regex("[a-z][a-z0-9-]{0,65}")) }
 
+// An unknown debug fixture must not fall through to the account restore path.
+// Keep registration lazy because release packages have no scene catalog.
+internal fun demoEntry(debug: Boolean, requested: String?, registered: (String) -> Boolean): String? {
+    if (!debug || requested == null) return null
+    return demoScene(debug, requested)?.takeIf(registered) ?: "welcome"
+}
+
 /** The vault decides who owns restored state. Saved routes alone grant no access. */
 internal fun verifiedLaunchRoute(
     session: LaunchSession?,

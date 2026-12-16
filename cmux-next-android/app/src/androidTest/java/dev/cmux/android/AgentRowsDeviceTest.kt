@@ -73,8 +73,11 @@ class AgentRowsDeviceTest {
     @Test fun senderOccursOnceAndCopyGlyphReturnsToRest() {
         for (appearance in listOf("dark", "light")) {
             launch("agent-incoming", appearance) {
+                val chief = AgentExamples.rows("agent-incoming").single { it.chief }
+                val description = "From Chief: ${chief.text}"
+                transcript.performScrollToNode(hasContentDescription(description))
                 ui.onAllNodesWithText("Chief", useUnmergedTree = true).assertCountEquals(1)
-                ui.onNodeWithContentDescription("From Chief: Please check the report.").assertIsDisplayed()
+                ui.onNodeWithContentDescription(description).assertIsDisplayed()
             }
             launch("agent-scroll", appearance) {
                 val glyph = ui.onNodeWithContentDescription("Copy code", useUnmergedTree = true)
@@ -94,6 +97,50 @@ class AgentRowsDeviceTest {
                 }
             }
         }
+    }
+
+    @Test fun recordedPhotosOpenAndSwipeWithoutReadingFilenamesAsPaths() = launch("agent-scroll") { scenario ->
+        val image = requireNotNull(AgentExamples.rows("agent-incoming").last().promptImage)
+        val bytes = java.util.Base64.getDecoder().decode(image.data)
+        val digest = PairProof.hex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        val pictures = List(4) { index -> AgentRecordedImage(index, digest, "Picture $index") }
+        val prompt = AgentRow(
+            "prompt:test", AgentRowKind.PROMPT, "See attached", recordedImages = pictures,
+            attachments = listOf("notes.txt"), attachmentPaths = listOf("/work/notes.txt"),
+        )
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val files = java.util.concurrent.atomic.AtomicInteger()
+        val loader = AgentPromptImages("chat", "mac", { it === prompt }) { _, _, _ ->
+            reads.incrementAndGet()
+            org.json.JSONObject().put("mimeType", image.mimeType).put("data", image.data)
+        }
+        scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        AgentMessage(prompt, "", false, null, act = {
+                            if (it == AgentAction.ATTACHMENT) files.incrementAndGet()
+                        }, answer = {}, promptImages = loader)
+                    }
+                }
+            }
+        }
+        fun awaitPhoto(tag: String) {
+            ui.waitUntil(8_000) { ui.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        awaitPhoto("agent.photo.2.288")
+        ui.onNodeWithText("+1").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Image, Picture 2, 1 more").performClick()
+        awaitPhoto("agent.photo.2.1536")
+        ui.onNodeWithTag("agent.photo.pages").performTouchInput { swipeLeft() }
+        awaitPhoto("agent.photo.3.1536")
+        ui.onNodeWithText("4 / 4").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close image").performClick()
+        ui.onNodeWithText("notes.txt").performClick()
+        assertEquals(1, files.get())
+        assertEquals(1, reads.get())
+        assertNull(decodeAgentBitmap(bytes, "image/jpeg", 600))
+        assertNull(decodeAgentBitmap(bytes, "image/png", 0))
     }
 
     @Test fun pressingToolDisclosureDoesNotWashTheRow() = launch("agent-tools", "light") {
@@ -180,9 +227,11 @@ class AgentRowsDeviceTest {
     }
 
     @Test fun longPressSelectsInPlaceWithCopyLookupAndShare() = launch("agent-incoming") {
-        val line = ui.onNodeWithText("Please check the report.", useUnmergedTree = true)
+        val text = "Please rebase #36125 on feat-cmux-next and post the exact-head build."
+        transcript.performScrollToNode(hasText(text))
+        val line = ui.onNodeWithText(text, useUnmergedTree = true)
         val bounds = line.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        line.performTouchInput { longClick(Offset(width * .06f, centerY)) }
+        line.performTouchInput { longClick(Offset(width * .16f, centerY)) }
         ui.onNodeWithTag("agent.selection.copy").assertIsDisplayed()
         ui.onNodeWithTag("agent.selection.lookup").assertIsDisplayed()
         ui.onNodeWithTag("agent.selection.share").assertIsDisplayed()

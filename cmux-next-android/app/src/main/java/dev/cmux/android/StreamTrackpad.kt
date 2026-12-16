@@ -39,6 +39,8 @@ internal interface StreamTrackpadABI : Library {
         quantizer: Pointer, travel: StreamDelta, pixels: Byte, scale: Double, dx: Pointer, dy: Pointer,
     ): Int
     fun cmux_screen_maximum_zoom(fit: Double): Double
+    fun cmux_screen_same_zoom(a: Double, b: Double): Byte
+    fun cmux_screen_demand_long_edge(frame: StreamFrameSize, zoom: Double, displayScale: Double): Long
     fun cmux_screen_page_target(page: Long, count: Long, velocity: Double, moved: Double, width: Double): Long
     fun cmux_screen_trackpad_new(): Pointer?
     fun cmux_screen_trackpad_free(handle: Pointer)
@@ -66,6 +68,7 @@ internal fun Modifier.streamTrackpad(
     move: (delta: Offset, pressed: Boolean) -> Unit,
     transform: (pan: Offset, zoom: Float) -> Unit,
     secondary: () -> Unit = {},
+    zoomEnded: () -> Unit = {},
 ) = pointerInput(owner) {
     val api = trackpadABI
     val curve = api.cmux_screen_acceleration_default()
@@ -95,6 +98,7 @@ internal fun Modifier.streamTrackpad(
         awaitPointerEventScope {
             var touches = 0
             var multi = false
+            var zooming = false
             var twoFingerTap = false
             var start = 0L
             var travel = 0f
@@ -126,9 +130,11 @@ internal fun Modifier.streamTrackpad(
                         if (active > 2 || event.changes.any { it.isConsumed }) twoFingerTap = false
                         if (!multi) applyActions(api.cmux_screen_trackpad_cancel(handle, actions, count))
                         multi = true
-                        if (active > 1 && travel > viewConfiguration.touchSlop) {
+                        if (active > 1 && travel > viewConfiguration.touchSlop && event.changes.none { it.isConsumed }) {
                             twoFingerTap = false
-                            transform(event.calculatePan() / density, event.calculateZoom())
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) zooming = true
+                            transform(event.calculatePan() / density, zoom)
                         }
                     }
                     multi -> if (active == 0 && twoFingerTap && finger.uptimeMillis - start < 350) secondary()
@@ -141,6 +147,10 @@ internal fun Modifier.streamTrackpad(
                         applyActions(api.cmux_screen_trackpad_touch_moved(handle, delta.x.toDouble(),
                             delta.y.toDouble(), seconds, actions, count))
                     }
+                }
+                if (zooming && active < 2) {
+                    zooming = false
+                    if (event.changes.none { it.isConsumed }) zoomEnded()
                 }
                 if (active == 0) multi = false
                 touches = active

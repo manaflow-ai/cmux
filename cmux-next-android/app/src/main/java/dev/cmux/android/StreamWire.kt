@@ -15,9 +15,14 @@ internal data class StreamRect(val width: Int, val height: Int) {
         return dx.coerceIn(0f, 1f) to dy.coerceIn(0f, 1f)
     }
 
-    fun screen(density: Float): JSONObject = JSONObject()
-        .put("css_width", (width / density).roundToInt().coerceAtLeast(64))
-        .put("css_height", (height / density).roundToInt().coerceAtLeast(64))
+    fun cssSize(density: Float) = StreamRect(
+        (width / density).roundToInt().coerceAtLeast(64),
+        (height / density).roundToInt().coerceAtLeast(64),
+    )
+
+    fun screen(density: Float): JSONObject = with(cssSize(density)) {
+        JSONObject().put("css_width", width).put("css_height", height)
+    }
         .put("scale", density.coerceIn(1f, 2f).toDouble())
         .put("refresh_hz", 60)
         .put("color_space", "srgb")
@@ -86,10 +91,10 @@ internal object StreamWire {
         .put("button", 0).put("buttons", if (kind == "up") 0 else 1)
         .put("click_count", 1).put("modifiers", 0).put("pointer_type", "mouse")
 
-    fun wheel(x: Float, y: Float, dx: Float, dy: Float, phase: String) = event("wheel")
+    fun wheel(x: Float, y: Float, dx: Float, dy: Float, phase: String, momentum: String = "none") = event("wheel")
         .put("x", x.toDouble()).put("y", y.toDouble())
         .put("dx", dx.toDouble()).put("dy", dy.toDouble())
-        .put("phase", phase).put("momentum_phase", "none")
+        .put("phase", phase).put("momentum_phase", momentum)
         .put("precise", true).put("modifiers", 0)
 
     fun pinch(phase: String, scale: Float, x: Float, y: Float) = event("pinch")

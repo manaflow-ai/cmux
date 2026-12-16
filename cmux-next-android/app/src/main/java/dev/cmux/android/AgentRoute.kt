@@ -647,6 +647,7 @@ private fun AgentConversation(
                                 AgentMessage(
                                     row, query, bookmarked(row), row.replyingTo?.let { byId[it]?.text },
                                     act = { act(byId[row.id] ?: row, it) },
+                                    promptImages = if (LocalWorkspaceTabVisible.current) remote?.promptImages else null,
                                     open = open,
                                     preview = { path ->
                                         if (demo && path == "transport-report.html") open("diff-report")

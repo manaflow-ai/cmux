@@ -150,9 +150,38 @@ class TerminalDeviceTest {
             prediction.sent(" ".toByteArray(), now)
             prediction.sent("-".toByteArray(), now + 1_000uL)
             val layout = requireNotNull(prediction.layout(now + 1_000uL, 2, 58))
+            assertEquals(6, prediction.status(now + 1_000uL).toInt())
             assertEquals(" -", layout.glyphs.map { it.character.toInt().toChar() }.joinToString(""))
         } finally {
             prediction.close()
+        }
+    }
+
+    @Test fun predictionHoldsAnEraseUntilFrameOrExpiry() {
+        for (present in listOf(true, false)) {
+            val prediction = TerminalPrediction(true, true)
+            try {
+                prediction.seedAlternateScreen(false)
+                var now = 0uL
+                for (key in listOf("l", "s")) {
+                    prediction.sent(key.toByteArray(), now)
+                    now += 150_000uL
+                    prediction.output(key.toByteArray(), now)
+                    prediction.presentedFrame(now)
+                }
+                prediction.sent("s".toByteArray(), now)
+                prediction.output("s".toByteArray(), now + 70_000uL)
+                prediction.sent(byteArrayOf(0x7f), now + 71_000uL)
+                now += 141_000uL
+                prediction.output("\b\u001b[K".toByteArray(), now)
+                assertTrue(prediction.holdsLayout())
+                val expiry = requireNotNull(prediction.nextExpiryUs())
+                assertTrue(expiry > now)
+                if (present) prediction.presentedFrame(now) else prediction.tick(expiry + 1uL)
+                assertFalse(prediction.holdsLayout())
+            } finally {
+                prediction.close()
+            }
         }
     }
 }

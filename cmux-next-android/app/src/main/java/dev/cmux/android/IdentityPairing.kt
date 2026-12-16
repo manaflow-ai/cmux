@@ -220,10 +220,8 @@ private suspend fun IdentityService.connectOnce(macId: String, job: Job, onWaiti
     // A failed challenge or refused pairing must never trigger another attempt.
     suspend fun connectWith(token: String): MacLink = try {
         dial(transport, token)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (!options.fallback || (e is LinkFailure && (e.unauthorized || e.unpaired))) throw e
+    } catch (failure: LinkFailure) {
+        if (!failure.allowsFallback(options.fallback)) throw failure
         dial("wireguard", token)
     }
     val link = try {

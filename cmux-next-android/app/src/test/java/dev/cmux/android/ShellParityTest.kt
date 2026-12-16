@@ -52,6 +52,15 @@ class ShellParityTest {
         assertFalse(teamDrawerOpens(.95f, -301f))
     }
 
+    @Test fun unregisteredDemoRequestsCannotRestoreALiveSession() {
+        assertNull(demoEntry(false, "terminal") { error("Release has no demo catalog") })
+        assertNull(demoEntry(true, null) { error("No fixture requested") })
+        assertEquals("terminal", demoEntry(true, "terminal") { it == "terminal" })
+        assertEquals("welcome", demoEntry(true, "terminal-not-registered") { false })
+        assertEquals("welcome", demoEntry(true, "bad:request") { error("Invalid route") })
+        assertEquals("welcome", demoEntry(true, "") { error("Empty route") })
+    }
+
     @Test fun debugRoutesCannotBypassAuthInReleaseOrCarryPayloads() {
         assertNull(demoScene(false, "workspaces"))
         assertNull(demoScene(true, null))

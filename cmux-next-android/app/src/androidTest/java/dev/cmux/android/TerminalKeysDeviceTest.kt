@@ -2,23 +2,26 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -60,35 +63,22 @@ class TerminalKeysDeviceTest {
         }
     }
 
-    private fun assertLayout(scenario: ActivityScenario<MainActivity>) {
-        val grid = grid().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-        val keys = compose.onNode(row).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-        val field = composer().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-        assertTrue(grid.bottom <= keys.top + 1f)
-        assertTrue(keys.bottom <= field.top + 1f)
-        scenario.onActivity {
-            val decor = it.window.decorView
-            val ime = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-            assertTrue(field.bottom <= decor.height - ime + 1)
-        }
-    }
-
     @Test fun keyRowStaysBetweenGridAndComposer() = launch { scenario ->
-        assertLayout(scenario)
+        compose.assertTerminalLayout(scenario, keyboard = false)
         composer().performClick().performTextInput("hold this draft")
-        compose.waitForIdle()
-        assertLayout(scenario)
+        compose.assertTerminalLayout(scenario, keyboard = true)
         button("Keyboard").performClick()
+        compose.assertTerminalLayout(scenario, keyboard = false)
         composer().assertTextContains("hold this draft")
-        assertLayout(scenario)
     }
 
     @Test fun keyboardTogglePreservesField() = launch { scenario ->
         composer().performClick().performTextInput("preserved")
-        repeat(4) {
+        compose.assertTerminalLayout(scenario, keyboard = true)
+        repeat(4) { index ->
             button("Keyboard").performClick()
+            compose.assertTerminalLayout(scenario, keyboard = index % 2 == 1)
             composer().assertTextContains("preserved")
-            assertLayout(scenario)
         }
     }
 
@@ -159,31 +149,44 @@ class TerminalKeysDeviceTest {
 
     /** Only reads state from this test's in-app, isolated demo terminal. */
     private fun awaitFrame(scenario: ActivityScenario<MainActivity>, condition: String) {
-        val result = AtomicReference(false)
-        compose.waitUntil(15_000) {
-            val frame = CountDownLatch(1)
-            scenario.onActivity { activity ->
-                val web = activity.window.decorView.descendants().filterIsInstance<WebView>().first { it.isShown }
-                web.evaluateJavascript(condition) { encoded ->
-                    result.set(encoded == "true")
-                    frame.countDown()
+        val probe = """
+            (() => {
+                if (typeof g === "undefined" || !g || !t) return null;
+                return {ok: !!($condition), alt, cursorX, cursorY, cols, rows, painted: snapshot.length,
+                    keyboard: typeof terminalPress, bridge: typeof Phone.keys};
+            })()
+        """.trimIndent()
+        var last: JSONObject? = null
+        try {
+            compose.waitUntil(30_000) {
+                val result = CompletableFuture<String?>()
+                scenario.onActivity { activity ->
+                    val web = activity.window.decorView.descendants().filterIsInstance<WebView>().first { it.isShown }
+                    web.evaluateJavascript(probe) { result.complete(it) }
                 }
+                val json = result.get(5, TimeUnit.SECONDS)?.takeIf { it.startsWith("{") } ?: return@waitUntil false
+                val frame = JSONObject(json)
+                last = frame
+                frame.getBoolean("ok")
             }
-            frame.await(1, TimeUnit.SECONDS) && result.get()
+        } catch (failure: Throwable) {
+            throw AssertionError("Vim expected $condition, last render state $last", failure)
         }
     }
 
     @Test fun joystickAndTypingUseGhostty() = launch("terminal-vim") { scenario ->
         awaitFrame(scenario, "alt && cursorY === 0")
-        button("Cursor joystick").performTouchInput {
-            down(center)
-            moveBy(Offset(0f, height.toFloat()))
-            up()
+        awaitCommit(scenario)
+        button("Cursor joystick").assertIsDisplayed().assertIsEnabled().performTouchInput {
+            // Cross the 8 dp dead zone inside the 28 dp cap across several motion
+            // events. Release before the 400 ms repeat delay to send exactly one key.
+            swipe(center, center + Offset(0f, height * .45f), 160)
         }
         awaitFrame(scenario, "alt && cursorY === 1")
         grid().performTouchInput { swipe(center, center - Offset(0f, height / 5f), 220) }
         awaitFrame(scenario, "alt && cursorY > 1")
         button("Keyboard").performClick()
+        compose.assertTerminalLayout(scenario, keyboard = true)
         scenario.onActivity { activity ->
             val target = activity.window.decorView.descendants().filterIsInstance<TerminalInputView>().single()
             assertTrue(target.hasFocus())
@@ -195,4 +198,48 @@ class TerminalKeysDeviceTest {
         }
         awaitFrame(scenario, "alt && lines().some(s=>s.includes('confirmed')) && !lines().some(s=>s.includes('marked'))")
     }
+}
+
+private data class TerminalWindow(val height: Int, val inset: Int, val visible: Boolean)
+
+private fun ActivityScenario<MainActivity>.terminalWindow(): TerminalWindow? {
+    var result: TerminalWindow? = null
+    onActivity { activity ->
+        val decor = activity.window.decorView
+        val insets = ViewCompat.getRootWindowInsets(decor) ?: return@onActivity
+        val ime = WindowInsetsCompat.Type.ime()
+        result = TerminalWindow(decor.height, insets.getInsets(ime).bottom, insets.isVisible(ime))
+    }
+    return result
+}
+
+private data class TerminalLayout(val window: TerminalWindow, val grid: Rect, val keys: Rect, val field: Rect)
+
+// Compose idleness does not imply that the system IME or its insets animation has settled.
+// Sample both sides of the geometry read and wait for a stable endpoint before testing overlap.
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeTestRule.assertTerminalLayout(scenario: ActivityScenario<MainActivity>, keyboard: Boolean) {
+    fun bounds(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+    var last: TerminalLayout? = null
+    var since = 0L
+    try {
+        awaitCommit(scenario)
+        waitUntil(30_000) {
+            val before = scenario.terminalWindow() ?: return@waitUntil false
+            val layout = TerminalLayout(before, bounds("terminal-grid"), bounds("terminal-keybar"), bounds("terminal-message"))
+            val ready = before.visible == keyboard && (before.inset > 0) == keyboard && before == scenario.terminalWindow()
+            val now = SystemClock.elapsedRealtime()
+            if (!ready || last != layout) since = now
+            last = layout
+            ready && now - since >= 350
+        }
+    } catch (failure: Throwable) {
+        throw AssertionError("Terminal keyboard=$keyboard did not settle, last geometry $last", failure)
+    }
+    for (tag in listOf("terminal-grid", "terminal-keybar", "terminal-message")) onNodeWithTag(tag).assertIsDisplayed()
+    val (window, grid, keys, field) = checkNotNull(last)
+    assertTrue("Terminal dock clipped $last", grid.height > 0f && keys.height > 0f && field.height > 0f)
+    assertTrue("Grid overlaps keys $last", grid.bottom <= keys.top + 1f)
+    assertTrue("Keys overlap composer $last", keys.bottom <= field.top + 1f)
+    assertTrue("Composer overlaps keyboard $last", field.bottom <= window.height - window.inset + 1)
 }

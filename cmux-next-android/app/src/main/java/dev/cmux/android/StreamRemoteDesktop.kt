@@ -6,6 +6,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,7 +73,8 @@ internal fun RemoteDesktop(
     val bar = Color(0xFF202020)
     BackHandler(onBack = close)
     LaunchedEffect(input, quality) { input.quality(quality) }
-    LaunchedEffect(input, size) { if (size.width > 0 && size.height > 0) input.viewport(maxOf(size.width, size.height), false) }
+    val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val visible = LocalWorkspaceTabVisible.current && lifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(15.dp))
             .background(bar), verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +152,18 @@ internal fun RemoteDesktop(
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val withPad = trackpad && !viewOnly && !keyboard && maxHeight > 240.dp
             val maxPicture = if (withPad) maxHeight * 0.69f else maxHeight
+            val reportDemand by rememberUpdatedState<(Boolean) -> Unit> { pinch ->
+                if (visible) streamDemand(frame, size, fit || withPad, camera.zoom)?.let { input.viewport(it, pinch) }
+            }
+            // ScreenViewController refreshes demand every two seconds and immediately
+            // after a pinch. Read the current zoom each time without restarting the timer.
+            LaunchedEffect(input, camera, size, frame, fit, withPad, visible) {
+                if (!visible || frame.width <= 0 || size.width <= 0) return@LaunchedEffect
+                while (isActive) {
+                    reportDemand(false)
+                    delay(2_000L)
+                }
+            }
             val ratio = if (frame.width > 0 && frame.height > 0) frame.width.toFloat() / frame.height else 1.6f
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = if (withPad) Arrangement.Top else Arrangement.Center) {
@@ -174,16 +189,16 @@ internal fun RemoteDesktop(
                             }, transform = { pan, factor ->
                                 if (factor == 1f) input.scroll(pan, density / (scale * camera.zoom))
                                 else camera.adjust(androidx.compose.ui.unit.IntSize(size.width, size.height), Offset.Zero, factor)
-                            }, secondary = { input.move(input.pointer, 4); input.move(input.pointer, 0) })
+                            }, secondary = { input.move(input.pointer, 4); input.move(input.pointer, 0) },
+                                zoomEnded = { reportDemand(true) })
                         } else {
                             touch.streamTouch(camera, viewOnly, move = { point, held -> input.move(normalized(point), held) },
                                 scroll = { input.scroll(it, density / (scale * camera.zoom)) },
-                                resize = { zoom -> input.viewport((maxOf(size.width, size.height) * zoom).toInt(), true) },
-                                page = { moved ->
+                                resize = { reportDemand(true) },
+                                page = { motion ->
                                     if (input.displays.size > 1) {
-                                        val target = trackpadABI.cmux_screen_page_target(input.selected.toLong(),
-                                            input.displays.size.toLong(), 0.0, moved.toDouble(), size.width.toDouble())
-                                        if (target.toInt() != input.selected) input.display(target.toInt())
+                                        val target = motion.target(input.selected, input.displays.size, size.width)
+                                        if (target != input.selected) input.display(target)
                                     }
                                 })
                         }
@@ -214,11 +229,9 @@ internal fun RemoteDesktop(
                                 if (held) 1 else 0)
                         }, transform = { pan, zoom ->
                             if (zoom == 1f) input.scroll(pan)
-                            else {
-                                camera.adjust(androidx.compose.ui.unit.IntSize(size.width, size.height), Offset.Zero, zoom)
-                                input.viewport((maxOf(size.width, size.height) * camera.zoom).toInt(), true)
-                            }
-                        }, secondary = { input.move(input.pointer, 4); input.move(input.pointer, 0) })) {
+                            else camera.adjust(androidx.compose.ui.unit.IntSize(size.width, size.height), Offset.Zero, zoom)
+                        }, secondary = { input.move(input.pointer, 4); input.move(input.pointer, 0) },
+                            zoomEnded = { reportDemand(true) })) {
                         Icon(Icons.Default.TouchApp, null, tint = Color(0xFFD6D6D6),
                             modifier = Modifier.align(Alignment.Center).size(30.dp))
                     }

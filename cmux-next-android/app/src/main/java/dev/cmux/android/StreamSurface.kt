@@ -1,9 +1,7 @@
 package dev.cmux.android
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -128,6 +125,8 @@ private fun VideoViewer(start: String, tabId: String) {
     var results by remember { mutableStateOf("") }
     var keyboard by remember { mutableStateOf(false) }
     val receiver = remember(macId, generation) { StreamReceiver() }
+    val contextMenu = remember(receiver) { StreamContextMenu() }
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val tab = StreamWire.surface(activeTab?.surface ?: tabId)
     val ready = viewport.width > 0 && viewport.height > 0
     val available = if (simulator) "Simulators aren’t available from this Mac." else "The browser on your Mac isn’t available."
@@ -191,8 +190,10 @@ private fun VideoViewer(start: String, tabId: String) {
                         keyboard = type != "none"
                         password = type == "password"
                     }
-                    "rb.menu.show", "rb.dialog.show", "rb.menu.cancel", "rb.dialog.cancel" ->
-                        prompt = StreamWire.prompt(prompt, json)
+                    "rb.menu.show", "rb.dialog.show", "rb.menu.cancel", "rb.dialog.cancel" -> {
+                        val refusal = contextMenu.reject(json, SystemClock.uptimeMillis())
+                        if (refusal == null) prompt = StreamWire.prompt(prompt, json) else message(refusal)
+                    }
                     "rb.find.result" -> StreamWire.findResult(json, find, query)?.let { results = it }
                     "rb.open_tab" -> launch {
                         val request = (json.opt("request") as? Number)?.toLong() ?: return@launch
@@ -277,68 +278,16 @@ private fun VideoViewer(start: String, tabId: String) {
             }
             val current = picture
             if (current != null && problem == null && stream != null) {
-                Box(Modifier.fillMaxSize().semantics {
+                val surface = Modifier.fillMaxSize().semantics {
                     contentDescription = if (simulator) "Simulator screen" else "Mac browser"
-                }.pointerInput(current, viewport, density, receiver) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val initial = down.position
-                        fun touch(kind: String, x: Float, y: Float) {
-                            val (fx, fy) = viewport.fraction(x, y, current)
-                            input(StreamWire.pointer(kind, fx, fy), kind != "move")
-                        }
-                        if (simulator) touch("down", initial.x, initial.y)
-                        var position = initial
-                        var scrolling = false
-                        var zooming = false
-                        var finish = false
-                        var longPress = false
-                        try {
-                            do {
-                                val event = awaitPointerEvent()
-                                val point = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val delta = point.position - position
-                                position = point.position
-                                if (point.isConsumed) break
-                                if (!point.pressed) {
-                                    finish = true
-                                    longPress = point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                                    break
-                                }
-                                val x = position.x / density
-                                val y = position.y / density
-                                when {
-                                    simulator -> touch("move", position.x, position.y)
-                                    event.changes.size > 1 -> {
-                                        input(StreamWire.pinch(if (zooming) "changed" else "began",
-                                            event.calculateZoom(), x, y), !zooming)
-                                        zooming = true
-                                    }
-                                    !zooming && (scrolling || (position - initial).getDistance() > viewConfiguration.touchSlop) -> {
-                                        input(StreamWire.wheel(x, y, delta.x / density, delta.y / density,
-                                            if (scrolling) "changed" else "began"), !scrolling)
-                                        scrolling = true
-                                    }
-                                }
-                                point.consume()
-                            } while (true)
-                        } finally {
-                            val x = position.x / density
-                            val y = position.y / density
-                            if (simulator) touch("up", position.x, position.y)
-                            if (zooming) input(StreamWire.pinch("ended", 1f, x, y))
-                            if (scrolling) input(StreamWire.wheel(x, y, 0f, 0f, "ended"))
-                        }
-                        if (finish && !simulator && !scrolling && !zooming) {
-                            fun click(kind: String): JSONObject {
-                                val packet = StreamWire.pointer(kind, initial.x / density, initial.y / density)
-                                if (longPress) packet.put("button", 2).put("buttons", if (kind == "down") 2 else 0)
-                                return packet
-                            }
-                            input(click("down"))
-                            input(click("up"))
-                        }
-                    }
+                }
+                val interactive = visible && lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                Box(when {
+                    !interactive -> surface
+                    simulator -> surface.streamSimulatorInput(receiver, viewport, current, ::input)
+                    else -> surface.streamBrowserInput(receiver, viewport, {
+                        contextMenu.request(SystemClock.uptimeMillis())
+                    }, ::input)
                 })
             } else {
                 Column(Modifier.padding(16.dp).background(Color(0xFF1C1C1E), RoundedCornerShape(18.dp))

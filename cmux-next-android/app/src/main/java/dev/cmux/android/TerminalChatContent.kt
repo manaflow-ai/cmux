@@ -242,7 +242,11 @@ internal fun TerminalChatContent(pair: TerminalChatPair, open: (String) -> Unit,
                 if (!find && sample == null) item("terminal-ledger") { TerminalChatNotice(pair, enabled && pair.verified) }
                 items(displayed.asReversed(), key = { "turn-" + it.id }) { row ->
                     Box(Modifier.fillMaxWidth().padding(horizontal = 15.dp)) {
-                        AgentMessage(row, query, marked(row), null, { act(row, it) }, { respond(row, true, it) })
+                        AgentMessage(
+                            row, query, marked(row), null, { act(row, it) }, { respond(row, true, it) },
+                            promptImages = if (enabled && pair.verified && pair.shown && LocalWorkspaceTabVisible.current &&
+                                session != null && session.sessionId == pair.chat) session.promptImages else null,
+                        )
                     }
                 }
                 if (session?.hasEarlier == true) item("older") {

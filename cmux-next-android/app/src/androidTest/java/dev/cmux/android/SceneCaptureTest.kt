@@ -2,11 +2,11 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
-import android.os.Build
 import android.os.FileObserver
 import android.os.SystemClock
 import android.provider.Settings
@@ -17,6 +17,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -65,6 +67,13 @@ class SceneCaptureTest {
         ) { "Unknown route falls back to Chief" }
     }
 
+    // The iOS comparison run explicitly selects its theme and enables Feed.
+    // Use the same demo settings so the selected swatch and tab bar match.
+    private fun SharedPreferences.resetDemoFixture(theme: String) {
+        edit().clear().putString("activeTeam", "demo").putString("tab", "chief")
+            .putString("appearance", theme).putBoolean("feed", true).apply()
+    }
+
     @Test fun captureDemoScenes() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.containsKey("captureId"))
@@ -81,13 +90,7 @@ class SceneCaptureTest {
         val variant = requireNotNull(args.getString("variant"))
         val demoPrefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
         val previousDemo = demoPrefs.all
-        fun resetDemoFixture() {
-            demoPrefs.edit().clear()
-                .putString("activeTeam", "demo")
-                .putString("tab", "chief")
-                .apply()
-        }
-        resetDemoFixture()
+        demoPrefs.resetDemoFixture(theme)
         try {
           fun intent(scene: String) = Intent(app, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -105,7 +108,7 @@ class SceneCaptureTest {
                             scenario.onActivity { activity ->
                                 // Reset on the activity thread so the onNewIntent root
                                 // cannot observe preferences from the preceding scene.
-                                resetDemoFixture()
+                                demoPrefs.resetDemoFixture(theme)
                                 val input = intent(scene)
                                 activity.intent = input
                                 runner.callActivityOnNewIntent(activity, input)
@@ -164,11 +167,7 @@ class SceneCaptureTest {
         check(destination.mkdir())
         val demoPrefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
         val previousDemo = demoPrefs.all
-        fun resetDemoFixture() {
-            demoPrefs.edit().clear().putString("activeTeam", "demo")
-                .putString("tab", "chief").apply()
-        }
-        resetDemoFixture()
+        demoPrefs.resetDemoFixture(theme)
         val intent = Intent(app, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", route).putExtra("appearance", theme)
@@ -388,8 +387,16 @@ class SceneCaptureTest {
         val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-") ||
             scene in setOf("terminal-long", "terminal-vim", "terminal-alt", "terminal-claude",
                 "terminal-claude-stream", "terminal-links", "terminal-streaming")
+        if (requiresTerminal && !afterInteraction) {
+            // Match the terminal device tests. Accessibility text can be a
+            // styled CharSequence or a merged parent with no enabled flag.
+            compose.waitUntil(30_000) {
+                compose.onAllNodes(hasContentDescription("Keyboard") and isEnabled() and
+                    hasAnyAncestor(hasTestTag("terminal-keybar"))).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
         val expectedLabel = if (afterInteraction) null else when (scene) {
-            "agent-incoming" -> "Please check the report."
+            "agent-incoming" -> "Rebasing now"
             "chief" -> "Message Chief"
             "workspaces" -> "2 need you" // The list plan returns asynchronously from shared Rust.
             "settings" -> "Search Settings"
@@ -432,7 +439,6 @@ class SceneCaptureTest {
             val root = automation.rootInActiveWindow
             if (!ready || root == null || root.packageName != app.packageName) return@repeat
             if (expectedLabel != null && !root.hasLabel(expectedLabel)) return@repeat
-            if (requiresTerminal && !root.hasTerminalKeyboard()) return@repeat
             if ((scene == "setup" || scene.startsWith("setup-")) &&
                 !root.hasLabel("Continue") && !root.hasLabel("Skip")) return@repeat
             if (scene == "agent-list-refreshing" && !root.hasUpdatingStatus()) return@repeat
@@ -448,31 +454,9 @@ class SceneCaptureTest {
         error("No visible app frame for $scene ($variant)")
     }
 
-    private fun awaitCommit(scenario: ActivityScenario<MainActivity>) {
-        val commit = CountDownLatch(1)
-        scenario.onActivity { activity ->
-            val view = activity.window.decorView
-            if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
-                view.viewTreeObserver.registerFrameCommitCallback { commit.countDown() }
-                view.invalidate()
-            } else {
-                view.postOnAnimation { view.postOnAnimation { commit.countDown() } }
-            }
-        }
-        check(commit.await(30, TimeUnit.SECONDS)) { "App frame was not submitted" }
-    }
-
     private fun AccessibilityNodeInfo.hasLabel(label: String): Boolean {
         if (isVisibleToUser && (text?.contains(label) == true || contentDescription?.contains(label) == true)) return true
         return (0 until childCount).any { getChild(it)?.hasLabel(label) == true }
-    }
-
-    // Compose provides virtual accessibility nodes. Text search on the host
-    // Android view can skip these, so inspect the visible semantics directly.
-    // On a cold WebView a single frame can still show the transient connecting overlay.
-    private fun AccessibilityNodeInfo.hasTerminalKeyboard(): Boolean {
-        if (isVisibleToUser && isEnabled && contentDescription == "Keyboard") return true
-        return (0 until childCount).any { getChild(it)?.hasTerminalKeyboard() == true }
     }
 
     private fun AccessibilityNodeInfo.hasUpdatingStatus(): Boolean {

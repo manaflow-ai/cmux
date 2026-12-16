@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -37,6 +38,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -365,6 +370,7 @@ internal fun WorkspaceTabGrid(
     onPanes: () -> Unit,
     onCloseMany: ((List<WsTab>) -> Unit)? = null,
     previews: WorkspaceTabPreviews? = null,
+    renderPage: (@Composable (kind: String, tabId: String) -> Unit)? = null,
 ) {
     val prefs = LocalPrefs.current
     val canClose = settingsMenuShown(prefs, "tab.Close")
@@ -387,8 +393,8 @@ internal fun WorkspaceTabGrid(
     val style = pictureStyle()
     val dark = colors.background.luminance() < .5f
     val tint = if (dark) Color.Black.copy(.6f) else Color.White.copy(.72f)
-    val background = if (dark) listOf(Color(0xFF1A1918), Color(0xFF0B0B0D))
-        else listOf(Color(0xFFECDFD3), Color(0xFFD2D3DB))
+    val background = if (dark) listOf(Color(0xFF1C1C1E), Color.Black)
+        else listOf(Color(0xFFF2F2F7), Color(0xFFE5E5EA))
 
     fun dismiss() {
         when {
@@ -436,10 +442,21 @@ internal fun WorkspaceTabGrid(
                 }) { Text(if (chosen.size == tabs.size) "Deselect All" else "Select All") }
             } else {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ChevronLeft, "Back") }
-                Text(
-                    workspace.name, Modifier.weight(1f).padding(horizontal = 8.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                )
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        workspaceGridMacLine(workspace), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag("workspace.grid.subtitle"),
+                    )
+                }
                 IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search Tabs") }
                 Box {
                     IconButton(onClick = { options = true }, modifier = Modifier.background(tint, CircleShape)) {
@@ -519,7 +536,8 @@ internal fun WorkspaceTabGrid(
                         ) {
                             GridCard(
                                 tab = tab, selected = checked, selecting = selecting, aspect = aspect,
-                                preview = previews?.image(tab.id, style), modifier = Modifier.width(cardWidth),
+                                preview = previews?.image(tab.id, style), renderPage = renderPage,
+                                modifier = Modifier.width(cardWidth),
                                 onTap = {
                                     if (selecting) {
                                         selection = ArrayList(if (checked) selection - tab.id else selection + tab.id)
@@ -588,6 +606,11 @@ internal fun WorkspaceTabGrid(
     }
 }
 
+internal fun workspaceGridMacLine(workspace: WsItem): String {
+    val mac = workspace.mac.ifBlank { "Mac" }
+    return "$mac · ${workspace.tabs.size} ${if (workspace.tabs.size == 1) "tab" else "tabs"}"
+}
+
 /** WorkspaceTabCard's top-leading labels. A single-screen Mac supplies no
  * screen label. Keep the group first, regardless of screen order or theme. */
 internal data class TabCardChip(val title: String, val color: Long, val icon: String?, val screen: Boolean) {
@@ -647,12 +670,37 @@ private fun BoxScope.TabCardLabels(tab: WsTab) {
 }
 
 @Composable
+private fun WorkspaceCardPageHost(
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    val pageWidth = LocalConfiguration.current.screenWidthDp.dp
+    Layout(
+        content = { Box(Modifier.fillMaxSize()) { content() } },
+        modifier = modifier.clearAndSetSemantics { },
+    ) { measurables, constraints ->
+        val width = pageWidth.roundToPx().coerceAtLeast(constraints.maxWidth).coerceAtLeast(1)
+        val scale = (constraints.maxWidth.toFloat() / width).coerceAtLeast(.01f)
+        val height = (constraints.maxHeight / scale).roundToInt()
+        val page = measurables.single().measure(Constraints.fixed(width, height))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            page.placeWithLayer(0, 0) {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
+}
+
+@Composable
 private fun GridCard(
     tab: WsTab,
     selected: Boolean,
     selecting: Boolean,
     aspect: Float,
     preview: ImageBitmap?,
+    renderPage: (@Composable (kind: String, tabId: String) -> Unit)?,
     modifier: Modifier,
     onTap: () -> Unit,
     onMenu: () -> Unit,
@@ -784,7 +832,26 @@ private fun GridCard(
                     .then(if (selected) Modifier.border(2.dp, colors.primary, shape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                if (preview == null) {
+                if (preview == null && renderPage != null && tab.kind in setOf("agent", "terminal")) {
+                    // Only local demo transcripts and terminals can be composed for a
+                    // preview. Never load a URL or connect a hidden live session here.
+                    Box(Modifier.fillMaxSize().clip(shape)) {
+                        WorkspaceCardPageHost(Modifier.fillMaxSize().focusProperties { canFocus = false }) {
+                            renderPage(tab.kind, tab.id)
+                        }
+                        // Keep the card's own tap target while making the embedded page a
+                        // true preview. This layer observes hit testing without consuming
+                        // the event, and therefore nested buttons/WebView controls cannot
+                        // act or take focus while the outer card still receives its click.
+                        Spacer(Modifier.matchParentSize().pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do { awaitPointerEvent(PointerEventPass.Initial) }
+                                while (currentEvent.changes.any { it.pressed })
+                            }
+                        })
+                    }
+                } else if (preview == null) {
                     Icon(workspaceTabIcon(tab.kind), null, Modifier.size(36.dp), tint = colors.onSurfaceVariant)
                 } else {
                     Image(

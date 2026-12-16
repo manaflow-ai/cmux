@@ -49,9 +49,12 @@ function init(wasm,size,isLight,family,background) {
     rowHeight=Math.ceil(size*1.31);
     document.body.style.setProperty("--row",rowHeight+"px");
     document.body.style.lineHeight=rowHeight+"px";
-    resize();
     new ResizeObserver(resize).observe(document.documentElement);
     window.addEventListener("resize",resize);
+    resize();
+    // A newly mounted WebView can still be waiting for its first layout.
+    // Measure again on that frame if there is no terminal grid yet.
+    if(!t)requestAnimationFrame(()=>{if(!t)resize()});
   } catch(e){Phone.failed()}
 }
 function zoomBy(amount) {

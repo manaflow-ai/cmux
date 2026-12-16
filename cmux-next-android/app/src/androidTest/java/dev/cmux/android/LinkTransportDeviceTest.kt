@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.cmux_mobile_link_ffi.CmuxMobileException
 import uniffi.cmux_mobile_link_ffi.DialCancel
 import uniffi.cmux_mobile_link_ffi.LinkOpenSide
 import uniffi.cmux_mobile_link_ffi.WorkspacesListException
@@ -64,5 +65,27 @@ class LinkTransportDeviceTest {
         assertTrue(unknown.cloudDesktopCode == null)
         assertFalse(unknown.unauthorized)
         assertFalse(unknown.unknownService)
+    }
+
+    @Test fun tailnetFallbackRequiresOptInAndRustClassifiedUnavailability() {
+        for (detail in listOf("tailscale_off_phone", "tailscale_off_mac", "tailscale_unreachable",
+                "tailscale_no_answer", "unknown payload kind")) {
+            val source = CmuxMobileException.Transport("test-peer: $detail")
+            assertFalse(source.linkFailure(false).allowsFallback(true))
+            val failure = source.linkFailure(true)
+            assertFalse(failure.toString().contains("test-peer"))
+            assertFalse(failure.allowsFallback(false))
+            assertTrue(failure.allowsFallback(true))
+        }
+        assertTrue(CmuxMobileException.Signaling("tailscale_no_answer").linkFailure(true).allowsFallback(true))
+        assertTrue(CmuxMobileException.Refused("unknown_service", "unknown payload kind")
+            .linkFailure(true).allowsFallback(true))
+        for (code in listOf("unpaired", "unauthorized")) {
+            assertFalse(CmuxMobileException.Refused(code, "tailscale_no_answer")
+                .linkFailure(true).allowsFallback(true))
+        }
+        assertFalse(CmuxMobileException.Transport("unclassified").linkFailure(true).allowsFallback(true))
+        assertFalse(CmuxMobileException.Closed("tailscale_no_answer").linkFailure(true).allowsFallback(true))
+        assertFalse(CmuxMobileException.Timeout().linkFailure(true).allowsFallback(true))
     }
 }

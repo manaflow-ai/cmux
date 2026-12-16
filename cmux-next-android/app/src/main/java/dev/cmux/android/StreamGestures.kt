@@ -15,9 +15,20 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntSize
 import com.sun.jna.Memory
 import kotlin.math.abs
+
+internal class StreamPageMotion(private val moved: Float, velocityX: Float, density: Float) {
+    // UIScrollView reports the content offset in points/ms. Android reports the
+    // finger speed in px/s, in the opposite direction. Travel and width stay in px.
+    private val speed = -velocityX.toDouble() / density / 1_000.0
+
+    fun target(current: Int, count: Int, width: Int): Int =
+        trackpadABI.cmux_screen_page_target(current.toLong(), count.toLong(), speed,
+            moved.toDouble(), width.toDouble()).toInt()
+}
 
 internal class StreamCamera {
     var zoom by mutableFloatStateOf(1f)
@@ -71,7 +82,7 @@ internal fun Modifier.streamTouch(
     move: (point: Offset, buttons: Int) -> Unit,
     scroll: (Offset) -> Unit,
     resize: (Float) -> Unit,
-    page: (Float) -> Unit,
+    page: (StreamPageMotion) -> Unit,
 ) = pointerInput(camera, readOnly) {
     val api = trackpadABI
     val snap = api.cmux_screen_click_snap_new() ?: return@pointerInput
@@ -95,6 +106,8 @@ internal fun Modifier.streamTouch(
             val mask = if (currentEvent.buttons.isSecondaryPressed) 4 else 1
             var held = pointer && !readOnly
             var end = first.position
+            val speed = VelocityTracker()
+            speed.addPosition(first.uptimeMillis, first.position)
             var pair: Offset? = null
             var moved = false
             var pinch = false
@@ -114,7 +127,9 @@ internal fun Modifier.streamTouch(
                     }
                     val point = event.changes.firstOrNull { it.id == first.id } ?: break
                     if (point.isConsumed) break
+                    speed.addPosition(point.uptimeMillis, point.position)
                     if (!point.pressed) {
+                        end = point.position
                         complete = true
                         break
                     }
@@ -132,7 +147,6 @@ internal fun Modifier.streamTouch(
                         if (abs(factor - 1f) > 0.008f) pinch = true
                         if (pinch) {
                             camera.adjust(size, event.calculatePan(), factor)
-                            resize(camera.zoom)
                             moved = true
                         } else if (distance > viewConfiguration.touchSlop || moved) {
                             if (readOnly) {
@@ -156,7 +170,9 @@ internal fun Modifier.streamTouch(
             if (complete && !held) {
                 if (!moved && !readOnly) click(pair ?: end, if (pair == null) 1 else 4)
                 if (pinch) resize(camera.zoom)
-                if (moved && pair == null && camera.zoom == 1f) page(first.position.x - end.x)
+                if (moved && pair == null && api.cmux_screen_same_zoom(camera.zoom.toDouble(), 1.0).toInt() != 0) {
+                    page(StreamPageMotion(first.position.x - end.x, speed.calculateVelocity().x, density))
+                }
             }
         }
     } finally {

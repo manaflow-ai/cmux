@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 class TerminalComposerDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    private fun launch(scene: String, appearance: String = "dark", verify: () -> Unit) {
+    private fun launch(scene: String, appearance: String = "dark", verify: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
@@ -39,7 +39,7 @@ class TerminalComposerDeviceTest {
                     compose.onAllNodes(hasContentDescription("Keyboard") and isEnabled() and
                         hasAnyAncestor(hasTestTag("terminal-keybar"))).fetchSemanticsNodes().isNotEmpty()
                 }
-                verify()
+                verify(it)
             }
         } finally { prefs.edit().putString("tab", oldTab).putString("terminalTheme", oldTheme).apply() }
     }
@@ -98,7 +98,9 @@ class TerminalComposerDeviceTest {
         }
     }
 
-    private fun fieldColors(): List<Color> {
+    private fun fieldColors(scenario: ActivityScenario<MainActivity>): List<Color> {
+        compose.waitForIdle()
+        awaitCommit(scenario)
         val bitmap = node("terminal-field").captureToImage().toPixelMap()
         // Read the straight top edge, side and interior well away from the caret,
         // the rounded corners, text and trailing send button.
@@ -114,10 +116,10 @@ class TerminalComposerDeviceTest {
         }
     }
 
-    private fun assertFieldHeights(lines: List<Int>, colored: Boolean) {
+    private fun assertFieldHeights(scenario: ActivityScenario<MainActivity>, lines: List<Int>, colored: Boolean) {
         val message = node("terminal-message")
         message.performTextReplacement("i")
-        val first = fieldColors()
+        val first = fieldColors(scenario)
         if (colored) {
             assertTrue("Colored backing lost its tint", first.last().blue > first.last().red)
             val attach = node("terminal-attach").captureToImage().toPixelMap()
@@ -131,19 +133,19 @@ class TerminalComposerDeviceTest {
             if (count == 1) initial = bounds.height
             if (count >= 3) assertTrue("Field did not grow", bounds.height > initial)
             assertTrue(node("terminal-send").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom <= bounds.bottom + 1f)
-            sameColors(first, fieldColors())
+            sameColors(first, fieldColors(scenario))
         }
     }
 
     @Test fun rimAndFillStaySteadyAsTheFieldGrows() {
         for (theme in listOf("light", "dark")) launch("terminal", theme) {
-            assertFieldHeights((1..16).toList(), colored = false)
+            assertFieldHeights(it, (1..16).toList(), colored = false)
         }
     }
 
     @Test fun coloredDarkThemesKeepTheirTintAtOneThreeNineAndSixteenLines() {
         for (theme in listOf("catppuccin-frappe", "tomorrow-night-blue", "selenized-dark")) {
-            launch("terminal-theme-$theme", "dark") { assertFieldHeights(listOf(1, 3, 9, 16), colored = true) }
+            launch("terminal-theme-$theme", "dark") { assertFieldHeights(it, listOf(1, 3, 9, 16), colored = true) }
         }
     }
 }

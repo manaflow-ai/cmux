@@ -11,6 +11,16 @@ import org.junit.Test
 
 class WorkspaceTabsOverviewTest {
     @Test
+    fun overviewHeaderUsesTheMacNameAndRealTabCount() {
+        val item = WorkspaceDemo.overviewItem(WorkspaceDemo.items.first())
+        assertEquals("Aziz’s Mac Studio · 3 tabs", workspaceGridMacLine(item))
+        assertEquals(listOf("agent", "terminal", "browser"), item.tabs.map { it.kind })
+        assertEquals("Refactor transport layer", item.tabs.first().title)
+        assertEquals("SwiftUI | Apple Developer Documentation", item.tabs.last().title)
+        assertEquals("https://developer.apple.com/documentation/swiftui", item.tabs.last().url)
+    }
+
+    @Test
     fun pinnedRowsPrecedeRegularRowsWithoutChangingTheirRelativeOrder() {
         val input = listOf(
             WsTab("a", "Preview", "browser", pane = "left"),

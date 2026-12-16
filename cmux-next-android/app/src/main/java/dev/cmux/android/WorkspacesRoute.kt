@@ -122,6 +122,7 @@ private fun WorkspaceHome(
             "workspaces-offline", "workspace-error" -> emptyList()
             "workspaces-offline-macs" -> source.rows.map { it.copy(offline = true, waiting = false, unread = false, busy = false) }
             "group" -> WorkspaceDemo.withTabGroup(source.rows)
+            "overview" -> if (demo) source.rows.map(WorkspaceDemo::overviewItem) else source.rows
             "workspace-empty" -> source.rows.mapIndexed { i, row ->
                 if (i == 0) row.copy(tabs = emptyList(), active = null) else row
             }

@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceModelsTest {
+    @Test fun overviewProjectionKeepsTheRealThreeTabFixture() {
+        val item = WorkspaceDemo.overviewItem(WorkspaceDemo.items.first())
+        assertEquals("cmux", item.id)
+        assertEquals(listOf("cmux-agent", "cmux-terminal", "cmux-browser"), item.tabs.map { it.id })
+        assertEquals("SwiftUI | Apple Developer Documentation", item.tabs.last().title)
+        assertEquals(3, item.tabs.size)
+        assertEquals("Refactor transport layer", item.tabs.first().title)
+        assertEquals("Aziz’s Mac Studio", item.mac)
+    }
+
     private val rows = WorkspaceDemo.items
 
     @Test fun directRoutesOpenRequestedKind() {

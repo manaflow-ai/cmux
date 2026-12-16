@@ -77,7 +77,7 @@ internal class AgentRpc(
             }
             var answer: JSONObject? = null
             while (answer == null) {
-                val packet = read()
+                val packet = if (method == "_acpmux/attachment") read(agentPhotoPacketLimit) else read()
                 if (packet.optInt("id", -1) == id && !packet.has("method")) {
                     if (packet.has("error") || !packet.has("result")) {
                         // Error bodies can contain arbitrary Mac output. Do not log or display one.
@@ -96,12 +96,14 @@ internal class AgentRpc(
 
     // No compression was advertised. Messages larger than one frame arrive in full-sized
     // chunks, possibly split inside a UTF-8 character. Decode only a complete JSON value.
-    suspend fun read(): JSONObject {
+    suspend fun read(): JSONObject = read(64 * 1024 * 1024)
+
+    private suspend fun read(maxBytes: Int): JSONObject {
         val bytes = ByteArrayOutputStream()
         while (true) {
             currentCoroutineContext().ensureActive()
             val frame = readFrame() ?: throw IOException("Agent connection closed.")
-            if (frame.isEmpty() || frame.size > 64 * 1024 * 1024 - bytes.size()) {
+            if (frame.isEmpty() || frame.size > maxBytes - bytes.size()) {
                 throw IOException("Invalid agent message size.")
             }
             bytes.write(frame)

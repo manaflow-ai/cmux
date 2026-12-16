@@ -19,6 +19,20 @@ internal object WorkspaceDemo {
         project("tools", "tools", "main", "", "1w", offline = true),
     )
 
+    // The overview fixture uses the same three tabs as the iOS demo. Other
+    // fixtures retain the simulator, sharing and terminal chat for their tests.
+    fun overviewItem(row: WsItem): WsItem {
+        if (row.id != "cmux") return row
+        val tabs = row.tabs.filter { it.kind in setOf("agent", "terminal", "browser") }
+            .map { tab ->
+                if (tab.kind == "browser") tab.copy(
+                    title = "SwiftUI | Apple Developer Documentation",
+                    url = "https://developer.apple.com/documentation/swiftui",
+                ) else tab
+            }
+        return row.copy(mac = "Aziz’s Mac Studio", tabs = tabs, active = tabs.firstOrNull()?.id)
+    }
+
     fun withTabGroup(rows: List<WsItem>): List<WsItem> = rows.map { row ->
         if (row.id != "cmux") row else row.copy(tabs = row.tabs.mapIndexed { i, tab ->
             if (i < 3) tab.copy(group = "Development", groupId = "demo-group", groupColor = "blue",

@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -28,9 +29,20 @@ class OnboardingDeviceTest {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
         }
-        ActivityScenario.launch<MainActivity>(intent).use {
-            compose.waitForIdle()
-            checkScreen()
+        val prefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val team = prefs.getString("activeTeam", null)
+        val tab = prefs.getString("tab", null)
+        val finished = prefs.takeIf { it.contains("setupFinished") }?.getBoolean("setupFinished", false)
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use {
+                compose.waitForIdle()
+                checkScreen()
+            }
+        } finally {
+            // Choosing Personal must not change the team used by later fixtures.
+            val edit = prefs.edit().putString("activeTeam", team).putString("tab", tab)
+            if (finished == null) edit.remove("setupFinished") else edit.putBoolean("setupFinished", finished)
+            edit.apply()
         }
     }
 

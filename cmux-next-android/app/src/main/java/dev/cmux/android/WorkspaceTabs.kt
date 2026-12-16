@@ -406,6 +406,7 @@ private fun WorkspaceTabHost(
                 onMenu = ::menu, onNew = { navigate(TabPage.New) },
                 onBack = ::leave, onPanes = { navigate(TabPage.Panes) },
                 onCloseMany = ::close, previews = previews,
+                renderPage = if (demo) pageContent else null,
             )
             TabPage.Panes -> WorkspacePanePage(
                 workspace, ::select, { close(listOf(it)) }, ::menu,

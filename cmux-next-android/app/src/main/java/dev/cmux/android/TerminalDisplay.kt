@@ -59,6 +59,18 @@ internal class TerminalDisplay(
     private fun predict() {
         val engine = sink ?: return
         val now = clock()
+        // Input can arrive after Rust has read an erase but before the WebView
+        // presents it. Keep the overlay aligned to the visible cells until that
+        // frame arrives or the shared confirmation deadline expires.
+        engine.tick(now)
+        expiration?.cancel()
+        expiration = engine.nextExpiryUs()?.let { expiry ->
+            lifetime.launch {
+                delay(((expiry.toLong() - now.toLong()) / 1000L).coerceAtLeast(1L))
+                predict()
+            }
+        }
+        if (engine.holdsLayout()) return
         val layout = if (columns > 0) engine.layout(now, cursor, columns) else null
         val value = layout?.let {
             JSONObject().put("caret", it.caretOffset ?: -1).put("glyphs", JSONArray().apply {
@@ -70,14 +82,6 @@ internal class TerminalDisplay(
         if (overlay != value) {
             script("predict($value)")
             overlay = value
-        }
-        expiration?.cancel()
-        expiration = engine.nextExpiryUs()?.let { expiry ->
-            lifetime.launch {
-                delay(((expiry.toLong() - now.toLong()) / 1000L).coerceAtLeast(1L))
-                engine.tick(clock())
-                predict()
-            }
         }
     }
 
