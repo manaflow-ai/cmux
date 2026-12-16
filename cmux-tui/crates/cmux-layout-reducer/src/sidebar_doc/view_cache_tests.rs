@@ -277,3 +277,99 @@ fn a_move_rebuilds_the_blocks_it_touches_not_the_sidebar() {
         let _ = take_rows_built();
     }
 }
+
+/// Differential test for the B-tree block index, O(1) section/machine lookup maps, and
+/// tail-delta `LiveIndex` fast path: exercises tail appends/pops, duplicate live keys,
+/// in-place title edits, stand-in section creation/removal, trailing archived blocks, and
+/// multi-item batch reorders while asserting byte-for-byte `rows` and `projection_json` parity.
+#[test]
+fn tail_live_append_pop_duplicates_and_batch_reorders_stay_equal() {
+    let s = sidebar(40, 4, 0, 4);
+    let mut doc = s.doc;
+    let mut live = s.live;
+    doc.record_touched(true);
+    let mut request = ViewRequest { collapsed: Some(vec![]), ..Default::default() };
+    let mut cache = ViewCache::default();
+    let check = |cache: &mut ViewCache, doc: &mut Doc, req: &ViewRequest, label: &str| {
+        let touched = doc.take_touched();
+        cache.refresh(doc, req.clone(), touched);
+        let expected_rows = view(doc, req);
+        assert_eq!(cache.rows(), expected_rows, "{label}: rows");
+        let expected_proj = project(doc, &expected_rows);
+        assert_eq!(cache.projection(doc), expected_proj, "{label}: projection");
+        assert_eq!(
+            cache.projection_json(doc),
+            serde_json::to_string(&expected_proj).expect("json"),
+            "{label}: projection_json"
+        );
+    };
+
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "initial");
+
+    // 1. Tail append a fresh unplaced workspace on an existing machine.
+    live.push(LiveWorkspace {
+        session_id: "mini".into(),
+        workspace_id: "tail_1".into(),
+        title: Some("Tail 1".into()),
+    });
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_append_existing_machine");
+
+    // 2. Tail append on a machine with no section yet (must create stand-in section).
+    live.push(LiveWorkspace {
+        session_id: "remote_standin".into(),
+        workspace_id: "rs_1".into(),
+        title: Some("Standin 1".into()),
+    });
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_append_standin");
+
+    // 3. Tail pop the stand-in machine's only live workspace (must drop stand-in section).
+    live.pop();
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_pop_standin");
+
+    // 4. Tail append a duplicate key (must fall back safely, not corrupt LiveIndex).
+    let dup = live[0].clone();
+    live.push(dup);
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_append_duplicate");
+
+    // 5. Tail pop the duplicate key (original at index 0 must stay live).
+    live.pop();
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_pop_duplicate");
+
+    // 6. Tail pop the unique unplaced workspace.
+    live.pop();
+    request.live = live.clone();
+    check(&mut cache, &mut doc, &request, "tail_pop_unique");
+
+    // 7. Archive trailing blocks so `unplaced_at()` walks archived suffix, then batch-reorder.
+    let all_ids = ids(&doc, false);
+    let mut mint_seq = 0usize;
+    let mut mint = || {
+        mint_seq += 1;
+        format!("tm_{mint_seq}")
+    };
+    let tail_items: Vec<String> = all_ids.iter().rev().take(6).cloned().collect();
+    apply_in_place(&mut doc, &[Op::Archive { items: tail_items }], &mut mint).expect("archive");
+    check(&mut cache, &mut doc, &request, "archive_trailing");
+
+    let batch: Vec<String> = all_ids.iter().step_by(3).take(10).cloned().collect();
+    apply_in_place(
+        &mut doc,
+        &[Op::Move { items: batch, to: Target::end(&s.sections[1]) }],
+        &mut mint,
+    )
+    .expect("batch_move");
+    check(&mut cache, &mut doc, &request, "batch_move");
+
+    // 8. In-place live title edit (same key, changed title -> must take general path).
+    if let Some(first) = live.first_mut() {
+        first.title = Some("Renamed live title".into());
+    }
+    request.live = live;
+    check(&mut cache, &mut doc, &request, "live_title_change");
+}

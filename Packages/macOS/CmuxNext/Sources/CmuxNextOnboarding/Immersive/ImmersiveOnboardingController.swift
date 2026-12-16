@@ -93,7 +93,7 @@ public final class ImmersiveOnboardingController {
     private var helperPanels: ComputerUseHelperPanels?
     private let calculatorDemo = OnboardingCalculatorDemoController()
     let opticalScaler: RealWindowOpticalScaler
-    private var keyMonitor: Any?
+    private var keyMonitor: Any?; private var lastInterceptedKeyTimestamp: TimeInterval?
     private var rightClickMonitor: Any?
     private(set) var isAppActive = true
     private var savedPresentationOptions: NSApplication.PresentationOptions?
@@ -2064,21 +2064,26 @@ public final class ImmersiveOnboardingController {
 
     // MARK: - Keyboard Shortcuts (Gated Checks + Real Shortcut Practice + Dev Iteration)
 
+    public func takesKeyDown(_ event: NSEvent) -> Bool { isPresented && !isLanguageMenuOpen && handoff.stageTakesKeys(event) }
+
+    public func interceptKeyDown(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, takesKeyDown(event) else { return false }
+        if handleKey(event) { lastInterceptedKeyTimestamp = nil; return true }
+        lastInterceptedKeyTimestamp = event.timestamp
+        return false
+    }
+
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            guard let self, self.isPresented, !self.isLanguageMenuOpen, self.handoff.stageTakesKeys(event) else { return event }
+            guard let self, self.takesKeyDown(event) else { return event }
             switch event.type {
-            case .flagsChanged:
-                self.handleFlagsChanged(event)
-                return event
-            case .keyUp:
-                self.handleKeyUp(event)
-                return event
+            case .flagsChanged: self.handleFlagsChanged(event); return event
+            case .keyUp: self.handleKeyUp(event); return event
             case .keyDown:
+                if self.lastInterceptedKeyTimestamp == event.timestamp { self.lastInterceptedKeyTimestamp = nil; return event }
                 return self.handleKey(event) ? nil : event
-            default:
-                return event
+            default: return event
             }
         }
     }
@@ -2121,12 +2126,7 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    private func removeKeyMonitor() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-            self.keyMonitor = nil
-        }
-    }
+    private func removeKeyMonitor() { if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil } }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         if spotlightMaskView?.isNewMessageSpotlightActive == true { spotlightMaskView?.dismissNewMessageSpotlight(animated: true) }
@@ -2243,7 +2243,7 @@ public final class ImmersiveOnboardingController {
 
             if state.tourBeat == .jumpBack && !state.isBeat4WorkspaceRevealed {
                 // Allow ⇧⌘U ("Jump to Latest Unread") to jump straight to `checkout-api`'s notification.
-                if !event.isARepeat, mods == [.command, .shift], (key == "u" || event.keyCode == 32) {
+                if !event.isARepeat, mods == [.command, .shift], (key == "u" || event.characters?.lowercased() == "u" || event.keyCode == 32) {
                     spotlightMaskView?.flashKeystrokeHUD(keys: "⇧ ⌘ U", label: "Jump to Unread")
                     host?.performTourShortcut("jumpToUnread")
                     return true
@@ -2492,7 +2492,7 @@ private final class OnboardingSpotlightMaskView: NSView {
     }
 
     var isNewMessageSpotlightActive: Bool { newMessageSpotlight.isActive }
-    func presentAndWaitNewMessageSpotlight(_ circle: NewMessageSpotlightCircle) async { await newMessageSpotlight.presentAndWait(circle: circle, in: bounds) }
+    func presentAndWaitNewMessageSpotlight(_ circle: NewMessageSpotlightCircle, onBloom: (@MainActor () -> Void)? = nil) async { await newMessageSpotlight.presentAndWait(circle: circle, in: bounds, onBloom: onBloom) }
     func dismissNewMessageSpotlight(animated: Bool) { newMessageSpotlight.dismiss(animated: animated) }
     func performSidebarPlusClick(at target: CGPoint, onMouseDown: @MainActor () -> Void) async { await nativeClickCursor.performClick(at: target, in: bounds, backingScale: window?.backingScaleFactor ?? 2, onMouseDown: onMouseDown) }
     func dismissNativeClickCursor() { nativeClickCursor.dismiss(animated: false) }

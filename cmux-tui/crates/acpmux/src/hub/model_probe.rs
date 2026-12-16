@@ -176,7 +176,9 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -478,56 +480,6 @@ impl Hub {
         }
     }
 
-    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
-    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
-    #[cfg(all(test, acpmux_tests_hub))]
-    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self.probe_state().record(harness, &error);
-        if changed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present. A successful probe also proves that the configured launcher can start, so clear
-    /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
-    /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
-    /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
-    pub(super) async fn clear_probe_error(&self, harness: &str) {
-        self.clear_probe_error_for(harness, None).await;
-    }
-
-    /// `kind`: the probe that answered, whose episode alone ends; None: a chat started.
-    pub(super) async fn clear_probe_error_for(
-        &self,
-        harness: &str,
-        kind: Option<super::probe_retry::ProbeKind>,
-    ) {
-        // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
-        let changed = self.probe_answered(harness, kind);
-        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if changed || launcher_removed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a probe result only while that run is still the latest overlapping run.
-    pub(super) async fn clear_probe_error_for_run(
-        &self,
-        harness: &str,
-        kind: super::probe_retry::ProbeKind,
-        generation: u64,
-    ) {
-        if !self.probe_run_is_current(harness, kind, generation) {
-            return;
-        }
-        let changed = self.probe_answered_for_generation(harness, kind, generation);
-        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if changed || launcher_removed {
-            self.announce_harnesses().await;
-        }
-    }
-
     /// A background probe waits until the model list is first read (`models_catalog`: a picker,
     /// a completion; `catalog_ids`: a chat's start) or `KEPT_LIST_PROBE_DEFER` after startup,
     /// whichever is first, whether its list is kept (on disk from an earlier run, or probed
@@ -652,13 +604,14 @@ impl Hub {
         let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
-        let (binary, auth, owed) = tokio::task::spawn_blocking(move || {
+        let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
-            (binary, auth, efforts::setup_owed_refusal(&family, program.as_deref(), &env))
+            let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
+            (binary, auth, owed, efforts::signed_in_on_file(&family, program.as_deref(), &env))
         })
         .await
-        .unwrap_or((None, None, None));
+        .unwrap_or((None, None, None, None));
         self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
         // Watched above: once its setup writes the file, the next read probes it again.
         if let Some(refusal) = owed {
@@ -695,10 +648,20 @@ impl Hub {
             let res = child
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                .map_err(|e| {
+                    let message = e.to_string();
+                    // Gemini CLI signed out names a key; its own Google sign-in clears it.
+                    anyhow::anyhow!(
+                        efforts::signed_out_refusal(&probed_family, &message, signed_in_on_file)
+                            .unwrap_or(message)
+                    )
+                })?;
             let res = early.into_answer(res);
-            // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
-            if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
+            // oh-my-pi or Hermes with no model provider lists no model at all, Prime Agent only Prime
+            // Inference's default: a sign-in owed.
+            if let Some(refusal) =
+                efforts::no_provider_refusal(&probed_family, &res, signed_in_on_file)
+            {
                 anyhow::bail!(refusal);
             }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
@@ -711,6 +674,8 @@ impl Hub {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
             let (walked, walked_fast) = efforts::collect(&probed_family, walks, &child, &res).await;
+            // Whether this run's answer ended its episode as its list landed.
+            let mut answered = false;
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -723,7 +688,7 @@ impl Hub {
                         )
                     }))
                 .then(|| {
-                    self.remember_models_from_walked(
+                    let report = self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
@@ -731,7 +696,17 @@ impl Hub {
                         walked_fast,
                         Some((binary, auth)),
                         written,
-                    )
+                    );
+                    // The run's refusal ends in the step its list lands, with no await between:
+                    // a reader that saw the list never reads the refusal it answered.
+                    answered = generation.is_some_and(|generation| {
+                        self.probe_answered_for_generation(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    });
+                    report
                 })
             };
             // The answer's modes and option definitions: a new chat's choices before any chat of
@@ -750,6 +725,9 @@ impl Hub {
             if let Some(report) = &remembered {
                 self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
                     .await;
+            }
+            if answered {
+                self.announce_harnesses().await;
             }
             let reported_models = remembered.map_or(0, |report| report.reported);
             let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
@@ -979,10 +957,12 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "model_probe_efforts.rs"]
-mod efforts;
 #[path = "probe_early_options.rs"]
 mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
+#[path = "probe_errors.rs"]
+mod errors;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 

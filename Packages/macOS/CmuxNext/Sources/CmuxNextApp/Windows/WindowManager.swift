@@ -475,14 +475,14 @@ final class WindowManager {
     /// Brings a window forward (not key and no activation under
     /// `CMUX_NEXT_NO_ACTIVATE=1`).
     /// An action run without view-change permission brings nothing forward.
-    func bringToFront(_ controller: WindowController) {
+    func bringToFront(_ controller: WindowController, intent: WindowActivation.Intent = .raise) {
         guard ActionRunScope.viewChangeAllowed() else { return }
         if awaitingContent[controller.state.id] != nil {
             awaitingContent[controller.state.id] = true
             return
         }
         guard ordersWindowsIn, let window = controller.window else { return }
-        WindowActivation.show(window, .raise)
+        WindowActivation.show(window, intent)
     }
 
     func windowWillClose(_ controller: WindowController) {

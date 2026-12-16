@@ -13,6 +13,7 @@ import datetime as dt
 import gzip
 import json
 import os
+import re
 import runpy
 import subprocess
 import tempfile
@@ -152,8 +153,16 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
                     self.assertNotIn(result.returncode, (0, 47), state)
                 if layout == "picker":
-                    # Another ref skips the checkout, so the step is gated exactly as the checkout is.
-                    self.assertEqual(step.get("if"), action.get("if"))
+                    # Another ref skips the checkout, so the step is gated on the same ref condition
+                    # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
+                    action_if = re.sub(
+                        r"\s*&&\s*steps\.mirror-1\.outputs\.served\s*!=\s*'true'$",
+                        "",
+                        str(action.get("if") or ""),
+                    )
+                    if action_if.startswith("(") and action_if.endswith(")"):
+                        action_if = action_if[1:-1]
+                    self.assertEqual(step.get("if"), action_if)
                     self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):

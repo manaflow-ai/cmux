@@ -1,4 +1,11 @@
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
+import {
+  isAlternateLaunchTab,
+  isConnectProviderEntry,
+  launchSuffix,
+  readableLaunchId,
+  resolveEntryLogin,
+} from "./modelPickerState";
 import { acpmuxPerf } from "./perf";
 import { useRefreshOnPickerOpen } from "./catalog";
 import { useSameRows, useStableProps } from "./stableProps";
@@ -168,6 +175,11 @@ function quickSections(
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
+/// Whether `entry` lists no model the picker can show (acpmux's "default" placeholder is none).
+const listsNoModels = (entry: HarnessChoice) => {
+  const sections = sectionsFor(entry);
+  return sections.latest.length === 0 && sections.older.length === 0;
+};
 /// Rows the picker's order never moves: the agent's Default and models the person can't pick.
 const fixedChoice = (choice: ModelChoice) =>
   !!choice.unavailable || !!choice.defaultChoice || !!choice.included || isDefaultChoice(choice);
@@ -338,7 +350,11 @@ function railByHarness(
     );
     const currentName =
       names.find((profile) => profile.id === family.id)?.name ?? launchName(family.name, family.name, family.id);
-    const alternate = launchSuffix(family.id) && family.id !== running && !hasModels(family) && !family.logInLabel;
+    // Only a launch setup of another harness's family (`claude-work`, `codex-acp`) is one: an agent of
+    // its own family whose id merely reads as a brand and a word (the ACP Registry's `factory-droid`,
+    // `qwen-code`, `muse-code`) is a harness, and its tab shows its sign-in or models, never closing
+    // the menu on a click.
+    const alternate = isAlternateLaunchTab(family, running, hasModels(family));
     // A launch tab starts its harness and lists no rows (stale failed-probe ones included), so arrow
     // keys never reach a row that can't start a model.
     const own = {
@@ -412,19 +428,8 @@ function launchName(brand: string, configured: string, id: string): string {
   const canonical = agentDisplayName(id);
   if (configured !== canonical && configured !== id) return configured;
   const suffix = launchSuffix(id);
-  if (suffix) return `${brand} (${suffix})`;
+  if (suffix && !brand.toLowerCase().endsWith(` ${suffix.toLowerCase()}`)) return `${brand} (${suffix})`;
   return configured === id && base ? brand : configured;
-}
-
-function launchSuffix(id: string): string | undefined {
-  const base = agentKey(id);
-  if (!agentBrand(id) || !base || !id.toLowerCase().startsWith(base)) return undefined;
-  const suffix = id.slice(base.length).replace(/^[-_\s]+/, "");
-  return readableLaunchId(suffix);
-}
-
-function readableLaunchId(id: string): string | undefined {
-  return id.length <= 32 && /^[a-z][a-z0-9_-]*$/i.test(id) ? id : undefined;
 }
 
 /// A folder profile row that can't start yet: awaiting the folder's Trust answer, or broken.
@@ -757,17 +762,14 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   // A gateway is configured in Models. It has no local executable.
   const connectProvider = useCallback(
-    (entry: HarnessChoice) =>
-      pickerState(entry) === undefined &&
-      !entry.folder &&
-      ((entry.id === "vercel-ai-gateway" && entry.notInstalled) ||
-        (entry.id === "openrouter" &&
-          !entry.notInstalled &&
-          (Boolean(entry.unavailable?.includes("Connect OpenRouter in Models")) ||
-            entry.signInRefusal === true ||
-            (signedOut !== undefined && Object.hasOwn(signedOut, "openrouter")) ||
-            signInCtx?.harnessAuth?.openrouter === "signedOut" ||
-            signInCtx?.harnessAuth?.openrouter === "expired"))),
+    (entry: HarnessChoice) => {
+      const cloudState = pickerState(entry);
+      return isConnectProviderEntry(entry, {
+        ...(cloudState !== undefined ? { cloudState } : {}),
+        ...(signedOut !== undefined ? { signedOut } : {}),
+        ...(signInCtx?.harnessAuth !== undefined ? { harnessAuth: signInCtx.harnessAuth } : {}),
+      });
+    },
     [pickerState, signedOut, signInCtx?.harnessAuth],
   );
   const missingHere = useCallback(
@@ -779,42 +781,25 @@ export function ModelPicker(given: ModelPickerProps) {
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
     [pickerState],
   );
+  const sessionAuth = props.sessionAuth;
   /// The local login command; Cloud readiness replaces local install and sign-in when known.
   const loginFor = useCallback(
     (entry: HarnessChoice) => {
-      if (pickerState(entry) !== undefined || entry.notInstalled || entry.accountName) return undefined;
-      const id = entry.acpmuxHarness ?? entry.id;
-      const fallback = () => entry.login ?? terminalLoginFor([], catalog, id) ?? "";
-      for (const candidate of [id, ...entry.ids]) {
-        if (signedOut && Object.hasOwn(signedOut, candidate)) {
-          return signedOut[candidate] || fallback();
-        }
-      }
-      const coveredByRoute = Boolean(
-        signInCtx?.activeFamilyRoutes?.has(id) || (entry.family && signInCtx?.activeFamilyRoutes?.has(entry.family)),
+      const cloudState = pickerState(entry);
+      return resolveEntryLogin(
+        entry,
+        {
+          ...(cloudState !== undefined ? { cloudState } : {}),
+          ...(signedOut !== undefined ? { signedOut } : {}),
+          ...(signInCtx?.harnessAuth !== undefined ? { harnessAuth: signInCtx.harnessAuth } : {}),
+          ...(signInCtx?.activeFamilyRoutes !== undefined ? { activeFamilyRoutes: signInCtx.activeFamilyRoutes } : {}),
+          ...(harness !== undefined ? { harness } : {}),
+          ...(props.harnessFixed !== undefined ? { harnessFixed: props.harnessFixed } : {}),
+          ...(sessionAuth !== undefined ? { sessionAuth } : {}),
+          catalog,
+        },
+        listsNoModels,
       );
-      const fixedOwn = Boolean(props.harnessFixed && entry.ids.includes(harness ?? ""));
-      if (!coveredByRoute && !fixedOwn && signInCtx?.harnessAuth) {
-        const health = [id, ...entry.ids]
-          .map((candidate) => signInCtx.harnessAuth?.[candidate])
-          .find((state) => state === "signedOut" || state === "expired");
-        if (health) return fallback();
-      }
-      // OpenCode can start without a Copilot account. Its unrelated free
-      // models are not evidence of a connected Copilot provider.
-      if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
-        return fallback();
-      if (fixedOwn) return undefined;
-      if (entry.signInRefusal) return fallback();
-      if (!entry.unavailable) return undefined;
-      // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
-      if (
-        !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(
-          entry.unavailable,
-        )
-      )
-        return undefined;
-      return fallback();
     },
     [
       pickerState,
@@ -824,6 +809,7 @@ export function ModelPicker(given: ModelPickerProps) {
       catalog,
       props.harnessFixed,
       harness,
+      sessionAuth,
     ],
   );
   const needsSetup = useCallback(
@@ -1468,9 +1454,11 @@ export function ModelPicker(given: ModelPickerProps) {
       : carries
         ? carriedEffort(model)
         : undefined;
+    // Catalog capability data can lag the live session. Preserve an active Fast tier across a
+    // plain model pick unless the target explicitly says it cannot use Fast.
     const fast = searching
       ? landedFast(model, parsed)
-      : carries && model.fast && fastMode !== undefined && fastModeIsOn(fastMode)
+      : carries && model.fast !== false && fastMode !== undefined && fastModeIsOn(fastMode)
         ? true
         : undefined;
     if (needsSetup(owner)) {
@@ -1683,10 +1671,15 @@ export function ModelPicker(given: ModelPickerProps) {
       const startEffort = cloudServed
         ? undefined
         : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
+      const loginCommand =
+        !cloudServed && !missing && !entry.accountName
+          ? (entry.login ?? terminalLoginFor([], catalog, entry.acpmuxHarness ?? entry.id))
+          : undefined;
       list.push({
         id: entry.id,
         name: entry.name,
         ...(startEffort ? { startEffort } : {}),
+        ...(loginCommand ? { loginCommand } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
@@ -1696,7 +1689,9 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
-        ...((status === "unavailable" || (status === "checking" && !shown.length && !more.length)) && catalogRefresh
+        ...(!signInAction &&
+        (status === "unavailable" || (status === "checking" && !shown.length && !more.length)) &&
+        catalogRefresh
           ? {
               logIn: refreshCatalog,
               logInLabel: t(refreshStatus === "fetching" ? "picker.catalogRefreshing" : "picker.refreshCatalog"),

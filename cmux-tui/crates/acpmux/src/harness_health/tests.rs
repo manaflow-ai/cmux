@@ -78,6 +78,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
             login: login.map(str::to_owned),
             unresolved: vec![],
             probe_error: None,
+            connection: None,
         };
     let home = std::path::Path::new("/nonexistent-home");
     let login = |s| local(s, home).login;
@@ -100,7 +101,11 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
         Some("CODEX_HOME=~/.codex-sr sr login".into())
     );
     assert_eq!(login(subject("copilot", "copilot", &[], None)), Some("copilot login".into()));
-    assert_eq!(login(subject("github-copilot", "github-copilot", &[], None)), None);
+    // GitHub Copilot (OpenCode) signs in in OpenCode, never with the native CLI's `copilot login`.
+    assert_eq!(
+        login(subject("github-copilot", "github-copilot", &[], None)),
+        Some("opencode auth login --provider github-copilot".into())
+    );
     // No account home: unchanged.
     assert_eq!(login(subject("codex", "codex", &[], None)), Some("codex login".into()));
     assert_eq!(
@@ -144,6 +149,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
         login: Some("codex login".into()),
         unresolved: vec![],
         probe_error: None,
+        connection: None,
     };
     let rows = service.first_check(vec![subject]).await;
     assert_eq!(rows[0].login.as_deref(), Some("CODEX_HOME=/tmp/codex-sr codex login"));
@@ -478,7 +484,32 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
     ] {
         assert_eq!(super::builtin_login(family), Some(command), "{family}");
     }
-    assert_eq!(super::builtin_login("github-copilot"), None);
+    // GitHub Copilot (OpenCode) and OpenRouter: the commands the picker's own table runs
+    // (`localAccountSignIn.ts` `terminalLogins`), so their health rows name a Log In too
+    // (the person's Nightly, 2026-12-14: both read `login: null`).
+    assert_eq!(
+        super::builtin_login("github-copilot"),
+        Some("opencode auth login --provider github-copilot")
+    );
+    assert_eq!(super::builtin_login("openrouter"), Some("cmux openrouter login"));
+}
+
+/// A chat's sign-in check sees no cmux connection, so a GitHub Copilot (OpenCode) or OpenRouter
+/// chat with no key of its own is inconclusive there, never signed out: the launch may use a
+/// connection saved in Models (`route_switch.rs`), which only the health check reads.
+#[test]
+fn an_opencode_provider_without_its_own_key_is_not_signed_out_to_a_chat_check() {
+    let home = tempfile::tempdir().unwrap();
+    for family in ["openrouter", "github-copilot"] {
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["opencode", "acp"],
+            "family": family,
+            "env": {"HOME": home.path(), "XDG_DATA_HOME": home.path().join("data")},
+        }))
+        .unwrap();
+        let verdict = super::fresh_auth(family, &profile, None);
+        assert!(!matches!(verdict, Ok((Auth::SignedOut, _))), "{family}: {verdict:?}");
+    }
 }
 
 #[test]
@@ -683,6 +714,7 @@ fn live_models_cache_version_and_version_change_detection() {
 /// failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is setup the
 /// person still owes, not a broken install or a network drop: the row reads signed out and offers
 /// the onboarding.
+#[cfg(unix)]
 #[test]
 fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
     let root = std::env::temp_dir().join(format!("cmux-openclaw-setup-{}", std::process::id()));
@@ -709,6 +741,7 @@ fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
         login: None,
         unresolved: vec![],
         probe_error: error.map(str::to_owned),
+        connection: None,
     };
     let refused = "ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789";
     // Fresh install: no openclaw.json yet. Signed out, whatever the probe said.

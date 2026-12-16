@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="639" height="818" viewBox="0 0 639 818">
+  <title>cmux chevron</title>
+  <!-- The cmux chevron as a vector, for places that want one (web, print, slides). The app icon
+       itself (AppIcon.icon) is built from the raster artwork, design/cmux-icon-chevron.png, which
+       stays the source. Same canvas as that PNG: corners and the 17-step colour ramp as measured
+       in WelcomeGlide.swift; the glow is a Gaussian blur fitted to the artwork's pixels. Against
+       the PNG: solid chevron mean difference 0.74/255, glow included 1.8% RMSE. -->
+  <defs>
+    <linearGradient id="ramp" x1="90.00" y1="0" x2="547.03" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.0000" stop-color="#07CCFE"/>
+      <stop offset="0.0625" stop-color="#05CEFF"/>
+      <stop offset="0.1250" stop-color="#0AC8FE"/>
+      <stop offset="0.1875" stop-color="#10C1FD"/>
+      <stop offset="0.2500" stop-color="#16B9FC"/>
+      <stop offset="0.3125" stop-color="#1CB2FB"/>
+      <stop offset="0.3750" stop-color="#22AAFA"/>
+      <stop offset="0.4375" stop-color="#28A2F9"/>
+      <stop offset="0.5000" stop-color="#2E9BF8"/>
+      <stop offset="0.5625" stop-color="#3494F7"/>
+      <stop offset="0.6250" stop-color="#3A8CF6"/>
+      <stop offset="0.6875" stop-color="#4184F5"/>
+      <stop offset="0.7500" stop-color="#467DF5"/>
+      <stop offset="0.8125" stop-color="#4C77F4"/>
+      <stop offset="0.8750" stop-color="#5071F4"/>
+      <stop offset="0.9375" stop-color="#536EF3"/>
+      <stop offset="1.0000" stop-color="#536DF3"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="20"/>
+      <feComponentTransfer><feFuncA type="linear" slope="1.25"/></feComponentTransfer>
+    </filter>
+  </defs>
+  <path d="M90.00 91.00 L547.03 408.49 L90.00 727.00 L90.00 586.00 L337.02 408.49 L90.00 230.98 Z" fill="url(#ramp)" filter="url(#glow)"/>
+  <path d="M90.00 91.00 L547.03 408.49 L90.00 727.00 L90.00 586.00 L337.02 408.49 L90.00 230.98 Z" fill="url(#ramp)"/>
+</svg>

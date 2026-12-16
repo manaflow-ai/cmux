@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "keepCount.next.full": {
+      "comment": "Agent pane, under the keep-running switch when the plan's limit is reached: what to do. {slots} is a number",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "كل الـ {slots} قيد التشغيل المستمر. أوقف إحداها لإبقاء هذه المحادثة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svih {slots} nastavlja raditi. Isključite jedan da zadržite ovaj chat."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle {slots} holdes kørende. Slå én fra for at beholde denne chat."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle {slots} laufen weiter. Schalte einen aus, um diesen Chat zu behalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All {slots} are kept running. Turn one off to keep this chat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Los {slots} siguen ejecutándose. Desactiva uno para mantener este chat."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les {slots} sont maintenus en exécution. Désactivez-en un pour garder ce chat."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tutte e {slots} continuano a funzionare. Disattivane una per tenere questa chat."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{slots}件すべてが実行継続中です。このチャットを続けるには1件をオフにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ទាំង {slots} កំពុងបន្តដំណើរការ។ បិទមួយដើម្បីរក្សាការជជែកនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{slots}개 모두 계속 실행 중입니다. 이 채팅을 유지하려면 하나를 끄세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle {slots} holdes i gang. Slå av én for å beholde denne chatten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wszystkie {slots} działają dalej. Wyłącz jeden, aby zachować ten czat."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Todos os {slots} continuam executando. Desative um para manter este chat."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Все {slots} продолжают работу. Выключите один, чтобы оставить этот чат."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทั้ง {slots} รายการทำงานต่ออยู่ ปิดหนึ่งรายการเพื่อเก็บแชทนี้ไว้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{slots} sohbetin tümü çalışmaya devam ediyor. Bu sohbeti tutmak için birini kapatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Усі {slots} продовжують роботу. Вимкніть один, щоб залишити цей чат."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cả {slots} đều đang được giữ chạy. Tắt một cái để giữ cuộc trò chuyện này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{slots} 个都在保持运行。关掉一个以保留此聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{slots} 個都在保持執行。關閉一個以保留此聊天。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

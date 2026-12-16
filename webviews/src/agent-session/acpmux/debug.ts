@@ -164,6 +164,8 @@ export function createAcpmuxDebug(
     rowCount(): number;
     /// Shown transcript row ids (loadDebug.ts `loadTick` separates history from the new turn).
     rowIds?(): string[];
+    /// Places the virtualized transcript cleanly through TanStack (`null` jumps to live edge and engages following).
+    placeTranscript?(rowId: string | null): boolean;
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
     toast?(text: string): void;
@@ -652,7 +654,7 @@ export function createAcpmuxDebug(
     },
     async onboardingReplay(scenario) {
       const { startOnboardingReplay } = await import("./onboardingReplay");
-      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario);
+      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario, host.placeTranscript);
     },
   };
 }

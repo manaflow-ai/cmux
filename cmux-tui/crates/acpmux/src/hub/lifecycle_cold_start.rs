@@ -3,6 +3,7 @@
 //! `lifecycle.rs`).
 
 use super::*;
+use crate::no_panic::LockExt;
 
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the
@@ -146,6 +147,20 @@ impl Hub {
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
+        let claude_store = is_claude.then(|| meta.claude_store(&profile.env));
+        *session.claude_store.lock_or_recover() = claude_store.clone();
+        // Claude deletes transcripts past its retention: the kept copy goes
+        // back before the resume (or the fork) looks for it (claude_keep.rs).
+        // A resume only to the store that ran it; a failover's other store is
+        // refused below.
+        let resumes = fork_from.clone().or_else(|| {
+            existing_sid
+                .clone()
+                .filter(|_| meta.claude_profile.as_deref().is_none_or(|p| p == meta.harness))
+        });
+        if let (Some(store), Some(sid)) = (claude_store, resumes) {
+            self.restore_claude_transcript(session, store, sid, fork_from.is_none()).await;
+        }
         // A transcript past its bound continues on a fresh one before anything resumes it
         // (`transcript_rollover.rs`); a turn cut by a move goes on from its own file.
         if is_claude

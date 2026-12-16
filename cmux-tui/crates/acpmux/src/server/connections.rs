@@ -567,11 +567,16 @@ fn list(
                 let login = match family.as_str() {
                     "codex" => accounts::codex_login(folder),
                     "claude" => accounts::claude_login(Some(folder)),
+                    "antigravity" => accounts::antigravity_login(folder),
                     _ => continue,
                 };
                 Facts {
                     kind: "subscription",
-                    provider: file.provider().to_owned(),
+                    provider: if family == "antigravity" {
+                        family.clone()
+                    } else {
+                        file.provider().to_owned()
+                    },
                     families: file.families.clone(),
                     signed_in: login.signed_in,
                     email: login.email,

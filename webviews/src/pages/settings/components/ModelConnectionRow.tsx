@@ -5,7 +5,7 @@ import { Input } from "../../../ui/Input";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import { Switch } from "../editors/ToggleEditor";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
@@ -120,7 +120,7 @@ export function ModelConnectionRow({
     if (focusRequest) revealRow(row.current);
   }, [focusRequest]);
   const store = useStore();
-  const listed = useSettingsState().accounts?.signInAccounts;
+  const listed = useSettingsSelector((state) => state.accounts?.signInAccounts);
   const signIn = useSettingsSignIn(() => {
     void store.refreshModels();
     if (!cloud) void store.runHarnesses({ action: "refresh" });
@@ -180,8 +180,13 @@ export function ModelConnectionRow({
           ? "gemini"
           : undefined
       : undefined;
-  const reauthProvider =
-    connection.id === "claude-cloud-login" || legacyClaude
+  const localAgy =
+    !cloud &&
+    (connection.id === "antigravity-login" ||
+      (connection.kind === "subscription" && connection.families.includes("antigravity")));
+  const reauthProvider = localAgy
+    ? "antigravity"
+    : connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -196,7 +201,8 @@ export function ModelConnectionRow({
                 ? "claude-login"
                 : "codex-login"
               : nativeReauthProvider;
-  const reauthTarget = (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
+  const reauthTarget =
+    localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const canDaemonRename =
     tools &&
@@ -216,7 +222,7 @@ export function ModelConnectionRow({
     ? true
     : cloud
       ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
-      : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
+      : (localAgy && effectiveSignedIn) || (!nativeLogin && !builtin && (!endpoint || !!connection.endpoint));
   const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !effectiveEnabled;
   const status =
     !effectiveEnabled && connection.kind === "claude-token"
