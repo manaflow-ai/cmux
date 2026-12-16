@@ -7,6 +7,8 @@
 #                               design/cmux-icon-chevron.png: pixels with alpha >= 200 are the
 #                               chevron (Liquid Glass), the rest its glow.
 #                               Laid back over each other they are that artwork, pixel for pixel.
+#                               Also writes chevron-tinted.png and glow-tinted.png, the layers the
+#                               tinted and clear appearances draw (see tinted_layers).
 #   export-app-icon.sh badges   Rebuild the Mac's badged icons (AppIcon-Nightly.icon, AppIcon-Debug.icon,
 #                               AppIcon-RC.icon): AppIcon.icon's layers plus a flat badge layer on
 #                               top, the band and its white text taken from the flat badged icon set
@@ -44,9 +46,33 @@ core='a >= 200/255 - 1e-6'
 split_layers() {  # <dir>: writes chevron.png and glow.png there
   magick "$shared" -channel RGBA -fx "$core ? u : 0" "$1/chevron.png"
   magick "$shared" -channel RGBA -fx "$core ? 0 : u" "$1/glow.png"
+  tinted_layers "$1"
+}
+
+# Tinted and clear icons are drawn from each layer's luminance. The chevron's blue gradient spans
+# little luminance (cyan and blue are close), so drawn from chevron.png those looks are nearly flat.
+# chevron-tinted.png keeps the chevron's alpha and maps its luminance, over the opaque pixels, onto
+# 0.55..1: the same gradient, the same direction, legible once tinted. glow-tinted.png is the glow
+# in white with the same alpha, so the halo keeps its shape. icon.json picks these for "tinted".
+tinted_layers() {  # <dir>: writes chevron-tinted.png and glow-tinted.png from the layers there
+  local lum='(0.2126*u.r+0.7152*u.g+0.0722*u.b)' lo hi
+  lo=$(magick "$1/chevron.png" -fx "u.a > 0.9 ? $lum : 1" -format '%[fx:minima.r]' info:)
+  hi=$(magick "$1/chevron.png" -fx "u.a > 0.9 ? $lum : 0" -format '%[fx:maxima.r]' info:)
+  magick "$1/chevron.png" -alpha off -fx "min(1, max(0, 0.55 + ($lum - $lo) / ($hi - $lo) * 0.45))" \
+    \( "$1/chevron.png" -alpha extract \) -compose CopyOpacity -composite PNG32:"$1/chevron-tinted.png"
+  magick "$1/glow.png" -fill white -colorize 100 PNG32:"$1/glow-tinted.png"
 }
 
 check_layers() {
+  mkdir -p "$tmp/tinted"
+  cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$tmp/tinted/"
+  tinted_layers "$tmp/tinted"
+  local layer
+  for layer in chevron-tinted glow-tinted; do
+    [[ $(magick compare -metric AE "$tmp/tinted/$layer.png" "$icon/Assets/$layer.png" null: 2>&1 | awk '{print $1}') == 0 ]] \
+      || fail "$layer.png is stale: run '$0 layers'"
+  done
+  echo "layers: the tinted layers match chevron.png and glow.png"
   magick "$icon/Assets/glow.png" "$icon/Assets/chevron.png" -compose over -composite "$tmp/recomposed.png"
   local diff
   diff=$(magick compare -metric AE "$tmp/recomposed.png" "$shared" null: 2>&1 | awk '{print $1}')
@@ -148,7 +174,7 @@ make_badges() {
   local name dir
   for name in "${badges[@]}"; do
     dir="$repo/$name.icon"; mkdir -p "$dir/Assets"
-    cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$dir/Assets/"
+    cp "$icon/Assets"/{chevron,glow,chevron-tinted,glow-tinted}.png "$dir/Assets/"
     badge_layer "$repo/Assets.xcassets/$name.appiconset/512@2x.png" \
       "$repo/Assets.xcassets/AppIcon.appiconset/512@2x.png" "$dir/Assets/badge.png"
     python3 -Ic 'import json, sys
@@ -163,10 +189,12 @@ json.dump(doc, open(sys.argv[2], "w"), indent=2); open(sys.argv[2], "a").write("
 
 check_badges() {
   local name
+  local layer
   for name in "${badges[@]}"; do
-    cmp -s "$icon/Assets/chevron.png" "$repo/$name.icon/Assets/chevron.png" \
-      && cmp -s "$icon/Assets/glow.png" "$repo/$name.icon/Assets/glow.png" \
-      || fail "$name.icon's chevron or glow differ from AppIcon.icon's: run '$0 badges'"
+    for layer in chevron glow chevron-tinted glow-tinted; do
+      cmp -s "$icon/Assets/$layer.png" "$repo/$name.icon/Assets/$layer.png" \
+        || fail "$name.icon's $layer.png differs from AppIcon.icon's: run '$0 badges'"
+    done
   done
   echo "badges: each badged icon has AppIcon.icon's layers"
 }

@@ -230,8 +230,12 @@ struct WindowDockWindowTests {
 
             #expect(run("window.toggleDock"))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
+            f.frame()
             #expect(f.shown == ["k1"], "Show/Hide Dock did not hide it: \(f.shown)")
             #expect(run("window.toggleDock"))
+            f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             f.frame()
             #expect(f.shown == ["k0", "k1"])
 
