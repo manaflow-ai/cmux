@@ -300,3 +300,39 @@ test("a SendMessage names the subagent the daemon named, with no Agent call on t
   );
   expect(reads(v2!.items![0]!.tool!)).toBe("Watch the cmux-ci run");
 });
+
+test("Antigravity send_message with Recipient/Message and daemon recipient name renders as an agent message", () => {
+  const update = {
+    sessionUpdate: "tool_call",
+    toolCallId: "agy-send-1",
+    name: "send_message",
+    title: "send_message",
+    status: "in_progress",
+    rawInput: {
+      Recipient: "child-conv-abc123",
+      Message: "Check the workflow card elapsed timer",
+    },
+  };
+  const params = { _meta: { acpmux: { recipient: "UI Auditor" } } };
+  const item = mergeToolItem(undefined, withRecipient(update, params), "agy-send-1", "", 1);
+  expect(agentMessage(item.tool!)).toEqual({
+    channel: "agent",
+    to: "child-conv-abc123",
+    toName: "UI Auditor",
+    text: "Check the workflow card elapsed timer",
+  });
+  const gmail = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-gmail-1",
+      title: "mcp__gmail__send_message",
+      status: "completed",
+      rawInput: { Recipient: "alice@example.com", Message: "Hi" },
+    },
+    "mcp-gmail-1",
+    "",
+    2,
+  );
+  expect(agentMessage(gmail.tool!)).toBeUndefined();
+});

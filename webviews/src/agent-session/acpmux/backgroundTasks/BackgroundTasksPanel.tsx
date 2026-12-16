@@ -60,7 +60,8 @@ import { useNow } from "../subagents/subagentGroupModel";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
 import type { WorkflowAgent } from "../summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
-import { useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import { useSubagentTranscript, useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import type { Subagent } from "../subagents/subagent";
 import {
   anyRunning,
   isLive,
@@ -93,7 +94,15 @@ const ReadsOutput = createContext(true);
 /// How a subagent's own records are read (App.tsx `readSubagentLog`) when the snapshot's view of it
 /// holds none of its rows, or it finished and the view may hold only its end: the drill-in then
 /// draws them, as the subagent's pane does (subagents/subagentOwnLog.ts `needsOwnLog`).
-export type OwnLogReads = { chat: OwnLogChat; read: ReadOwnLog; connected: boolean };
+export type OwnLogReads = {
+  chat: OwnLogChat;
+  read: ReadOwnLog;
+  connected: boolean;
+  /// On-demand `_acpmux/subagent_transcript` readback for harnesses whose child steps are not
+  /// streamed into the chat log (Antigravity `invoke_subagent` children).
+  readTranscript?: TranscriptRead;
+  connection?: string;
+};
 const NO_READ: ReadOwnLog = () => Promise.resolve([]);
 
 /// `agentId` is a subagent's id, or for a workflow's agent (`workflow`) its workflow pane id.
@@ -197,8 +206,11 @@ export function BackgroundTasksPanel({
   const drillAgent = drill && !drill.workflow ? drill.agentId : undefined;
   const viewRows = drillAgent ? views?.[drillAgent] : undefined;
   const drillRunning = drilled?.state === "running";
+  const drillPullsTranscript = Boolean(
+    drillAgent && !viewRows?.length && drilled?.transcriptAgentId && ownLog?.readTranscript && ownLog?.chat.session,
+  );
   const own = useOwnLog(
-    ownLog && drillAgent && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
+    ownLog && drillAgent && !drillPullsTranscript && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
     ownLog?.chat ?? {},
     ownLog?.read ?? NO_READ,
     ownLog?.connected ?? false,
@@ -271,7 +283,21 @@ export function BackgroundTasksPanel({
                 />
               </NestedAgents.Provider>
             )}
-            {drill && !drill.workflow && (
+            {drill && !drill.workflow && drillPullsTranscript && ownLog?.readTranscript && (
+              <NestedAgents.Provider value={nested}>
+                <PulledSubagentTranscript
+                  key={`${stack.length}:${drill.agentId}:${drilled!.transcriptAgentId}`}
+                  paneId={drill.agentId}
+                  sessionId={ownLog.chat.session}
+                  agentId={drilled!.transcriptAgentId!}
+                  agent={drilled!.subagent}
+                  running={drillRunning}
+                  read={ownLog.readTranscript}
+                  connection={ownLog.connection ?? ""}
+                />
+              </NestedAgents.Provider>
+            )}
+            {drill && !drill.workflow && !drillPullsTranscript && (
               <NestedAgents.Provider value={nested}>
                 <SubagentTranscript
                   key={`${stack.length}:${drill.agentId}`}
@@ -357,20 +383,73 @@ const focusedIn = (tasks: readonly BackgroundTask[], focus: { toolCallId: string
   focus && tasks.some((task) => task.toolCallId === focus.toolCallId) ? focus.at : undefined;
 
 /// The group a subagent is, or the one it is a task of.
-type Drilled = { name: string; state: BackgroundState; startedAt?: number; endedAt?: number; workflow?: WorkflowAgent };
+type Drilled = {
+  name: string;
+  state: BackgroundState;
+  startedAt?: number;
+  endedAt?: number;
+  workflow?: WorkflowAgent;
+  transcriptAgentId?: string;
+  subagent?: Subagent;
+};
 
 function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
   for (const group of groups) {
     const span = (of: { startedAt?: number; endedAt?: number }) => ({ startedAt: of.startedAt, endedAt: of.endedAt });
-    if (group.agentId === agentId) return { name: group.name, state: group.state, ...span(group) };
+    if (group.agentId === agentId)
+      return {
+        name: group.name,
+        state: group.state,
+        ...span(group),
+        ...(group.transcriptAgentId ? { transcriptAgentId: group.transcriptAgentId, subagent: group.subagent } : {}),
+      };
     for (const task of [...group.running, ...group.finished]) {
       if (task.kind === "agent" && task.agentId === agentId)
-        return { name: task.title, state: task.state, ...span(task) };
+        return {
+          name: task.title,
+          state: task.state,
+          ...span(task),
+          ...(task.transcriptAgentId ? { transcriptAgentId: task.transcriptAgentId, subagent: task.subagent } : {}),
+        };
       if (task.workflow?.pane === agentId)
         return { name: task.title, state: task.state, workflow: task.workflow.agent, ...span(task) };
     }
   }
   return undefined;
+}
+
+/// On-demand transcript drill-in for a non-workflow subagent (Antigravity `invoke_subagent`).
+function PulledSubagentTranscript({
+  paneId,
+  sessionId,
+  agentId,
+  agent,
+  running,
+  read,
+  connection,
+}: {
+  paneId: string;
+  sessionId: string | undefined;
+  agentId: string;
+  agent?: Subagent;
+  running: boolean;
+  read: TranscriptRead;
+  connection: string;
+}) {
+  const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection);
+  const rows = useMemo(() => (transcript.rows ?? []).filter((row) => row.kind !== "notice"), [transcript.rows]);
+  const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
+  const loader = useRef(transcript.loadOlder);
+  loader.current = transcript.loadOlder;
+  const loadOlder = useCallback(() => loader.current(), []);
+  return (
+    <SubagentTranscript
+      rows={rows}
+      running={running}
+      notice={notice}
+      onLoadOlder={transcript.canLoadOlder ? loadOlder : undefined}
+    />
+  );
 }
 
 /// A workflow agent's transcript, read through acpmux as the app's workflow pane reads it. Its rows
